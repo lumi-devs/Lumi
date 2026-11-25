@@ -21,8 +21,8 @@ import {
 } from "./moduleActions.js";
 import { prefixModal } from "./moduleSettings.js";
 import { PermitPanel } from "./PermitPanel.js";
-import { handleRolesModuleModal } from "./roles/index.js";
-import { handleTempVcGeneratorModal } from "../../../modules/utility/tempvc/admin.js";
+import { adminRegistry } from "./registry.js";
+import "./contributions.js";
 
 export async function handleHubInteraction(
   interaction: PanelInteraction,
@@ -174,7 +174,7 @@ async function handleHubModal(
   const parts = interaction.customId.split(":");
   const action = parts[1];
 
-  if (await handleRolesModuleModal(interaction, services, guildId, parts)) {
+  if (await adminRegistry.handleModal(interaction, services, guildId, parts)) {
     return;
   }
 
@@ -201,18 +201,6 @@ async function handleHubModal(
     return;
   }
 
-  if (action === "tempvcgenrename" || action === "tempvcgenlimit") {
-    const [, , generatorId, pageIndex] = parts;
-    await handleTempVcGeneratorModal(
-      interaction,
-      services,
-      guildId,
-      action,
-      generatorId,
-      Number(pageIndex) || 0,
-    );
-    return;
-  }
 
   if (action === "modinput") {
     const [, , moduleName, fieldKey, pageIndex] = parts;

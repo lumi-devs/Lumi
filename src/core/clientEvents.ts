@@ -107,15 +107,31 @@ export function registerClientEvents(options: ClientEventsOptions): void {
   });
 
   client.on("guildDelete", async (guild: Guild) => {
-    await commandSync.syncGuild(guild.id);
+    commandSync.removeGuild(guild.id);
+    await guildSync.markLeft(guild.id);
   });
 
   client.once("clientReady", async () => {
     for (const guild of client.guilds.cache.values()) {
-      await guildSync.syncRecord(guild);
-      await guildSync.syncModules(guild.id);
+      try {
+        await guildSync.syncRecord(guild);
+        await guildSync.syncModules(guild.id);
+      } catch (error) {
+        logger.error("Failed to sync guild on ready", {
+          guildId: guild.id,
+          error,
+        });
+      }
     }
-    await commandSync.syncAll();
-    await scheduler.start();
+    try {
+      await commandSync.syncAll();
+    } catch (error) {
+      logger.error("Failed to sync commands on ready", { error });
+    }
+    try {
+      await scheduler.start();
+    } catch (error) {
+      logger.error("Failed to start scheduler on ready", { error });
+    }
   });
 }

@@ -1,6 +1,7 @@
 import { errorMessage } from "@lumi/foundation";
 import type { PermitTargetType } from "@lumi/permits";
-import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
+import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
+import { replyEphemeralError } from "../common.js";
 import type { AssignFlow } from "../../permits/flows.js";
 import {
   expiryFromValue,
@@ -103,13 +104,10 @@ export async function handleAssignSelect(
         ),
       );
     } catch (error: unknown) {
-      await interaction.followUp(
-        ephemeralCard(
-          makeErrorCard(
-            "Unassign Failed",
-            `Could not remove the assignment: ${errorMessage(error)}`,
-          ),
-        ),
+      await replyEphemeralError(
+        interaction,
+        "Unassign Failed",
+        `Could not remove the assignment: ${errorMessage(error)}`,
       );
     }
     return true;
@@ -189,13 +187,10 @@ export async function handleAssignSelect(
       ),
     );
   } catch (error: unknown) {
-    await interaction.followUp(
-      ephemeralCard(
-        makeErrorCard(
-          "Assign Failed",
-          `Could not assign the permit: ${errorMessage(error)}`,
-        ),
-      ),
+    await replyEphemeralError(
+      interaction,
+      "Assign Failed",
+      `Could not assign the permit: ${errorMessage(error)}`,
     );
   }
   return true;

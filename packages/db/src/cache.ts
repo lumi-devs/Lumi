@@ -26,6 +26,8 @@ export interface CacheFacade {
 const ReleaseLockScript =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
+const IncrTtlScript =
+  "local val = redis.call('INCRBY', KEYS[1], ARGV[1]); if val == tonumber(ARGV[1]) then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end; return val";
 interface Flight {
   promise: Promise<unknown>;
 }
@@ -107,7 +109,7 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       }
     },
     async setNx(key, value, ttlMs) {
-      if (!redis) return true;
+      if (!redis) return false;
       const result = await redis.set(
         key,
         value,
@@ -119,15 +121,27 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
     },
     async incr(key, ttlMs) {
       if (!redis) return 0;
-      const value = await redis.incr(key);
-      if (ttlMs && value === 1) await redis.pexpire(key, Math.max(1, ttlMs));
-      return value;
+      if (!ttlMs) return redis.incr(key);
+      const result = await redis.eval(
+        IncrTtlScript,
+        1,
+        key,
+        1,
+        Math.max(1, ttlMs),
+      );
+      return Number(result);
     },
     async incrBy(key, amount, ttlMs) {
       if (!redis) return 0;
-      const value = await redis.incrby(key, amount);
-      if (ttlMs && value === amount) await redis.pexpire(key, Math.max(1, ttlMs));
-      return value;
+      if (!ttlMs) return redis.incrby(key, amount);
+      const result = await redis.eval(
+        IncrTtlScript,
+        1,
+        key,
+        amount,
+        Math.max(1, ttlMs),
+      );
+      return Number(result);
     },
     async sAdd(key, members) {
       if (!redis) return 0;

@@ -54,19 +54,24 @@ export async function connectDatabase(): Promise<void> {
 }
 
 export async function disconnectDatabase(): Promise<void> {
-  if (defaultPrisma) {
-    try {
-      await defaultPrisma.$disconnect();
-    } catch (error) {
-      logger.error("prisma disconnect failed", { error });
+  try {
+    if (defaultPrisma) {
+      try {
+        await defaultPrisma.$disconnect();
+      } catch (error) {
+        logger.error("prisma disconnect failed", { error });
+      }
     }
-  }
-  if (defaultPool) {
-    try {
-      await defaultPool.end();
-    } catch (error) {
-      logger.error("postgres pool shutdown failed", { error });
+    if (defaultPool) {
+      try {
+        await defaultPool.end();
+      } catch (error) {
+        logger.error("postgres pool shutdown failed", { error });
+      }
     }
+  } finally {
+    defaultPrisma = null;
+    defaultPool = null;
   }
 }
 

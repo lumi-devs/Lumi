@@ -38,8 +38,8 @@ import {
   renderModuleDetail,
   writeModuleConfig,
 } from "./moduleSettings.js";
-import { handleRolesModuleAction } from "./roles/index.js";
-import { handleTempVcModuleAction } from "../../../modules/utility/tempvc/admin.js";
+import { adminRegistry } from "./registry.js";
+import "./contributions.js";
 
 function pageNumber(raw: string | undefined): number {
   return Number(raw) || 0;
@@ -69,10 +69,7 @@ export async function handleModuleAction(
   params: ModuleActionParams,
 ): Promise<boolean> {
   const { guildId, action, target, extra, extra2 } = params;
-  if (await handleRolesModuleAction(interaction, services, params)) {
-    return true;
-  }
-  if (await handleTempVcModuleAction(interaction, services, params)) {
+  if (await adminRegistry.handleAction(interaction, services, params)) {
     return true;
   }
   switch (action) {

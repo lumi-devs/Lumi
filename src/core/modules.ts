@@ -131,12 +131,22 @@ export interface ModuleHostOptions {
 
 function guildIdFrom(args: unknown[]): string | null {
   for (const arg of args) {
+    if (typeof arg !== "object" || arg === null) continue;
     const value = arg as {
+      id?: unknown;
       guildId?: unknown;
       guild?: { id?: unknown };
+      ownerId?: unknown;
+      roles?: unknown;
     };
-    if (typeof value?.guildId === "string") return value.guildId;
-    if (typeof value?.guild?.id === "string") return value.guild.id;
+    if (typeof value.guildId === "string") return value.guildId;
+    if (typeof value.guild?.id === "string") return value.guild.id;
+    if (
+      typeof value.id === "string" &&
+      ("ownerId" in value || "roles" in value)
+    ) {
+      return value.id;
+    }
   }
   return null;
 }
@@ -213,6 +223,12 @@ export class ModuleHost implements AddonRuntime {
     for (const name of names) {
       this.detach(name);
     }
+    for (const [event, dispatcher] of this.eventDispatchers) {
+      this.options.client.off(event, dispatcher);
+    }
+    this.eventListeners.clear();
+    this.eventDispatchers.clear();
+    this.disposers.clear();
     for (const name of names) {
       try {
         await this.options.loader.unload(name);

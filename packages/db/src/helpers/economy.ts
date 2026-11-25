@@ -342,7 +342,7 @@ export function createEconomyHelpers(ctx: DbContext) {
             guildId,
             fromUserId,
             "fromUserId",
-            ["transfer_out"],
+            fee > 0n ? ["transfer_out", "tax"] : ["transfer_out"],
             amount,
             guard.dailyCap,
           )
@@ -383,7 +383,7 @@ export function createEconomyHelpers(ctx: DbContext) {
           {
             guildId,
             fromUserId,
-            amount,
+            amount: netAmount,
             type: "transfer_out",
             description: outDescription ?? null,
           },

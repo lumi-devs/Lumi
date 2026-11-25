@@ -1,7 +1,11 @@
 import { logger } from "@lumi/foundation";
 import type { Handle } from "@sveltejs/kit/hooks";
 import "dotenv/config";
-import { readSession, SessionCookie } from "#lib/server/session.js";
+import {
+  readSession,
+  SessionCookie,
+  setSessionCookie,
+} from "#lib/server/session.js";
 
 export const handle: Handle = async ({ event, resolve }) => {
   const cookie = event.cookies.get(SessionCookie);
@@ -15,6 +19,7 @@ export const handle: Handle = async ({ event, resolve }) => {
       if (loaded) {
         event.locals.sessionId = loaded.id;
         event.locals.session = loaded.record;
+        setSessionCookie(event.cookies, loaded.id);
       } else {
         event.cookies.delete(SessionCookie, { path: "/" });
       }

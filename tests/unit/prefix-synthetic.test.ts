@@ -1,3 +1,4 @@
+import type { ChatInputCommandInteraction } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { handlePrefixMessage } from "../../src/core/prefix.ts";
 
@@ -69,5 +70,52 @@ describe("prefix synthetic interaction", () => {
     expect(received.sourceMessage).toBe(message);
     expect(received.prefix).toBe(",");
     expect(received.message).toBe("hello");
+  });
+
+  it("provides boolean replied/deferred getters and memberPermissions", async () => {
+    const message = fakeMessage(",test");
+    let checkedDeferred = false;
+    let checkedReplied = false;
+    let memberPermsPresent = false;
+
+    const command = {
+      data: {
+        name: "test",
+        toJSON: () => ({ name: "test", options: [] }),
+      },
+      execute: async (interaction: ChatInputCommandInteraction) => {
+        expect(interaction.replied).toBe(false);
+        expect(interaction.isChatInputCommand()).toBe(true);
+        expect(interaction.isRepliable()).toBe(true);
+        expect(interaction.memberPermissions).toBe(message.member.permissions);
+        memberPermsPresent = true;
+
+        await interaction.reply({ content: "ok" });
+        expect(interaction.replied).toBe(true);
+        checkedReplied = true;
+
+        await interaction.deferReply();
+        expect(interaction.deferred).toBe(true);
+        checkedDeferred = true;
+      },
+    };
+    const context = {
+      client: message.client,
+      registry: {
+        get: (name: string) => (name === "test" ? command : undefined),
+      },
+      moduleLoader: { isActive: () => true },
+      services: {
+        configService: { get: async () => "," },
+        permits: {},
+      },
+      logger: { error: vi.fn() },
+    };
+
+    await handlePrefixMessage(message as never, context as never);
+
+    expect(memberPermsPresent).toBe(true);
+    expect(checkedReplied).toBe(true);
+    expect(checkedDeferred).toBe(true);
   });
 });

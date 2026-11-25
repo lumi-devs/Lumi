@@ -8,6 +8,8 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 
 | Document | Purpose & Scope |
 | :--- | :--- |
+| [ARCHITECTURE-SPEC-v2.md](./architecture/ARCHITECTURE-SPEC-v2.md) | Pristine target architecture specification synthesized from YAGPDB, Skyra, and Redbot patterns. |
+| [rpc-and-dashboard-contracts.md](./architecture/rpc-and-dashboard-contracts.md) | Complete HTTP RPC endpoints specification, cache invalidation flow, and architectural violation audit. |
 | [architecture.md](./architecture/architecture.md) | High-level monorepo layout, runtime boundaries, boot sequence, RPC endpoints, and service lifecycles. |
 | [services.md](./architecture/services.md) | Composition root (`src/container.ts`), dependency injection, and service lifetimes. |
 | [modules.md](./architecture/modules.md) | Module runtime engine, lifecycle hooks (`init`/`start`/`stop`), and topological DAG loader. |
@@ -74,6 +76,7 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 
 | Document | Core Topic & Comparative Analysis |
 | :--- | :--- |
+| [comparative-bot-architecture.md](./research/comparative-bot-architecture.md) | Comparative architecture analysis across top open-source Discord bot codebases. |
 | [reference-bots-reconnaissance.md](./research/reference-bots-reconnaissance.md) | Deep comparative architecture of YAGPDB (Go), Discord-Bot (Node), and Red-DiscordBot (Python). |
 | [001-caching-patterns.md](./research/001-caching-patterns.md) | High-scale caching patterns, latency budgets, and single-flight request coalescing. |
 | [002-yagpdb-deep-dive.md](./research/002-yagpdb-deep-dive.md) | YAGPDB architecture: `dshardorchestrator`, 3-tier event pipeline, and Redis pub/sub. |

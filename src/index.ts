@@ -127,6 +127,16 @@ async function main(): Promise<void> {
     logger,
   });
 
+  let host!: ModuleHost;
+
+  const addonManager = new AddonManager({
+    prisma,
+    redis,
+    logger,
+    notify: createAddonNotifier(client),
+    runtime: () => host,
+  });
+
   const services: BotServices = {
     client,
     redis,
@@ -137,7 +147,7 @@ async function main(): Promise<void> {
     scheduler,
     moduleLoader,
     moduleManager,
-    addons: null as unknown as AddonManager,
+    addons: addonManager,
     moduleConfig: createModuleConfigService({
       config: configService,
     }),
@@ -150,7 +160,7 @@ async function main(): Promise<void> {
     observability: { healthMonitor, logger },
   };
 
-  const host = new ModuleHost({
+  host = new ModuleHost({
     client,
     loader: moduleLoader,
     registry,
@@ -158,19 +168,6 @@ async function main(): Promise<void> {
     logger,
     syncCommands: () => commandSync.syncAll(),
   });
-
-  const runtimeRef: { host: ModuleHost } = { host };
-
-  const addonManager = new AddonManager({
-    prisma,
-    redis,
-    logger,
-    notify: createAddonNotifier(client),
-    runtime: () => runtimeRef.host,
-  });
-
-  (services as { addons: AddonManager }).addons = addonManager;
-
   const rpcPort = Number.parseInt(process.env.RPC_HTTP_PORT ?? "8091", 10);
   const rpcHost = process.env.RPC_HTTP_HOST ?? "127.0.0.1";
   const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -182,6 +179,7 @@ async function main(): Promise<void> {
   const rpc = createRpcServer({
     port: rpcPort,
     host: rpcHost,
+    logger,
     handler: createRpcRouter({
       client,
       prisma,

@@ -18,6 +18,7 @@ export interface CommandSync {
   registerGuild(guild: Guild): Promise<void>;
   syncGuild: SyncGuildCommands;
   syncAll(): Promise<void>;
+  removeGuild(guildId: string): void;
 }
 
 export function createCommandSync(options: CommandSyncOptions): CommandSync {
@@ -47,16 +48,25 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
     if (existing) return existing;
 
     const now = Date.now();
+    if (lastSyncTime.size > 500) {
+      const cutoff = now - MinSyncIntervalMs;
+      for (const [id, time] of lastSyncTime) {
+        if (time < cutoff) lastSyncTime.delete(id);
+      }
+    }
     const last = lastSyncTime.get(guildId) ?? 0;
     if (now - last < MinSyncIntervalMs) {
       const waitMs = MinSyncIntervalMs - (now - last);
-      const promise = new Promise<void>((resolve) =>
-        setTimeout(resolve, waitMs),
-      ).then(async () => {
-        pendingSyncs.delete(guildId);
-        lastSyncTime.set(guildId, Date.now());
-        await registerGuild(guild);
-      });
+      const { promise: delayPromise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, waitMs);
+      const promise = delayPromise
+        .then(async () => {
+          lastSyncTime.set(guildId, Date.now());
+          await registerGuild(guild);
+        })
+        .finally(() => {
+          pendingSyncs.delete(guildId);
+        });
       pendingSyncs.set(guildId, promise);
       return promise;
     }
@@ -80,5 +90,10 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
     }
   }
 
-  return { registerGuild, syncGuild, syncAll };
+  function removeGuild(guildId: string): void {
+    pendingSyncs.delete(guildId);
+    lastSyncTime.delete(guildId);
+  }
+
+  return { registerGuild, syncGuild, syncAll, removeGuild };
 }

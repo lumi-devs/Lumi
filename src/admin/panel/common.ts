@@ -76,10 +76,14 @@ export async function replyEphemeralError(
   body: string,
 ): Promise<void> {
   const card = ephemeralCard(makeErrorCard(title, body));
-  if (interaction.deferred || interaction.replied) {
-    await interaction.followUp(card);
+  if (interaction.deferred && !interaction.replied) {
+    await interaction.editReply(card).catch(async () => {
+      await interaction.followUp(card).catch(() => undefined);
+    });
+  } else if (interaction.replied) {
+    await interaction.followUp(card).catch(() => undefined);
   } else {
-    await interaction.reply(card);
+    await interaction.reply(card).catch(() => undefined);
   }
 }
 

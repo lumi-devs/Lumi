@@ -1,3 +1,4 @@
+import type { Logger } from "@lumi/foundation";
 import {
   createServer,
   type IncomingMessage,
@@ -8,6 +9,7 @@ export interface RpcServerOptions {
   port: number;
   host?: string;
   handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  logger?: Logger;
 }
 
 export class RpcServer {
@@ -27,9 +29,19 @@ export class RpcServer {
     this.server = createServer(async (req, res) => {
       try {
         await this.handler(req, res);
-      } catch {
-        res.statusCode = 500;
-        res.end("Internal Server Error");
+      } catch (error) {
+        options.logger?.error("Unhandled RPC request error", {
+          url: req.url,
+          method: req.method,
+          error,
+        });
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("content-type", "application/json");
+          const message =
+            error instanceof Error ? error.message : "Internal Server Error";
+          res.end(JSON.stringify({ error: message }));
+        }
       }
     });
   }

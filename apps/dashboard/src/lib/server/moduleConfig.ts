@@ -249,6 +249,7 @@ export function parseConfigForm(
       if (field.required) {
         return { ok: false, message: `${field.label} is required.` };
       }
+      values[field.key] = field.default !== undefined ? field.default : null;
       continue;
     }
 

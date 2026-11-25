@@ -84,8 +84,17 @@ async function rpcRequest<T>(
       return { ok: false, error: "The bot returned an invalid response." };
     }
     return { ok: true, data: data as T };
-  } catch {
-    return { ok: false, error: "The bot did not respond." };
+  } catch (error) {
+    logger.warn(`[dashboard] RPC request to ${path} failed:`, error);
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError");
+    return {
+      ok: false,
+      error: isTimeout
+        ? "The bot timed out while processing the request."
+        : "The bot did not respond.",
+    };
   }
 }
 

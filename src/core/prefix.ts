@@ -5,7 +5,7 @@ import {
   ephemeralCard,
   makeErrorCard,
 } from "@lumi/ui";
-import type { Client, Message } from "discord.js";
+import type { ChatInputCommandInteraction, Client, Message } from "discord.js";
 import {
   hasAdminAccess,
   hasPermitAccess,
@@ -79,7 +79,7 @@ function createSyntheticInteraction(
   command: RegisteredCommand,
   args: string[],
   prefix: string,
-) {
+): ChatInputCommandInteraction {
   const guild = message.guild!;
   const member = message.member;
   const channel = message.channel;
@@ -167,8 +167,23 @@ function createSyntheticInteraction(
       : null;
   };
 
-  return {
+  const toMessagePayload = (payload: unknown) => {
+    if (
+      typeof payload === "object" &&
+      payload !== null &&
+      "components" in payload
+    ) {
+      const card = payload as unknown as CardReply;
+      return cardMessage({ ...card, flags: (card.flags ?? 32768) & ~64 });
+    }
+    return payload as never;
+  };
+
+  const synthetic = {
     commandName,
+    commandId: `prefix:${commandName}`,
+    id: message.id,
+    applicationId: message.client.user?.id ?? "",
     user: message.author,
     member,
     guild,
@@ -176,14 +191,38 @@ function createSyntheticInteraction(
     channel,
     channelId: channel.id,
     client: message.client,
+    createdAt: message.createdAt,
     createdTimestamp: message.createdTimestamp,
+    locale: (guild.preferredLocale ?? "en-US") as never,
+    guildLocale: (guild.preferredLocale ?? "en-US") as never,
     sourceMessage: message,
     prefix,
+    get replied(): boolean {
+      return replied;
+    },
+    get deferred(): boolean {
+      return deferred;
+    },
+    get ephemeral(): boolean {
+      return false;
+    },
+    get memberPermissions() {
+      return member?.permissions ?? null;
+    },
+    get appPermissions() {
+      return guild.members.me?.permissions ?? null;
+    },
     isChatInputCommand: () => true,
+    isCommand: () => true,
     isRepliable: () => true,
-    replied: () => replied,
-    deferred: () => deferred,
+    isButton: () => false,
+    isModalSubmit: () => false,
+    inGuild: () => true,
+    inCachedGuild: () => true,
+    inRawGuild: () => false,
     options: {
+      data: [],
+      resolved: null,
       getSubcommand: () => subcommand?.name ?? null,
       getSubcommandGroup: () => group?.name ?? null,
       getString: raw,
@@ -219,35 +258,61 @@ function createSyntheticInteraction(
         );
       },
       getAttachment: () => null,
+      getMessage: () => null,
       getFocused: () => {
-        throw new Error("Not supported");
+        throw new Error("Not supported in prefix context");
       },
     },
-    reply: async (card: CardReply) => {
-      const cardToSend = { ...card, flags: (card.flags ?? 32768) & ~64 };
+    reply: async (payload: unknown) => {
       replyMessage = await message
-        .reply(cardMessage(cardToSend))
+        .reply(toMessagePayload(payload))
         .catch(() => undefined);
       replied = true;
-      return replyMessage;
+      return replyMessage as never;
     },
     deferReply: async () => {
       deferred = true;
     },
-    editReply: async (card: CardReply) => {
+    editReply: async (payload: unknown) => {
       if (replyMessage) {
-        await replyMessage.edit(cardMessage(card)).catch(() => undefined);
-        return;
+        await replyMessage.edit(toMessagePayload(payload)).catch(() => undefined);
+        return replyMessage as never;
       }
-      const cardToSend = { ...card, flags: (card.flags ?? 32768) & ~64 };
       replyMessage = await message
-        .reply(cardMessage(cardToSend))
+        .reply(toMessagePayload(payload))
         .catch(() => undefined);
       replied = true;
+      return replyMessage as never;
     },
-    followUp: async (card: CardReply) =>
-      await message.reply(cardMessage(card)).catch(() => undefined),
+    followUp: async (payload: unknown) => {
+      return (await message
+        .reply(toMessagePayload(payload))
+        .catch(() => undefined)) as never;
+    },
+    deleteReply: async () => {
+      if (replyMessage) {
+        await replyMessage.delete().catch(() => undefined);
+        replyMessage = undefined;
+      }
+    },
+    fetchReply: async () => {
+      if (replyMessage) return replyMessage as never;
+      throw new Error("No reply has been sent yet");
+    },
   };
+
+  return new Proxy(synthetic, {
+    get(target, prop, receiver) {
+      if (Reflect.has(target, prop)) {
+        return Reflect.get(target, prop, receiver);
+      }
+      if (Reflect.has(message, prop)) {
+        const val = Reflect.get(message, prop);
+        return typeof val === "function" ? val.bind(message) : val;
+      }
+      return undefined;
+    },
+  }) as unknown as ChatInputCommandInteraction;
 }
 
 export async function handlePrefixMessage(
@@ -440,10 +505,10 @@ export async function handlePrefixMessage(
     );
     try {
       if (command.module === null) {
-        await command.execute(syntheticInteraction as never, context.services);
+        await command.execute(syntheticInteraction, context.services);
       } else {
         await command.execute(
-          syntheticInteraction as never,
+          syntheticInteraction,
           servicesForModule(context.services, command.module),
         );
       }

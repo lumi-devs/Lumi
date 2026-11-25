@@ -14,6 +14,7 @@ export interface GuildSyncOptions {
 export interface GuildSync {
   syncRecord(guild: Guild): Promise<void>;
   syncModules(guildId: string): Promise<void>;
+  markLeft(guildId: string): Promise<void>;
 }
 
 export function createGuildSync(options: GuildSyncOptions): GuildSync {
@@ -41,6 +42,17 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
       logger.warn("Could not sync guild", { guildId: guild.id, error });
     }
   }
+  async function markLeft(guildId: string): Promise<void> {
+    try {
+      await prisma.guild.update({
+        where: { id: guildId },
+        data: { leftAt: new Date() },
+      });
+    } catch (error) {
+      logger.warn("Could not mark guild as left", { guildId, error });
+    }
+  }
+
 
   async function syncModules(guildId: string): Promise<void> {
     let rows: Array<{ module: string; enabled: boolean }> = [];
@@ -68,5 +80,5 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     );
   }
 
-  return { syncRecord, syncModules };
+  return { syncRecord, syncModules, markLeft };
 }

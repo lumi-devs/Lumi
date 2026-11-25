@@ -28,6 +28,8 @@ import {
   type HubInteraction,
   panelOptions,
 } from "./common.js";
+import { adminRegistry } from "./registry.js";
+import "./contributions.js";
 import { fieldPages } from "./configFields.js";
 import { escalationSummary, renderEscalationEditor } from "./escalation.js";
 
@@ -246,46 +248,7 @@ export async function renderModuleDetail(
               style: enabled ? ButtonStyle.Danger : ButtonStyle.Success,
             }),
           ]),
-      ...(moduleName === "tempvc"
-        ? [
-            createActionButton({
-              customId: `lumi:tempvcgens:${safePage}`,
-              label: "Generators",
-              emoji: "🔊",
-              style: ButtonStyle.Secondary,
-            }),
-          ]
-        : []),
-      ...(moduleName === "autorole"
-        ? [
-            createActionButton({
-              customId: `lumi:autorole:${safePage}`,
-              label: "Manage",
-              emoji: "🚪",
-              style: ButtonStyle.Primary,
-            }),
-          ]
-        : []),
-      ...(moduleName === "voiceroles"
-        ? [
-            createActionButton({
-              customId: `lumi:voiceroles:${safePage}`,
-              label: "Mappings",
-              emoji: "🔊",
-              style: ButtonStyle.Primary,
-            }),
-          ]
-        : []),
-      ...(moduleName === "role-menus"
-        ? [
-            createActionButton({
-              customId: `lumi:rolemenus:${safePage}`,
-              label: "Manage Menus",
-              emoji: "🎭",
-              style: ButtonStyle.Primary,
-            }),
-          ]
-        : []),
+      ...adminRegistry.getButtons(moduleName, safePage),
       createActionButton({
         customId: `lumi:modreset:${moduleName}:${safePage}`,
         label: "Reset",

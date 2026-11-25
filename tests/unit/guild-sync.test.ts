@@ -87,4 +87,22 @@ describe("createGuildSync", () => {
     expect(setEnabled).toHaveBeenCalledWith("enabledFeature", "guild", true);
     expect(setEnabled).toHaveBeenCalledWith("defaultFeature", "guild", true);
   });
+
+  it("marks guild as left by updating leftAt timestamp", async () => {
+    const update = vi.fn(async () => {});
+    const sync = createGuildSync({
+      prisma: { guild: { update } } as never,
+      permits: {} as never,
+      moduleLoader: { listAll: () => [] } as never,
+      logger: { warn: vi.fn(), info: vi.fn() } as never,
+    });
+
+    await sync.markLeft("guild-123");
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "guild-123" },
+      data: { leftAt: expect.any(Date) },
+    });
+  });
 });

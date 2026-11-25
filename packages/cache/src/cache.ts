@@ -98,7 +98,7 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     this.defaultTtlMs = options.defaultTtlMs ?? 60_000;
     this.defaultNegativeTtlMs = options.defaultNegativeTtlMs ?? 15_000;
     this.l1MaxSize = options.l1MaxSize ?? 10_000;
-    this.l1MaxTtlMs = options.l1MaxTtlMs ?? 5_000;
+    this.l1MaxTtlMs = options.l1MaxTtlMs ?? options.defaultTtlMs ?? 60_000;
     this.codec = createCodec<T>();
 
     if (shared) {

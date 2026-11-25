@@ -8,10 +8,25 @@ export interface ShutdownStep {
 export function registerShutdownHandlers(
   logger: Logger,
   steps: readonly ShutdownStep[],
+  timeoutMs = 15_000,
 ): void {
+  let isShuttingDown = false;
+
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, async () => {
-      logger.info(`Received ${signal}, shutting down...`);
+      if (isShuttingDown) {
+        logger.warn(`Received second ${signal}, forcing immediate exit`);
+        process.exit(1);
+      }
+      isShuttingDown = true;
+      logger.info(`Received ${signal}, shutting down gracefully...`);
+
+      const forceTimer = setTimeout(() => {
+        logger.error(`Shutdown timed out after ${timeoutMs}ms, forcing exit`);
+        process.exit(1);
+      }, timeoutMs);
+      forceTimer.unref();
+
       try {
         for (const step of steps) {
           try {
@@ -24,6 +39,7 @@ export function registerShutdownHandlers(
           }
         }
       } finally {
+        clearTimeout(forceTimer);
         process.exit(0);
       }
     });

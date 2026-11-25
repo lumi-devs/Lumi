@@ -406,10 +406,27 @@ async function handleChatInput(
       status: "error",
     });
     const card = commandErrorCard(error, record.id);
-    if (interaction.deferred || interaction.replied) {
-      await interaction.followUp(card).catch(() => undefined);
+    if (interaction.deferred && !interaction.replied) {
+      await interaction.editReply(card).catch((err) => {
+        context.logger.error("Failed to deliver error edit to interaction", {
+          traceId: record.id,
+          error: err,
+        });
+      });
+    } else if (interaction.replied) {
+      await interaction.followUp(card).catch((err) => {
+        context.logger.error("Failed to deliver error followUp to interaction", {
+          traceId: record.id,
+          error: err,
+        });
+      });
     } else {
-      await interaction.reply(card).catch(() => undefined);
+      await interaction.reply(card).catch((err) => {
+        context.logger.error("Failed to deliver error reply to interaction", {
+          traceId: record.id,
+          error: err,
+        });
+      });
     }
   } finally {
     await release?.();
@@ -520,14 +537,30 @@ export async function handleInteraction(
       traceId: record.id,
       error,
     });
-    if (
-      interaction.isRepliable() &&
-      !interaction.replied &&
-      !interaction.deferred
-    ) {
-      await interaction
-        .reply(commandErrorCard(error, record.id))
-        .catch(() => undefined);
+    if (interaction.isRepliable()) {
+      const card = commandErrorCard(error, record.id);
+      if (interaction.deferred && !interaction.replied) {
+        await interaction.editReply(card).catch((err) => {
+          context.logger.error("Failed to deliver error edit to interaction", {
+            traceId: record.id,
+            error: err,
+          });
+        });
+      } else if (interaction.replied) {
+        await interaction.followUp(card).catch((err) => {
+          context.logger.error("Failed to deliver error followUp to interaction", {
+            traceId: record.id,
+            error: err,
+          });
+        });
+      } else {
+        await interaction.reply(card).catch((err) => {
+          context.logger.error("Failed to deliver error reply to interaction", {
+            traceId: record.id,
+            error: err,
+          });
+        });
+      }
     }
   }
 }

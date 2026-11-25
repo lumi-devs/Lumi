@@ -245,10 +245,15 @@ async function fetchUserGuildsUncached(
     }
 
     if (response.status === 429 && attempt < 2) {
-      const retryAfter = Number(response.headers.get("retry-after") ?? "1");
+      const rawRetryAfter = Number(response.headers.get("retry-after") ?? "1");
+      const delaySec =
+        Number.isFinite(rawRetryAfter) && rawRetryAfter > 0
+          ? Math.min(rawRetryAfter, 10)
+          : 1;
       const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, retryAfter * 1000);
+      const timer = setTimeout(resolve, delaySec * 1000);
       await promise;
+      clearTimeout(timer);
       continue;
     }
 
@@ -291,7 +296,8 @@ async function botRequest<T>(
     signal: AbortSignal.timeout(15_000),
   });
 
-  if (response.status === 404) return null;
+  const allowNotFound = init.method === undefined || init.method === "GET";
+  if (response.status === 404 && allowNotFound) return null;
   if (!response.ok) {
     throw new DiscordError(
       "Discord bot API request failed.",

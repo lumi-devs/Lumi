@@ -7,9 +7,10 @@ const LocalLocks = new Map<string, Promise<void>>();
 async function acquireLocal(key: string): Promise<LockRelease> {
   const previous = LocalLocks.get(key) ?? Promise.resolve();
   const { promise: current, resolve: release } = Promise.withResolvers<void>();
-  const tail = previous.then(() => current);
+  const settled = previous.catch(() => undefined);
+  const tail = settled.then(() => current);
   LocalLocks.set(key, tail);
-  await previous;
+  await settled;
   return async () => {
     release();
     if (LocalLocks.get(key) === tail) LocalLocks.delete(key);

@@ -1,5 +1,6 @@
 import { errorMessage } from "@lumi/foundation";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
+import { replyEphemeralError } from "../common.js";
 import { showEditModal } from "./editDialog.js";
 import type { PermitHost } from "./host.js";
 import { missingPermitCard } from "./listViews.js";
@@ -129,13 +130,10 @@ async function handleConfirmDelete(
       ),
     );
   } catch (error: unknown) {
-    await interaction.followUp(
-      ephemeralCard(
-        makeErrorCard(
-          "Delete Failed",
-          `Could not delete the permit: ${errorMessage(error)}`,
-        ),
-      ),
+    await replyEphemeralError(
+      interaction,
+      "Delete Failed",
+      `Could not delete the permit: ${errorMessage(error)}`,
     );
   }
 }

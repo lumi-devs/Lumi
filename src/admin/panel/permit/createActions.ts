@@ -1,6 +1,7 @@
 import { errorMessage } from "@lumi/foundation";
 import { isBotOwner } from "@lumi/permits";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
+import { replyEphemeralError } from "../common.js";
 import {
   ActionRowBuilder,
   ModalBuilder,
@@ -148,13 +149,10 @@ export async function handleCreateAction(
       ),
     );
   } catch (error: unknown) {
-    await interaction.followUp(
-      ephemeralCard(
-        makeErrorCard(
-          "Create Failed",
-          `Could not create the permit: ${errorMessage(error)}`,
-        ),
-      ),
+    await replyEphemeralError(
+      interaction,
+      "Create Failed",
+      `Could not create the permit: ${errorMessage(error)}`,
     );
   }
   return true;

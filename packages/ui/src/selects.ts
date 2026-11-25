@@ -164,7 +164,13 @@ export function createStringSelectMenu(
     menu.addOptions(formattedOptions);
     applySelectMenuOptions(menu, options, formattedOptions.length);
   } else {
-    applySelectMenuOptions(menu, options);
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel("No options available")
+        .setValue("none")
+        .setDescription("No options available"),
+    );
+    applySelectMenuOptions(menu, { ...options, disabled: true }, 1);
   }
 
   return menu;

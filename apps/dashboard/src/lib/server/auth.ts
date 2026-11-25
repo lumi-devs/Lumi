@@ -9,7 +9,7 @@ import {
 } from "./discord.js";
 import { serverConfig } from "./env.js";
 import { isBotOwner } from "./permissions.js";
-import { type SessionRecord, saveSession } from "./session.js";
+import { type SessionRecord, readSession, saveSession } from "./session.js";
 import type { GuildAccess } from "./types.js";
 import { assertCsrf } from "./validation.js";
 
@@ -39,25 +39,44 @@ export function guildAccessFromSummary(guild: GuildSummary): GuildAccess {
   };
 }
 
+const refreshInFlight = new Map<string, Promise<SessionRecord>>();
+
 async function validAccessToken(event: RequestEvent): Promise<string> {
   const session = requireSession(event);
   if (session.tokenExpiresAt > Date.now() + 30_000) {
     return session.accessToken;
   }
-  if (!session.refreshToken) {
+  const sessionId = event.locals.sessionId;
+  if (!sessionId || !session.refreshToken) {
     throw redirect(303, "/auth/login?error=expired");
   }
 
+  let promise = refreshInFlight.get(sessionId);
+  if (!promise) {
+    promise = (async () => {
+      const current = await readSession(sessionId);
+      if (current && current.record.tokenExpiresAt > Date.now() + 30_000) {
+        return current.record;
+      }
+      const tokenToRefresh =
+        current?.record.refreshToken ?? session.refreshToken!;
+      const token = await refreshOAuthToken(tokenToRefresh);
+      const updated: SessionRecord = {
+        ...(current?.record ?? session),
+        accessToken: token.access_token,
+        refreshToken: token.refresh_token ?? tokenToRefresh,
+        tokenExpiresAt: Date.now() + token.expires_in * 1000,
+      };
+      await saveSession(sessionId, updated);
+      return updated;
+    })().finally(() => {
+      refreshInFlight.delete(sessionId);
+    });
+    refreshInFlight.set(sessionId, promise);
+  }
+
   try {
-    const token = await refreshOAuthToken(session.refreshToken);
-    const updated: SessionRecord = {
-      ...session,
-      accessToken: token.access_token,
-      refreshToken: token.refresh_token ?? session.refreshToken,
-      tokenExpiresAt: Date.now() + token.expires_in * 1000,
-    };
-    if (event.locals.sessionId)
-      await saveSession(event.locals.sessionId, updated);
+    const updated = await promise;
     event.locals.session = updated;
     return updated.accessToken;
   } catch (refreshError) {
