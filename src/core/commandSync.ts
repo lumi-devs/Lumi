@@ -61,8 +61,10 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
       setTimeout(resolve, waitMs);
       const promise = delayPromise
         .then(async () => {
+          const currentGuild = client.guilds.cache.get(guildId);
+          if (!currentGuild) return;
           lastSyncTime.set(guildId, Date.now());
-          await registerGuild(guild);
+          await registerGuild(currentGuild);
         })
         .finally(() => {
           pendingSyncs.delete(guildId);
@@ -79,7 +81,23 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
     return promise;
   }
 
+  async function clearGlobalCommands(): Promise<void> {
+    if (!client.application) return;
+    try {
+      const globalCmds = await client.application.commands.fetch();
+      if (globalCmds.size > 0) {
+        await client.application.commands.set([]);
+        logger.info("Cleared duplicate global application commands", {
+          clearedCount: globalCmds.size,
+        });
+      }
+    } catch (error) {
+      logger.error("Failed to clear global commands", { error });
+    }
+  }
+
   async function syncAll(): Promise<void> {
+    await clearGlobalCommands();
     const guildIds = Array.from(client.guilds.cache.keys());
     for (let index = 0; index < guildIds.length; index += GuildBatchSize) {
       await Promise.all(
@@ -89,7 +107,6 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
       );
     }
   }
-
   function removeGuild(guildId: string): void {
     pendingSyncs.delete(guildId);
     lastSyncTime.delete(guildId);

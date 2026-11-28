@@ -1,0 +1,59 @@
+{
+  "apiVersion": 2,
+  "name": "audio",
+  "displayName": "Music & Audio",
+  "emoji": "🎵",
+  "description": "High-fidelity audio playback, queue management, and interactive controls",
+  "version": "2.0.0",
+  "category": "Community",
+  "entry": "index.ts",
+  "configKey": "audio",
+  "requirements": [],
+  "conflicts": [],
+  "capabilities": [
+    {
+      "name": "audio",
+      "version": "2.0.0",
+      "provides": ["audio.playback", "audio.queue"]
+    }
+  ],
+  "configFields": [
+    {
+      "key": "defaultVolume",
+      "label": "Default Volume",
+      "type": "number",
+      "description": "Initial playback volume percentage (0-100)",
+      "default": 100,
+      "min": 0,
+      "max": 100,
+      "category": "Playback"
+    },
+    {
+      "key": "maxQueueLength",
+      "label": "Max Queue Length",
+      "type": "number",
+      "description": "Maximum number of songs allowed in the upcoming queue",
+      "default": 250,
+      "min": 5,
+      "max": 500,
+      "category": "Queue"
+    },
+    {
+      "key": "djRoleId",
+      "label": "DJ Role",
+      "type": "role",
+      "description": "Role required to stop, clear, or manage playback if restricted",
+      "category": "Permissions"
+    },
+    {
+      "key": "autoDisconnectDelaySec",
+      "label": "Auto Disconnect Delay (seconds)",
+      "type": "number",
+      "description": "Seconds of inactivity before the player leaves an empty voice channel",
+      "default": 180,
+      "min": 10,
+      "max": 1800,
+      "category": "Lifecycle"
+    }
+  ]
+}

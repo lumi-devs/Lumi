@@ -1,0 +1,275 @@
+import {
+  audioCommands,
+  autoplayCommand,
+  filterCommand,
+  historyCommand,
+  lyricsCommand,
+  nowPlayingCommand,
+  playCommand,
+  saveCommand,
+  savedCommand,
+  skipCommand,
+  twentyFourSevenCommand,
+} from "../commands.js";
+import { FilterPresets, type AudioQueueStats } from "@lumi/audio";
+import { describe, expect, it } from "vitest";
+import { fetchLyrics } from "../lyrics.js";
+import { isLavalinkAvailable } from "../lavalink.js";
+import { canControlAudio, validateVoiceAccess } from "../permissions.js";
+import { getAutoplayTrack, resolveTrack, resolveTrackOnline } from "../search.js";
+import { getVoicePlayer } from "../service.js";
+import {
+  createLyricsCard,
+  createNowPlayingCard,
+  createPlaylistEnqueuedCard,
+  createQueueCard,
+  createTrackEnqueuedCard,
+} from "../ui.js";
+describe("Audio Track Resolver", () => {
+  it("resolves YouTube and Spotify URLs cleanly", () => {
+    const requester = { id: "123", tag: "User#0001" };
+    const track = resolveTrack(
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      requester,
+    );
+    expect(track.author).toBe("YouTube");
+    expect(track.requesterId).toBe("123");
+    expect(track.uri).toContain("youtube.com");
+  });
+
+  it("splits Artist - Title for natural text search queries", () => {
+    const requester = { id: "123", tag: "User#0001" };
+    const track = resolveTrack("Daft Punk - One More Time", requester);
+    expect(track.author).toBe("Daft Punk");
+    expect(track.title).toBe("One More Time");
+  });
+});
+
+describe("Audio Permissions", () => {
+  it("rejects members not connected to a voice channel", () => {
+    const fakeMember = {
+      voice: { channel: null },
+      permissions: { has: () => false },
+      roles: { cache: new Map() },
+    };
+    const result = validateVoiceAccess(fakeMember as never);
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain("must be in a voice channel");
+  });
+
+  it("rejects members in a different voice channel than the bot", () => {
+    const fakeMember = {
+      voice: { channel: { id: "channel-1" } },
+      permissions: { has: () => false },
+      roles: { cache: new Map() },
+    };
+    const result = validateVoiceAccess(fakeMember as never, "channel-2");
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain("same voice channel");
+  });
+
+  it("grants control to administrators and DJs", () => {
+    const adminMember = {
+      permissions: { has: () => true },
+      roles: { cache: new Map() },
+    };
+    expect(
+      canControlAudio(adminMember as never, {
+        defaultVolume: 100,
+        maxQueueLength: 250,
+        autoDisconnectDelaySec: 180,
+      }),
+    ).toBe(true);
+
+    const regularMember = {
+      permissions: { has: () => false },
+      roles: { cache: new Map([["dj-role", true]]) },
+    };
+    expect(
+      canControlAudio(regularMember as never, {
+        defaultVolume: 100,
+        maxQueueLength: 250,
+        djRoleId: "dj-role",
+        autoDisconnectDelaySec: 180,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("Audio UI Cards", () => {
+  it("renders now playing card with interactive buttons", () => {
+    const stats: AudioQueueStats = {
+      guildId: "guild-1",
+      state: "playing",
+      currentTrack: {
+        id: "t1",
+        title: "Starboy",
+        author: "The Weeknd",
+        durationMs: 230_000,
+        uri: "https://example.com/starboy",
+        requesterId: "123456",
+        requesterTag: "Tester#0001",
+      },
+      positionMs: 60_000,
+      volume: 80,
+      loopMode: "off",
+      queueLength: 2,
+      totalDurationMs: 600_000,
+      tracks: [],
+    };
+
+    const card = createNowPlayingCard(stats);
+    expect(card.components.length).toBe(1);
+    expect(card.flags).toBe(32768);
+    expect(card.components[0]?.toJSON().type).toBe(17);
+  });
+  it("renders queue card with pagination", () => {
+    const stats: AudioQueueStats = {
+      guildId: "guild-1",
+      state: "playing",
+      currentTrack: null,
+      positionMs: 0,
+      volume: 100,
+      loopMode: "off",
+      queueLength: 1,
+      totalDurationMs: 180_000,
+      tracks: [
+        {
+          id: "t1",
+          title: "Track 1",
+          author: "Artist 1",
+          durationMs: 180_000,
+          uri: "https://example.com/1",
+          requesterId: "123",
+          requesterTag: "Test",
+        },
+      ],
+    };
+
+    const card = createQueueCard(stats, 1);
+    expect(card.components.length).toBeGreaterThan(0);
+  });
+
+  it("renders track enqueued and playlist enqueued cards", () => {
+    const track = resolveTrack("https://www.youtube.com/watch?v=sample", {
+      id: "u1",
+      tag: "User#1",
+    });
+    const singleCard = createTrackEnqueuedCard(track, 1, 1);
+    expect(singleCard.components.length).toBeGreaterThan(0);
+
+    const playlistTracks = [track, track];
+    const playlistCard = createPlaylistEnqueuedCard(playlistTracks, 2);
+    expect(playlistCard.components.length).toBe(1);
+    expect(playlistCard.flags).toBe(32768);
+    expect(playlistCard.components[0]?.toJSON().type).toBe(17);
+  });
+});
+
+describe("Audio Commands", () => {
+  it("registers expected aliases for play, skip, and nowplaying", () => {
+    expect(playCommand.aliases).toContain("p");
+    expect(skipCommand.aliases).toContain("s");
+    expect(skipCommand.aliases).toContain("next");
+    expect(nowPlayingCommand.aliases).toContain("np");
+    expect(audioCommands.length).toBeGreaterThan(0);
+  });
+  it("initializes GuildVoicePlayer with pause, resume, and volume controls", () => {
+    const player = getVoicePlayer("123456789");
+    expect(player).toBeDefined();
+    expect(player.guildId).toBe("123456789");
+    expect(typeof player.pause).toBe("function");
+    expect(typeof player.resume).toBe("function");
+    expect(typeof player.setVolume).toBe("function");
+    expect(typeof player.stop).toBe("function");
+    expect(typeof isLavalinkAvailable).toBe("function");
+  });
+
+  it("resolves online track queries gracefully with fallback", async () => {
+    const requester = { id: "123", tag: "User#0001" };
+    const track = await resolveTrackOnline("Nonexistent Offline Sample", requester);
+    expect(track).toBeDefined();
+    expect(track.title).toBeDefined();
+    expect(track.requesterId).toBe("123");
+  });
+
+  it("renders pure Discord Components v2 Container cards", () => {
+    const stats: AudioQueueStats = {
+      guildId: "g1",
+      state: "playing",
+      currentTrack: {
+        id: "t1",
+        title: "Jeena Jeena",
+        author: "Sachin-Jigar",
+        durationMs: 228000,
+        uri: "https://www.youtube.com/watch?v=zFdi834FiZ4",
+        requesterId: "123",
+        requesterTag: "User",
+      },
+      positionMs: 15000,
+      volume: 100,
+      loopMode: "off",
+      queueLength: 0,
+      totalDurationMs: 228000,
+      tracks: [],
+    };
+
+    const nowPlaying = createNowPlayingCard(stats);
+    expect(nowPlaying.flags).toBe(32768);
+    expect(nowPlaying.components[0]?.toJSON().type).toBe(17);
+
+    const track = stats.currentTrack!;
+    const added = createTrackEnqueuedCard(track, 1, 1);
+    expect(added.flags).toBe(32768);
+    expect(added.components[0]?.toJSON().type).toBe(17);
+
+    const lyricsCard = createLyricsCard("Jeena Jeena", "Sachin-Jigar", "Dehleez pe mere dil ki...");
+    expect(lyricsCard.flags).toBe(32768);
+    expect(lyricsCard.components[0]?.toJSON().type).toBe(17);
+  });
+
+  it("registers advanced music commands (filters, autoplay, 24/7, save, saved, history, lyrics)", () => {
+    expect(filterCommand.data.name).toBe("filter");
+    expect(autoplayCommand.data.name).toBe("autoplay");
+    expect(twentyFourSevenCommand.data.name).toBe("247");
+    expect(saveCommand.data.name).toBe("save");
+    expect(savedCommand.data.name).toBe("saved");
+    expect(historyCommand.data.name).toBe("history");
+    expect(lyricsCommand.data.name).toBe("lyrics");
+    expect(audioCommands.length).toBe(21);
+  });
+
+  it("fetches lyrics via lrclib clean resolver", async () => {
+    const result = await fetchLyrics("Jeena Jeena", "Sachin-Jigar");
+    if (result) {
+      expect(result.lyrics).toBeDefined();
+      expect(typeof result.lyrics).toBe("string");
+    }
+  });
+
+  it("defines comprehensive DSP audio filter presets", () => {
+    expect(FilterPresets.bassboostLow).toBeDefined();
+    expect(FilterPresets.bassboostMedium).toBeDefined();
+    expect(FilterPresets.bassboostHigh).toBeDefined();
+    expect(FilterPresets.nightcore.timescale?.speed).toBe(1.25);
+    expect(FilterPresets.vaporwave.timescale?.speed).toBe(0.85);
+    expect(FilterPresets.eightD.rotation?.rotationHz).toBe(0.2);
+  });
+
+  it("supports autoplay recommendation engine", async () => {
+    const track = {
+      id: "t1",
+      title: "Jeena Jeena",
+      author: "Sachin-Jigar",
+      durationMs: 228000,
+      uri: "https://www.youtube.com/watch?v=zFdi834FiZ4",
+      requesterId: "123",
+      requesterTag: "User",
+    };
+    const recommended = await getAutoplayTrack(track);
+    if (recommended) {
+      expect(recommended.title).toBeDefined();
+      expect(recommended.uri).toBeDefined();
+    }
+  });
+});

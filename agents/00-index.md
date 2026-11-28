@@ -4,10 +4,27 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 
 ---
 
+## 0. Public Documentation (`docs/`)
+
+| Document | Purpose & Scope |
+| :--- | :--- |
+| [docs/README.md](../docs/README.md) | Master public documentation index for operators, module authors, and addon developers. |
+| [overview.md](../docs/architecture/overview.md) | System architecture overview, Mermaid diagrams, 3-tier cache, and module DAG lifecycle. |
+| [reference-bots-map.md](../docs/architecture/reference-bots-map.md) | Complete architectural map of `refs/yagpdb`, `refs/Discord-Bot`, and `refs/Red-DiscordBot`. |
+| [deployment.md](../docs/operations/deployment.md) | Production Docker Compose, Nix, `/healthz`, `/readyz`, `/metrics`, and dashboard deployment. |
+| [module-authoring.md](../docs/developers/module-authoring.md) | Module authoring guide (`defineModule`, preconditions, `dataLifecycle`, Components V2, `admin.ts`). |
+| [addon-security.md](../docs/developers/addon-security.md) | Third-party addon security sandbox, `manifest.json` version bounds, SSRF, and commit pinning. |
+| [permits-and-rpc.md](../docs/developers/permits-and-rpc.md) | Permit hierarchy, `explainPermit`, and internal HTTP RPC endpoints (`/api/v1/*`). |
+| [version-guarantees.md](../docs/developers/version-guarantees.md) | `apiVersion: 2` stability guarantees, semver gating, and compatibility policy. |
+
+---
+
 ## 1. System Architecture (`agents/architecture/`)
 
 | Document | Purpose & Scope |
 | :--- | :--- |
+| [MASTER-CARTOGRAPHY-v2.md](./architecture/MASTER-CARTOGRAPHY-v2.md) | Canonical subsystem cartography, package topology, DB schema, and Redis keyspace. |
+| [pristine-architecture.md](./architecture/pristine-architecture.md) | Canonical pristine architecture specification, 3-tier cache state machine, and lifecycle. |
 | [ARCHITECTURE-SPEC-v2.md](./architecture/ARCHITECTURE-SPEC-v2.md) | Pristine target architecture specification synthesized from YAGPDB, Skyra, and Redbot patterns. |
 | [rpc-and-dashboard-contracts.md](./architecture/rpc-and-dashboard-contracts.md) | Complete HTTP RPC endpoints specification, cache invalidation flow, and architectural violation audit. |
 | [architecture.md](./architecture/architecture.md) | High-level monorepo layout, runtime boundaries, boot sequence, RPC endpoints, and service lifecycles. |
@@ -19,7 +36,7 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 | [db.md](./architecture/db.md) | Prisma ORM conventions, PostgreSQL schemas, repositories, migrations, and seeding. |
 | [commands.md](./architecture/commands.md) | Slash command dispatch, autocomplete, option parsers, cooldowns, and deferral rules. |
 | [permissions.md](./architecture/permissions.md) | Permit permission system, node hierarchy, wildcard resolution (`*`), and role/user evaluation matrix. |
-| [downloader.md](./architecture/downloader.md) | Addon git clone/pull manager, directory layout, checksum validation, and manifest verification. |
+| [downloader.md](./architecture/downloader.md) | Addon `isomorphic-git` manager, SSRF protection, directory layout, static validation, and manifest verification. |
 | [cron.md](./architecture/cron.md) | Zero-dependency 5-field cron parser, Vixie semantics, and timezone evaluator (`@lumi/cron`). |
 | [dashboard.md](./architecture/dashboard.md) | SvelteKit SSR dashboard, OAuth sessions, Discord REST client, and RPC client calls to bot. |
 
@@ -36,7 +53,7 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 | [stats.md](./domains/stats.md) | Message/voice analytics tracking, Redis rolling counters, aggregation jobs, and stats visualizer cards. |
 | [verification-web.md](./domains/verification-web.md) | Web-based member verification: token exchange, captcha verification, and role assignment. |
 | [ui.md](./domains/ui.md) | Standardized `@lumi/ui` card system: embed layout, field limits, button rows, and modal builders. |
-
+| [audio.md](./domains/audio.md) | Lavalink v4 audio subsystem, Components v2 container UI, lyrics resolver, and DSP filters. |
 ---
 
 ## 3. Engineering Conventions (`agents/conventions/`)
@@ -69,6 +86,7 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 | [scout-lumi-addons.md](./audits/scout-lumi-addons.md) | Audit of 11 first-party addons in `lumi-addons`, contracts, permission flaws, and test gaps. |
 | [scout-wt-lumi.md](./audits/scout-wt-lumi.md) | Comparative diff between `wt-lumi` (`wt/fixes`) and `lumi-v2` (`v2/develop`), identifying lost subsystems. |
 | [scout-existing-agents.md](./audits/scout-existing-agents.md) | Synthesis of 66 agent documents across `.lumi-agents`, `lumi-v2`, and `wt-lumi`, highlighting contradictions. |
+| [backwards-compat-and-shims-purge.md](./audits/backwards-compat-and-shims-purge.md) | Complete audit and inventory of backward compatibility shims, legacy debt, and modernization actions. |
 
 ---
 
@@ -78,6 +96,7 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 | :--- | :--- |
 | [comparative-bot-architecture.md](./research/comparative-bot-architecture.md) | Comparative architecture analysis across top open-source Discord bot codebases. |
 | [reference-bots-reconnaissance.md](./research/reference-bots-reconnaissance.md) | Deep comparative architecture of YAGPDB (Go), Discord-Bot (Node), and Red-DiscordBot (Python). |
+| [reference-bots-clone-blueprint.md](./research/reference-bots-clone-blueprint.md) | Architectural synthesis blueprint cloning best-in-class patterns from YAGPDB, Red-DiscordBot, and Skyra. |
 | [001-caching-patterns.md](./research/001-caching-patterns.md) | High-scale caching patterns, latency budgets, and single-flight request coalescing. |
 | [002-yagpdb-deep-dive.md](./research/002-yagpdb-deep-dive.md) | YAGPDB architecture: `dshardorchestrator`, 3-tier event pipeline, and Redis pub/sub. |
 | [003-skyra-deep-dive.md](./research/003-skyra-deep-dive.md) | Skyra architecture: Sapphire framework, worker thread pools, and per-guild async locks. |
