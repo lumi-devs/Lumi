@@ -8,12 +8,17 @@ import {
 
 let shoukakuInstance: Shoukaku | null = null;
 
+const nodeUrlMap = new Map<string, string>();
+
 export function isLavalinkAvailable(): boolean {
   if (!shoukakuInstance) return false;
   return [...shoukakuInstance.nodes.values()].some((n) => n.state === 1); // 1 = CONNECTED
 }
 
-export function initLavalink(client: Client): Shoukaku {
+export function initLavalink(
+  client: Client,
+  connectImmediately = true,
+): Shoukaku {
   if (shoukakuInstance) return shoukakuInstance;
 
   const { nodes: envNodes } = resolveAudioEnv();
@@ -24,10 +29,13 @@ export function initLavalink(client: Client): Shoukaku {
     auth: n.password,
     secure: n.secure,
   }));
+  for (const n of nodes) {
+    nodeUrlMap.set(n.name, n.url);
+  }
 
   shoukakuInstance = new Shoukaku(
     new Connectors.DiscordJS(client),
-    nodes,
+    connectImmediately ? nodes : [],
     {
       resume: true,
       resumeTimeout: 60,
@@ -39,8 +47,6 @@ export function initLavalink(client: Client): Shoukaku {
       userAgent: "LumiMusicBot/2.0 (Shoukaku)",
     },
   );
-
-  const nodeUrlMap = new Map(nodes.map((n) => [n.name, n.url]));
 
   shoukakuInstance.on("ready", (name) => {
     console.log(
@@ -57,6 +63,22 @@ export function initLavalink(client: Client): Shoukaku {
   });
 
   return shoukakuInstance;
+}
+
+export function connectAudioNodes(): void {
+  if (!shoukakuInstance) return;
+  const { nodes } = resolveAudioEnv();
+  for (const n of nodes) {
+    if (shoukakuInstance.nodes.has(n.name)) continue;
+    const url = `${n.host}:${n.port}`;
+    nodeUrlMap.set(n.name, url);
+    shoukakuInstance.addNode({
+      name: n.name,
+      url,
+      auth: n.password,
+      secure: n.secure,
+    });
+  }
 }
 
 export function getShoukaku(): Shoukaku | null {

@@ -3,7 +3,7 @@ import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
 import { audioCommands } from "./commands.js";
 import { AudioConfigSchema } from "./config.js";
 import { AudioModuleName } from "./constants.js";
-import { destroyLavalink, initLavalink } from "./lavalink.js";
+import { connectAudioNodes, destroyLavalink, initLavalink } from "./lavalink.js";
 import { audioInteractionListener, voiceStateListener } from "./listeners.js";
 import { restoreAudioSessions } from "./player.js";
 import { AudioServerManager } from "./server-manager.js";
@@ -31,7 +31,7 @@ const audioModule: ModuleDefinition = defineModule({
       return [];
     }
 
-    const shoukaku = initLavalink(services.client);
+    const shoukaku = initLavalink(services.client, !env.managed);
     shoukaku.once("ready", () => {
       const runRestore = () =>
         void restoreAudioSessions(
@@ -56,11 +56,14 @@ const audioModule: ModuleDefinition = defineModule({
         log: (msg) =>
           services.observability.logger.info(`[audio:server] ${msg}`),
       });
-      void serverManager.ensureRunning().catch((err) => {
-        services.observability.logger.warn(
-          `[audio] ${env.engine} server start failed: ${(err as Error).message}`,
-        );
-      });
+      void serverManager
+        .ensureRunning()
+        .then(() => connectAudioNodes())
+        .catch((err) => {
+          services.observability.logger.warn(
+            `[audio] ${env.engine} server start failed: ${(err as Error).message}`,
+          );
+        });
     }
     services.observability.logger.info(
       `[audio] Music module loaded (engine: ${env.engine})`,
