@@ -73,7 +73,10 @@ async function replyEphemeral(
     return;
   }
   await interaction
-    .reply({ ...card, flags: MessageFlags.Ephemeral })
+    .reply({
+      ...card,
+      flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+    })
     .catch(() => undefined);
 }
 
@@ -382,6 +385,7 @@ export async function handleAudioInteraction(
       }
       return true;
     case AudioCustomIds.AudioFilters:
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       await replyEphemeral(interaction, createFilterSelectCard());
       return true;
     case AudioCustomIds.FilterSelect: {
