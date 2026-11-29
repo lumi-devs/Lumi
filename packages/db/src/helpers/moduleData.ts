@@ -30,6 +30,60 @@ const MaxLimit = 5_000;
 const CacheTtlMs = 60_000;
 const VersionTtlMs = CacheTtlMs * 2;
 const NegativeTtlMs = 10_000;
+const MaxL1Entries = 4096;
+const L1TtlMs = 10_000;
+
+interface L1CacheEntry {
+  expiresAt: number;
+  hit: boolean;
+  value?: unknown;
+  guildId: string;
+  moduleName: string;
+  targetId: string;
+}
+
+function l1Key(
+  guildId: string,
+  moduleName: string,
+  targetId: string,
+  key: string,
+): string {
+  return `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:${key.length}:${key}`;
+}
+
+function parseL1Key(
+  memKey: string,
+): { guildId: string; moduleName: string; targetId: string; key: string } | null {
+  const segments: string[] = [];
+  let pos = 0;
+  for (let i = 0; i < 4; i++) {
+    const colonIdx = memKey.indexOf(":", pos);
+    if (colonIdx === -1) return null;
+    const len = Number(memKey.slice(pos, colonIdx));
+    if (!Number.isInteger(len) || len < 0) return null;
+    const start = colonIdx + 1;
+    const end = start + len;
+    if (end > memKey.length) return null;
+    segments.push(memKey.slice(start, end));
+    pos = end;
+    if (i < 3) {
+      if (memKey[pos] !== ":") return null;
+      pos += 1;
+    }
+  }
+  if (pos !== memKey.length) return null;
+  return {
+    guildId: segments[0]!,
+    moduleName: segments[1]!,
+    targetId: segments[2]!,
+    key: segments[3]!,
+  };
+}
+
+function l1Ttl(expiresAt: Date | null): number {
+  if (!expiresAt) return L1TtlMs;
+  return Math.max(1, Math.min(L1TtlMs, expiresAt.getTime() - Date.now()));
+}
 
 function cacheKey(
   guildId: string,
@@ -56,6 +110,94 @@ function cacheTtl(expiresAt: Date | null): number {
 
 export function createModuleDataHelpers(ctx: DbContext) {
   const { prisma, cache } = ctx;
+  const l1Cache = new Map<string, L1CacheEntry>();
+  const inflight = new Map<string, Promise<unknown>>();
+
+  function l1Get(key: string): L1CacheEntry | undefined {
+    const entry = l1Cache.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      l1Cache.delete(key);
+      return undefined;
+    }
+    l1Cache.delete(key);
+    l1Cache.set(key, entry);
+    return entry;
+  }
+
+  function l1Set(key: string, entry: L1CacheEntry): void {
+    if (l1Cache.has(key)) {
+      l1Cache.delete(key);
+    } else {
+      while (l1Cache.size >= MaxL1Entries) {
+        const oldest = l1Cache.keys().next().value;
+        if (oldest === undefined) break;
+        l1Cache.delete(oldest);
+      }
+    }
+    l1Cache.set(key, entry);
+  }
+
+  function invalidateL1Key(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+  ): void {
+    const memKey = l1Key(guildId, moduleName, targetId, key);
+    l1Cache.delete(memKey);
+    inflight.delete(memKey);
+  }
+
+  function invalidateL1Target(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+  ): void {
+    for (const [memKey, entry] of l1Cache) {
+      if (
+        entry.guildId === guildId &&
+        entry.moduleName === moduleName &&
+        entry.targetId === targetId
+      ) {
+        l1Cache.delete(memKey);
+      }
+    }
+    const prefix = `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:`;
+    for (const memKey of inflight.keys()) {
+      if (memKey.startsWith(prefix)) inflight.delete(memKey);
+    }
+  }
+
+  function invalidateL1Module(guildId: string, moduleName: string): void {
+    for (const [memKey, entry] of l1Cache) {
+      if (entry.guildId === guildId && entry.moduleName === moduleName) {
+        l1Cache.delete(memKey);
+      }
+    }
+    const prefix = `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:`;
+    for (const memKey of inflight.keys()) {
+      if (memKey.startsWith(prefix)) inflight.delete(memKey);
+    }
+  }
+
+  function invalidateL1User(moduleName: string, userId: string): void {
+    for (const [memKey, entry] of l1Cache) {
+      if (entry.moduleName === moduleName && entry.targetId === userId) {
+        l1Cache.delete(memKey);
+      }
+    }
+    for (const memKey of inflight.keys()) {
+      const parsed = parseL1Key(memKey);
+      if (
+        parsed &&
+        parsed.moduleName === moduleName &&
+        parsed.targetId === userId
+      ) {
+        inflight.delete(memKey);
+      }
+    }
+  }
 
   async function readRow(
     guildId: string,
@@ -131,64 +273,153 @@ export function createModuleDataHelpers(ctx: DbContext) {
       targetId: string,
       key: string,
     ): Promise<T | null> {
-      const version = await readVersion(guildId, moduleName, targetId);
-      const cachedKey = cacheKey(guildId, moduleName, targetId, version, key);
-      try {
-        const cached = await cache.get<{ hit: boolean; value?: T }>(cachedKey);
-        if (cached) return cached.hit ? (cached.value ?? null) : null;
-      } catch {
-        const fallback = await readRow(guildId, moduleName, targetId, key);
-        if (!fallback) return null;
-        if (
-          fallback.expiresAt !== null &&
-          fallback.expiresAt.getTime() <= Date.now()
-        ) {
-          return null;
-        }
-        return fallback.value as T;
+      const memKey = l1Key(guildId, moduleName, targetId, key);
+      const l1Hit = l1Get(memKey);
+      if (l1Hit) {
+        return l1Hit.hit ? ((l1Hit.value as T) ?? null) : null;
       }
 
-      const row = await readRow(guildId, moduleName, targetId, key);
-      if (
-        !row ||
-        (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now())
-      ) {
+      const existingFlight = inflight.get(memKey);
+      if (existingFlight) {
+        return (await existingFlight) as T | null;
+      }
+
+      const flight: { promise?: Promise<unknown> } = {};
+      const flightPromise: Promise<unknown> = (async () => {
+        const version = await readVersion(guildId, moduleName, targetId);
+        const cachedKey = cacheKey(guildId, moduleName, targetId, version, key);
         try {
-          if (!row) {
-            await cache.set(cachedKey, { hit: false }, NegativeTtlMs);
-          } else {
-            await cache.del(cachedKey);
+          const cached = await cache.get<{
+            hit: boolean;
+            value?: T;
+            expiresAtMs?: number;
+          }>(cachedKey);
+          if (cached) {
+            if (
+              cached.hit &&
+              cached.expiresAtMs !== undefined &&
+              cached.expiresAtMs <= Date.now()
+            ) {
+              return null;
+            }
+            const val = cached.hit ? (cached.value ?? null) : null;
+            const remainingTtlMs =
+              cached.expiresAtMs !== undefined
+                ? Math.max(1, Math.min(L1TtlMs, cached.expiresAtMs - Date.now()))
+                : L1TtlMs;
+            if (inflight.get(memKey) === flight.promise) {
+              l1Set(memKey, {
+                expiresAt: Date.now() + remainingTtlMs,
+                hit: cached.hit,
+                ...(cached.hit ? { value: cached.value } : {}),
+                guildId,
+                moduleName,
+                targetId,
+              });
+            }
+            return val;
           }
         } catch {
+          const fallback = await readRow(guildId, moduleName, targetId, key);
+          if (!fallback) return null;
+          if (
+            fallback.expiresAt !== null &&
+            fallback.expiresAt.getTime() <= Date.now()
+          ) {
+            return null;
+          }
+          if (inflight.get(memKey) === flight.promise) {
+            l1Set(memKey, {
+              expiresAt: Date.now() + l1Ttl(fallback.expiresAt),
+              hit: true,
+              value: fallback.value,
+              guildId,
+              moduleName,
+              targetId,
+            });
+          }
+          return fallback.value as T;
+        }
+
+        const row = await readRow(guildId, moduleName, targetId, key);
+        if (
+          !row ||
+          (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now())
+        ) {
+          if (inflight.get(memKey) === flight.promise) {
+            try {
+              if (!row) {
+                await cache.set(cachedKey, { hit: false }, NegativeTtlMs);
+              } else {
+                await cache.del(cachedKey);
+              }
+            } catch {
+              // ignore L2 cache error
+            }
+          }
+          if (row) {
+            await prisma.moduleData
+              .delete({
+                where: {
+                  guildId_moduleName_targetId_key: {
+                    guildId,
+                    moduleName,
+                    targetId,
+                    key,
+                  },
+                },
+              })
+              .catch(() => undefined);
+          }
+          if (inflight.get(memKey) === flight.promise) {
+            l1Set(memKey, {
+              expiresAt: Date.now() + L1TtlMs,
+              hit: false,
+              guildId,
+              moduleName,
+              targetId,
+            });
+          }
           return null;
         }
-        if (row) {
-          await prisma.moduleData
-            .delete({
-              where: {
-                guildId_moduleName_targetId_key: {
-                  guildId,
-                  moduleName,
-                  targetId,
-                  key,
-                },
+
+        const value = row.value as T;
+        if (inflight.get(memKey) === flight.promise) {
+          l1Set(memKey, {
+            expiresAt: Date.now() + l1Ttl(row.expiresAt),
+            hit: true,
+            value,
+            guildId,
+            moduleName,
+            targetId,
+          });
+          const expiresAtMs = row.expiresAt?.getTime();
+          try {
+            await cache.set(
+              cachedKey,
+              {
+                hit: true,
+                value,
+                ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
               },
-            })
-            .catch(() => undefined);
+              cacheTtl(row.expiresAt),
+            );
+          } catch {
+            // ignore cache write failure
+          }
         }
-        return null;
-      }
-      const value = row.value as T;
+        return value;
+      })();
+
+      flight.promise = flightPromise;
+      inflight.set(memKey, flightPromise);
       try {
-        await cache.set(
-          cachedKey,
-          { hit: true, value },
-          cacheTtl(row.expiresAt),
-        );
-      } catch {
-        // ignore cache write failure
+        return (await flightPromise) as T | null;
+      } finally {
+        if (inflight.get(memKey) === flightPromise) {
+          inflight.delete(memKey);
+        }
       }
-      return value;
     },
 
     async set<T>(
@@ -223,11 +454,17 @@ export function createModuleDataHelpers(ctx: DbContext) {
           expiresAt,
         },
       });
+      invalidateL1Key(guildId, moduleName, targetId, key);
       const version = await readVersion(guildId, moduleName, targetId);
+      const expiresAtMs = expiresAt?.getTime();
       try {
         await cache.set(
           cacheKey(guildId, moduleName, targetId, version, key),
-          { hit: true, value },
+          {
+            hit: true,
+            value,
+            ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
+          },
           cacheTtl(expiresAt),
         );
       } catch {
@@ -251,6 +488,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
           AND key = ${key}
         RETURNING value, expires_at AS "expiresAt"
       `;
+      invalidateL1Key(guildId, moduleName, targetId, key);
       const row = rows[0];
       if (!row) {
         await dropCache(guildId, moduleName, targetId, [key]);
@@ -272,6 +510,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
       const result = await prisma.moduleData.deleteMany({
         where: { guildId, moduleName, targetId, key },
       });
+      invalidateL1Key(guildId, moduleName, targetId, key);
       await dropCache(guildId, moduleName, targetId, [key]);
       return result.count;
     },
@@ -288,6 +527,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
       const result = await prisma.moduleData.deleteMany({
         where: { guildId, moduleName, targetId },
       });
+      invalidateL1Target(guildId, moduleName, targetId);
       await dropCache(
         guildId,
         moduleName,
@@ -305,6 +545,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
           AND module_name = ${moduleName}
         RETURNING target_id AS "targetId"
       `;
+      invalidateL1Module(guildId, moduleName);
       const targetIds = new Set(rows.map((row) => row.targetId));
       await Promise.all(
         [...targetIds].map((targetId) =>
@@ -321,6 +562,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
           AND target_id = ${userId}
         RETURNING guild_id AS "guildId"
       `;
+      invalidateL1User(moduleName, userId);
       const guildIds = new Set(rows.map((row) => row.guildId));
       await Promise.all(
         [...guildIds].map((guildId) =>
@@ -328,6 +570,29 @@ export function createModuleDataHelpers(ctx: DbContext) {
         ),
       );
       return rows.length;
+    },
+
+    async deleteForGuildUser(
+      guildId: string,
+      moduleName: string,
+      userId: string,
+    ): Promise<number> {
+      const keys = await prisma.moduleData.findMany({
+        where: { guildId, moduleName, targetId: userId },
+        select: { key: true },
+      });
+      const result = await prisma.moduleData.deleteMany({
+        where: { guildId, moduleName, targetId: userId },
+      });
+      invalidateL1Target(guildId, moduleName, userId);
+      await dropCache(
+        guildId,
+        moduleName,
+        userId,
+        keys.map((entry) => entry.key),
+      );
+      await bumpVersion(guildId, moduleName, userId);
+      return result.count;
     },
 
     async list<T>(query: ModuleDataQuery): Promise<Array<ModuleDataEntry<T>>> {
@@ -410,6 +675,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
         updated_at = NOW()
         RETURNING (value #>> '{}')::bigint AS value
       `;
+      invalidateL1Key(guildId, moduleName, targetId, key);
       await dropCache(guildId, moduleName, targetId, [key]);
       return Number(rows[0]?.value ?? 0);
     },
