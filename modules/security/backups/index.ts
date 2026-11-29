@@ -1,9 +1,11 @@
 import { errorMessage } from "@lumi/foundation";
 import {
   type CommandDefinition,
+  type Disposer,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
+  type ModuleRpcContext,
   type ModuleServices,
   type TaskDefinition,
 } from "@lumi/module-kit";
@@ -499,6 +501,62 @@ const restoreButtonListener: ListenerDefinition = {
   },
 };
 
+async function handleBackupRpc(
+  action: "preview" | "restore",
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+): Promise<void> {
+  const guildId = ctx.params.guildId;
+  const backupId = ctx.params.backupId;
+  if (!guildId || !backupId) {
+    ctx.finish(400, { error: "invalid_path" });
+    return;
+  }
+
+  const guild = services.client.guilds.cache.get(guildId) ?? null;
+  if (!guild) {
+    ctx.finish(404, { error: "guild_not_found" });
+    return;
+  }
+
+  let backup: BackupRecord | null = null;
+  try {
+    backup = await backupById(services, guildId, backupId);
+  } catch {
+    ctx.finish(500, { error: "internal_error" });
+    return;
+  }
+
+  if (!backup) {
+    ctx.finish(404, { error: "backup_not_found" });
+    return;
+  }
+
+  const summary = {
+    id: backup.id,
+    reason: backup.reason,
+    createdAt: backup.createdAt,
+    stats: backupStats(backup.data),
+  };
+
+  if (action === "preview") {
+    const diff = previewBackupRestore(guild, backup.data);
+    ctx.finish(200, { backup: summary, diff });
+    return;
+  }
+
+  try {
+    const result = await restoreBackup(services, guild, backup.data);
+    if (!result.aborted) {
+      await services.invalidation?.invalidate("config", [guildId]);
+      await services.invalidation?.invalidate("modules", [guildId]);
+    }
+    ctx.finish(200, { backup: summary, result });
+  } catch {
+    ctx.finish(500, { error: "restore_failed" });
+  }
+}
+
 const backupsModule: ModuleDefinition = defineModule({
   name: ModuleName,
   displayName: "Backups",
@@ -511,7 +569,22 @@ const backupsModule: ModuleDefinition = defineModule({
   tasks: [backupTask],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);
-    return [];
+    const disposers: Disposer[] = [];
+    if (services.rpc) {
+      disposers.push(
+        services.rpc.registerRoute({
+          path: "/api/v1/guilds/:guildId/backups/:backupId/preview",
+          method: "GET",
+          handler: (ctx, svc) => handleBackupRpc("preview", ctx, svc),
+        }),
+        services.rpc.registerRoute({
+          path: "/api/v1/guilds/:guildId/backups/:backupId/restore",
+          method: "POST",
+          handler: (ctx, svc) => handleBackupRpc("restore", ctx, svc),
+        }),
+      );
+    }
+    return disposers;
   },
   async onUnload(services) {
     services.observability.logger.info(`[${ModuleName}] Module unloaded`);

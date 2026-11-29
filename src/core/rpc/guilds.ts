@@ -4,13 +4,6 @@ import type { HealthMonitor } from "@lumi/observability";
 import type { PermitRepository } from "@lumi/permits";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
-import {
-  type BackupRecord,
-  backupStats,
-  previewBackupRestore,
-  restoreBackup,
-  toBackupRecord,
-} from "../../../modules/shared/backup-store/index.js";
 import { setGuildModuleEnabled } from "../ModuleManager.js";
 import { permitNodeCatalog } from "../permitNodes.js";
 import {
@@ -50,15 +43,6 @@ export interface ModuleRouteOptions {
 
 export interface ConfigRouteOptions {
   configCache: { delete(...keys: string[]): Promise<void> };
-  invalidation?: { invalidate(namespace: string, keys: string[]): Promise<void> };
-  token: string | undefined;
-}
-
-export interface BackupRouteOptions {
-  client: Client;
-  prisma: PrismaClient;
-  services: Parameters<typeof restoreBackup>[0];
-  configCache?: { delete(...keys: string[]): Promise<void> };
   invalidation?: { invalidate(namespace: string, keys: string[]): Promise<void> };
   token: string | undefined;
 }
@@ -265,99 +249,6 @@ export function createGuildHandler(
     }
 
     finish(404, { error: "not found" });
-  };
-}
-
-export function createBackupHandler(
-  options: BackupRouteOptions,
-): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { client, prisma, services, configCache, invalidation, token } =
-    options;
-
-  return async function handleBackupRequest(
-    req: IncomingMessage,
-    res: ServerResponse,
-  ): Promise<void> {
-    const startedAt = performance.now();
-    const url = parseUrl(req);
-    const route = url.pathname;
-    const method = req.method ?? "GET";
-    const finish = createResponseFinisher(req, res, route, startedAt);
-
-    if (!isAuthorized(req, token)) {
-      finish(401, { error: "unauthorized" });
-      return;
-    }
-
-    const match = route.match(
-      /^\/api\/v1\/guilds\/([0-9]+)\/backups\/([^/]+)\/(preview|restore)$/,
-    );
-    if (!match) {
-      finish(404, { error: "not found" });
-      return;
-    }
-
-    const guildId = match[1]!;
-    const backupId = decodePathPart(match[2] ?? "");
-    const action = match[3];
-    if (!backupId) {
-      finish(400, { error: "invalid_path" });
-      return;
-    }
-
-    if (action === "restore" && method !== "POST") {
-      finish(405, { error: "method_not_allowed" });
-      return;
-    }
-    if (action === "preview" && method !== "GET") {
-      finish(405, { error: "method_not_allowed" });
-      return;
-    }
-
-    const guild = resolveGuild(guildId, client);
-    if (!guild) {
-      finish(404, { error: "guild_not_found" });
-      return;
-    }
-
-    let backup: BackupRecord | null = null;
-    try {
-      const record = await prisma.securityBackup.findFirst({
-        where: { id: backupId, guildId },
-      });
-      backup = record ? toBackupRecord(record) : null;
-    } catch {
-      finish(500, { error: "internal_error" });
-      return;
-    }
-
-    if (!backup) {
-      finish(404, { error: "backup_not_found" });
-      return;
-    }
-
-    const summary = {
-      id: backup.id,
-      reason: backup.reason,
-      createdAt: backup.createdAt,
-      stats: backupStats(backup.data),
-    };
-
-    if (action === "preview") {
-      const diff = previewBackupRestore(guild, backup.data);
-      finish(200, { backup: summary, diff });
-      return;
-    }
-
-    try {
-      const result = await restoreBackup(services, guild, backup.data);
-      await configCache?.delete(guildId);
-      await invalidation?.invalidate("config", [guildId]);
-      await invalidation?.invalidate("modules", [guildId]);
-      finish(200, { backup: summary, result });
-    } catch {
-      finish(500, { error: "restore_failed" });
-    }
   };
 }
 

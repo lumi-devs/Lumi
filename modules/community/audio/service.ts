@@ -2,7 +2,7 @@ import { AudioManager, type AudioQueue } from "@lumi/audio";
 import type { ModuleServices } from "@lumi/module-kit";
 import type { AudioConfig } from "./config.js";
 import { DefaultAudioConfig } from "./config.js";
-import { getGuildVoicePlayer, type GuildVoicePlayer } from "./player.js";
+import { type GuildVoicePlayer, getGuildVoicePlayer } from "./player.js";
 
 const moduleAudioManager = new AudioManager();
 
@@ -26,8 +26,8 @@ function getAudioHelper(services: ModuleServices): AudioDatabaseHelper | null {
 }
 
 export function getAudioManager(services?: ModuleServices): AudioManager {
-  const custom = (services as { audio?: AudioManager } | undefined)?.audio;
-  return custom ?? moduleAudioManager;
+  const fromCapability = services?.capabilities?.get<AudioManager>("audio");
+  return fromCapability ?? moduleAudioManager;
 }
 
 export async function getGuildConfig(

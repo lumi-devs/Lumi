@@ -1,8 +1,10 @@
+import type { NamespacedCache } from "@lumi/cache";
 import type { DbHelpers } from "@lumi/db";
 import type { AddonManager } from "@lumi/downloader";
 import type { Logger } from "@lumi/foundation";
 import type {
   ModuleConfigService,
+  ModuleInvalidationService,
   ModuleRegistryAccess,
 } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
@@ -11,11 +13,12 @@ import type { PermitRepository } from "@lumi/permits";
 import type { DistributedScheduler } from "@lumi/scheduler";
 import type * as Ui from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
-import type { AudioManager } from "@lumi/audio";
 import type { Client, PermissionFlagsBits } from "discord.js";
 import type { Redis } from "ioredis";
 import type { ConfigService } from "./ConfigService.js";
 import type { ModuleManager } from "./ModuleManager.js";
+import type { CapabilityRegistry } from "./modules.js";
+import type { RpcRouteRegistry } from "./rpcRouter.js";
 
 export interface BotServices {
   readonly client: Client;
@@ -38,5 +41,8 @@ export interface BotServices {
     readonly logger: Logger;
     readonly healthMonitor?: HealthMonitor;
   };
-  readonly audio?: AudioManager;
+  readonly cacheRoot?: NamespacedCache<unknown>;
+  readonly invalidation?: ModuleInvalidationService;
+  readonly capabilities?: CapabilityRegistry;
+  readonly rpcRegistry?: RpcRouteRegistry;
 }

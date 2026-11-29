@@ -2,12 +2,13 @@ import type { ModuleLoader } from "@lumi/module-runtime";
 import { commandsExecuted } from "@lumi/observability";
 import { isBotOwner } from "@lumi/permits";
 import * as ui from "@lumi/ui";
-import type {
-  AnySelectMenuInteraction,
-  ButtonInteraction,
-  Client,
-  Interaction,
-  ModalSubmitInteraction,
+import {
+  type AnySelectMenuInteraction,
+  type ButtonInteraction,
+  type Client,
+  type Interaction,
+  type ModalSubmitInteraction,
+  PermissionsBitField,
 } from "discord.js";
 import {
   hasAdminAccess,
@@ -15,12 +16,20 @@ import {
   roleIdsFrom,
 } from "./access.js";
 import { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
-import { requireAdminAccess, runCommandGuards } from "./commandGuards.js";
+import {
+  requireAdminAccess,
+  runCommandGuards,
+  runComponentGuards,
+} from "./commandGuards.js";
 import { handlePingButton } from "./commands.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
-import { type CommandRegistry, servicesForModule } from "./modules.js";
+import {
+  type CommandRegistry,
+  type ComponentRegistry,
+  servicesForModule,
+} from "./modules.js";
 
 export interface PermitPanelLike {
   handleModalSubmit(interaction: ModalSubmitInteraction): Promise<void>;
@@ -34,10 +43,12 @@ export type BotInteraction =
 export interface DispatchContext {
   client: Client;
   registry: CommandRegistry;
+  components?: ComponentRegistry;
   moduleLoader: ModuleLoader;
   services: BotServices;
   logger: { error(message: string, meta?: unknown): void };
   errorStore: ErrorStore;
+  trackModuleTask?: (moduleName: string, promise: Promise<unknown>) => void;
   createPermitPanel(
     guildId: string,
     interaction: BotInteraction,
@@ -174,6 +185,34 @@ async function handleChatInput(
       status: "ok",
     });
   } catch (error) {
+    if (command.module !== null) {
+      const loadedModule = context.moduleLoader.getModule?.(command.module);
+      if (loadedModule?.definition.onCommandError) {
+        let handled = false;
+        try {
+          handled = await loadedModule.definition.onCommandError(
+            error,
+            interaction,
+            servicesForModule(context.services, command.module),
+          );
+        } catch (hookError) {
+          context.logger.error("Module onCommandError hook failed", {
+            module: command.module,
+            command: interaction.commandName,
+            error: hookError,
+          });
+        }
+        if (handled) {
+          commandsExecuted.inc({
+            command: interaction.commandName,
+            module: command.module,
+            status: "error",
+          });
+          return;
+        }
+      }
+    }
+
     const record = await context.errorStore.record({
       error,
       source: "command",
@@ -259,6 +298,87 @@ async function handleComponent(
   ) {
     return;
   }
+
+  const registeredComponent = context.components?.match(interaction.customId);
+  if (registeredComponent) {
+    let memberPermissions:
+      | PermissionsBitField
+      | Readonly<PermissionsBitField>
+      | null = interaction.memberPermissions ?? null;
+    if (!memberPermissions && interaction.member && "permissions" in interaction.member) {
+      const rawPerms = interaction.member.permissions;
+      if (typeof rawPerms === "string") {
+        try {
+          memberPermissions = new PermissionsBitField(BigInt(rawPerms));
+        } catch {
+          memberPermissions = null;
+        }
+      } else {
+        memberPermissions = rawPerms ?? null;
+      }
+    }
+    const botPermissions =
+      interaction.appPermissions ??
+      (interaction.channelId
+        ? interaction.guild?.members?.me?.permissionsIn(interaction.channelId)
+        : interaction.guild?.members?.me?.permissions) ??
+      null;
+    const scopeKey =
+      registeredComponent.customIdPrefix ??
+      registeredComponent.customIdPattern?.source ??
+      registeredComponent.module;
+
+    const guard = await runComponentGuards({
+      component: registeredComponent,
+      scopeKey,
+      client: context.client,
+      services: context.services,
+      moduleLoader: context.moduleLoader,
+      guildId: interaction.guildId,
+      guildOwnerId: interaction.guild?.ownerId,
+      channelId: interaction.channelId ?? undefined,
+      userId: interaction.user.id,
+      roleIds: interaction.guildId
+        ? roleIdsFrom(interaction.member, interaction.guildId)
+        : [],
+      memberPermissions,
+      botPermissions,
+      hasMember: Boolean(interaction.member),
+      replyError: replyInteractionError(interaction),
+    });
+    if (!guard.allowed) return;
+
+    const execution = (async () => {
+      try {
+        await registeredComponent.handler(
+          interaction,
+          servicesForModule(context.services, registeredComponent.module),
+        );
+      } catch (error) {
+        const record = await context.errorStore.record({
+          error,
+          source: "component",
+          guildId: interaction.guildId ?? undefined,
+          userId: interaction.user.id,
+          command: interaction.customId,
+        });
+        context.logger.error("Component handler failed", {
+          module: registeredComponent.module,
+          customId: interaction.customId,
+          guildId: interaction.guildId,
+          traceId: record.id,
+          error,
+        });
+        await deliverErrorCard(interaction, error, record.id, context.logger);
+      } finally {
+        await guard.release?.();
+      }
+    })();
+    context.trackModuleTask?.(registeredComponent.module, execution);
+    await execution;
+    return;
+  }
+
   if (!interaction.customId.startsWith("permit_")) return;
 
   const guildId = interaction.guildId;

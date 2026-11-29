@@ -1,4 +1,3 @@
-import type { ConfigService, GuildSettings } from "./ConfigService.js";
 import type { DbHelpers } from "@lumi/db";
 import { errorMessage } from "@lumi/foundation";
 import * as ui from "@lumi/ui";
@@ -11,6 +10,7 @@ import {
   setGuildBlacklisted,
   setUserBlacklisted,
 } from "./blacklist.js";
+import type { ConfigService, GuildSettings } from "./ConfigService.js";
 import type { DataLifecycleService } from "./dataLifecycle.js";
 import type { ErrorStore } from "./errorStore.js";
 import type { BuiltinCommandDefinition } from "./modules.js";
@@ -220,13 +220,18 @@ export function createOwnerCommands(
           command
             .setName("reload")
             .setDescription("Hot-reload an add-on or module from disk without restarting")
-            .addStringOption((option) =>
-              option
+            .addStringOption((option) => {
+              const examples = options.listModules?.().slice(0, 2) ?? [];
+              const desc =
+                examples.length > 0
+                  ? `Module name (e.g. ${examples.join(", ")})`
+                  : "Module name";
+              return option
                 .setName("module")
-                .setDescription("Module name (e.g. confessions, activity-roles)")
+                .setDescription(desc)
                 .setRequired(true)
-                .setAutocomplete(true),
-            ),
+                .setAutocomplete(true);
+            }),
         )
         .addSubcommand((command) =>
           command

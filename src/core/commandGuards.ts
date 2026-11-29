@@ -9,7 +9,7 @@ import {
 } from "./access.js";
 import type { BotServices } from "./contracts.js";
 import { isModuleLocked } from "./locks.js";
-import type { RegisteredCommand } from "./modules.js";
+import type { RegisteredCommand, RegisteredComponent } from "./modules.js";
 
 export type PermissionSet =
   | PermissionsBitField
@@ -54,6 +54,44 @@ export interface CommandGuardInput {
 export interface CommandGuardResult {
   allowed: boolean;
   release?: (() => Promise<void>) | null;
+}
+
+export interface ComponentGuardInput {
+  component: RegisteredComponent;
+  scopeKey: string;
+  client: Client;
+  services: BotServices;
+  moduleLoader: Pick<ModuleLoader, "isActive">;
+  guildId: string | null;
+  guildOwnerId?: string;
+  channelId?: string;
+  userId: string;
+  roleIds: string[];
+  memberPermissions?: PermissionSet;
+  botPermissions?: PermissionSet;
+  hasMember: boolean;
+  replyError: (title: string, body: string) => Promise<void>;
+}
+
+export async function runComponentGuards(
+  input: ComponentGuardInput,
+): Promise<{ allowed: boolean; release?: () => Promise<void> }> {
+  const { component, scopeKey, ...rest } = input;
+  const result = await runCommandGuards({
+    ...rest,
+    command: {
+      ...component,
+      data: {
+        name: `component:${scopeKey}`,
+        toJSON: () => ({ name: scopeKey }) as never,
+      },
+      execute: async () => undefined,
+    } as unknown as RegisteredCommand,
+  });
+  return {
+    allowed: result.allowed,
+    ...(result.release ? { release: result.release } : {}),
+  };
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { Logger } from "@lumi/foundation";
 import type { ModuleLoader } from "@lumi/module-runtime";
+import { isBotOwner } from "@lumi/permits";
 import type { DistributedScheduler } from "@lumi/scheduler";
 import type { Client, Guild } from "discord.js";
 import { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
@@ -12,13 +13,13 @@ import {
 } from "./dispatch.js";
 import type { ErrorStore } from "./errorStore.js";
 import type { GuildSync } from "./guildSync.js";
-import type { CommandRegistry } from "./modules.js";
-import { isBotOwner } from "@lumi/permits";
+import type { CommandRegistry, ComponentRegistry } from "./modules.js";
 import { handlePrefixMessage, resolvePrefix } from "./prefix.js";
 
 export interface ClientEventsOptions {
   readonly client: Client;
   readonly registry: CommandRegistry;
+  readonly components?: ComponentRegistry;
   readonly moduleLoader: ModuleLoader;
   readonly services: BotServices;
   readonly logger: Logger;
@@ -26,6 +27,8 @@ export interface ClientEventsOptions {
   readonly commandSync: CommandSync;
   readonly guildSync: GuildSync;
   readonly scheduler: DistributedScheduler;
+  readonly trackModuleTask?: (moduleName: string, promise: Promise<unknown>) => void;
+  readonly onReady?: () => Promise<void>;
   readonly createPermitPanel: (
     guildId: string,
     interaction: BotInteraction,
@@ -40,6 +43,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
   const {
     client,
     registry,
+    components,
     moduleLoader,
     services,
     logger,
@@ -47,6 +51,8 @@ export function registerClientEvents(options: ClientEventsOptions): void {
     commandSync,
     guildSync,
     scheduler,
+    trackModuleTask,
+    onReady,
     createPermitPanel,
     handleComponentInteraction,
   } = options;
@@ -55,10 +61,12 @@ export function registerClientEvents(options: ClientEventsOptions): void {
     await handleInteraction(interaction, {
       client,
       registry,
+      components,
       moduleLoader,
       services,
       logger,
       errorStore,
+      trackModuleTask,
       createPermitPanel,
       handleComponentInteraction,
     });
@@ -164,6 +172,13 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       await scheduler.start();
     } catch (error) {
       logger.error("Failed to start scheduler on ready", { error });
+    }
+    if (onReady) {
+      try {
+        await onReady();
+      } catch (error) {
+        logger.error("Failed to run module onReady hooks", { error });
+      }
     }
   });
 }

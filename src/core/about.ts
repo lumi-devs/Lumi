@@ -1,4 +1,5 @@
 import { uptime } from "node:os";
+import type { ModuleLoader } from "@lumi/module-runtime";
 import {
   buildSafeActionRows,
   createActionButton,
@@ -23,6 +24,7 @@ interface AboutServices {
   client: Client;
   prisma: PrismaClient;
   redis: Redis;
+  moduleLoader?: Pick<ModuleLoader, "listGlobal">;
 }
 
 const formatCount = (value: number): string =>
@@ -126,9 +128,22 @@ export function createAboutCommand(services: AboutServices) {
           : `Node ${process.version}`;
       const pingMs = Math.max(0, Math.round(client.ws.ping));
       const statusBadge = formatStatusBadge("active", "ONLINE");
+      const categories = Array.from(
+        new Set(
+          (services.moduleLoader?.listGlobal() ?? [])
+            .map((m) => m.category?.trim())
+            .filter((c): c is string => Boolean(c)),
+        ),
+      );
+      const tagline =
+        categories.length > 1
+          ? `Self-hosted modular Discord bot for ${categories.slice(0, -1).join(", ")}, and ${categories.at(-1)}.`
+          : categories.length === 1
+            ? `Self-hosted modular Discord bot for ${categories[0]}.`
+            : "Self-hosted modular Discord bot.";
 
       const body = [
-        `${statusBadge} · Self-hosted modular Discord bot for moderation, security, utility, and audio.`,
+        `${statusBadge} · ${tagline}`,
         [
           "**Instance**",
           `• **Servers:** \`${formatCount(guilds.length)}\` · **Members:** \`${formatCount(members)}\` · **Channels:** \`${formatCount(channels)}\``,

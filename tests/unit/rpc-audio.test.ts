@@ -1,7 +1,42 @@
 import { Readable } from "node:stream";
 import { AudioManager } from "@lumi/audio";
 import { describe, expect, it } from "vitest";
-import { createAudioHandler } from "../../src/core/rpc/audio.ts";
+import { createAudioRpcRoutes } from "../../modules/community/audio/rpc.ts";
+import { createRpcRouter, RpcRouteRegistry } from "../../src/core/rpcRouter.ts";
+
+const TestGuildId = "123456789012345678";
+
+function buildAudioRouter(audioManager: AudioManager, token?: string) {
+  const guildsCache = new Map([[TestGuildId, { id: TestGuildId }]]);
+  const client = {
+    user: { tag: "Lumi" },
+    guilds: { cache: guildsCache },
+    users: { cache: new Map() },
+    isReady: () => true,
+  } as never;
+  const rpcRegistry = new RpcRouteRegistry();
+  for (const route of createAudioRpcRoutes(audioManager)) {
+    rpcRegistry.register(route, {
+      module: "audio",
+      services: { client } as never,
+    });
+  }
+  return createRpcRouter({
+    client,
+    prisma: {} as never,
+    healthMonitor: {
+      runChecks: async () => ({ healthy: true, results: [] }),
+    } as never,
+    moduleLoader: { listGlobal: () => [], isEnabled: () => true } as never,
+    addons: {} as never,
+    permits: {} as never,
+    logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+    token,
+    getSyncGuildCommands: () => undefined,
+    configCache: { delete: async () => {} },
+    rpcRegistry,
+  });
+}
 
 function createMockRequest(
   url: string,
@@ -41,9 +76,9 @@ function createMockResponse() {
 describe("Audio RPC Endpoints", () => {
   it("returns null stats when no queue exists for a guild", async () => {
     const audioManager = new AudioManager();
-    const handler = createAudioHandler({ audioManager, token: undefined });
+    const handler = buildAudioRouter(audioManager, undefined);
 
-    const req = createMockRequest("/api/v1/guilds/guild-123/audio", "GET");
+    const req = createMockRequest(`/api/v1/guilds/${TestGuildId}/audio`, "GET");
     const res = createMockResponse();
 
     await handler(req as never, res as never);
@@ -56,11 +91,11 @@ describe("Audio RPC Endpoints", () => {
 
   it("handles audio controls via POST /api/v1/guilds/:guildId/audio/control", async () => {
     const audioManager = new AudioManager();
-    const handler = createAudioHandler({ audioManager, token: "secret" });
+    const handler = buildAudioRouter(audioManager, "secret");
 
     // Enqueue track via play action
     const req = createMockRequest(
-      "/api/v1/guilds/guild-123/audio/control",
+      `/api/v1/guilds/${TestGuildId}/audio/control`,
       "POST",
       {
         action: "play",
@@ -82,7 +117,7 @@ describe("Audio RPC Endpoints", () => {
 
     // Pause audio
     const pauseReq = createMockRequest(
-      "/api/v1/guilds/guild-123/audio/control",
+      `/api/v1/guilds/${TestGuildId}/audio/control`,
       "POST",
       { action: "pause" },
       "secret",
@@ -99,7 +134,7 @@ describe("Audio RPC Endpoints", () => {
 
     // Adjust volume
     const volReq = createMockRequest(
-      "/api/v1/guilds/guild-123/audio/control",
+      `/api/v1/guilds/${TestGuildId}/audio/control`,
       "POST",
       { action: "volume", volume: 45 },
       "secret",
@@ -117,15 +152,35 @@ describe("Audio RPC Endpoints", () => {
 
   it("rejects unauthorized calls when token is required", async () => {
     const audioManager = new AudioManager();
-    const handler = createAudioHandler({
-      audioManager,
-      token: "required-secret",
-    });
+    const handler = buildAudioRouter(audioManager, "required-secret");
 
-    const req = createMockRequest("/api/v1/guilds/guild-123/audio", "GET");
+    const req = createMockRequest(`/api/v1/guilds/${TestGuildId}/audio`, "GET");
     const res = createMockResponse();
 
     await handler(req as never, res as never);
     expect(res.statusCode).toBe(401);
+  });
+
+  it("rejects invalid or unknown guild IDs with 400/404", async () => {
+    const audioManager = new AudioManager();
+    const handler = buildAudioRouter(audioManager, undefined);
+
+    const invalidReq = createMockRequest(
+      "/api/v1/guilds/not-a-snowflake/audio/control",
+      "POST",
+      { action: "pause" },
+    );
+    const invalidRes = createMockResponse();
+    await handler(invalidReq as never, invalidRes as never);
+    expect(invalidRes.statusCode).toBe(400);
+
+    const unknownReq = createMockRequest(
+      "/api/v1/guilds/999999999999999999/audio/control",
+      "POST",
+      { action: "pause" },
+    );
+    const unknownRes = createMockResponse();
+    await handler(unknownReq as never, unknownRes as never);
+    expect(unknownRes.statusCode).toBe(404);
   });
 });

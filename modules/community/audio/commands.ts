@@ -16,9 +16,10 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { AudioModuleName } from "./constants.js";
+import { getShoukakuPlayer, isLavalinkAvailable } from "./lavalink.js";
+import { fetchLyrics } from "./lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import { resolveTrackOnline } from "./search.js";
-import { getShoukakuPlayer, isLavalinkAvailable } from "./lavalink.js";
 import {
   getGuildConfig,
   getGuildQueue,
@@ -26,7 +27,6 @@ import {
   getVoicePlayer,
   saveGuildConfig,
 } from "./service.js";
-import { fetchLyrics } from "./lyrics.js";
 import {
   createLyricsCard,
   createNowPlayingCard,

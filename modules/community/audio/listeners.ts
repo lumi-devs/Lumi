@@ -5,6 +5,7 @@ import type { Interaction, VoiceState } from "discord.js";
 import { AudioModuleName } from "./constants.js";
 import { handleAudioInteraction } from "./interactions.js";
 import { getGuildConfig, getGuildQueue, getVoicePlayer } from "./service.js";
+
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
 
 export function clearDisconnectTimer(guildId: string): void {

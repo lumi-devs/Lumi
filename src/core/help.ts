@@ -1,5 +1,6 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
 import type { PermitRepository } from "@lumi/permits";
+import { isBotOwner } from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import type { ChatInputCommandInteraction, Client } from "discord.js";
 import { SlashCommandBuilder } from "discord.js";
@@ -11,7 +12,6 @@ import {
 } from "./access.js";
 import type { ConfigService } from "./ConfigService.js";
 import type { BuiltinCommandDefinition, CommandRegistry } from "./modules.js";
-import { isBotOwner } from "@lumi/permits";
 
 interface HelpOptions {
   registry: CommandRegistry;

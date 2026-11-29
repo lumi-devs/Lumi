@@ -1,3 +1,5 @@
+import { AudioQueue, type AudioQueueStats, FilterPresets } from "@lumi/audio";
+import { describe, expect, it } from "vitest";
 import {
   audioCommands,
   autoplayCommand,
@@ -10,11 +12,9 @@ import {
   savedCommand,
   skipCommand,
 } from "../commands.js";
-import { AudioQueue, FilterPresets, type AudioQueueStats } from "@lumi/audio";
-import { describe, expect, it } from "vitest";
-import { fetchLyrics } from "../lyrics.js";
-import { isLavalinkAvailable } from "../lavalink.js";
 import { DefaultAudioConfig } from "../config.js";
+import { isLavalinkAvailable } from "../lavalink.js";
+import { fetchLyrics } from "../lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "../permissions.js";
 import { getAutoplayTrack, resolveTrack, resolveTrackOnline } from "../search.js";
 import { getVoicePlayer } from "../service.js";
@@ -25,6 +25,7 @@ import {
   createQueueCard,
   createTrackEnqueuedCard,
 } from "../ui.js";
+
 describe("Audio Track Resolver", () => {
   it("resolves YouTube and Spotify URLs cleanly", () => {
     const requester = { id: "123", tag: "User#0001" };

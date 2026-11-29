@@ -4,9 +4,17 @@ export {
   type Logger,
   logger,
 } from "@lumi/foundation";
+export { isBotOwner, ownerIds } from "@lumi/permits";
 export { createAboutCommand } from "./about.js";
+export {
+  hasAdminAccess,
+  hasPermitAccess,
+  permitEnforcementEnabled,
+  roleIdsFrom,
+} from "./access.js";
 export { createAddonNotifier } from "./addonNotify.js";
 export { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
+export { ConfigService, type GuildSettings } from "./ConfigService.js";
 export { registerClientEvents } from "./clientEvents.js";
 export { createPingCommand, handlePingButton } from "./commands.js";
 export type { BotServices } from "./contracts.js";
@@ -19,15 +27,15 @@ export { createClient } from "./gateway.js";
 export { createGuildSync } from "./guildSync.js";
 export { createHelpCommand } from "./help.js";
 export { boot, shutdown } from "./lifecycle.js";
-export { isBotOwner, ownerIds } from "@lumi/permits";
-export { ConfigService, type GuildSettings } from "./ConfigService.js";
 export { ModuleManager } from "./ModuleManager.js";
 export {
-  hasAdminAccess,
-  hasPermitAccess,
-  permitEnforcementEnabled,
-  roleIdsFrom,
-} from "./access.js";
+  CapabilityRegistry,
+  CommandRegistry,
+  ComponentRegistry,
+  ModuleHost,
+  servicesForModule,
+} from "./modules.js";
+export { createOwnerCommands } from "./ownerCommands.js";
 export {
   collectPermitNodes,
   formatPermitNodeLines,
@@ -45,11 +53,10 @@ export {
   suggestPermitName,
   uniquePermitName,
 } from "./permitNodes.js";
-export { createOwnerCommands } from "./ownerCommands.js";
 export { handlePrefixMessage } from "./prefix.js";
 export { redisOptionsFromEnv } from "./redis.js";
 export { createRpcServer } from "./rpc.js";
-export { createRpcRouter } from "./rpcRouter.js";
+export { createRpcRouter, RpcRouteRegistry } from "./rpcRouter.js";
 export type { CoreServices, CoreServicesOptions } from "./services.js";
 export { createCoreServices } from "./services.js";
 export { registerShutdownHandlers } from "./shutdown.js";

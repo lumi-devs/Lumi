@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  type UnderlyingDataHelper,
   createScopedDataStore,
+  type UnderlyingDataHelper,
 } from "../../packages/module-kit/src/data.js";
 
 describe("ScopedDataStore", () => {
@@ -54,7 +54,7 @@ describe("ScopedDataStore", () => {
     expect(helper.set).toHaveBeenCalledWith(
       "global",
       "economy",
-      "u1",
+      "user:u1",
       "balance",
       100,
       undefined,

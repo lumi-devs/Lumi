@@ -1,13 +1,18 @@
 import { resolveAudioEnv } from "@lumi/audio";
-import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
+import {
+  type Disposer,
+  defineModule,
+  type ModuleDefinition,
+} from "@lumi/module-kit";
 import { audioCommands } from "./commands.js";
 import { AudioConfigSchema } from "./config.js";
 import { AudioModuleName } from "./constants.js";
 import { connectAudioNodes, destroyLavalink, initLavalink } from "./lavalink.js";
 import { audioInteractionListener, voiceStateListener } from "./listeners.js";
 import { restoreAudioSessions } from "./player.js";
+import { createAudioRpcRoutes } from "./rpc.js";
 import { AudioServerManager } from "./server-manager.js";
-import { getGuildQueue, getVoicePlayer } from "./service.js";
+import { getAudioManager, getGuildQueue, getVoicePlayer } from "./service.js";
 
 let serverManager: AudioServerManager | null = null;
 
@@ -68,7 +73,17 @@ const audioModule: ModuleDefinition = defineModule({
     services.observability.logger.info(
       `[audio] Music module loaded (engine: ${env.engine})`,
     );
-    return [];
+    const disposers: Disposer[] = [];
+    const audioManager = getAudioManager(services);
+    if (services.capabilities) {
+      disposers.push(services.capabilities.provide("audio", audioManager));
+    }
+    if (services.rpc) {
+      for (const route of createAudioRpcRoutes(audioManager)) {
+        disposers.push(services.rpc.registerRoute(route));
+      }
+    }
+    return disposers;
   },
   async onUnload(services) {
     destroyLavalink();

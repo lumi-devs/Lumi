@@ -1,8 +1,8 @@
 import {
   type AudioQueue,
   type AudioTrack,
-  FilterPresets,
   type FilterPresetName,
+  FilterPresets,
 } from "@lumi/audio";
 import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";

@@ -3,6 +3,7 @@ import {
   moduleCommands,
   PermitPanel,
 } from "@lumi/admin";
+import { isMusicEnabled } from "@lumi/audio";
 import {
   boot,
   createAboutCommand,
@@ -26,7 +27,6 @@ import {
   shutdown,
 } from "@lumi/core";
 import { connectDatabase, disconnectDatabase } from "@lumi/db";
-import { AudioManager, isMusicEnabled } from "@lumi/audio";
 import { AddonManager } from "@lumi/downloader";
 import { createModuleLoader } from "@lumi/module-runtime";
 import { type MetricsServer, startMetricsServer } from "@lumi/observability";
@@ -36,7 +36,13 @@ import { PermissionFlagsBits } from "discord.js";
 import { createCommandSync } from "./core/commandSync.js";
 import type { BotServices } from "./core/contracts.js";
 import { createModuleConfigService } from "./core/moduleConfig.js";
-import { CommandRegistry, ModuleHost } from "./core/modules.js";
+import {
+  CapabilityRegistry,
+  CommandRegistry,
+  ComponentRegistry,
+  ModuleHost,
+} from "./core/modules.js";
+import { RpcRouteRegistry } from "./core/rpcRouter.js";
 
 async function main(): Promise<void> {
   logger.info("Starting Lumi v2...");
@@ -108,6 +114,9 @@ async function main(): Promise<void> {
   moduleLoader.addRoot("data/addons", "addon");
 
   const registry = new CommandRegistry();
+  const components = new ComponentRegistry();
+  const capabilities = new CapabilityRegistry();
+  const rpcRegistry = new RpcRouteRegistry();
   const commandSync = createCommandSync({
     client,
     registry,
@@ -138,7 +147,6 @@ async function main(): Promise<void> {
     notify: createAddonNotifier(client),
     runtime: () => host,
   });
-  const audioManager = new AudioManager();
 
   const services: BotServices = {
     client,
@@ -161,13 +169,19 @@ async function main(): Promise<void> {
     ui,
     discord: { PermissionFlagsBits },
     observability: { healthMonitor, logger },
-    audio: audioManager,
+    cacheRoot: coreServices.cacheRoot,
+    invalidation: coreServices.invalidation,
+    capabilities,
+    rpcRegistry,
   };
 
   host = new ModuleHost({
     client,
     loader: moduleLoader,
     registry,
+    components,
+    capabilities,
+    rpcRegistry,
     services,
     logger,
     syncCommands: () => commandSync.syncAll(),
@@ -197,7 +211,7 @@ async function main(): Promise<void> {
       getSyncGuildCommands: () => syncGuildCommands,
       configCache: coreServices.configCache,
       invalidation: coreServices.invalidation,
-      audioManager,
+      rpcRegistry,
     }),
   });
   await rpc.start();
@@ -228,7 +242,7 @@ async function main(): Promise<void> {
 
   host.addStatic([
     ...moduleCommands,
-    createAboutCommand({ client, prisma, redis }),
+    createAboutCommand({ client, prisma, redis, moduleLoader }),
     createPingCommand({ client, prisma }),
     createHelpCommand({
       registry,
@@ -260,6 +274,7 @@ async function main(): Promise<void> {
   registerClientEvents({
     client,
     registry,
+    components,
     moduleLoader,
     services,
     logger,
@@ -267,6 +282,9 @@ async function main(): Promise<void> {
     commandSync,
     guildSync,
     scheduler,
+    trackModuleTask: (moduleName, promise) =>
+      host.trackInFlight(moduleName, promise),
+    onReady: () => host.notifyReady(),
     createPermitPanel: (guildId, interaction) =>
       new PermitPanel({ permitRepo, guildId, interaction, moduleLoader }),
     handleComponentInteraction: handleHubInteraction,

@@ -34,27 +34,80 @@ export interface DataLifecycleService {
 interface DataLifecycleOptions {
   loader: Pick<ModuleLoader, "listAll">;
   services: BotServices;
+  concurrency?: number;
+  timeoutMs?: number;
+}
+
+const DefaultConcurrency = 4;
+const DefaultModuleTimeoutMs = 10_000;
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function mapWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let index = 0;
+
+  async function next(): Promise<void> {
+    while (index < items.length) {
+      const current = items[index++]!;
+      await worker(current);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => next()));
 }
 
 export function createDataLifecycleService(
   options: DataLifecycleOptions,
 ): DataLifecycleService {
-  const { loader, services } = options;
+  const {
+    loader,
+    services,
+    concurrency = DefaultConcurrency,
+    timeoutMs = DefaultModuleTimeoutMs,
+  } = options;
 
   return {
     async exportUserData(guildId, userId): Promise<UserDataExport> {
       const modules: Record<string, unknown> = {};
       const failures: UserDataFailure[] = [];
+      const targets = loader
+        .listAll()
+        .filter((module) => Boolean(module.definition.dataLifecycle?.exportUserData));
 
-      for (const module of loader.listAll()) {
-        const hooks = module.definition.dataLifecycle;
-        if (!hooks?.exportUserData) continue;
+      await mapWithConcurrency(targets, concurrency, async (module) => {
         const name = module.manifest.name;
+        const hook = module.definition.dataLifecycle!.exportUserData!;
         try {
-          modules[name] = await hooks.exportUserData(
-            servicesForModule(services, name),
-            guildId,
-            userId,
+          modules[name] = await withTimeout(
+            hook(servicesForModule(services, name), guildId, userId),
+            timeoutMs,
+            `exportUserData(${name})`,
           );
         } catch (error) {
           failures.push({
@@ -62,7 +115,7 @@ export function createDataLifecycleService(
             error: errorMessage(error),
           });
         }
-      }
+      });
 
       return {
         guildId,
@@ -78,16 +131,18 @@ export function createDataLifecycleService(
       const failures: UserDataFailure[] = [];
       let deleted = 0;
       let anonymised = 0;
+      const targets = loader
+        .listAll()
+        .filter((module) => Boolean(module.definition.dataLifecycle?.deleteUserData));
 
-      for (const module of loader.listAll()) {
-        const hooks = module.definition.dataLifecycle;
-        if (!hooks?.deleteUserData) continue;
+      await mapWithConcurrency(targets, concurrency, async (module) => {
         const name = module.manifest.name;
+        const hook = module.definition.dataLifecycle!.deleteUserData!;
         try {
-          const result = await hooks.deleteUserData(
-            servicesForModule(services, name),
-            guildId,
-            userId,
+          const result = await withTimeout(
+            hook(servicesForModule(services, name), guildId, userId),
+            timeoutMs,
+            `deleteUserData(${name})`,
           );
           modules[name] = result ?? null;
           deleted += result?.deleted ?? 0;
@@ -98,7 +153,7 @@ export function createDataLifecycleService(
             error: errorMessage(error),
           });
         }
-      }
+      });
 
       return {
         guildId,
