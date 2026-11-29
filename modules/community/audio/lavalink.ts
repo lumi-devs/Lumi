@@ -1,31 +1,29 @@
 import { Shoukaku, Connectors, type Player, type Node } from "shoukaku";
 import type { Client } from "discord.js";
-import { FilterPresets, type FilterPresetName } from "@lumi/audio";
+import {
+  FilterPresets,
+  type FilterPresetName,
+  resolveAudioEnv,
+} from "@lumi/audio";
 
 let shoukakuInstance: Shoukaku | null = null;
-let isConnected = false;
 
 export function isLavalinkAvailable(): boolean {
-  if (!isConnected || !shoukakuInstance) return false;
+  if (!shoukakuInstance) return false;
   return [...shoukakuInstance.nodes.values()].some((n) => n.state === 1); // 1 = CONNECTED
 }
 
 export function initLavalink(client: Client): Shoukaku {
   if (shoukakuInstance) return shoukakuInstance;
 
-  const host = process.env.LAVALINK_HOST ?? "127.0.0.1";
-  const port = Number(process.env.LAVALINK_PORT ?? 2333);
-  const password = process.env.LAVALINK_PASSWORD ?? "youshallnotpass";
-  const secure = process.env.LAVALINK_SECURE === "true";
+  const { nodes: envNodes } = resolveAudioEnv();
 
-  const nodes = [
-    {
-      name: "primary-node",
-      url: `${host}:${port}`,
-      auth: password,
-      secure,
-    },
-  ];
+  const nodes = envNodes.map((n) => ({
+    name: n.name,
+    url: `${n.host}:${n.port}`,
+    auth: n.password,
+    secure: n.secure,
+  }));
 
   shoukakuInstance = new Shoukaku(
     new Connectors.DiscordJS(client),
@@ -42,13 +40,15 @@ export function initLavalink(client: Client): Shoukaku {
     },
   );
 
+  const nodeUrlMap = new Map(nodes.map((n) => [n.name, n.url]));
+
   shoukakuInstance.on("ready", (name) => {
-    isConnected = true;
-    console.log(`[shoukaku] Node "${name}" connected at ${host}:${port}`);
+    console.log(
+      `[shoukaku] Node "${name}" connected at ${nodeUrlMap.get(name) ?? "unknown"}`,
+    );
   });
 
   shoukakuInstance.on("disconnect", (name, count) => {
-    isConnected = false;
     console.warn(`[shoukaku] Node "${name}" disconnected. Reconnects left: ${count}`);
   });
 
@@ -65,13 +65,25 @@ export function getShoukaku(): Shoukaku | null {
 
 export function getShoukakuNode(): Node | null {
   if (!shoukakuInstance) return null;
-  const node = [...shoukakuInstance.nodes.values()].find((n) => n.state === 1);
-  return node ?? null;
+  return (
+    shoukakuInstance.getIdealNode() ??
+    [...shoukakuInstance.nodes.values()].find((n) => n.state === 1) ??
+    null
+  );
 }
 
 export function getShoukakuPlayer(guildId: string): Player | null {
   if (!shoukakuInstance) return null;
   return shoukakuInstance.players.get(guildId) ?? null;
+}
+
+export function destroyLavalink(): void {
+  if (!shoukakuInstance) return;
+  for (const node of shoukakuInstance.nodes.values()) {
+    node.disconnect(1000, "Module unloaded");
+  }
+  shoukakuInstance.removeAllListeners();
+  shoukakuInstance = null;
 }
 
 export async function applyPlayerFilter(

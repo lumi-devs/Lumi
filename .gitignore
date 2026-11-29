@@ -8,3 +8,4 @@ packages/db/generated
 *.log
 .DS_Store
 *.tsbuildinfo
+.lumi-audio

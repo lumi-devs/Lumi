@@ -2,6 +2,7 @@ import { uptime } from "node:os";
 import {
   buildSafeActionRows,
   createActionButton,
+  formatStatusBadge,
   makeCard,
   row,
 } from "@lumi/ui";
@@ -16,6 +17,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import type { Redis } from "ioredis";
+import pkg from "../../package.json" with { type: "json" };
 
 interface AboutServices {
   client: Client;
@@ -120,23 +122,29 @@ export function createAboutCommand(services: AboutServices) {
       const redisVersionNumber = redis.replace(/^Redis\s*/, "") || "unknown";
       const runtime =
         typeof Bun !== "undefined"
-          ? `*Bun* v${Bun.version}`
-          : `*Node* ${process.version}`;
+          ? `Bun v${Bun.version}`
+          : `Node ${process.version}`;
+      const pingMs = Math.max(0, Math.round(client.ws.ping));
+      const statusBadge = formatStatusBadge("active", "ONLINE");
 
       const body = [
-        "# __Lumi__\n\n" +
-          "Self-hosted Discord bot for moderation, security, and community tools. Runs on Bun with PostgreSQL and Redis.",
-        "### Instance\n" +
-          `-# ${formatCount(guilds.length)} servers · ${formatCount(members)} members · ${formatCount(channels)} channels\n` +
-          `-# Uptime <t:${bootTime}:R> · host uptime <t:${hostBootTime}:R>\n` +
-          `-# Gateway \`${Math.round(client.ws.ping)}ms\` · memory \`${formatMb(memory.rss)}\` · CPU \`${cpuPercent.toFixed(1)}%\``,
-        "### Runtime\n" +
-          `_Lumi v2.0.0_\n` +
-          `${runtime} · *discord.js* v${discordVersion}\n` +
-          `*PostgreSQL* ${postgres} · *Redis* v${redisVersionNumber}`,
+        `${statusBadge} · Self-hosted modular Discord bot for moderation, security, utility, and audio.`,
+        [
+          "**Instance**",
+          `• **Servers:** \`${formatCount(guilds.length)}\` · **Members:** \`${formatCount(members)}\` · **Channels:** \`${formatCount(channels)}\``,
+          `• **Bot Uptime:** <t:${bootTime}:R> · **Host Uptime:** <t:${hostBootTime}:R>`,
+        ].join("\n"),
+        [
+          "**Performance**",
+          `• **Gateway:** \`${pingMs} ms\` · **Memory:** \`${formatMb(memory.rss)}\` RSS (\`${formatMb(memory.heapUsed)}\` heap) · **CPU:** \`${cpuPercent.toFixed(1)}%\``,
+        ].join("\n"),
+        [
+          "**Stack**",
+          `• \`${runtime}\` · \`discord.js v${discordVersion}\` · \`PostgreSQL ${postgres}\` · \`Redis v${redisVersionNumber}\``,
+        ].join("\n"),
       ];
 
-      const primaryRow = row(
+      const linksRow = row(
         createActionButton({
           url: "https://github.com/lumi-devs/Lumi",
           label: "Source Code",
@@ -144,12 +152,9 @@ export function createAboutCommand(services: AboutServices) {
         }),
         createActionButton({
           url: "https://lumi-devs.github.io/Lumi-docs",
-          label: "Documentation",
+          label: "Docs",
           style: ButtonStyle.Link,
         }),
-      );
-
-      const secondaryRow = row(
         createActionButton({
           url: inviteUrl(client) ?? "https://discord.com/oauth2/authorize",
           label: "Invite",
@@ -162,10 +167,11 @@ export function createAboutCommand(services: AboutServices) {
         }),
       );
 
-      const card = makeCard(undefined, "", body, {
-        hideTitle: true,
+      const card = makeCard(undefined, "Lumi", body, {
+        subtitle: `v${pkg.version} · Modular Platform`,
+        footer: "Lumi V2 — PostgreSQL + Redis + Components V2",
         thumbnailUrl: client.user?.displayAvatarURL({ size: 256 }),
-        actionRows: buildSafeActionRows([primaryRow, secondaryRow]),
+        actionRows: buildSafeActionRows([linksRow]),
         separatorAboveActionRows: true,
       });
 

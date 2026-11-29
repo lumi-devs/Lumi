@@ -12,6 +12,12 @@ export type {
 } from "./types.js";
 export { FilterPresets, type FilterPresetName, type AudioFilterPayload } from "./filters.js";
 export {
+  type AudioEngine,
+  type AudioEnvConfig,
+  isMusicEnabled,
+  resolveAudioEnv,
+} from "./env.js";
+export {
   normalizeTitle,
   calculateTitleSimilarity,
   scaleLogarithmicVolume,

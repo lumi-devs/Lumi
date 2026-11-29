@@ -26,7 +26,7 @@ import {
   shutdown,
 } from "@lumi/core";
 import { connectDatabase, disconnectDatabase } from "@lumi/db";
-import { AudioManager } from "@lumi/audio";
+import { AudioManager, isMusicEnabled } from "@lumi/audio";
 import { AddonManager } from "@lumi/downloader";
 import { createModuleLoader } from "@lumi/module-runtime";
 import { type MetricsServer, startMetricsServer } from "@lumi/observability";
@@ -251,7 +251,11 @@ async function main(): Promise<void> {
     }),
   ]);
 
-  await host.load(await moduleLoader.discover());
+  const discovered = await moduleLoader.discover();
+  const activeModules = isMusicEnabled()
+    ? discovered
+    : discovered.filter((m) => m.manifest.name !== "audio");
+  await host.load(activeModules);
 
   registerClientEvents({
     client,
