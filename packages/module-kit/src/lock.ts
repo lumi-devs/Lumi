@@ -32,7 +32,7 @@ export async function withKeyLock<T>(
   const { deadlineMs = 5_000, lockTtlMs = 30_000, pollMs = 20 } = options;
   const releaseLocal = await acquireLocal(key);
   try {
-    if (!services.helpers.cache.distributed) return await task();
+    if (!services?.helpers?.cache?.distributed) return await task();
 
     const deadline = Date.now() + deadlineMs;
     let release: LockRelease | null = null;

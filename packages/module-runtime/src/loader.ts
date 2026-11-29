@@ -3,10 +3,10 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { logger } from "@lumi/foundation";
 import {
+  createScopedDataStore,
   type Disposer,
   type ModuleDefinition,
   type ModuleServices,
-  createScopedDataStore,
 } from "@lumi/module-kit";
 import { type ModuleManifest, validateManifest } from "./manifest.js";
 
@@ -209,9 +209,30 @@ export class ModuleLoader {
   private services: ModuleServices | null = null;
   private dependents = new Map<string, Set<string>>();
   private readonly botVersion?: string;
+  private servicesResolver?: (moduleName: string) => ModuleServices;
 
   constructor(options: ModuleLoaderOptions = {}) {
     this.botVersion = options.botVersion;
+  }
+
+  setServicesResolver(resolver: (moduleName: string) => ModuleServices): void {
+    this.servicesResolver = resolver;
+  }
+
+  private resolveModuleServices(
+    name: string,
+    base: ModuleServices,
+  ): ModuleServices {
+    if (this.servicesResolver) {
+      return this.servicesResolver(name);
+    }
+    return {
+      ...base,
+      moduleName: name,
+      data: base.helpers?.moduleData
+        ? createScopedDataStore(base.helpers.moduleData, name, base)
+        : base.data,
+    };
   }
   private requireServices(): ModuleServices {
     if (!this.services) {
@@ -482,13 +503,7 @@ export class ModuleLoader {
       return null;
     }
 
-    const moduleServices: ModuleServices = {
-      ...services,
-      moduleName: name,
-      data: services.helpers?.moduleData
-        ? createScopedDataStore(services.helpers.moduleData, name)
-        : services.data,
-    };
+    const moduleServices = this.resolveModuleServices(name, services);
     let disposers: Disposer[] = [];
     try {
       disposers = await module.definition.onLoad(moduleServices);
@@ -681,10 +696,9 @@ export class ModuleLoader {
       );
     }
 
-    const services = this.moduleServices.get(moduleName) ?? {
-      ...this.requireServices(),
-      moduleName,
-    };
+    const services =
+      this.moduleServices.get(moduleName) ??
+      this.resolveModuleServices(moduleName, this.requireServices());
 
     const previousManifest = module.manifest;
     const previousDefinition = module.definition;
