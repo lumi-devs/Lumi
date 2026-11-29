@@ -9,21 +9,31 @@ import {
 } from "@lumi/module-kit";
 import { ephemeralCard } from "@lumi/ui";
 import {
+  ChannelType,
+  type DMChannel,
   type GuildMember,
   type Interaction,
+  type NonThreadGuildBasedChannel,
   SlashCommandBuilder,
   type VoiceState,
 } from "discord.js";
+import { replyError } from "../../shared/replies.js";
 import { canUseTempVcAdmin } from "./access.js";
-import { getTempVcConfig, isModuleEnabled } from "./config.js";
+import {
+  clearConfigCache,
+  getTempVcConfig,
+  isModuleEnabled,
+} from "./config.js";
 import { handleTempVcInteraction } from "./interactions.js";
 import {
   buildControlPanelForChannel,
+  cancelChannelExpiration,
+  clearChannelExpirationTimers,
   clearLocalCreateCooldowns,
+  findTempChannel,
   sweepExpiredTempChannels,
   TempVcConfigSchema,
 } from "./panel.js";
-import { replyError } from "./reply.js";
 import { adminPanelCard } from "./ui-admin.js";
 import { handleVoiceStateChange } from "./voice.js";
 
@@ -138,6 +148,20 @@ const onInteractionListener: ListenerDefinition = {
   },
 };
 
+const onChannelDeleteListener: ListenerDefinition = {
+  event: "channelDelete",
+  async handler(
+    channel: DMChannel | NonThreadGuildBasedChannel,
+    services: ModuleServices,
+  ) {
+    if (channel.type !== ChannelType.GuildVoice) return;
+    cancelChannelExpiration(channel.id);
+    if (await findTempChannel(services, channel.id)) {
+      await services.helpers.utility.tempvc.delete(channel.id);
+    }
+  },
+};
+
 const tempvcModule: ModuleDefinition = defineModule({
   name: "tempvc",
   displayName: "Temporary Voice",
@@ -159,7 +183,11 @@ const tempvcModule: ModuleDefinition = defineModule({
     },
   },
   commands: [tempvcCommand],
-  listeners: [onVoiceStateListener, onInteractionListener],
+  listeners: [
+    onVoiceStateListener,
+    onInteractionListener,
+    onChannelDeleteListener,
+  ],
   tasks: [tempVcSweepTask],
   async onLoad(services) {
     void sweepExpiredTempChannels(services).catch(() => undefined);
@@ -168,6 +196,8 @@ const tempvcModule: ModuleDefinition = defineModule({
   },
   async onUnload(services) {
     clearLocalCreateCooldowns();
+    clearConfigCache();
+    clearChannelExpirationTimers();
     services.observability.logger.info("[tempvc] Module unloaded");
   },
 });

@@ -37,6 +37,76 @@ export type ApplyResult =
       readonly message: string;
     };
 
+const MenuMessageCachePrefix = "role-menus:msg:";
+const GroupCachePrefix = "role-menus:group:";
+const PositiveCacheTtlMs = 60_000;
+const NegativeCacheTtlMs = 30_000;
+const NullCacheSentinel = "__null__";
+
+function menuMessageCacheKey(messageId: string): string {
+  return `${MenuMessageCachePrefix}${messageId}`;
+}
+
+function groupCacheKey(guildId: string, groupId: string): string {
+  return `${GroupCachePrefix}${guildId}:${groupId}`;
+}
+
+async function cachedRecord<T>(
+  services: ModuleServices,
+  key: string,
+  loader: () => Promise<T | null>,
+): Promise<T | null> {
+  const cache = services.helpers.cache;
+  if (cache?.distributed) {
+    try {
+      const raw = await cache.getString(key);
+      if (raw === NullCacheSentinel) return null;
+      if (raw !== null) return JSON.parse(raw) as T;
+    } catch {
+      // Fall through to database loader on Redis or JSON error.
+    }
+  }
+
+  const loaded = (await loader()) ?? null;
+  if (cache?.distributed) {
+    try {
+      if (loaded !== null) {
+        await cache.set(key, loaded, PositiveCacheTtlMs);
+      } else {
+        await cache.setString(key, NullCacheSentinel, NegativeCacheTtlMs);
+      }
+    } catch {
+      // Best-effort cache population.
+    }
+  }
+  return loaded;
+}
+
+/**
+ * Invalidates the cached role menu message lookup for a Discord message ID.
+ */
+export async function invalidateMenuMessageCache(
+  services: ModuleServices,
+  messageId: string,
+): Promise<void> {
+  const cache = services.helpers.cache;
+  if (!cache?.distributed) return;
+  await cache.del(menuMessageCacheKey(messageId)).catch(() => undefined);
+}
+
+/**
+ * Invalidates the cached role menu group lookup for a guild and group ID.
+ */
+export async function invalidateGroupCache(
+  services: ModuleServices,
+  guildId: string,
+  groupId: string,
+): Promise<void> {
+  const cache = services.helpers.cache;
+  if (!cache?.distributed) return;
+  await cache.del(groupCacheKey(guildId, groupId)).catch(() => undefined);
+}
+
 export async function findGroup(
   services: ModuleServices,
   guildId: string,
@@ -45,19 +115,29 @@ export async function findGroup(
   return services.helpers.roleMenus.findGroup(guildId, reference);
 }
 
+/**
+ * Finds a role menu group by ID, using the distributed cache when available.
+ */
 export async function findGroupById(
   services: ModuleServices,
   guildId: string,
   groupId: string,
 ): Promise<GroupRecord | null> {
-  return services.helpers.roleMenus.findGroupById(guildId, groupId);
+  return cachedRecord(services, groupCacheKey(guildId, groupId), () =>
+    services.helpers.roleMenus.findGroupById(guildId, groupId),
+  );
 }
 
+/**
+ * Finds a posted role menu message record by Discord message ID, using negative caching.
+ */
 export async function findMenuMessage(
   services: ModuleServices,
   messageId: string,
 ): Promise<MessageRecord | null> {
-  return services.helpers.roleMenus.findMenuMessage(messageId);
+  return cachedRecord(services, menuMessageCacheKey(messageId), () =>
+    services.helpers.roleMenus.findMenuMessage(messageId),
+  );
 }
 
 export function rulesFor(

@@ -5,13 +5,13 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
+import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
   canActOn,
   getCaseLink,
   getReason,
   isImmune,
-  replyError,
   resolveActor,
 } from "../helpers.js";
 

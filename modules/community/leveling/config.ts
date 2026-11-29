@@ -136,6 +136,37 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+const ConfigCacheTtlMs = 15_000;
+const ConfigCacheMaxEntries = 2_000;
+
+interface ConfigCacheEntry {
+  readonly value: LevelingConfig;
+  readonly expiresAtMs: number;
+}
+
+const configCache = new Map<string, ConfigCacheEntry>();
+
+function setCachedConfig(guildId: string, value: LevelingConfig): void {
+  if (configCache.size >= ConfigCacheMaxEntries && !configCache.has(guildId)) {
+    const oldest = configCache.keys().next().value;
+    if (oldest !== undefined) configCache.delete(oldest);
+  }
+  configCache.delete(guildId);
+  configCache.set(guildId, {
+    value,
+    expiresAtMs: Date.now() + ConfigCacheTtlMs,
+  });
+}
+
+/** Clears the in-memory L1 leveling guild config cache. */
+export function clearLevelingConfigCache(guildId?: string): void {
+  if (guildId) {
+    configCache.delete(guildId);
+    return;
+  }
+  configCache.clear();
+}
+
 interface ConfigServices {
   moduleConfig: {
     read(guildId: string, moduleName: string, key?: string): Promise<unknown>;
@@ -143,10 +174,19 @@ interface ConfigServices {
   moduleName?: string;
 }
 
+/**
+ * Reads and normalizes the guild's leveling configuration, using a short-lived
+ * L1 cache to avoid repeated config reads and parsing on hot message/voice paths.
+ */
 export async function getLevelingConfig(
   services: ConfigServices,
   guildId: string,
 ): Promise<LevelingConfig> {
+  const cached = configCache.get(guildId);
+  if (cached && cached.expiresAtMs > Date.now()) {
+    return cached.value;
+  }
+
   const stored = ((await services.moduleConfig.read(
     guildId,
     services.moduleName ?? LevelingConfigKey,
@@ -154,7 +194,7 @@ export async function getLevelingConfig(
   )) ?? {}) as Record<string, unknown>;
 
   const announceChannel = stored.announceChannel;
-  return {
+  const config: LevelingConfig = {
     levelFormula: isLevelFormula(stored.levelFormula)
       ? stored.levelFormula
       : LevelingDefaults.levelFormula,
@@ -237,6 +277,8 @@ export async function getLevelingConfig(
     ignoredRoles: asIdList(stored.ignoredRoles),
     whitelistedRoles: asIdList(stored.whitelistedRoles),
   };
+  setCachedConfig(guildId, config);
+  return config;
 }
 
 export function channelEarnsXp(

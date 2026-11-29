@@ -1,8 +1,6 @@
 import type { CardReply } from "@lumi/ui";
 import type { TempVcInteraction } from "./types.js";
 
-export { replyError, replySuccess } from "../../shared/replies.js";
-
 export async function showCard(
   interaction: TempVcInteraction,
   card: CardReply,

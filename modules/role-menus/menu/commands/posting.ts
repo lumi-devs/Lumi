@@ -101,7 +101,6 @@ export async function refreshGroup(
   for (const message of messages) {
     const outcome = await refreshRoleMenuMessage(
       services,
-      interaction.guild!,
       group,
       group.options,
       message,

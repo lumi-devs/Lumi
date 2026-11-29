@@ -8,6 +8,7 @@ import {
 } from "@lumi/ui";
 import type { Guild, Message } from "discord.js";
 import { MaxReactionOptions, reactionMatchesEmoji } from "./reactions.js";
+import { invalidateMenuMessageCache } from "./service.js";
 import {
   buildRoleMenuCard,
   type MenuGroup,
@@ -117,6 +118,7 @@ export async function postRoleMenu(
       messageId: message.id,
       style,
     });
+    await invalidateMenuMessageCache(services, message.id);
   } catch (error) {
     services.observability?.logger?.warn?.("role menu message record failed", {
       guildId: guild.id,
@@ -131,9 +133,11 @@ export async function postRoleMenu(
   return { channelId: channel.id, messageId: message.id };
 }
 
+/**
+ * Refreshes a posted role menu message, or deletes its DB record if the channel/message is missing.
+ */
 export async function refreshRoleMenuMessage(
   services: ModuleServices,
-  _guild: Guild,
   group: MenuGroup,
   options: readonly MenuOption[],
   record: {
@@ -148,6 +152,7 @@ export async function refreshRoleMenuMessage(
     .catch(() => null);
   if (!isReadable(channel)) {
     await services.helpers.roleMenus.deleteMenuMessage(record.id);
+    await invalidateMenuMessageCache(services, record.messageId);
     return "deleted";
   }
 
@@ -156,6 +161,7 @@ export async function refreshRoleMenuMessage(
     .catch(() => null);
   if (!message) {
     await services.helpers.roleMenus.deleteMenuMessage(record.id);
+    await invalidateMenuMessageCache(services, record.messageId);
     return "deleted";
   }
 

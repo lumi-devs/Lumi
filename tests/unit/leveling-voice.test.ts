@@ -1,6 +1,8 @@
 import type { VoiceState } from "discord.js";
 import { describe, expect, it } from "vitest";
 import {
+  clearVoiceSessions,
+  flushSoloChannelSession,
   isAudible,
   voiceAudibleTransition,
 } from "../../modules/community/leveling/voice-sessions.ts";
@@ -99,5 +101,61 @@ describe("voiceAudibleTransition", () => {
     expect(
       voiceAudibleTransition(guildId, userId, true, true, 2_000),
     ).toBeNull();
+  });
+});
+
+describe("flushSoloChannelSession", () => {
+  it("closes the remaining human's session when only 1 human stays in oldState.channel", () => {
+    clearVoiceSessions();
+    const guildId = "solo-guild";
+    voiceAudibleTransition(guildId, "alice", false, true, 1_000);
+
+    const members = new Map<string, { id: string; user: { bot: boolean } }>();
+    members.set("alice", { id: "alice", user: { bot: false } });
+    members.set("bot-1", { id: "bot-1", user: { bot: true } });
+
+    const oldState = {
+      channelId: "voice-1",
+      channel: { isVoiceBased: () => true, members },
+    } as unknown as VoiceState;
+    const newState = { channelId: null } as unknown as VoiceState;
+
+    const flushed = flushSoloChannelSession(
+      guildId,
+      oldState,
+      newState,
+      "bob",
+      61_000,
+    );
+    expect(flushed?.member.id).toBe("alice");
+    expect(flushed?.elapsedMs).toBe(60_000);
+
+    // Subsequent transition for alice should not re-accrue solo time
+    expect(
+      voiceAudibleTransition(guildId, "alice", true, false, 121_000),
+    ).toBeNull();
+  });
+
+  it("does nothing when 2+ humans remain in oldState.channel", () => {
+    clearVoiceSessions();
+    const guildId = "multi-guild";
+    voiceAudibleTransition(guildId, "alice", false, true, 1_000);
+
+    const members = new Map<string, { id: string; user: { bot: boolean } }>();
+    members.set("alice", { id: "alice", user: { bot: false } });
+    members.set("charlie", { id: "charlie", user: { bot: false } });
+
+    const oldState = {
+      channelId: "voice-1",
+      channel: { isVoiceBased: () => true, members },
+    } as unknown as VoiceState;
+    const newState = { channelId: null } as unknown as VoiceState;
+
+    expect(
+      flushSoloChannelSession(guildId, oldState, newState, "bob", 61_000),
+    ).toBeNull();
+    expect(
+      voiceAudibleTransition(guildId, "alice", true, false, 121_000),
+    ).toBe(120_000);
   });
 });

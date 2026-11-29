@@ -21,13 +21,24 @@ import {
 } from "discord.js";
 
 import {
+  clearLoggingConfigCache,
   getLoggingConfig,
   isLoggingEnabled,
+  type LoggingConfig,
   LoggingConfigKey,
   LoggingConfigSchema,
 } from "./config.js";
 import { fencedCode, inlineCode } from "./format.js";
 import { isIgnored, sendLog } from "./services.js";
+
+async function saveLoggingConfig(
+  services: ModuleServices,
+  guildId: string,
+  config: LoggingConfig,
+): Promise<void> {
+  await services.config.set(guildId, LoggingConfigKey, config);
+  clearLoggingConfigCache(guildId);
+}
 
 function eventCard(
   title: string,
@@ -139,8 +150,10 @@ const loggingConfigDef: CommandDefinition = {
         }
         const key = logChannelKey(type);
         if (!key) return;
-        config[key] = channel.id;
-        await services.config.set(guildId, LoggingConfigKey, config);
+        await saveLoggingConfig(services, guildId, {
+          ...config,
+          [key]: channel.id,
+        });
         await interaction.reply(
           ephemeralCard(
             makeSuccessCard("Log channel set", [
@@ -155,8 +168,9 @@ const loggingConfigDef: CommandDefinition = {
         const type = interaction.options.getString("type", true);
         const key = logChannelKey(type);
         if (!key) return;
-        delete config[key];
-        await services.config.set(guildId, LoggingConfigKey, config);
+        const nextConfig: LoggingConfig = { ...config };
+        delete nextConfig[key];
+        await saveLoggingConfig(services, guildId, nextConfig);
         await interaction.reply(
           ephemeralCard(
             makeSuccessCard("Log channel removed", [`**Type**\n${type}`]),
@@ -174,9 +188,13 @@ const loggingConfigDef: CommandDefinition = {
           );
           return;
         }
-        if (!config.ignoredChannels.includes(channel.id))
-          config.ignoredChannels.push(channel.id);
-        await services.config.set(guildId, LoggingConfigKey, config);
+        const ignoredChannels = config.ignoredChannels.includes(channel.id)
+          ? config.ignoredChannels
+          : [...config.ignoredChannels, channel.id];
+        await saveLoggingConfig(services, guildId, {
+          ...config,
+          ignoredChannels,
+        });
         await interaction.reply(
           ephemeralCard(
             makeSuccessCard("Channel ignored", [`**Channel**\n${channel}`]),
@@ -194,10 +212,12 @@ const loggingConfigDef: CommandDefinition = {
           );
           return;
         }
-        config.ignoredChannels = config.ignoredChannels.filter(
-          (id) => id !== channel.id,
-        );
-        await services.config.set(guildId, LoggingConfigKey, config);
+        await saveLoggingConfig(services, guildId, {
+          ...config,
+          ignoredChannels: config.ignoredChannels.filter(
+            (id) => id !== channel.id,
+          ),
+        });
         await interaction.reply(
           ephemeralCard(
             makeSuccessCard("Channel unignored", [`**Channel**\n${channel}`]),
@@ -239,7 +259,7 @@ const onMessageCreateListener: ListenerDefinition = {
     if (!isLoggingEnabled(services, guildId)) return;
     const config = await getLoggingConfig(services, guildId);
 
-    if (isIgnored(message, config)) return;
+    if (!config.messageLogChannel || isIgnored(message, config)) return;
 
     const card = eventCard(
       "📨 Message Sent",
@@ -270,7 +290,7 @@ const onMessageUpdateListener: ListenerDefinition = {
     if (!isLoggingEnabled(services, guildId)) return;
     const config = await getLoggingConfig(services, guildId);
 
-    if (isIgnored(newMessage, config)) return;
+    if (!config.editLogChannel || isIgnored(newMessage, config)) return;
 
     const card = eventCard(
       "✏️ Message Edited",
@@ -297,7 +317,7 @@ const onMessageDeleteListener: ListenerDefinition = {
     if (!isLoggingEnabled(services, guildId)) return;
     const config = await getLoggingConfig(services, guildId);
 
-    if (isIgnored(message, config)) return;
+    if (!config.deleteLogChannel || isIgnored(message, config)) return;
 
     const card = eventCard(
       "🗑️ Message Deleted",
@@ -398,6 +418,7 @@ const loggingModule: ModuleDefinition = defineModule({
     return [];
   },
   async onUnload(services) {
+    clearLoggingConfigCache();
     services.observability.logger.info("[logging] Module unloaded");
   },
 });

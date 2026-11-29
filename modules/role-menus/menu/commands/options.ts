@@ -9,7 +9,7 @@ import {
   resolveActorMember,
 } from "../../../shared/roles.js";
 import type { RoleMenusConfig } from "../config.js";
-import type { GroupRecord } from "../service.js";
+import { type GroupRecord, invalidateGroupCache } from "../service.js";
 
 export async function addOption(
   interaction: ChatInputCommandInteraction,
@@ -128,6 +128,7 @@ export async function addOption(
     description,
     position,
   });
+  await invalidateGroupCache(services, group.guildId, group.id);
 
   await interaction.reply(
     ephemeralCard(
@@ -159,6 +160,7 @@ export async function removeOption(
   }
 
   await services.helpers.roleMenus.deleteOption(option.id);
+  await invalidateGroupCache(services, group.guildId, group.id);
   await services.helpers.roleMenus
     .deleteTempRolesForRole(group.guildId, option.roleId)
     .catch(() => undefined);

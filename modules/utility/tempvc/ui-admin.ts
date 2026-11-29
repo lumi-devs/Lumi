@@ -236,6 +236,12 @@ const configEditOptions = [
     description: "Milliseconds before an empty channel is deleted",
   },
   {
+    label: "Create Cooldown",
+    value: "createCooldownMs",
+    emoji: "⏳",
+    description: "Milliseconds between channel creations (0 = off)",
+  },
+  {
     label: "Delete On Owner Leave",
     value: "ownerLeaveDelete",
     emoji: "🚪",
@@ -256,6 +262,7 @@ export function configPanelCard(
     `**Max Channels** ${config.maxChannels}`,
     `**Max Per User** ${config.maxPerUser}`,
     `**Empty Timeout** ${Math.round(config.emptyTimeoutMs / 1000)}s`,
+    `**Create Cooldown** ${Math.round(config.createCooldownMs / 1000)}s`,
     `**Delete On Owner Leave** ${config.ownerLeaveDelete ? "Enabled" : "Disabled"}`,
   ].filter(Boolean);
 

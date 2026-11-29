@@ -17,24 +17,6 @@ import {
   TextInputStyle,
 } from "discord.js";
 import {
-  type AutoroleConfig,
-  getAutoroleConfig,
-  saveAutoroleConfig,
-} from "./config.js";
-import {
-  evaluateAutoroleCandidate,
-  selectRolesToAssign,
-} from "./logic.js";
-import {
-  cancelPendingAutoroles,
-  countPendingAutoroles,
-  enqueueAutorole,
-  processPendingAutoroles,
-} from "./store.js";
-import { fetchMember } from "../../shared/roles.js";
-import type { BotServices } from "../../../src/core/contracts.js";
-import { servicesForModule } from "../../../src/core/modules.js";
-import {
   backButton,
   type HubInteraction,
   type ModuleActionParams,
@@ -51,6 +33,24 @@ import {
   replyOrUpdate,
   roleMentions,
 } from "../../../src/admin/panel/roles/shared.js";
+import type { BotServices } from "../../../src/core/contracts.js";
+import { servicesForModule } from "../../../src/core/modules.js";
+import { fetchMember } from "../../shared/roles.js";
+import {
+  type AutoroleConfig,
+  getAutoroleConfig,
+  saveAutoroleConfig,
+} from "./config.js";
+import {
+  evaluateAutoroleCandidate,
+  selectRolesToAssign,
+} from "./logic.js";
+import {
+  cancelPendingAutoroles,
+  countPendingAutoroles,
+  enqueueAutorole,
+  processPendingAutoroles,
+} from "./store.js";
 
 export { AutoroleModuleName } from "./config.js";
 

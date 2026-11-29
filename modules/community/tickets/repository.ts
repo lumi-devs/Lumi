@@ -110,16 +110,130 @@ export function attachmentMetadata(attachments: unknown): AttachmentMetadata[] {
     }));
 }
 
+const ChannelCachePrefix = "lumi:tickets:ch:";
+const ChannelL1TtlMs = 5_000;
+const ChannelPositiveTtlMs = 60_000;
+const ChannelNegativeTtlMs = 30_000;
+const ChannelMaxEntries = 5_000;
+const NullSentinel = "__null__";
+
+interface ChannelL1Entry {
+  readonly value: TicketRecord | null;
+  readonly expiresAtMs: number;
+}
+
+const channelL1 = new Map<string, ChannelL1Entry>();
+const channelInflight = new Map<string, Promise<TicketRecord | null>>();
+
+function getChannelL1(channelId: string): ChannelL1Entry | undefined {
+  const entry = channelL1.get(channelId);
+  if (!entry) return undefined;
+  if (entry.expiresAtMs <= Date.now()) {
+    channelL1.delete(channelId);
+    return undefined;
+  }
+  return entry;
+}
+
+function setChannelL1(
+  channelId: string,
+  value: TicketRecord | null,
+  ttlMs: number,
+): void {
+  if (channelL1.size >= ChannelMaxEntries && !channelL1.has(channelId)) {
+    const oldestKey = channelL1.keys().next().value;
+    if (oldestKey !== undefined) channelL1.delete(oldestKey);
+  }
+  channelL1.delete(channelId);
+  channelL1.set(channelId, { value, expiresAtMs: Date.now() + ttlMs });
+}
+
+/**
+ * Invalidates both L1 and L2 cached ticket lookups for a thread channel.
+ */
+export async function invalidateTicketChannelCache(
+  services: ModuleServices,
+  channelId: string,
+): Promise<void> {
+  channelL1.delete(channelId);
+  const cache = services.helpers?.cache;
+  if (cache?.distributed) {
+    await cache.del(`${ChannelCachePrefix}${channelId}`).catch(() => undefined);
+  }
+}
+
+/**
+ * Clears the process-local L1 channel-to-ticket cache on module unload.
+ */
+export function clearTicketChannelCache(): void {
+  channelL1.clear();
+  channelInflight.clear();
+}
+
+/**
+ * Looks up a ticket by Discord channel/thread ID using a bounded L1+L2 cache
+ * with negative caching and singleflight request coalescing.
+ */
 export async function findTicketByChannel(
   services: ModuleServices,
   channelId: string,
 ): Promise<TicketRecord | null> {
+  const hit = getChannelL1(channelId);
+  if (hit !== undefined) return hit.value;
+
+  const existingFlight = channelInflight.get(channelId);
+  if (existingFlight) return existingFlight;
+
+  const cache = services.helpers?.cache;
+  const redisKey = `${ChannelCachePrefix}${channelId}`;
+
+  const flight = (async (): Promise<TicketRecord | null> => {
+    if (cache?.distributed) {
+      try {
+        const raw = await cache.getString(redisKey);
+        if (raw === NullSentinel) {
+          setChannelL1(channelId, null, ChannelL1TtlMs);
+          return null;
+        }
+        if (raw !== null) {
+          const parsed = JSON.parse(raw) as TicketRecord;
+          setChannelL1(channelId, parsed, ChannelL1TtlMs);
+          return parsed;
+        }
+      } catch {
+        // Fall through to DB lookup on Redis or JSON error.
+      }
+    }
+
+    try {
+      const record = (await services.helpers.tickets.findTicketByChannel(
+        channelId,
+      )) as TicketRecord | null;
+      const l2Ttl =
+        record !== null ? ChannelPositiveTtlMs : ChannelNegativeTtlMs;
+      setChannelL1(channelId, record, ChannelL1TtlMs);
+      if (cache?.distributed) {
+        if (record !== null) {
+          await cache.set(redisKey, record, l2Ttl).catch(() => undefined);
+        } else {
+          await cache
+            .setString(redisKey, NullSentinel, l2Ttl)
+            .catch(() => undefined);
+        }
+      }
+      return record;
+    } catch {
+      return null;
+    }
+  })();
+
+  channelInflight.set(channelId, flight);
   try {
-    return (await services.helpers.tickets.findTicketByChannel(
-      channelId,
-    )) as TicketRecord | null;
-  } catch {
-    return null;
+    return await flight;
+  } finally {
+    if (channelInflight.get(channelId) === flight) {
+      channelInflight.delete(channelId);
+    }
   }
 }
 

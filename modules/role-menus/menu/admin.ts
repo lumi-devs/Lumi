@@ -15,12 +15,43 @@ import {
   ButtonStyle,
   ChannelType,
   type MessageActionRowComponentBuilder,
-  type ModalSubmitInteraction,
   ModalBuilder,
+  type ModalSubmitInteraction,
   PermissionFlagsBits,
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
+import {
+  backButton,
+  cut,
+  type HubInteraction,
+  type ModuleActionParams,
+  type PanelInteraction,
+  panelOptions,
+  showPanel,
+} from "../../../src/admin/panel/common.js";
+import {
+  booleanLabel,
+  guildChannel,
+  MaxGroupOptions,
+  MaxReactionOptions,
+  MaxRoleOptions,
+  moduleBackButton,
+  pageButtons,
+  pageItems,
+  pageNumber,
+  pageTotal,
+  postCard,
+  RoleMenusModuleName,
+  replyOrUpdate,
+  styleLabel,
+} from "../../../src/admin/panel/roles/shared.js";
+import type { BotServices } from "../../../src/core/contracts.js";
+import { servicesForModule } from "../../../src/core/modules.js";
+import {
+  canActorManageGuildRole,
+  resolveActorMember,
+} from "../../shared/roles.js";
 import {
   getRoleMenusConfig,
   MaxTempDurationSeconds,
@@ -32,44 +63,16 @@ import {
   type SendableChannel,
 } from "./posting.js";
 import { formatTempDuration } from "./selection.js";
-import type { GroupRecord } from "./service.js";
+import {
+  findGroupById,
+  type GroupRecord,
+  invalidateGroupCache,
+  invalidateMenuMessageCache,
+} from "./service.js";
 import {
   groupMode,
   type RoleMenuStyle,
 } from "./ui.js";
-import {
-  backButton,
-  cut,
-  type HubInteraction,
-  type ModuleActionParams,
-  type PanelInteraction,
-  panelOptions,
-  showPanel,
-} from "../../../src/admin/panel/common.js";
-import type { BotServices } from "../../../src/core/contracts.js";
-import { servicesForModule } from "../../../src/core/modules.js";
-import {
-  canActorManageGuildRole,
-  resolveActorMember,
-} from "../../shared/roles.js";
-import {
-  MaxGroupOptions,
-  MaxReactionOptions,
-  MaxRoleOptions,
-  RoleMenusModuleName,
-  booleanLabel,
-  guildChannel,
-  moduleBackButton,
-  pageButtons,
-  pageItems,
-  pageNumber,
-  pageTotal,
-  postCard,
-  replyOrUpdate,
-  styleLabel,
-} from "../../../src/admin/panel/roles/shared.js";
-
-export { RoleMenusModuleName } from "../../../src/admin/panel/roles/shared.js";
 
 function groupSummary(group: {
   readonly name: string;
@@ -263,7 +266,8 @@ export async function renderRoleMenuGroup(
   notice?: string,
 ): Promise<CardReply> {
   const guildId = interaction.guildId!;
-  const group = await services.helpers.roleMenus.findGroupById(
+  const group = await findGroupById(
+    servicesForModule(services),
     guildId,
     groupId,
   );
@@ -388,7 +392,8 @@ export async function renderRoleMenuPost(
   notice?: string,
 ): Promise<CardReply> {
   const guildId = interaction.guildId!;
-  const group = await services.helpers.roleMenus.findGroupById(
+  const group = await findGroupById(
+    servicesForModule(services),
     guildId,
     groupId,
   );
@@ -436,7 +441,6 @@ export async function renderRoleMenuPost(
 
 export async function renderRoleMenuDelete(
   interaction: HubInteraction,
-  _services: BotServices,
   group: GroupRecord,
   page = 0,
 ): Promise<CardReply> {
@@ -485,6 +489,10 @@ export async function deleteGroup(
       .catch(() => undefined);
   }
   await services.helpers.roleMenus.deleteGroup(group.id);
+  await invalidateGroupCache(module, group.guildId, group.id);
+  for (const message of messages) {
+    await invalidateMenuMessageCache(module, message.messageId);
+  }
   return messages.length;
 }
 
@@ -684,6 +692,7 @@ export async function editRoleMenuGroup(
     maxSelections: max,
     tempDurationSeconds: temp,
   });
+  await invalidateGroupCache(servicesForModule(services), guildId, group.id);
   await replyOrUpdate(
     interaction,
     await renderRoleMenuGroup(
@@ -743,7 +752,8 @@ export async function handleRoleMenusAction(
       }
       case "rmedit": {
         if (!interaction.isButton()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -756,7 +766,8 @@ export async function handleRoleMenusAction(
       case "rmaddrole": {
         if (!interaction.isRoleSelectMenu()) return true;
         const roleId = interaction.values[0];
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -831,6 +842,11 @@ export async function handleRoleMenusAction(
           description: null,
           position,
         });
+        await invalidateGroupCache(
+          servicesForModule(services),
+          guildId,
+          group.id,
+        );
         await showPanel(interaction, () =>
           renderRoleMenuGroup(
             interaction,
@@ -844,7 +860,8 @@ export async function handleRoleMenusAction(
       }
       case "rmdelopt": {
         if (!interaction.isStringSelectMenu()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -859,6 +876,13 @@ export async function handleRoleMenusAction(
             .deleteTempRolesForRole(group.guildId, option.roleId)
             .catch(() => undefined);
         }
+        if (options.length > 0) {
+          await invalidateGroupCache(
+            servicesForModule(services),
+            guildId,
+            group.id,
+          );
+        }
         await showPanel(interaction, () =>
           renderRoleMenuGroup(
             interaction,
@@ -872,7 +896,8 @@ export async function handleRoleMenusAction(
       }
       case "rmtoggle": {
         if (!interaction.isButton()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -883,6 +908,11 @@ export async function handleRoleMenusAction(
         await services.helpers.roleMenus.updateGroup(group.id, {
           [field]: !current,
         });
+        await invalidateGroupCache(
+          servicesForModule(services),
+          guildId,
+          group.id,
+        );
         await showPanel(interaction, () =>
           renderRoleMenuGroup(
             interaction,
@@ -896,7 +926,8 @@ export async function handleRoleMenusAction(
       }
       case "rmrefresh": {
         if (!interaction.isButton()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -910,7 +941,6 @@ export async function handleRoleMenusAction(
         for (const message of messages) {
           const outcome = await refreshRoleMenuMessage(
             servicesForModule(services),
-            interaction.guild!,
             group,
             group.options,
             message,
@@ -932,19 +962,21 @@ export async function handleRoleMenusAction(
       }
       case "rmdelete": {
         if (!interaction.isButton()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
         if (!group) return true;
         await showPanel(interaction, () =>
-          renderRoleMenuDelete(interaction, services, group, pageNumber(extra)),
+          renderRoleMenuDelete(interaction, group, pageNumber(extra)),
         );
         return true;
       }
       case "rmdelconfirm": {
         if (!interaction.isButton()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -970,7 +1002,8 @@ export async function handleRoleMenusAction(
       case "rmpoststyle": {
         if (!interaction.isStringSelectMenu()) return true;
         const style = interaction.values[0] as RoleMenuStyle;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -1012,7 +1045,8 @@ export async function handleRoleMenusAction(
       }
       case "rmpostchan": {
         if (!interaction.isChannelSelectMenu()) return true;
-        const group = await services.helpers.roleMenus.findGroupById(
+        const group = await findGroupById(
+          servicesForModule(services),
           guildId,
           target,
         );
@@ -1060,14 +1094,10 @@ export async function handleRoleMenusAction(
         await showPanel(interaction, async () => card);
         return true;
       }
-      case "rmmodalcreate":
-      case "rmmodaledit":
-        return false;
       default:
         return false;
     }
   }
-
 
   return false;
 }
@@ -1091,7 +1121,8 @@ export async function handleRoleMenusModal(
 
   if (action === "rmmodaledit") {
     const groupId = parts[2];
-    const group = await services.helpers.roleMenus.findGroupById(
+    const group = await findGroupById(
+      servicesForModule(services),
       guildId,
       groupId,
     );

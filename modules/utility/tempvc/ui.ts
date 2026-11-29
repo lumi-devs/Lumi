@@ -16,6 +16,7 @@ export interface ControlPanelState {
   channelName: string;
   ownerId: string;
   userLimit: number;
+  bitrate: number;
   memberCount: number;
   locked: boolean;
   hidden: boolean;
@@ -24,6 +25,10 @@ export interface ControlPanelState {
 
 export const limitLabel = (limit: number): string =>
   limit === 0 ? "Unlimited" : String(limit);
+
+/** Formats a Discord voice bitrate in bps as a human-readable kbps label. */
+export const bitrateLabel = (bitrate: number): string =>
+  `${Math.round(bitrate / 1000)} kbps`;
 
 const memberActionMeta: Record<
   MemberAction,
@@ -79,11 +84,12 @@ const memberActionMeta: Record<
   },
 };
 
+/** Renders the main temporary voice channel control panel card. */
 export function controlPanelCard(
   state: ControlPanelState,
   notice?: string,
 ): CardReply {
-  const badges = [
+  const badgeList = [
     formatStatusBadge(
       state.locked ? "warning" : "success",
       state.locked ? "LOCKED" : "UNLOCKED",
@@ -92,14 +98,16 @@ export function controlPanelCard(
       state.hidden ? "disabled" : "active",
       state.hidden ? "HIDDEN" : "VISIBLE",
     ),
-  ].join(" ");
+  ];
+  if (!state.ownerPresent) {
+    badgeList.push(formatStatusBadge("warning", "OWNER AWAY"));
+  }
+  const badges = badgeList.join(" ");
 
   const body = [
     badges,
-    `**Channel** <#${state.channelId}>`,
-    `**Owner** <@${state.ownerId}>`,
-    `**User Limit** ${limitLabel(state.userLimit)}`,
-    `**Connected** ${state.memberCount}`,
+    `**Channel** <#${state.channelId}> · **Owner** <@${state.ownerId}>`,
+    `**Members** ${state.memberCount} / ${limitLabel(state.userLimit)} · **Bitrate** ${bitrateLabel(state.bitrate)}`,
   ];
   if (notice) body.unshift(notice);
 
@@ -110,48 +118,51 @@ export function controlPanelCard(
     separatorAboveActionRows: true,
     actionRows: [
       row(
+        createActionButton({
+          customId: TempVcIds.lockToggle(state.channelId),
+          label: state.locked ? "Unlock" : "Lock",
+          emoji: state.locked ? "🔓" : "🔒",
+          style: state.locked ? ButtonStyle.Primary : ButtonStyle.Secondary,
+        }),
+        createActionButton({
+          customId: TempVcIds.hideToggle(state.channelId),
+          label: state.hidden ? "Unhide" : "Hide",
+          emoji: state.hidden ? "👁️" : "🙈",
+          style: state.hidden ? ButtonStyle.Primary : ButtonStyle.Secondary,
+        }),
+        createActionButton({
+          customId: TempVcIds.renameBtn(state.channelId),
+          label: "Rename",
+          emoji: "✏️",
+          style: ButtonStyle.Secondary,
+        }),
+        createActionButton({
+          customId: TempVcIds.limitBtn(state.channelId),
+          label: "Limit",
+          emoji: "🔢",
+          style: ButtonStyle.Secondary,
+        }),
+        createActionButton({
+          customId: TempVcIds.claim(state.channelId),
+          label: "Claim",
+          emoji: "👑",
+          style: state.ownerPresent ? ButtonStyle.Secondary : ButtonStyle.Success,
+          disabled: state.ownerPresent,
+        }),
+      ),
+      row(
         createStringSelectMenu({
           customId: TempVcIds.panel(state.channelId),
-          placeholder: "Choose an action...",
+          placeholder: "More actions...",
           options: [
             {
-              label: "Rename Channel",
-              value: "rename",
-              emoji: "✏️",
-              description: "Change the channel name",
+              label: "Set Bitrate",
+              value: "bitrate",
+              emoji: "🎚️",
+              description: "Adjust audio quality for this channel",
             },
             {
-              label: "Set User Limit",
-              value: "limit",
-              emoji: "🔢",
-              description: "Change how many members can connect",
-            },
-            {
-              label: "Lock Channel",
-              value: "lock",
-              emoji: "🔒",
-              description: "Prevent new members from connecting",
-            },
-            {
-              label: "Unlock Channel",
-              value: "unlock",
-              emoji: "🔓",
-              description: "Allow members to connect again",
-            },
-            {
-              label: "Hide Channel",
-              value: "hide",
-              emoji: "🙈",
-              description: "Hide the channel from the server",
-            },
-            {
-              label: "Unhide Channel",
-              value: "unhide",
-              emoji: "👁️",
-              description: "Make the channel visible again",
-            },
-            {
-              label: "Kick Members",
+              label: "Kick Member",
               value: "kick",
               emoji: "👢",
               description: "Disconnect a member from the channel",
@@ -195,13 +206,52 @@ export function controlPanelCard(
           ],
         }),
       ),
+    ],
+  });
+}
+
+const BitratePresets = [32000, 64000, 96000, 128000, 256000, 384000] as const;
+
+/** Renders the bitrate selection card for a temporary voice channel. */
+export function bitrateCard(
+  state: ControlPanelState,
+  maxBitrate: number,
+  notice?: string,
+): CardReply {
+  const filtered = BitratePresets.filter((b) => b <= maxBitrate);
+  const presets =
+    filtered.length > 0 ? filtered : [maxBitrate > 0 ? maxBitrate : 64000];
+  const body = [
+    notice ?? `Current bitrate: **${bitrateLabel(state.bitrate)}**`,
+    `Server maximum: **${bitrateLabel(maxBitrate)}**`,
+    `Channel: <#${state.channelId}>`,
+  ].filter(Boolean);
+
+  return makeCard(undefined, "🎚️ Set Bitrate", body, {
+    breadcrumbs: ["Temp VC", state.channelName, "Bitrate"],
+    footer: "Higher bitrates improve audio quality for listeners",
+    separatorAboveActionRows: true,
+    actionRows: [
+      row(
+        createStringSelectMenu({
+          customId: TempVcIds.bitratePick(state.channelId),
+          placeholder: "Choose a bitrate...",
+          options: presets.map((b) => ({
+            label: bitrateLabel(b),
+            value: String(b),
+            emoji: "🎚️",
+            description:
+              b === state.bitrate
+                ? "Current bitrate"
+                : `Set bitrate to ${bitrateLabel(b)}`,
+          })),
+        }),
+      ),
       row(
         createActionButton({
-          customId: TempVcIds.claim(state.channelId),
-          label: "Claim Ownership",
-          emoji: "👑",
+          customId: TempVcIds.refresh(state.channelId),
+          label: "← Back",
           style: ButtonStyle.Secondary,
-          disabled: state.ownerPresent,
         }),
       ),
     ],

@@ -11,6 +11,7 @@ import { TicketsConfigSchema } from "./config.js";
 import { TicketsModuleName } from "./constants.js";
 import { handleTicketInteraction } from "./interactions.js";
 import { ticketMessageListener } from "./listeners.js";
+import { clearTicketChannelCache } from "./repository.js";
 import { clearTicketSessions } from "./sessions.js";
 import {
   sweepExpiredClosedTickets,
@@ -67,6 +68,7 @@ const ticketsModule: ModuleDefinition = defineModule({
   },
   async onUnload(services) {
     clearTicketSessions();
+    clearTicketChannelCache();
     services.observability.logger.info("[tickets] Module unloaded");
   },
 });

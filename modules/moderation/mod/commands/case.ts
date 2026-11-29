@@ -18,8 +18,8 @@ import {
   type Client,
   SlashCommandBuilder,
 } from "discord.js";
+import { replyError } from "../../../shared/replies.js";
 import { ModerationModuleName } from "../constants.js";
-import { replyError } from "../helpers.js";
 
 export const caseDef: CommandDefinition = {
   data: new SlashCommandBuilder()

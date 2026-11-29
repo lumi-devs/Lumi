@@ -43,12 +43,45 @@ const AfkConfigSchema = z.object({
 type AfkConfig = z.infer<typeof AfkConfigSchema>;
 
 const AfkConfigKey = "afk";
+const AfkConfigCacheTtlMs = 15_000;
+const AfkConfigCacheMaxEntries = 2_000;
+
+interface AfkConfigCacheEntry {
+  readonly value: AfkConfig;
+  readonly expiresAtMs: number;
+}
+
+const afkConfigCache = new Map<string, AfkConfigCacheEntry>();
+
+function setAfkConfigCache(guildId: string, value: AfkConfig): void {
+  if (
+    afkConfigCache.size >= AfkConfigCacheMaxEntries &&
+    !afkConfigCache.has(guildId)
+  ) {
+    const oldestKey = afkConfigCache.keys().next().value;
+    if (oldestKey !== undefined) afkConfigCache.delete(oldestKey);
+  }
+  afkConfigCache.delete(guildId);
+  afkConfigCache.set(guildId, {
+    value,
+    expiresAtMs: Date.now() + AfkConfigCacheTtlMs,
+  });
+}
 
 const getAfkConfig = async (
   services: ModuleServices,
   guildId: string,
 ): Promise<AfkConfig> => {
+  const cached = afkConfigCache.get(guildId);
+  if (cached) {
+    if (cached.expiresAtMs > Date.now()) {
+      return cached.value;
+    }
+    afkConfigCache.delete(guildId);
+  }
+
   let stored: unknown = null;
+  let readFailed = false;
   try {
     stored = await services.moduleConfig.read(
       guildId,
@@ -56,6 +89,7 @@ const getAfkConfig = async (
       AfkConfigKey,
     );
   } catch (error) {
+    readFailed = true;
     services.observability?.logger?.warn?.("afk config read failed", {
       guildId,
       error,
@@ -63,13 +97,22 @@ const getAfkConfig = async (
     stored = null;
   }
   const parsed = AfkConfigSchema.safeParse(stored ?? {});
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    if (!readFailed) {
+      setAfkConfigCache(guildId, parsed.data);
+    }
+    return parsed.data;
+  }
 
   services.observability?.logger?.warn?.(
     "[afk] invalid configuration, using defaults",
     { guildId, issues: parsed.error.issues },
   );
-  return AfkConfigSchema.parse({});
+  const defaults = AfkConfigSchema.parse({});
+  if (!readFailed) {
+    setAfkConfigCache(guildId, defaults);
+  }
+  return defaults;
 };
 
 const RemovalCooldownMs = 2000;
@@ -282,6 +325,7 @@ const afkModule: ModuleDefinition = defineModule({
     return [];
   },
   async onUnload(services) {
+    afkConfigCache.clear();
     services.observability.logger.info("[afk] Module unloaded");
   },
 });

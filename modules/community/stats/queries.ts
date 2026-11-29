@@ -6,7 +6,6 @@ import {
   type RankedEntry,
   rangeStart,
   rankOf,
-  sampleSeries,
   sumInWindow,
   topEntries,
 } from "./ranges.js";
@@ -360,15 +359,6 @@ export async function loadSnapshotStats(
   };
 }
 
-function timedValues(
-  rows: ReadonlyArray<{ bucketStart: Date | string; value: number }>,
-): Array<{ bucketStart: number; value: number }> {
-  return rows.map((row) => ({
-    bucketStart: new Date(row.bucketStart).getTime(),
-    value: row.value,
-  }));
-}
-
 function totalsByLookback(
   rows: ReadonlyArray<{ bucketStart: number; value: number }>,
   nowMs: number,
@@ -508,5 +498,3 @@ export async function loadTopStats(
     end: stats.end,
   };
 }
-
-export { sampleSeries, timedValues };

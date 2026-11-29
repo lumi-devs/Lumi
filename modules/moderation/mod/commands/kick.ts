@@ -2,6 +2,7 @@ import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
   actionCard,
@@ -10,7 +11,6 @@ import {
   getReason,
   getTargets,
   isImmune,
-  replyError,
   resolveActor,
 } from "../helpers.js";
 

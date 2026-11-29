@@ -3,6 +3,7 @@ import { makeInfoCard, makeSuccessCard } from "@lumi/ui";
 import { type ChatInputCommandInteraction, MessageFlags } from "discord.js";
 import { PriorityEmoji } from "../constants.js";
 import { claimingEnabledFor } from "../policy.js";
+import { invalidateTicketChannelCache } from "../repository.js";
 import { closeTicket, resolveThread } from "../ticket-service.js";
 import { canCloseTicket, isPriority } from "../validation.js";
 import { replyCard, replyError, requireTicketAccess } from "./shared.js";
@@ -97,6 +98,7 @@ export async function claimTicket(
       );
       return;
     }
+    await invalidateTicketChannelCache(services, context.ticket.channelId);
     await replyCard(
       interaction,
       makeSuccessCard("Ticket Unclaimed", "This ticket is now unclaimed."),
@@ -147,6 +149,7 @@ export async function claimTicket(
     );
     return;
   }
+  await invalidateTicketChannelCache(services, context.ticket.channelId);
   await replyCard(
     interaction,
     makeSuccessCard("Ticket Claimed", `You are now handling this ticket.`),
@@ -174,6 +177,7 @@ export async function setPriority(
   await services.helpers.tickets.updateTicket(context.ticket.id, {
     priority: value,
   });
+  await invalidateTicketChannelCache(services, context.ticket.channelId);
   await replyCard(
     interaction,
     makeSuccessCard(

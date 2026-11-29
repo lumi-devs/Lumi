@@ -2,7 +2,11 @@ import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
 import { Events, type Message } from "discord.js";
 import { applyAutoTags } from "./autotags.js";
 import { getTicketsConfig, isTicketsModuleEnabled } from "./config.js";
-import { archiveMessage, findTicketByChannel } from "./repository.js";
+import {
+  archiveMessage,
+  findTicketByChannel,
+  invalidateTicketChannelCache,
+} from "./repository.js";
 
 export const ticketMessageListener: ListenerDefinition = {
   event: Events.MessageCreate,
@@ -28,10 +32,11 @@ export const ticketMessageListener: ListenerDefinition = {
       await services.helpers.tickets
         .updateTicket(ticket.id, { lastActivityAt: new Date() })
         .catch(() => undefined);
-      if (ticket.userId !== message.author.id) {
+      if (ticket.userId !== message.author.id && !ticket.firstResponseAt) {
         await services.helpers.tickets
           .recordFirstResponse(ticket.id, message.author.id, message.createdAt)
           .catch(() => undefined);
+        await invalidateTicketChannelCache(services, ticket.channelId);
       }
       const config = await getTicketsConfig(services, message.guild.id);
       await applyAutoTags(

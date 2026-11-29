@@ -25,8 +25,10 @@ import {
   SlashCommandBuilder,
   type VoiceState,
 } from "discord.js";
+import { requireGuildId } from "../../shared/guards.js";
 import {
   channelEarnsXp,
+  clearLevelingConfigCache,
   getLevelingConfig,
   type LevelingConfig,
   rolesEarnXp,
@@ -36,11 +38,10 @@ import { levelForTotalXp, levelProgress } from "./formulas.js";
 import { applyRewardRoles, grantVoiceXp, grantXp } from "./level-up.js";
 import {
   clearVoiceSessions,
+  flushSoloChannelSession,
   isAudible,
   voiceAudibleTransition,
 } from "./voice-sessions.js";
-
-import { requireGuildId } from "../../shared/guards.js";
 
 async function requireGuildIdLocal(
   interaction: ChatInputCommandInteraction,
@@ -388,20 +389,42 @@ const onVoiceStateListener: ListenerDefinition = {
     if (!member || member.user.bot) return;
     const guild = newState.guild ?? oldState.guild;
     const guildId = guild.id;
+    if (!services.modules.isEnabled(guildId, LevelingModuleName)) return;
+
     const config = await getLevelingConfig(services, guildId);
     if (!config.voiceEnabled) return;
+
+    const nowMs = Date.now();
+    const soloFlush = flushSoloChannelSession(
+      guildId,
+      oldState,
+      newState,
+      member.id,
+      nowMs,
+    );
+    if (soloFlush) {
+      const soloMinutes = Math.floor(soloFlush.elapsedMs / 60000);
+      if (soloMinutes >= 1) {
+        await grantVoiceXp(
+          services,
+          guild,
+          soloFlush.member,
+          soloMinutes,
+          config,
+        );
+      }
+    }
+
     if (!rolesEarnXp(config, member.roles.cache.keys())) return;
 
-    const [was, is] = await Promise.all([
-      isAudible(oldState),
-      isAudible(newState),
-    ]);
+    const was = isAudible(oldState);
+    const is = isAudible(newState);
     const elapsed = voiceAudibleTransition(
       guildId,
       member.id,
       was,
       is,
-      Date.now(),
+      nowMs,
     );
     if (elapsed === null) return;
     const minutes = Math.floor(elapsed / 60000);
@@ -495,6 +518,7 @@ const levelingModule: ModuleDefinition = defineModule({
   },
   async onUnload(services) {
     clearVoiceSessions();
+    clearLevelingConfigCache();
     services.observability.logger.info("[leveling] Module unloaded");
   },
 });

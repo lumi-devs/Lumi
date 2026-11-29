@@ -1,7 +1,8 @@
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { getReason, isTextGuildChannel, replyError } from "../helpers.js";
+import { replyError } from "../../../shared/replies.js";
+import { getReason, isTextGuildChannel } from "../helpers.js";
 
 export const lockDef: CommandDefinition = {
   data: new SlashCommandBuilder()

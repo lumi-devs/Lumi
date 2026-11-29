@@ -28,7 +28,6 @@ import {
   backButton,
   cut,
   type HubInteraction,
-  type MessageModalSubmit,
   type ModuleActionParams,
   type PanelInteraction,
   panelOptions,
@@ -38,6 +37,7 @@ import {
   readModuleConfig,
   writeModuleConfig,
 } from "../../../src/admin/panel/moduleSettings.js";
+import { replyError } from "../../shared/replies.js";
 import { canUseTempVcAdmin } from "./access.js";
 import { getTempVcConfig, saveTempVcConfig, TempVcModuleName } from "./config.js";
 import { stripPrefix, TempVcIds, TempVcPrefixes } from "./ids.js";
@@ -47,7 +47,7 @@ import {
   TempVcConfigSchema,
   type TempVcGenerator,
 } from "./panel.js";
-import { replyError, showCard } from "./reply.js";
+import { showCard } from "./reply.js";
 import type { TempVcInteraction } from "./types.js";
 import {
   adminPanelCard,
@@ -55,9 +55,7 @@ import {
   generatorManageCard,
   generatorRemoveCard,
 } from "./ui-admin.js";
-
-export { TempVcModuleName } from "./config.js";
-export type { TempVcGenerator } from "./panel.js";
+import { limitLabel } from "./ui.js";
 
 async function showAdminPanel(
   interaction: TempVcInteraction,
@@ -180,6 +178,14 @@ const configFieldMeta: Record<
     maxLength: 9,
     min: 1000,
     max: 604800000,
+    integer: true,
+  },
+  createCooldownMs: {
+    title: "Create Cooldown",
+    label: "Milliseconds between creations (0 = off)",
+    maxLength: 6,
+    min: 0,
+    max: 300000,
     integer: true,
   },
 };
@@ -699,20 +705,15 @@ function numberDefault(
     : fallback;
 }
 
-function serverTemplate(services: BotServices, config: ModuleConfig): string {
-  return stringDefault(services, config, "templateName", "➕ {user}'s Channel");
-}
-
-function serverUserLimit(services: BotServices, config: ModuleConfig): number {
-  return numberDefault(services, config, "defaultUserLimit", 0, 0, 99);
-}
-
 function generatorTemplate(
   services: BotServices,
   config: ModuleConfig,
   generator: TempVcGenerator,
 ): string {
-  return generator.templateName ?? serverTemplate(services, config);
+  return (
+    generator.templateName ??
+    stringDefault(services, config, "templateName", "➕ {user}'s Channel")
+  );
 }
 
 function generatorLimit(
@@ -720,11 +721,10 @@ function generatorLimit(
   config: ModuleConfig,
   generator: TempVcGenerator,
 ): number {
-  return generator.userLimit ?? serverUserLimit(services, config);
-}
-
-function limitLabel(limit: number): string {
-  return limit === 0 ? "Unlimited" : String(limit);
+  return (
+    generator.userLimit ??
+    numberDefault(services, config, "defaultUserLimit", 0, 0, 99)
+  );
 }
 
 async function channelName(
@@ -986,12 +986,6 @@ export function tempVcGeneratorModal(
     );
 }
 
-function isMessageModal(
-  interaction: ModalSubmitInteraction,
-): interaction is MessageModalSubmit {
-  return interaction.isFromMessage();
-}
-
 async function replyModalError(
   interaction: ModalSubmitInteraction,
   message: string,
@@ -1051,7 +1045,7 @@ export async function handleTempVcGeneratorModal(
     pageIndex,
     action === "tempvcgenrename" ? "✏️ Template updated." : "🔢 Limit updated.",
   );
-  if (isMessageModal(interaction)) {
+  if (interaction.isFromMessage()) {
     await interaction.update(card);
   } else {
     await interaction.reply(ephemeralCard(card));
@@ -1067,7 +1061,8 @@ export async function handleTempVcModuleAction(
   if (!action.startsWith("tempvc")) return false;
 
   switch (action) {
-    case "tempvcgens": {
+    case "tempvcgens":
+    case "tempvcgenback": {
       await showPanel(interaction, () =>
         renderTempVcGenerators(interaction, services, pageNumber(target)),
       );
@@ -1122,12 +1117,6 @@ export async function handleTempVcModuleAction(
       if (!SnowflakePattern.test(target)) return true;
       await showPanel(interaction, () =>
         renderTempVcGenerator(interaction, services, target, pageNumber(extra)),
-      );
-      return true;
-    }
-    case "tempvcgenback": {
-      await showPanel(interaction, () =>
-        renderTempVcGenerators(interaction, services, pageNumber(target)),
       );
       return true;
     }

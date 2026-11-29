@@ -10,6 +10,7 @@ import { feedbackEnabledFor } from "../policy.js";
 import {
   findTicketByChannel,
   findTicketById,
+  invalidateTicketChannelCache,
   listTicketNotes,
   type TicketRecord,
 } from "../repository.js";
@@ -52,6 +53,7 @@ export async function feedbackCommand(
     feedback: rating,
     feedbackComment: comment,
   });
+  await invalidateTicketChannelCache(services, ticket.channelId);
   await replyCard(
     interaction,
     makeSuccessCard(

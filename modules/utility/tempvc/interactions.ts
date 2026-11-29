@@ -7,6 +7,7 @@ import {
   PermissionFlagsBits,
   type VoiceChannel,
 } from "discord.js";
+import { replyError, replySuccess } from "../../shared/replies.js";
 import { handleAdminInteraction } from "./admin.js";
 import { isModuleEnabled } from "./config.js";
 import { stripPrefix, TempVcIds, TempVcPrefixes } from "./ids.js";
@@ -20,9 +21,14 @@ import {
   resolveGuildVoiceChannel,
   updateTempRecord,
 } from "./panel.js";
-import { replyError, replySuccess, showCard } from "./reply.js";
+import { showCard } from "./reply.js";
 import type { TempVcInteraction } from "./types.js";
-import { deleteConfirmCard, memberActionCard } from "./ui.js";
+import {
+  bitrateCard,
+  bitrateLabel,
+  deleteConfirmCard,
+  memberActionCard,
+} from "./ui.js";
 
 const TrustPermissions = {
   ViewChannel: true,
@@ -111,6 +117,64 @@ async function refreshNotice(
   );
 }
 
+async function runDiscordMutation(
+  interaction: TempVcInteraction,
+  action: () => Promise<unknown>,
+  failureMessage: string,
+): Promise<boolean> {
+  try {
+    await action();
+    return true;
+  } catch {
+    await replyError(interaction, "Action Failed", failureMessage);
+    return false;
+  }
+}
+
+async function applyLockState(
+  interaction: TempVcInteraction,
+  managed: ManagedChannel,
+  locked: boolean,
+): Promise<void> {
+  const ok = await runDiscordMutation(
+    interaction,
+    () =>
+      managed.channel.permissionOverwrites.edit(
+        managed.channel.guild.roles.everyone.id,
+        { Connect: !locked },
+      ),
+    locked ? "Could not lock the channel." : "Could not unlock the channel.",
+  );
+  if (!ok) return;
+  await refreshNotice(
+    interaction,
+    managed,
+    locked ? "🔒 Channel locked." : "🔓 Channel unlocked.",
+  );
+}
+
+async function applyHideState(
+  interaction: TempVcInteraction,
+  managed: ManagedChannel,
+  hidden: boolean,
+): Promise<void> {
+  const ok = await runDiscordMutation(
+    interaction,
+    () =>
+      managed.channel.permissionOverwrites.edit(
+        managed.channel.guild.roles.everyone.id,
+        { ViewChannel: !hidden },
+      ),
+    hidden ? "Could not hide the channel." : "Could not unhide the channel.",
+  );
+  if (!ok) return;
+  await refreshNotice(
+    interaction,
+    managed,
+    hidden ? "🙈 Channel hidden." : "👁️ Channel visible.",
+  );
+}
+
 async function openRenameModal(
   interaction: MessageComponentInteraction,
   channelId: string,
@@ -154,28 +218,18 @@ async function handlePanelAction(
       await openLimitModal(interaction, channel.id, channel.userLimit ?? 0);
       return;
     case "lock":
-    case "unlock": {
-      const locked = action === "lock";
-      await channel.permissionOverwrites
-        .edit(channel.guild.roles.everyone.id, { Connect: !locked })
-        .catch(() => undefined);
-      await refreshNotice(
-        interaction,
-        managed,
-        locked ? "🔒 Channel locked." : "🔓 Channel unlocked.",
-      );
+    case "unlock":
+      await applyLockState(interaction, managed, action === "lock");
       return;
-    }
     case "hide":
-    case "unhide": {
-      const hidden = action === "hide";
-      await channel.permissionOverwrites
-        .edit(channel.guild.roles.everyone.id, { ViewChannel: !hidden })
-        .catch(() => undefined);
-      await refreshNotice(
+    case "unhide":
+      await applyHideState(interaction, managed, action === "hide");
+      return;
+    case "bitrate": {
+      const maxBitrate = channel.guild.maximumBitrate ?? 96000;
+      await showCard(
         interaction,
-        managed,
-        hidden ? "🙈 Channel hidden." : "👁️ Channel visible.",
+        bitrateCard(controlState(channel, managed.record), maxBitrate),
       );
       return;
     }
@@ -251,9 +305,12 @@ async function handleMemberPick(
       return;
     }
     if (action === "kick") {
-      await target.voice
-        .disconnect("Removed by the temporary channel owner")
-        .catch(() => undefined);
+      const ok = await runDiscordMutation(
+        interaction,
+        () => target.voice.disconnect("Removed by the temporary channel owner"),
+        `Could not disconnect <@${targetId}>.`,
+      );
+      if (!ok) return;
       await refreshNotice(interaction, managed, `👢 Kicked <@${targetId}>.`);
       return;
     }
@@ -270,8 +327,15 @@ async function handleMemberPick(
     }
     const previousOwner = record.ownerId;
     record.ownerId = targetId;
-    await grantOwner(channel, targetId);
-    await revokeOwner(channel, previousOwner);
+    const permsOk = await runDiscordMutation(
+      interaction,
+      async () => {
+        await grantOwner(channel, targetId);
+        await revokeOwner(channel, previousOwner);
+      },
+      "Ownership transferred, but channel permissions could not be updated.",
+    );
+    if (!permsOk) return;
     await refreshNotice(
       interaction,
       managed,
@@ -281,39 +345,55 @@ async function handleMemberPick(
   }
 
   if (action === "trust") {
-    await channel.permissionOverwrites
-      .edit(targetId, TrustPermissions)
-      .catch(() => undefined);
+    const ok = await runDiscordMutation(
+      interaction,
+      () => channel.permissionOverwrites.edit(targetId, TrustPermissions),
+      `Could not trust <@${targetId}>.`,
+    );
+    if (!ok) return;
     await refreshNotice(interaction, managed, `✅ Trusted <@${targetId}>.`);
     return;
   }
 
   if (action === "untrust") {
-    await channel.permissionOverwrites
-      .edit(targetId, ClearTrustPermissions)
-      .catch(() => undefined);
+    const ok = await runDiscordMutation(
+      interaction,
+      () => channel.permissionOverwrites.edit(targetId, ClearTrustPermissions),
+      `Could not untrust <@${targetId}>.`,
+    );
+    if (!ok) return;
     await refreshNotice(interaction, managed, `❌ Untrusted <@${targetId}>.`);
     return;
   }
 
   if (action === "block") {
-    await channel.permissionOverwrites
-      .edit(targetId, BlockPermissions)
-      .catch(() => undefined);
+    const overwriteOk = await runDiscordMutation(
+      interaction,
+      () => channel.permissionOverwrites.edit(targetId, BlockPermissions),
+      `Could not block <@${targetId}>.`,
+    );
+    if (!overwriteOk) return;
     const target = channel.members.get(targetId);
     if (target) {
-      await target.voice
-        .disconnect("Blocked from the temporary channel")
-        .catch(() => undefined);
+      const disconnectOk = await runDiscordMutation(
+        interaction,
+        () =>
+          target.voice.disconnect("Blocked from the temporary channel"),
+        `Blocked <@${targetId}>, but could not disconnect them.`,
+      );
+      if (!disconnectOk) return;
     }
     await refreshNotice(interaction, managed, `⛔ Blocked <@${targetId}>.`);
     return;
   }
 
   if (action === "unblock") {
-    await channel.permissionOverwrites
-      .edit(targetId, ClearAccessPermissions)
-      .catch(() => undefined);
+    const ok = await runDiscordMutation(
+      interaction,
+      () => channel.permissionOverwrites.edit(targetId, ClearAccessPermissions),
+      `Could not unblock <@${targetId}>.`,
+    );
+    if (!ok) return;
     await refreshNotice(interaction, managed, `♻️ Unblocked <@${targetId}>.`);
     return;
   }
@@ -325,29 +405,25 @@ async function grantOwner(
   channel: VoiceChannel,
   userId: string,
 ): Promise<void> {
-  await channel.permissionOverwrites
-    .edit(userId, {
-      ...TrustPermissions,
-      ManageChannels: true,
-      MoveMembers: true,
-      MuteMembers: true,
-      DeafenMembers: true,
-    })
-    .catch(() => undefined);
+  await channel.permissionOverwrites.edit(userId, {
+    ...TrustPermissions,
+    ManageChannels: true,
+    MoveMembers: true,
+    MuteMembers: true,
+    DeafenMembers: true,
+  });
 }
 
 async function revokeOwner(
   channel: VoiceChannel,
   userId: string,
 ): Promise<void> {
-  await channel.permissionOverwrites
-    .edit(userId, {
-      ManageChannels: false,
-      MoveMembers: false,
-      MuteMembers: false,
-      DeafenMembers: false,
-    })
-    .catch(() => undefined);
+  await channel.permissionOverwrites.edit(userId, {
+    ManageChannels: false,
+    MoveMembers: false,
+    MuteMembers: false,
+    DeafenMembers: false,
+  });
 }
 
 async function handlePanelInteraction(
@@ -396,9 +472,90 @@ async function handlePanelInteraction(
       return;
     }
     managed.record.ownerId = interaction.user.id;
-    await grantOwner(managed.channel, interaction.user.id);
-    await revokeOwner(managed.channel, previousOwner);
+    const permsOk = await runDiscordMutation(
+      interaction,
+      async () => {
+        await grantOwner(managed.channel, interaction.user.id);
+        await revokeOwner(managed.channel, previousOwner);
+      },
+      "Ownership claimed, but channel permissions could not be updated.",
+    );
+    if (!permsOk) return;
     await refreshNotice(interaction, managed, "👑 You now own this channel.");
+    return;
+  }
+
+  const lockToggleId = stripPrefix(customId, TempVcPrefixes.lockToggle);
+  if (lockToggleId) {
+    const managed = await loadManaged(interaction, services, lockToggleId);
+    if (!managed) return;
+    if (!(await assertOwnerOrManage(interaction, managed))) return;
+    const current = controlState(managed.channel, managed.record);
+    await applyLockState(interaction, managed, !current.locked);
+    return;
+  }
+
+  const hideToggleId = stripPrefix(customId, TempVcPrefixes.hideToggle);
+  if (hideToggleId) {
+    const managed = await loadManaged(interaction, services, hideToggleId);
+    if (!managed) return;
+    if (!(await assertOwnerOrManage(interaction, managed))) return;
+    const current = controlState(managed.channel, managed.record);
+    await applyHideState(interaction, managed, !current.hidden);
+    return;
+  }
+
+  const renameBtnId = stripPrefix(customId, TempVcPrefixes.renameBtn);
+  if (renameBtnId) {
+    if (!interaction.isMessageComponent()) return;
+    const managed = await loadManaged(interaction, services, renameBtnId);
+    if (!managed) return;
+    if (!(await assertOwnerOrManage(interaction, managed))) return;
+    await openRenameModal(interaction, managed.channel.id, managed.channel.name);
+    return;
+  }
+
+  const limitBtnId = stripPrefix(customId, TempVcPrefixes.limitBtn);
+  if (limitBtnId) {
+    if (!interaction.isMessageComponent()) return;
+    const managed = await loadManaged(interaction, services, limitBtnId);
+    if (!managed) return;
+    if (!(await assertOwnerOrManage(interaction, managed))) return;
+    await openLimitModal(
+      interaction,
+      managed.channel.id,
+      managed.channel.userLimit ?? 0,
+    );
+    return;
+  }
+
+  const bitratePickId = stripPrefix(customId, TempVcPrefixes.bitratePick);
+  if (bitratePickId) {
+    const managed = await loadManaged(interaction, services, bitratePickId);
+    if (!managed) return;
+    if (!(await assertOwnerOrManage(interaction, managed))) return;
+    const raw = interaction.values?.[0];
+    const bitrate = Number.parseInt(String(raw ?? ""), 10);
+    const maxBitrate = managed.channel.guild.maximumBitrate ?? 96000;
+    if (!Number.isInteger(bitrate) || bitrate < 8000 || bitrate > maxBitrate) {
+      await replyError(
+        interaction,
+        "Invalid Bitrate",
+        `Choose a bitrate from 8000 to ${maxBitrate} bps.`,
+      );
+      return;
+    }
+    const ok = await runDiscordMutation(
+      interaction,
+      () => managed.channel.setBitrate(bitrate),
+      "Could not update the channel bitrate.",
+    );
+    if (!ok) return;
+    await refreshNotice(
+      interaction,
+      managed,
+      `🎚️ Bitrate set to ${bitrateLabel(bitrate)}.`,
+    );
     return;
   }
 
@@ -453,7 +610,12 @@ async function handlePanelInteraction(
       );
       return;
     }
-    await managed.channel.setName(value.slice(0, 100)).catch(() => undefined);
+    const ok = await runDiscordMutation(
+      interaction,
+      () => managed.channel.setName(value.slice(0, 100)),
+      "Could not rename the channel.",
+    );
+    if (!ok) return;
     await refreshNotice(
       interaction,
       managed,
@@ -479,7 +641,12 @@ async function handlePanelInteraction(
       );
       return;
     }
-    await managed.channel.setUserLimit(limit).catch(() => undefined);
+    const ok = await runDiscordMutation(
+      interaction,
+      () => managed.channel.setUserLimit(limit),
+      "Could not update the user limit.",
+    );
+    if (!ok) return;
     await refreshNotice(
       interaction,
       managed,

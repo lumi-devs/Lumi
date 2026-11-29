@@ -2,13 +2,13 @@ import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
   canActOn,
   getCaseLink,
   getReason,
   isImmune,
-  replyError,
   resolveActor,
 } from "../helpers.js";
 

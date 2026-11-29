@@ -9,7 +9,11 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import type { RoleMenusConfig } from "../config.js";
 import { deleteRoleMenuMessage } from "../posting.js";
 import { formatTempDuration, type RoleMenuMode } from "../selection.js";
-import type { GroupRecord } from "../service.js";
+import {
+  type GroupRecord,
+  invalidateGroupCache,
+  invalidateMenuMessageCache,
+} from "../service.js";
 import {
   normalizeMax,
   normalizeTemp,
@@ -202,6 +206,7 @@ export async function editGroup(
   }
 
   const updated = await services.helpers.roleMenus.updateGroup(group.id, data);
+  await invalidateGroupCache(services, group.guildId, group.id);
   await interaction.reply(
     ephemeralCard(
       makeSuccessCard(`🎭 ${updated.name}`, [
@@ -230,6 +235,10 @@ export async function deleteGroup(
       .catch(() => undefined);
   }
   await services.helpers.roleMenus.deleteGroup(group.id);
+  await invalidateGroupCache(services, group.guildId, group.id);
+  for (const message of messages) {
+    await invalidateMenuMessageCache(services, message.messageId);
+  }
   await interaction.reply(
     ephemeralCard(
       makeSuccessCard(

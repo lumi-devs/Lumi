@@ -11,7 +11,13 @@ import {
   makeInfoCard,
   makeSuccessCard,
 } from "@lumi/ui";
-import { ChannelType, SlashCommandBuilder, type VoiceState } from "discord.js";
+import {
+  ChannelType,
+  type DMChannel,
+  type NonThreadGuildBasedChannel,
+  SlashCommandBuilder,
+  type VoiceState,
+} from "discord.js";
 import {
   botMember,
   canManageGuildRole,
@@ -19,7 +25,11 @@ import {
   resolveActorMember,
   roleMentions,
 } from "../../shared/roles.js";
-import { getVoiceRolesConfig, VoiceRolesConfigSchema } from "./config.js";
+import {
+  clearConfigCache,
+  getVoiceRolesConfig,
+  VoiceRolesConfigSchema,
+} from "./config.js";
 import {
   deleteVoiceRoleMapping,
   getVoiceRoleMapping,
@@ -27,7 +37,11 @@ import {
   setVoiceRoleEnabled,
   upsertVoiceRoleMapping,
 } from "./store.js";
-import { expireVoiceGraceSessions, handleVoiceStateUpdate } from "./voice.js";
+import {
+  clearGraceExpiryTimers,
+  expireVoiceGraceSessions,
+  handleVoiceStateUpdate,
+} from "./voice.js";
 
 const PermitNode = "roles.voiceroles";
 
@@ -281,6 +295,29 @@ const onVoiceStateListener: ListenerDefinition = {
   },
 };
 
+const onChannelDeleteListener: ListenerDefinition = {
+  event: "channelDelete",
+  async handler(
+    channel: DMChannel | NonThreadGuildBasedChannel,
+    services: ModuleServices,
+  ) {
+    if (
+      channel.type !== ChannelType.GuildVoice &&
+      channel.type !== ChannelType.GuildStageVoice
+    ) {
+      return;
+    }
+    const existing = await getVoiceRoleMapping(
+      services,
+      channel.guildId,
+      channel.id,
+    );
+    if (existing) {
+      await deleteVoiceRoleMapping(services, channel.guildId, channel.id);
+    }
+  },
+};
+
 const voiceRolesModule: ModuleDefinition = defineModule({
   name: "voiceroles",
   displayName: "Voice Roles",
@@ -306,7 +343,7 @@ const voiceRolesModule: ModuleDefinition = defineModule({
     },
   },
   commands: [voiceRolesCommand],
-  listeners: [onVoiceStateListener],
+  listeners: [onVoiceStateListener, onChannelDeleteListener],
   tasks: [
     {
       name: "grace-expiry",
@@ -321,6 +358,8 @@ const voiceRolesModule: ModuleDefinition = defineModule({
     return [];
   },
   async onUnload(services) {
+    clearConfigCache();
+    clearGraceExpiryTimers();
     services.observability.logger.info("[voiceroles] Module unloaded");
   },
 });

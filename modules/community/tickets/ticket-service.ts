@@ -13,6 +13,7 @@ import { selectInactiveTickets } from "./inactivity.js";
 import { feedbackEnabledFor } from "./policy.js";
 import {
   archiveMessage,
+  invalidateTicketChannelCache,
   listTicketMessages,
   listTicketNotes,
   type TicketRecord,
@@ -170,6 +171,7 @@ export async function closeTicket(
       transcriptUrl,
     },
   )) as TicketRecord;
+  await invalidateTicketChannelCache(services, updated.channelId);
 
   if (feedbackEnabledFor(config, updated.category)) {
     await sendFeedbackPrompt(thread, updated);

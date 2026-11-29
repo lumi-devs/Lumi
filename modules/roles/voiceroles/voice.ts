@@ -15,13 +15,83 @@ import {
   listVoiceRoleMappings,
   markVoiceSessionGrace,
   upsertVoiceSession,
+  type VoiceSession,
 } from "./store.js";
+
+const graceExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const MaxTimerDelayMs = 2_147_483_647;
+
+/** Cancels any pending in-memory grace expiry timer for the given session. */
+export function cancelGraceExpiry(sessionId: string): void {
+  const timer = graceExpiryTimers.get(sessionId);
+  if (!timer) return;
+  clearTimeout(timer);
+  graceExpiryTimers.delete(sessionId);
+}
+
+/** Clears all pending in-memory voice role grace expiry timers. */
+export function clearGraceExpiryTimers(): void {
+  for (const timer of graceExpiryTimers.values()) {
+    clearTimeout(timer);
+  }
+  graceExpiryTimers.clear();
+}
+
+function scheduleGraceExpiry(
+  services: ModuleServices,
+  session: VoiceSession,
+  graceUntilMs: number,
+): void {
+  cancelGraceExpiry(session.id);
+  const delay = Math.min(
+    Math.max(0, graceUntilMs - Date.now()),
+    MaxTimerDelayMs,
+  );
+  const timer = setTimeout(() => {
+    graceExpiryTimers.delete(session.id);
+    void expireGraceSession(services, session).catch(() => undefined);
+  }, delay);
+  timer.unref?.();
+  graceExpiryTimers.set(session.id, timer);
+}
+
+async function expireGraceSession(
+  services: ModuleServices,
+  session: VoiceSession,
+): Promise<"removed" | "failed" | "skipped"> {
+  if (!services.modules.isEnabled(session.guildId, VoiceRolesModuleName)) {
+    return "skipped";
+  }
+  const guild = services.client.guilds.cache.get(session.guildId);
+  if (!guild) {
+    await deleteVoiceSession(services, session.id);
+    return "failed";
+  }
+  const member = await fetchMember(guild, session.userId);
+  if (!member) {
+    await deleteVoiceSession(services, session.id);
+    return "skipped";
+  }
+  const result = await removeMemberRoles(
+    services,
+    guild,
+    member,
+    [session.roleId],
+    "Voice role grace expired",
+  );
+  if (result.failed.length === 0) {
+    await deleteVoiceSession(services, session.id);
+    return "removed";
+  }
+  return "failed";
+}
 
 export async function handleVoiceStateUpdate(
   oldState: VoiceState,
   newState: VoiceState,
   services: ModuleServices,
 ): Promise<void> {
+  if (oldState.channelId === newState.channelId) return;
   const guild = newState.guild ?? oldState.guild;
   if (!guild) return;
   if (!services.modules.isEnabled(guild.id, VoiceRolesModuleName)) return;
@@ -31,7 +101,7 @@ export async function handleVoiceStateUpdate(
   const userId = newState.id;
   const nowMs = Date.now();
 
-  if (oldState.channelId && oldState.channelId !== newState.channelId) {
+  if (oldState.channelId) {
     const sessions = await findVoiceSessions(
       services,
       guild.id,
@@ -49,9 +119,11 @@ export async function handleVoiceStateUpdate(
         const graceUntil = resolveGraceUntil(nowMs, graceSeconds);
         if (graceUntil) {
           await markVoiceSessionGrace(services, session.id, graceUntil);
+          scheduleGraceExpiry(services, session, graceUntil.getTime());
         }
         continue;
       }
+      cancelGraceExpiry(session.id);
       const member = await fetchMember(guild, session.userId);
       if (member) {
         await removeMemberRoles(
@@ -66,7 +138,7 @@ export async function handleVoiceStateUpdate(
     }
   }
 
-  if (!newState.channelId || oldState.channelId === newState.channelId) {
+  if (!newState.channelId) {
     return;
   }
   const channel = newState.channel;
@@ -94,13 +166,20 @@ export async function handleVoiceStateUpdate(
     !hasRole;
   if (!tracked) return;
 
-  await upsertVoiceSession(services, {
+  for (const existing of existingSessions) {
+    if (existing.roleId === mapping.roleId) {
+      cancelGraceExpiry(existing.id);
+    }
+  }
+
+  const upserted = await upsertVoiceSession(services, {
     guildId: guild.id,
     userId: member.id,
     channelId: channel.id,
     roleId: mapping.roleId,
     nowMs,
   });
+  cancelGraceExpiry(upserted.id);
   await addMemberRoles(
     services,
     guild,
@@ -118,31 +197,11 @@ export async function expireVoiceGraceSessions(
   let removed = 0;
   let failed = 0;
   for (const session of sessions) {
-    if (!services.modules.isEnabled(session.guildId, VoiceRolesModuleName)) {
-      continue;
-    }
-    const guild = services.client.guilds.cache.get(session.guildId);
-    if (!guild) {
-      await deleteVoiceSession(services, session.id);
-      failed += 1;
-      continue;
-    }
-    const member = await fetchMember(guild, session.userId);
-    if (!member) {
-      await deleteVoiceSession(services, session.id);
-      continue;
-    }
-    const result = await removeMemberRoles(
-      services,
-      guild,
-      member,
-      [session.roleId],
-      "Voice role grace expired",
-    );
-    if (result.failed.length === 0) {
-      await deleteVoiceSession(services, session.id);
+    cancelGraceExpiry(session.id);
+    const outcome = await expireGraceSession(services, session);
+    if (outcome === "removed") {
       removed += 1;
-    } else {
+    } else if (outcome === "failed") {
       failed += 1;
     }
   }

@@ -24,6 +24,7 @@ import {
   type ThreadChannel,
 } from "discord.js";
 import { tryWithLock } from "../../shared/lock.js";
+import { replyError, replySuccess } from "../../shared/replies.js";
 import { applyAutoTags } from "./autotags.js";
 import {
   getTicketsConfig,
@@ -43,6 +44,7 @@ import {
   findCategory,
   findPanel,
   findTicketById,
+  invalidateTicketChannelCache,
   questionsOf,
   type TicketCategoryRecord,
   type TicketPanelRecord,
@@ -101,8 +103,6 @@ function memberRoleIds(interaction: Interaction): string[] {
   const roles = member.roles;
   return Array.isArray(roles) ? roles : [...roles.cache.keys()];
 }
-
-import { replyError, replySuccess } from "../../shared/replies.js";
 
 function buildTextModal(
   questions: { index: number; question: TicketTextQuestion }[],
@@ -392,6 +392,7 @@ async function createTicketFromAnswers(
             ? category.defaultPriority
             : "normal",
         });
+        await invalidateTicketChannelCache(services, thread.id);
         return { ok: true as const, thread, ticket };
       } catch {
         await thread.delete("Ticket creation failed").catch(() => undefined);
@@ -686,6 +687,7 @@ async function handleFeedback(
     return;
   }
   await services.helpers.tickets.updateTicket(ticketId, { feedback: rating });
+  await invalidateTicketChannelCache(services, ticket.channelId);
   await threadMessage(interaction, "Thanks for the feedback!").catch(
     () => undefined,
   );

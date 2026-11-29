@@ -143,5 +143,3 @@ export function actionCard(
   if (failures >= total) return makeErrorCard(title, lines);
   return makeWarningCard(title, lines);
 }
-
-export { replyError } from "../../shared/replies.js";

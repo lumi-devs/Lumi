@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { getLevelingConfig } from "../../modules/community/leveling/config.ts";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  clearLevelingConfigCache,
+  getLevelingConfig,
+} from "../../modules/community/leveling/config.ts";
 
 function services(stored: unknown) {
   return {
@@ -14,6 +17,9 @@ const RoleB = "222222222222222222";
 const Channel = "333333333333333333";
 
 describe("getLevelingConfig", () => {
+  beforeEach(() => {
+    clearLevelingConfigCache();
+  });
   it("uses defaults when nothing is stored", async () => {
     await expect(
       getLevelingConfig(services(undefined), "guild"),
@@ -79,5 +85,27 @@ describe("getLevelingConfig", () => {
     expect(config.channelMultipliers).toEqual([
       { channelId: Channel, multiplier: 1.5 },
     ]);
+  });
+
+  it("caches per guild for 15s and invalidates via clearLevelingConfigCache", async () => {
+    let reads = 0;
+    const svc = {
+      moduleConfig: {
+        read: async () => {
+          reads += 1;
+          return { xpPerMessage: 20 };
+        },
+      },
+    };
+
+    const first = await getLevelingConfig(svc, "cache-guild");
+    const second = await getLevelingConfig(svc, "cache-guild");
+    expect(first.xpPerMessage).toBe(20);
+    expect(second.xpPerMessage).toBe(20);
+    expect(reads).toBe(1);
+
+    clearLevelingConfigCache("cache-guild");
+    await getLevelingConfig(svc, "cache-guild");
+    expect(reads).toBe(2);
   });
 });
