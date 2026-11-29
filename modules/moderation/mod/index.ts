@@ -11,6 +11,7 @@ import { timeoutDef } from "./commands/timeout.js";
 import {
   clearUnmuteTimers,
   vcmuteDef,
+  vcmuteExpiryTask,
   vcmuteRemoveDef,
 } from "./commands/voice.js";
 import { warnDef } from "./commands/warn.js";
@@ -66,7 +67,7 @@ const modModule: ModuleDefinition = defineModule({
     casesDef,
   ],
   listeners: [casesPaginationListener],
-  tasks: [],
+  tasks: [vcmuteExpiryTask],
   async onLoad(services) {
     services.observability.logger.info("[mod] Module loaded");
     return [];

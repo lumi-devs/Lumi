@@ -2,14 +2,14 @@ import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { tryWithLock } from "../../../shared/lock.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
-  canActOn,
+  applyQuarantine,
   getCaseLink,
   getReason,
-  isImmune,
-  resolveActor,
+  resolveModerationTarget,
 } from "../helpers.js";
 
 export const warnDef: CommandDefinition = {
@@ -24,6 +24,7 @@ export const warnDef: CommandDefinition = {
       o
         .setName("reason")
         .setDescription("Reason for warning")
+        .setMaxLength(512)
         .setRequired(false)
         .setAutocomplete(true),
     )
@@ -38,126 +39,160 @@ export const warnDef: CommandDefinition = {
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
     const guild = interaction.guild!;
-    const config = await getModerationConfig(services, guild.id);
-    const member = await guild.members.fetch(target.id).catch(() => null);
 
-    if (member) {
-      const actor = await resolveActor(interaction);
-      if (!actor) {
-        await replyError(
-          interaction,
-          "Cannot verify roles",
-          "I could not verify your server roles. Try again.",
-        );
-        return;
-      }
-      if (!canActOn(actor, member)) {
-        await replyError(
-          interaction,
-          "Cannot warn",
-          "You cannot warn a member with an equal or higher role.",
-        );
-        return;
-      }
-    }
+    try {
+      const config = await getModerationConfig(services, guild.id);
+      const resolved = await resolveModerationTarget(interaction, {
+        target,
+        config,
+        action: "warn",
+        requireMember: false,
+        checkImmune: true,
+      });
+      if (!resolved.ok) return;
+      const { member } = resolved;
 
-    if (isImmune(member, config)) {
-      await replyError(interaction, "Immune", "This member has an immune role");
-      return;
-    }
-
-    await services.helpers.moderation.create({
-      guildId: guild.id,
-      kind: "warn",
-      targetId: target.id,
-      moderatorId: interaction.user.id,
-      reason,
-      ...getCaseLink(interaction),
-    });
-
-    const warnCount = await services.helpers.moderation.countActive(
-      guild.id,
-      "warn",
-      target.id,
-    );
-    const threshold = config.warnThresholds[String(warnCount)];
-    let autoAction: string | null = null;
-
-    if (member && threshold) {
-      try {
-        if (threshold.action === "quarantine") {
-          const roleId = config.quarantineRoleId;
-          if (!roleId) {
-            autoAction =
-              "quarantine skipped - set the Quarantine Role in /lumi → Moderation";
-          } else {
-            const role =
-              guild.roles.cache.get(roleId) ??
-              (await guild.roles.fetch(roleId).catch(() => null));
-            if (!role) {
-              autoAction =
-                "quarantine skipped - the configured Quarantine Role no longer exists";
-            } else if (!member.manageable) {
-              autoAction = "quarantine failed - my role is too low";
-            } else {
-              const oldRoles = member.roles.cache
-                .filter((item) => item.id !== guild.id && item.id !== role.id)
-                .map((item) => item.id);
-              await member.roles.set(
-                [role],
-                `Warn threshold (${warnCount} warnings)`,
-              );
-              await services.helpers.moderation.create({
-                guildId: guild.id,
-                kind: "quarantine",
-                targetId: target.id,
-                moderatorId: interaction.client.user!.id,
-                reason: `Automatic action after ${warnCount} warnings`,
-                ...getCaseLink(interaction),
-                metadata: { automatic: true, warnCount, oldRoles },
-              });
-              autoAction = "quarantine";
-            }
-          }
-        } else {
-          if (threshold.action === "timeout") {
-            await member.timeout(
-              (threshold.duration ?? 60) * 1000,
-              `Warn threshold (${warnCount} warnings)`,
-            );
-          } else if (threshold.action === "kick") {
-            await member.kick(`Warn threshold (${warnCount} warnings)`);
-          } else {
-            await guild.members.ban(member, {
-              reason: `Warn threshold (${warnCount} warnings)`,
-            });
-          }
-
+      const lockKey = `lumi:mod:warn:${guild.id}:${target.id}`;
+      const locked = await tryWithLock(
+        services,
+        lockKey,
+        15_000,
+        async () => {
           await services.helpers.moderation.create({
             guildId: guild.id,
-            kind: threshold.action,
+            kind: "warn",
             targetId: target.id,
-            moderatorId: interaction.client.user!.id,
-            reason: `Automatic action after ${warnCount} warnings`,
+            moderatorId: interaction.user.id,
+            reason,
             ...getCaseLink(interaction),
-            metadata: { automatic: true, warnCount },
           });
-          autoAction = threshold.action;
-        }
-      } catch (error) {
-        autoAction = `failed: ${errorMessage(error)}`;
-      }
-    }
 
-    await interaction.reply(
-      ephemeralCard(
-        makeSuccessCard("Warned", [
-          `**User**\n${target.tag} (\`${target.id}\`)`,
-          `**Warnings**\n${warnCount}`,
-          `**Reason**\n${reason}`,
-          ...(autoAction ? [`**Automatic action**\n${autoAction}`] : []),
-        ]),
-      ),
-    );
+          const warnCount = await services.helpers.moderation.countActive(
+            guild.id,
+            "warn",
+            target.id,
+          );
+          const threshold = config.warnThresholds[String(warnCount)];
+          let autoAction: string | null = null;
+
+          if (member && threshold) {
+            try {
+              if (threshold.action === "quarantine") {
+                const roleId = config.quarantineRoleId;
+                if (!roleId) {
+                  autoAction =
+                    "quarantine skipped - set the Quarantine Role in /lumi → Moderation";
+                } else {
+                  const role =
+                    guild.roles.cache.get(roleId) ??
+                    (await guild.roles.fetch(roleId).catch(() => null));
+                  if (!role) {
+                    autoAction =
+                      "quarantine skipped - the configured Quarantine Role no longer exists";
+                  } else if (!member.manageable) {
+                    autoAction = "quarantine failed - my role is too low";
+                  } else {
+                    const qResult = await applyQuarantine({
+                      services,
+                      guild,
+                      member,
+                      quarantineRole: role,
+                      reason: `Automatic action after ${warnCount} warnings`,
+                      moderatorId: interaction.client.user!.id,
+                      caseLink: getCaseLink(interaction),
+                      metadata: { automatic: true, warnCount },
+                    });
+                    autoAction = qResult.ok
+                      ? "quarantine"
+                      : "quarantine skipped - user is already quarantined";
+                  }
+                }
+              } else if (threshold.action === "timeout") {
+                if (!member.moderatable) {
+                  autoAction = "timeout failed - my role is too low";
+                } else {
+                  await member.timeout(
+                    (threshold.duration ?? 60) * 1000,
+                    `Warn threshold (${warnCount} warnings)`,
+                  );
+                  await services.helpers.moderation.create({
+                    guildId: guild.id,
+                    kind: "timeout",
+                    targetId: target.id,
+                    moderatorId: interaction.client.user!.id,
+                    reason: `Automatic action after ${warnCount} warnings`,
+                    ...getCaseLink(interaction),
+                    metadata: { automatic: true, warnCount },
+                  });
+                  autoAction = "timeout";
+                }
+              } else if (threshold.action === "kick") {
+                if (!member.kickable) {
+                  autoAction = "kick failed - my role is too low";
+                } else {
+                  await member.kick(`Warn threshold (${warnCount} warnings)`);
+                  await services.helpers.moderation.create({
+                    guildId: guild.id,
+                    kind: "kick",
+                    targetId: target.id,
+                    moderatorId: interaction.client.user!.id,
+                    reason: `Automatic action after ${warnCount} warnings`,
+                    ...getCaseLink(interaction),
+                    metadata: { automatic: true, warnCount },
+                  });
+                  autoAction = "kick";
+                }
+              } else {
+                if (!member.bannable) {
+                  autoAction = "ban failed - my role is too low";
+                } else {
+                  await guild.members.ban(member, {
+                    reason: `Warn threshold (${warnCount} warnings)`,
+                  });
+                  await services.helpers.moderation.create({
+                    guildId: guild.id,
+                    kind: "ban",
+                    targetId: target.id,
+                    moderatorId: interaction.client.user!.id,
+                    reason: `Automatic action after ${warnCount} warnings`,
+                    ...getCaseLink(interaction),
+                    metadata: { automatic: true, warnCount },
+                  });
+                  autoAction = "ban";
+                }
+              }
+            } catch (error) {
+              autoAction = `failed: ${errorMessage(error)}`;
+            }
+          }
+
+          return { warnCount, autoAction };
+        },
+        5_000,
+      );
+
+      if (!locked.ok) {
+        await replyError(
+          interaction,
+          "Busy",
+          "Another warning is currently being processed for this user. Please try again.",
+        );
+        return;
+      }
+
+      const { warnCount, autoAction } = locked.value;
+      await interaction.reply(
+        ephemeralCard(
+          makeSuccessCard("Warned", [
+            `**User**\n${target.tag} (\`${target.id}\`)`,
+            `**Warnings**\n${warnCount}`,
+            `**Reason**\n${reason}`,
+            ...(autoAction ? [`**Automatic action**\n${autoAction}`] : []),
+          ]),
+        ),
+      );
+    } catch (e) {
+      await replyError(interaction, "Warn failed", errorMessage(e));
+    }
   },
 };

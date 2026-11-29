@@ -1,22 +1,32 @@
-import type { CommandDefinition } from "@lumi/module-kit";
+import { errorMessage } from "@lumi/foundation";
+import type {
+  CommandDefinition,
+  ModuleServices,
+  TaskDefinition,
+} from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import {
-  type GuildMember,
+  type Guild,
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
+import { ModerationModuleName } from "../constants.js";
 import {
-  canActOn,
   getCaseLink,
   getReason,
-  isImmune,
-  resolveActor,
+  resolveModerationTarget,
 } from "../helpers.js";
 
 const MaxTimeoutMs = 2_147_483_647;
+const VoiceMuteExpiryKey = "vcmute-expiry";
 const unmuteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+interface VoiceMuteExpiryRecord {
+  caseId: string;
+  expiresAt: string;
+}
 
 export function cancelScheduledUnmute(guildId: string, userId: string): void {
   const key = `${guildId}:${userId}`;
@@ -34,22 +44,97 @@ export function clearUnmuteTimers(): void {
   unmuteTimers.clear();
 }
 
-function scheduleUnmute(member: GuildMember, remainingMs: number): void {
-  const key = `${member.guild.id}:${member.id}`;
-  cancelScheduledUnmute(member.guild.id, member.id);
+async function expireVoiceMute(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  caseId: string,
+): Promise<void> {
+  const guild =
+    services.client.guilds.cache.get(guildId) ??
+    (await services.client.guilds.fetch(guildId).catch(() => null));
+  if (guild) {
+    const member = await guild.members.fetch(userId).catch(() => null);
+    if (member?.voice.channel) {
+      await member.voice.setMute(false, "VC mute expired").catch(() => {});
+    }
+  }
+  await services.helpers.moderation.close(caseId).catch(() => undefined);
+  await services.helpers.moduleData
+    .delete(guildId, ModerationModuleName, userId, VoiceMuteExpiryKey)
+    .catch(() => undefined);
+}
+
+function scheduleUnmute(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  caseId: string,
+  remainingMs: number,
+): void {
+  const key = `${guildId}:${userId}`;
+  cancelScheduledUnmute(guildId, userId);
   const delay = Math.min(remainingMs, MaxTimeoutMs);
   const timer = setTimeout(() => {
     unmuteTimers.delete(key);
     const next = remainingMs - delay;
     if (next > 0) {
-      scheduleUnmute(member, next);
+      scheduleUnmute(services, guildId, userId, caseId, next);
       return;
     }
-    member.voice.setMute(false, "VC mute expired").catch(() => {});
+    void expireVoiceMute(services, guildId, userId, caseId);
   }, delay);
   timer.unref?.();
   unmuteTimers.set(key, timer);
 }
+
+async function hasBotMutePermission(
+  guild: Guild,
+  botId: string | undefined,
+): Promise<boolean> {
+  const botMember =
+    guild.members.me ??
+    (botId ? await guild.members.fetch(botId).catch(() => null) : null);
+  return Boolean(botMember?.permissions.has(PermissionFlagsBits.MuteMembers));
+}
+
+export const vcmuteExpiryTask: TaskDefinition = {
+  name: "vcmute-expiry",
+  cron: "*/1 * * * *",
+  async handler(services) {
+    let entries: Array<{
+      guildId: string;
+      targetId: string;
+      value: VoiceMuteExpiryRecord;
+    }>;
+    try {
+      entries = await services.helpers.moduleData.list<VoiceMuteExpiryRecord>({
+        moduleName: ModerationModuleName,
+        key: VoiceMuteExpiryKey,
+        limit: 200,
+      });
+    } catch (error) {
+      services.observability?.logger?.warn?.(
+        "[mod] vcmute expiry sweep failed",
+        { error },
+      );
+      return;
+    }
+
+    const now = Date.now();
+    for (const entry of entries) {
+      const expiresMs = Date.parse(entry.value?.expiresAt ?? "");
+      if (Number.isFinite(expiresMs) && expiresMs > now) continue;
+      cancelScheduledUnmute(entry.guildId, entry.targetId);
+      await expireVoiceMute(
+        services,
+        entry.guildId,
+        entry.targetId,
+        entry.value?.caseId ?? "",
+      );
+    }
+  },
+};
 
 export const vcmuteDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -71,6 +156,7 @@ export const vcmuteDef: CommandDefinition = {
       o
         .setName("reason")
         .setDescription("Reason")
+        .setMaxLength(512)
         .setRequired(false)
         .setAutocomplete(true),
     ),
@@ -81,74 +167,90 @@ export const vcmuteDef: CommandDefinition = {
     const reason = getReason(interaction);
     const guild = interaction.guild!;
 
-    const member = await guild.members.fetch(target.id).catch(() => null);
-    if (!member) {
-      await replyError(interaction, "Not found", "User not in server");
-      return;
-    }
+    try {
+      if (!(await hasBotMutePermission(guild, interaction.client.user?.id))) {
+        await replyError(
+          interaction,
+          "Missing permission",
+          "I need the Mute Members permission to do that.",
+        );
+        return;
+      }
 
-    const config = await getModerationConfig(services, guild.id);
-    const actor = await resolveActor(interaction);
-    if (!actor) {
-      await replyError(
-        interaction,
-        "Cannot verify roles",
-        "I could not verify your server roles. Try again.",
+      const config = await getModerationConfig(services, guild.id);
+      const resolved = await resolveModerationTarget(interaction, {
+        target,
+        config,
+        action: "mute",
+        requireMember: true,
+        checkImmune: true,
+      });
+      if (!resolved.ok || !resolved.member) return;
+      const { member } = resolved;
+
+      if (!member.voice.channel) {
+        await replyError(
+          interaction,
+          "Not in VC",
+          "User is not in a voice channel",
+        );
+        return;
+      }
+
+      await member.voice.setMute(true, reason);
+
+      const expiresAt =
+        duration > 0 ? new Date(Date.now() + duration * 60 * 1000) : null;
+
+      const createdCase = await services.helpers.moderation.create({
+        guildId: guild.id,
+        kind: "voice",
+        targetId: target.id,
+        moderatorId: interaction.user.id,
+        reason,
+        ...getCaseLink(interaction),
+        duration: duration > 0 ? duration * 60 : null,
+        expiresAt,
+        metadata: { duration },
+      });
+
+      if (expiresAt) {
+        await services.helpers.moduleData.set<VoiceMuteExpiryRecord>(
+          guild.id,
+          ModerationModuleName,
+          target.id,
+          VoiceMuteExpiryKey,
+          {
+            caseId: createdCase.id,
+            expiresAt: expiresAt.toISOString(),
+          },
+        );
+        scheduleUnmute(
+          services,
+          guild.id,
+          target.id,
+          createdCase.id,
+          duration * 60 * 1000,
+        );
+      } else {
+        cancelScheduledUnmute(guild.id, target.id);
+        await services.helpers.moduleData
+          .delete(guild.id, ModerationModuleName, target.id, VoiceMuteExpiryKey)
+          .catch(() => undefined);
+      }
+
+      await interaction.reply(
+        ephemeralCard(
+          makeWarningCard("VC Muted", [
+            `**User**\n${target.tag} (\`${target.id}\`)`,
+            `**Duration**\n${duration > 0 ? `${duration} minute${duration === 1 ? "" : "s"}` : "Permanent"}`,
+            `**Reason**\n${reason}`,
+          ]),
+        ),
       );
-      return;
+    } catch (e) {
+      await replyError(interaction, "VC mute failed", errorMessage(e));
     }
-    if (!canActOn(actor, member)) {
-      await replyError(
-        interaction,
-        "Cannot mute",
-        "You cannot VC mute a member with an equal or higher role.",
-      );
-      return;
-    }
-    if (isImmune(member, config)) {
-      await replyError(interaction, "Immune", "This member has an immune role");
-      return;
-    }
-
-    if (!member.voice.channel) {
-      await replyError(
-        interaction,
-        "Not in VC",
-        "User is not in a voice channel",
-      );
-      return;
-    }
-
-    await member.voice.setMute(true, reason);
-
-    if (duration > 0) {
-      scheduleUnmute(member, duration * 60 * 1000);
-    } else {
-      cancelScheduledUnmute(guild.id, target.id);
-    }
-
-    await services.helpers.moderation.create({
-      guildId: guild.id,
-      kind: "voice",
-      targetId: target.id,
-      moderatorId: interaction.user.id,
-      reason,
-      ...getCaseLink(interaction),
-      duration: duration > 0 ? duration * 60 : null,
-      expiresAt:
-        duration > 0 ? new Date(Date.now() + duration * 60 * 1000) : null,
-      metadata: { duration },
-    });
-
-    await interaction.reply(
-      ephemeralCard(
-        makeWarningCard("VC Muted", [
-          `**User**\n${target.tag} (\`${target.id}\`)`,
-          `**Duration**\n${duration > 0 ? `${duration} minute${duration === 1 ? "" : "s"}` : "Permanent"}`,
-          `**Reason**\n${reason}`,
-        ]),
-      ),
-    );
   },
 };
 
@@ -161,7 +263,11 @@ export const vcmuteRemoveDef: CommandDefinition = {
       o.setName("user").setDescription("User to unmute").setRequired(true),
     )
     .addStringOption((o) =>
-      o.setName("reason").setDescription("Reason").setRequired(false),
+      o
+        .setName("reason")
+        .setDescription("Reason")
+        .setMaxLength(512)
+        .setRequired(false),
     ),
   requiredPermit: "mod.vcmute",
   async execute(interaction, services) {
@@ -169,49 +275,60 @@ export const vcmuteRemoveDef: CommandDefinition = {
     const reason = getReason(interaction);
     const guild = interaction.guild!;
 
-    const member = await guild.members.fetch(target.id).catch(() => null);
-    if (!member) {
-      await replyError(interaction, "Not found", "User not in server");
-      return;
-    }
+    try {
+      if (!(await hasBotMutePermission(guild, interaction.client.user?.id))) {
+        await replyError(
+          interaction,
+          "Missing permission",
+          "I need the Mute Members permission to do that.",
+        );
+        return;
+      }
 
-    const actor = await resolveActor(interaction);
-    if (!actor) {
-      await replyError(
-        interaction,
-        "Cannot verify roles",
-        "I could not verify your server roles. Try again.",
+      const resolved = await resolveModerationTarget(interaction, {
+        target,
+        action: "unmute",
+        requireMember: true,
+        checkImmune: false,
+      });
+      if (!resolved.ok || !resolved.member) return;
+      const { member } = resolved;
+
+      cancelScheduledUnmute(guild.id, target.id);
+      await member.voice.setMute(false, reason);
+
+      await services.helpers.moduleData
+        .delete(guild.id, ModerationModuleName, target.id, VoiceMuteExpiryKey)
+        .catch(() => undefined);
+
+      const activeVoiceCase = await services.helpers.moderation
+        .findActive(guild.id, "voice", target.id)
+        .catch(() => null);
+      if (activeVoiceCase) {
+        await services.helpers.moderation
+          .close(activeVoiceCase.id)
+          .catch(() => undefined);
+      }
+
+      await services.helpers.moderation.create({
+        guildId: guild.id,
+        kind: "unvoice",
+        targetId: target.id,
+        moderatorId: interaction.user.id,
+        reason,
+        ...getCaseLink(interaction),
+      });
+
+      await interaction.reply(
+        ephemeralCard(
+          makeSuccessCard("VC Unmuted", [
+            `**User**\n${target.tag} (\`${target.id}\`)`,
+            `**Reason**\n${reason}`,
+          ]),
+        ),
       );
-      return;
+    } catch (e) {
+      await replyError(interaction, "VC unmute failed", errorMessage(e));
     }
-    if (!canActOn(actor, member)) {
-      await replyError(
-        interaction,
-        "Cannot unmute",
-        "You cannot VC unmute a member with an equal or higher role.",
-      );
-      return;
-    }
-
-    cancelScheduledUnmute(guild.id, target.id);
-    await member.voice.setMute(false, reason);
-
-    await services.helpers.moderation.create({
-      guildId: guild.id,
-      kind: "unvoice",
-      targetId: target.id,
-      moderatorId: interaction.user.id,
-      reason,
-      ...getCaseLink(interaction),
-    });
-
-    await interaction.reply(
-      ephemeralCard(
-        makeSuccessCard("VC Unmuted", [
-          `**User**\n${target.tag} (\`${target.id}\`)`,
-          `**Reason**\n${reason}`,
-        ]),
-      ),
-    );
   },
 };

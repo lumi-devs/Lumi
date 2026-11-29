@@ -1,3 +1,4 @@
+import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
@@ -59,37 +60,53 @@ export const purgeDef: CommandDefinition = {
     const links = interaction.options.getBoolean("links");
     const bots = interaction.options.getBoolean("bots");
 
-    const messages = await channel.messages.fetch({ limit: amount });
-    let toDelete = messages.filter((m) => !m.pinned);
+    try {
+      const messages = await channel.messages.fetch({ limit: amount });
+      let toDelete = messages.filter((m) => !m.pinned);
 
-    if (user) toDelete = toDelete.filter((m) => m.author.id === user.id);
-    if (contains)
-      toDelete = toDelete.filter((m) => m.content.includes(contains));
-    if (links)
-      toDelete = toDelete.filter((m) => m.content.match(/https?:\/\//));
-    if (bots) toDelete = toDelete.filter((m) => m.author.bot);
+      if (user) toDelete = toDelete.filter((m) => m.author.id === user.id);
+      if (contains)
+        toDelete = toDelete.filter((m) => m.content.includes(contains));
+      if (links)
+        toDelete = toDelete.filter((m) => m.content.match(/https?:\/\//));
+      if (bots) toDelete = toDelete.filter((m) => m.author.bot);
 
-    if (toDelete.size === 0) {
+      if (toDelete.size === 0) {
+        await interaction.reply(
+          ephemeralCard(
+            makeInfoCard(
+              "Nothing to delete",
+              "No messages matched those filters.",
+            ),
+          ),
+        );
+        return;
+      }
+
+      const deleted = await channel.bulkDelete(toDelete, true);
+
+      if (deleted.size === 0) {
+        await interaction.reply(
+          ephemeralCard(
+            makeInfoCard(
+              "Nothing deleted",
+              "No messages were deleted (matched messages may be older than 14 days).",
+            ),
+          ),
+        );
+        return;
+      }
+
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard(
-            "Nothing to delete",
-            "No messages matched those filters.",
-          ),
+          makeSuccessCard("Purged", [
+            `**Deleted**\n${deleted.size} message${deleted.size === 1 ? "" : "s"}`,
+            `**Channel**\n${channel}`,
+          ]),
         ),
       );
-      return;
+    } catch (e) {
+      await replyError(interaction, "Purge failed", errorMessage(e));
     }
-
-    const deleted = await channel.bulkDelete(toDelete, true);
-
-    await interaction.reply(
-      ephemeralCard(
-        makeSuccessCard("Purged", [
-          `**Deleted**\n${deleted.size} message${deleted.size === 1 ? "" : "s"}`,
-          `**Channel**\n${channel}`,
-        ]),
-      ),
-    );
   },
 };

@@ -1,7 +1,10 @@
+import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { getCaseLink } from "../helpers.js";
+import { replyError } from "../../../shared/replies.js";
+import { getModerationConfig } from "../config.js";
+import { getCaseLink, resolveModerationTarget } from "../helpers.js";
 
 export const noteDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -30,23 +33,37 @@ export const noteDef: CommandDefinition = {
     const note = interaction.options.getString("note", true);
     const guild = interaction.guild!;
 
-    await services.helpers.moderation.create({
-      guildId: guild.id,
-      kind: "note",
-      targetId: target.id,
-      moderatorId: interaction.user.id,
-      reason: note,
-      ...getCaseLink(interaction),
-      metadata: { type: "note" },
-    });
+    try {
+      const config = await getModerationConfig(services, guild.id);
+      const resolved = await resolveModerationTarget(interaction, {
+        target,
+        config,
+        action: "note",
+        requireMember: false,
+        checkImmune: true,
+      });
+      if (!resolved.ok) return;
 
-    await interaction.reply(
-      ephemeralCard(
-        makeSuccessCard("Note Added", [
-          `**User**\n${target.tag} (\`${target.id}\`)`,
-          `**Note**\n${note}`,
-        ]),
-      ),
-    );
+      await services.helpers.moderation.create({
+        guildId: guild.id,
+        kind: "note",
+        targetId: target.id,
+        moderatorId: interaction.user.id,
+        reason: note,
+        ...getCaseLink(interaction),
+        metadata: { type: "note" },
+      });
+
+      await interaction.reply(
+        ephemeralCard(
+          makeSuccessCard("Note Added", [
+            `**User**\n${target.tag} (\`${target.id}\`)`,
+            `**Note**\n${note}`,
+          ]),
+        ),
+      );
+    } catch (e) {
+      await replyError(interaction, "Note failed", errorMessage(e));
+    }
   },
 };

@@ -5,11 +5,9 @@ import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
-  canActOn,
   getCaseLink,
   getReason,
-  isImmune,
-  resolveActor,
+  resolveModerationTarget,
 } from "../helpers.js";
 
 export const timeoutDef: CommandDefinition = {
@@ -32,6 +30,7 @@ export const timeoutDef: CommandDefinition = {
       o
         .setName("reason")
         .setDescription("Reason for timeout")
+        .setMaxLength(512)
         .setRequired(false)
         .setAutocomplete(true),
     )
@@ -47,52 +46,18 @@ export const timeoutDef: CommandDefinition = {
     const duration = interaction.options.getInteger("duration", true);
     const reason = getReason(interaction);
     const guild = interaction.guild!;
-    const config = await getModerationConfig(services, guild.id);
-    const actor = await resolveActor(interaction);
-    if (!actor) {
-      await replyError(
-        interaction,
-        "Cannot verify roles",
-        "I could not verify your server roles. Try again.",
-      );
-      return;
-    }
-
     try {
-      const member = await guild.members.fetch(target.id).catch(() => null);
-      if (!member) {
-        await replyError(
-          interaction,
-          "Not in guild",
-          "User is not in this server",
-        );
-        return;
-      }
-      if (!canActOn(actor, member)) {
-        await replyError(
-          interaction,
-          "Cannot timeout",
-          "You cannot timeout a member with an equal or higher role.",
-        );
-        return;
-      }
-      if (isImmune(member, config)) {
-        await replyError(
-          interaction,
-          "Immune",
-          "This member has an immune role",
-        );
-        return;
-      }
-      if (!member.moderatable) {
-        await replyError(
-          interaction,
-          "Cannot timeout",
-          "Cannot timeout this user (higher role or bot)",
-        );
-        return;
-      }
-      await member.timeout(duration * 60 * 1000, reason);
+      const config = await getModerationConfig(services, guild.id);
+      const resolved = await resolveModerationTarget(interaction, {
+        target,
+        config,
+        action: "timeout",
+        requireMember: true,
+        checkImmune: true,
+        botCheck: "moderatable",
+      });
+      if (!resolved.ok || !resolved.member) return;
+      await resolved.member.timeout(duration * 60 * 1000, reason);
 
       await services.helpers.moderation.create({
         guildId: guild.id,

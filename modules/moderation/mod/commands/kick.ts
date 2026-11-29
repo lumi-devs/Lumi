@@ -6,12 +6,11 @@ import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
   actionCard,
-  canActOn,
   getCaseLink,
   getReason,
   getTargets,
-  isImmune,
   resolveActor,
+  validateModerationMember,
 } from "../helpers.js";
 
 export const kickDef: CommandDefinition = {
@@ -32,6 +31,7 @@ export const kickDef: CommandDefinition = {
       o
         .setName("reason")
         .setDescription("Reason for kick")
+        .setMaxLength(512)
         .setRequired(false)
         .setAutocomplete(true),
     ),
@@ -65,28 +65,24 @@ export const kickDef: CommandDefinition = {
 
     for (const target of targets) {
       try {
-        const member = await guild.members.fetch(target.id).catch(() => null);
-        if (!member) {
+        const check = await validateModerationMember({
+          guild,
+          actor,
+          targetId: target.id,
+          botId: interaction.client.user?.id,
+          config,
+          requireMember: true,
+          checkImmune: true,
+          botCheck: "kickable",
+        });
+        if (!check.ok || !check.member) {
           failures++;
-          lines.push(`❌ ${target.tag} — not in this server`);
+          lines.push(
+            `❌ ${target.tag} — ${check.ok ? "not in this server" : check.shortReason}`,
+          );
           continue;
         }
-        if (!canActOn(actor, member)) {
-          failures++;
-          lines.push(`❌ ${target.tag} — equal or higher role`);
-          continue;
-        }
-        if (isImmune(member, config)) {
-          failures++;
-          lines.push(`❌ ${target.tag} — immune role`);
-          continue;
-        }
-        if (!member.kickable) {
-          failures++;
-          lines.push(`❌ ${target.tag} — higher role or bot`);
-          continue;
-        }
-        await member.kick(reason);
+        await check.member.kick(reason);
 
         await services.helpers.moderation.create({
           guildId: guild.id,

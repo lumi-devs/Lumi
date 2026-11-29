@@ -47,7 +47,7 @@ function asThresholds(value: unknown): Record<string, WarnThreshold> {
     }
     const seconds =
       typeof duration === "number" && Number.isFinite(duration)
-        ? Math.max(60, Math.floor(duration))
+        ? Math.min(2_419_200, Math.max(60, Math.floor(duration)))
         : null;
 
     thresholds[String(count)] = {

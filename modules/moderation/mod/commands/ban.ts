@@ -6,13 +6,12 @@ import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
   actionCard,
-  canActOn,
   getCaseLink,
   getDeleteDays,
   getReason,
   getTargets,
-  isImmune,
   resolveActor,
+  validateModerationMember,
 } from "../helpers.js";
 
 export const banAdd: CommandDefinition = {
@@ -33,6 +32,7 @@ export const banAdd: CommandDefinition = {
       o
         .setName("reason")
         .setDescription("Reason for ban")
+        .setMaxLength(512)
         .setRequired(false)
         .setAutocomplete(true),
     )
@@ -76,20 +76,19 @@ export const banAdd: CommandDefinition = {
 
     for (const target of targets) {
       try {
-        const member = await guild.members.fetch(target.id).catch(() => null);
-        if (member && !canActOn(actor, member)) {
+        const check = await validateModerationMember({
+          guild,
+          actor,
+          targetId: target.id,
+          botId: interaction.client.user?.id,
+          config,
+          requireMember: false,
+          checkImmune: true,
+          botCheck: "bannable",
+        });
+        if (!check.ok) {
           failures++;
-          lines.push(`❌ ${target.tag} — equal or higher role`);
-          continue;
-        }
-        if (isImmune(member, config)) {
-          failures++;
-          lines.push(`❌ ${target.tag} — immune role`);
-          continue;
-        }
-        if (member && !member.bannable) {
-          failures++;
-          lines.push(`❌ ${target.tag} — higher role or bot`);
+          lines.push(`❌ ${target.tag} — ${check.shortReason}`);
           continue;
         }
         await guild.members.ban(target, {
@@ -132,6 +131,7 @@ export const banRemove: CommandDefinition = {
       o
         .setName("reason")
         .setDescription("Reason for unban")
+        .setMaxLength(512)
         .setRequired(false)
         .setAutocomplete(true),
     ),

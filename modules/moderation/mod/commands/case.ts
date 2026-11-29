@@ -1,4 +1,4 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage, isSnowflake } from "@lumi/foundation";
 import type {
   CommandDefinition,
   ListenerDefinition,
@@ -20,70 +20,79 @@ import {
 } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { ModerationModuleName } from "../constants.js";
+import { canRunModPermit } from "../helpers.js";
 
 export const caseDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("case")
     .setDescription("View a moderation case")
     .addIntegerOption((o) =>
-      o.setName("id").setDescription("Case ID").setRequired(true),
+      o
+        .setName("id")
+        .setDescription("Case ID")
+        .setMinValue(1)
+        .setRequired(true),
     ),
   requiredPermit: "mod.case",
   async execute(interaction, services) {
     const caseId = interaction.options.getInteger("id", true);
     const guildId = interaction.guildId!;
 
-    const modCase = await services.helpers.moderation.findByNumber(
-      guildId,
-      caseId,
-    );
-
-    if (!modCase) {
-      await replyError(
-        interaction,
-        "Not found",
-        `Case #${caseId} does not exist`,
+    try {
+      const modCase = await services.helpers.moderation.findByNumber(
+        guildId,
+        caseId,
       );
-      return;
-    }
 
-    const [moderator, target] = await Promise.all([
-      interaction.client.users.fetch(modCase.moderatorId).catch(() => null),
-      interaction.client.users.fetch(modCase.targetId).catch(() => null),
-    ]);
-    const createdAt = Math.floor(new Date(modCase.createdAt).getTime() / 1000);
-    const updatedAt = Math.floor(new Date(modCase.updatedAt).getTime() / 1000);
-    const caseType = modCase.type || "CASE";
-    let messageLine: string | null = null;
-    if (modCase.messageId && modCase.channelId) {
-      messageLine = `**Message**\nhttps://discord.com/channels/${guildId}/${modCase.channelId}/${modCase.messageId}`;
-    } else if (modCase.channelId) {
-      messageLine = `**Channel**\n<#${modCase.channelId}>`;
-    }
+      if (!modCase) {
+        await replyError(
+          interaction,
+          "Not found",
+          `Case #${caseId} does not exist`,
+        );
+        return;
+      }
 
-    await interaction.reply(
-      ephemeralCard(
-        makeInfoCard(
-          `Case #${modCase.caseNumber} — ${caseType}`,
-          [
-            `**Target**\n${target?.tag ?? "Unknown"} (\`${modCase.targetId}\`)`,
-            `**Moderator**\n${moderator?.tag ?? "Unknown"} (\`${modCase.moderatorId}\`)`,
-            `**Reason**\n${modCase.reason ?? "No reason provided"}`,
-            ...(messageLine ? [messageLine] : []),
-          ],
-          {
-            statusBadge: {
-              status: modCase.active === false ? "inactive" : "active",
-              label: modCase.active === false ? "CLOSED" : "ACTIVE",
+      const [moderator, target] = await Promise.all([
+        interaction.client.users.fetch(modCase.moderatorId).catch(() => null),
+        interaction.client.users.fetch(modCase.targetId).catch(() => null),
+      ]);
+      const createdAt = Math.floor(new Date(modCase.createdAt).getTime() / 1000);
+      const updatedAt = Math.floor(new Date(modCase.updatedAt).getTime() / 1000);
+      const caseType = modCase.type || "CASE";
+      let messageLine: string | null = null;
+      if (modCase.messageId && modCase.channelId) {
+        messageLine = `**Message**\nhttps://discord.com/channels/${guildId}/${modCase.channelId}/${modCase.messageId}`;
+      } else if (modCase.channelId) {
+        messageLine = `**Channel**\n<#${modCase.channelId}>`;
+      }
+
+      await interaction.reply(
+        ephemeralCard(
+          makeInfoCard(
+            `Case #${modCase.caseNumber} — ${caseType}`,
+            [
+              `**Target**\n${target?.tag ?? "Unknown"} (\`${modCase.targetId}\`)`,
+              `**Moderator**\n${moderator?.tag ?? "Unknown"} (\`${modCase.moderatorId}\`)`,
+              `**Reason**\n${modCase.reason ?? "No reason provided"}`,
+              ...(messageLine ? [messageLine] : []),
+            ],
+            {
+              statusBadge: {
+                status: modCase.active === false ? "inactive" : "active",
+                label: modCase.active === false ? "CLOSED" : "ACTIVE",
+              },
+              footer:
+                updatedAt > createdAt
+                  ? `Created <t:${createdAt}:F> · Updated <t:${updatedAt}:R>`
+                  : `Created <t:${createdAt}:F>`,
             },
-            footer:
-              updatedAt > createdAt
-                ? `Created <t:${createdAt}:F> · Updated <t:${updatedAt}:R>`
-                : `Created <t:${createdAt}:F>`,
-          },
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      await replyError(interaction, "Case lookup failed", errorMessage(e));
+    }
   },
 };
 
@@ -185,15 +194,19 @@ export const casesDef: CommandDefinition = {
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const page = interaction.options.getInteger("page") ?? 1;
-    const card = await buildCasesCard(
-      interaction.client,
-      services,
-      interaction.guildId!,
-      target.id,
-      target.tag,
-      page - 1,
-    );
-    await interaction.reply(ephemeralCard(card));
+    try {
+      const card = await buildCasesCard(
+        interaction.client,
+        services,
+        interaction.guildId!,
+        target.id,
+        target.tag,
+        page - 1,
+      );
+      await interaction.reply(ephemeralCard(card));
+    } catch (e) {
+      await replyError(interaction, "Cases lookup failed", errorMessage(e));
+    }
   },
 };
 
@@ -207,6 +220,10 @@ export const casesPaginationListener: ListenerDefinition = {
       interaction.customId.split(":");
     if (prefix !== "mod" || scope !== "cases" || !targetId) return;
     if (action !== "prev" && action !== "next") return;
+    if (!isSnowflake(targetId)) {
+      await replyError(interaction, "Invalid target", "Invalid user ID.");
+      return;
+    }
 
     const guildId = interaction.guildId;
     if (!guildId) return;
@@ -218,6 +235,15 @@ export const casesPaginationListener: ListenerDefinition = {
             "The moderation module is disabled on this server.",
           ),
         ),
+      );
+      return;
+    }
+
+    if (!(await canRunModPermit(interaction, services, "mod.case"))) {
+      await replyError(
+        interaction,
+        "Missing permit",
+        "You do not have permission to view moderation cases.",
       );
       return;
     }
