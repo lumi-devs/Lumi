@@ -1,10 +1,26 @@
 import { logger } from "@lumi/foundation";
 import { type Codec, createCodec } from "./codec.js";
+export interface CacheRedisPipeline {
+  set(key: string, value: string, unit: "PX", ttlMs: number): this;
+  del(...keys: string[]): this;
+  pttl?(key: string): this;
+  exec(): Promise<unknown>;
+}
+
 export interface CacheRedis {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, unit: "PX", ttlMs: number): Promise<unknown>;
   del(...keys: string[]): Promise<unknown>;
   mget(...keys: string[]): Promise<(string | null)[]>;
+  pttl?(key: string): Promise<number>;
+  scan?(
+    cursor: string,
+    matchFlag: "MATCH",
+    pattern: string,
+    countFlag: "COUNT",
+    count: number,
+  ): Promise<[string, string[]]>;
+  pipeline?(): CacheRedisPipeline;
 
   eval?(
     script: string,
@@ -41,17 +57,37 @@ export interface CacheMetrics {
   recordStaleWrite(namespace: string): void;
 }
 
+export interface CacheSetEntry<T> {
+  readonly key: string;
+  readonly value: T;
+  readonly ttlMs?: number;
+}
+
 export interface NamespacedCache<T> {
   get(key: string): Promise<T | null>;
+  has(key: string): Promise<boolean>;
   getOrLoad(
     key: string,
     ttlMs: number,
     loader: () => Promise<T | null>,
     options?: { negativeTtlMs?: number },
   ): Promise<T | null>;
-  getMany(keys: string[]): Promise<Map<string, T | null>>;
+  getMany(keys: readonly string[]): Promise<Map<string, T | null>>;
+  getManyOrLoad(
+    keys: readonly string[],
+    ttlMs: number,
+    batchLoader: (
+      missingKeys: readonly string[],
+    ) => Promise<Record<string, T> | Map<string, T>>,
+  ): Promise<Record<string, T | null>>;
   set(key: string, value: T, ttlMs: number): Promise<void>;
+  setMany(
+    entries: readonly CacheSetEntry<T>[],
+    defaultTtlMs?: number,
+  ): Promise<void>;
   delete(...keys: string[]): Promise<void>;
+  clear(): Promise<void>;
+  onInvalidate(listener: (keys: readonly string[]) => void): () => void;
   namespace(name: string): NamespacedCache<T>;
 }
 
@@ -71,6 +107,25 @@ const DELETE_IF_VALUE_SCRIPT =
 function applyJitter(ttlMs: number): number {
   const factor = 0.9 + Math.random() * 0.2;
   return Math.max(1, Math.round(ttlMs * factor));
+}
+
+function normalizeNamespace(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) {
+    throw new Error("Cache namespace must not be empty");
+  }
+  const segments = trimmed.split(":");
+  for (const segment of segments) {
+    if (segment.length === 0) {
+      throw new Error(`Cache namespace "${name}" contains an empty segment`);
+    }
+    if (/[*?[\]\\\s]/.test(segment)) {
+      throw new Error(
+        `Cache namespace "${name}" contains invalid characters (wildcards, backslash, or whitespace)`,
+      );
+    }
+  }
+  return segments.join(":");
 }
 
 class CircuitBreaker {
@@ -135,6 +190,10 @@ class CacheCore<T> {
   private readonly loadGenerations = new Map<string, number>();
   private invalidationEpoch = 0;
   private readonly circuitBreaker = new CircuitBreaker();
+  private readonly invalidateListeners = new Set<{
+    prefix: string;
+    listener: (keys: readonly string[]) => void;
+  }>();
 
   constructor(options: CacheOptions) {
     this.redis = options.redis;
@@ -148,6 +207,17 @@ class CacheCore<T> {
     this.setupInvalidationHandlers();
   }
 
+  onInvalidate(
+    prefix: string,
+    listener: (keys: readonly string[]) => void,
+  ): () => void {
+    const entry = { prefix, listener };
+    this.invalidateListeners.add(entry);
+    return () => {
+      this.invalidateListeners.delete(entry);
+    };
+  }
+
   private setupInvalidationHandlers(): void {
     this.invalidation.subscribe("", (keys) => {
       this.discard(keys);
@@ -157,12 +227,31 @@ class CacheCore<T> {
       this.invalidationEpoch += 1;
       this.l1.clear();
       for (const fullKey of this.flights.keys()) this.markDiscarded(fullKey);
+      for (const { listener } of this.invalidateListeners) {
+        listener([]);
+      }
     });
   }
 
   private discard(keys: readonly string[]): void {
     for (const fullKey of keys) {
       this.discardKey(fullKey);
+    }
+    this.notifyInvalidateListeners(keys);
+  }
+
+  private notifyInvalidateListeners(fullKeys: readonly string[]): void {
+    if (this.invalidateListeners.size === 0 || fullKeys.length === 0) return;
+    for (const { prefix, listener } of this.invalidateListeners) {
+      const matched: string[] = [];
+      for (const fullKey of fullKeys) {
+        if (fullKey.startsWith(prefix)) {
+          matched.push(fullKey.slice(prefix.length));
+        }
+      }
+      if (matched.length > 0) {
+        listener(matched);
+      }
     }
   }
 
@@ -217,6 +306,63 @@ class CacheCore<T> {
     });
   }
 
+  private resolvePttlValue(pttl: unknown, fallbackTtlMs: number): number | null {
+    if (typeof pttl !== "number" || pttl === -1) return fallbackTtlMs;
+    if (pttl <= 0) return null;
+    return Math.min(pttl, this.l1MaxTtlMs);
+  }
+
+  private async resolveRemainingTtl(
+    fullKey: string,
+    fallbackTtlMs: number,
+  ): Promise<number | null> {
+    if (!this.redis.pttl) return fallbackTtlMs;
+    const pttl = await this.circuitBreaker.execute(
+      "pttl",
+      () => this.redis.pttl!(fullKey),
+      -1,
+    );
+    return this.resolvePttlValue(pttl, fallbackTtlMs);
+  }
+
+  private async resolveRemainingTtls(
+    fullKeys: readonly string[],
+    fallbackTtlMsList: readonly number[],
+  ): Promise<(number | null)[]> {
+    if (fullKeys.length === 0) return [];
+
+    if (this.redis.pipeline) {
+      const pipe = this.redis.pipeline();
+      if (typeof pipe.pttl === "function") {
+        for (const fullKey of fullKeys) {
+          pipe.pttl(fullKey);
+        }
+        const raw = await this.circuitBreaker.execute(
+          "pttl",
+          () => pipe.exec(),
+          null,
+        );
+        if (Array.isArray(raw) && raw.length === fullKeys.length) {
+          return raw.map((entry, i) => {
+            const fallback = fallbackTtlMsList[i]!;
+            if (Array.isArray(entry)) {
+              return entry[0] ? fallback : this.resolvePttlValue(entry[1], fallback);
+            }
+            return this.resolvePttlValue(entry, fallback);
+          });
+        }
+      }
+    }
+
+    if (!this.redis.pttl) return [...fallbackTtlMsList];
+
+    return Promise.all(
+      fullKeys.map((fullKey, i) =>
+        this.resolveRemainingTtl(fullKey, fallbackTtlMsList[i]!),
+      ),
+    );
+  }
+
   async get(prefix: string, label: string, key: string): Promise<T | null> {
     const fullKey = `${prefix}${key}`;
 
@@ -239,9 +385,13 @@ class CacheCore<T> {
 
     try {
       const decoded = this.codec.decode(redisValue);
-      if (this.invalidationEpoch === epoch) {
-        const ttlMs =
-          decoded === null ? this.defaultNegativeTtlMs : this.defaultTtlMs;
+      const fallbackTtlMs =
+        decoded === null ? this.defaultNegativeTtlMs : this.defaultTtlMs;
+      const ttlMs =
+        this.invalidationEpoch === epoch
+          ? await this.resolveRemainingTtl(fullKey, fallbackTtlMs)
+          : null;
+      if (ttlMs !== null && this.invalidationEpoch === epoch) {
         this.setL1(label, fullKey, decoded, ttlMs);
       }
       this.recordL1Hit(label, decoded);
@@ -250,6 +400,10 @@ class CacheCore<T> {
       this.metrics?.recordMiss(label);
       return null;
     }
+  }
+
+  async has(prefix: string, label: string, key: string): Promise<boolean> {
+    return (await this.get(prefix, label, key)) !== null;
   }
 
   async getOrLoad(
@@ -314,6 +468,7 @@ class CacheCore<T> {
   ): Promise<T | null> {
     const startedAt = Date.now();
     try {
+      const epoch = this.invalidationEpoch;
       const redisValue = await this.circuitBreaker.execute(
         "get",
         () => this.redis.get(fullKey),
@@ -322,9 +477,18 @@ class CacheCore<T> {
       if (redisValue !== null) {
         try {
           const decoded = this.codec.decode(redisValue);
-          const writeTtlMs = decoded === null ? negativeTtlMs : ttlMs;
-          if ((this.loadGenerations.get(fullKey) ?? 0) === generation) {
-            this.setL1(label, fullKey, decoded, writeTtlMs);
+          const fallbackTtlMs = decoded === null ? negativeTtlMs : ttlMs;
+          const remainingTtlMs =
+            this.invalidationEpoch === epoch &&
+            (this.loadGenerations.get(fullKey) ?? 0) === generation
+              ? await this.resolveRemainingTtl(fullKey, fallbackTtlMs)
+              : null;
+          if (
+            remainingTtlMs !== null &&
+            this.invalidationEpoch === epoch &&
+            (this.loadGenerations.get(fullKey) ?? 0) === generation
+          ) {
+            this.setL1(label, fullKey, decoded, remainingTtlMs);
           }
           this.recordL1Hit(label, decoded);
           return decoded;
@@ -377,14 +541,17 @@ class CacheCore<T> {
   async getMany(
     prefix: string,
     label: string,
-    keys: string[],
+    keys: readonly string[],
   ): Promise<Map<string, T | null>> {
     const result = new Map<string, T | null>();
-    const fullKeys = keys.map((key) => `${prefix}${key}`);
+    if (keys.length === 0) return result;
+
+    const uniqueKeys = [...new Set(keys)];
+    const fullKeys = uniqueKeys.map((key) => `${prefix}${key}`);
     const missingIndexes: number[] = [];
 
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i]!;
+    for (let i = 0; i < uniqueKeys.length; i++) {
+      const key = uniqueKeys[i]!;
       const cached = this.getL1(fullKeys[i]!);
       if (cached) {
         result.set(key, cached.value);
@@ -404,9 +571,15 @@ class CacheCore<T> {
       [],
     );
 
+    const hitsToHydrate: Array<{
+      fullKey: string;
+      decoded: T | null;
+      fallbackTtlMs: number;
+    }> = [];
+
     for (let i = 0; i < missingIndexes.length; i++) {
       const keyIndex = missingIndexes[i]!;
-      const key = keys[keyIndex]!;
+      const key = uniqueKeys[keyIndex]!;
       const redisValue = redisValues[i];
       if (redisValue === null || redisValue === undefined) {
         this.metrics?.recordMiss(label);
@@ -415,11 +588,13 @@ class CacheCore<T> {
       }
       try {
         const decoded = this.codec.decode(redisValue);
-        if (this.invalidationEpoch === epoch) {
-          const ttlMs =
-            decoded === null ? this.defaultNegativeTtlMs : this.defaultTtlMs;
-          this.setL1(label, fullKeys[keyIndex]!, decoded, ttlMs);
-        }
+        const fallbackTtlMs =
+          decoded === null ? this.defaultNegativeTtlMs : this.defaultTtlMs;
+        hitsToHydrate.push({
+          fullKey: fullKeys[keyIndex]!,
+          decoded,
+          fallbackTtlMs,
+        });
         result.set(key, decoded);
         this.recordL1Hit(label, decoded);
       } catch {
@@ -428,7 +603,156 @@ class CacheCore<T> {
       }
     }
 
+    if (hitsToHydrate.length > 0 && this.invalidationEpoch === epoch) {
+      const ttls = await this.resolveRemainingTtls(
+        hitsToHydrate.map((h) => h.fullKey),
+        hitsToHydrate.map((h) => h.fallbackTtlMs),
+      );
+      if (this.invalidationEpoch === epoch) {
+        for (let i = 0; i < hitsToHydrate.length; i++) {
+          const ttlMs = ttls[i];
+          if (ttlMs !== null && ttlMs !== undefined) {
+            const hit = hitsToHydrate[i]!;
+            this.setL1(label, hit.fullKey, hit.decoded, ttlMs);
+          }
+        }
+      }
+    }
+
     return result;
+  }
+
+  async getManyOrLoad(
+    prefix: string,
+    label: string,
+    keys: readonly string[],
+    ttlMs: number,
+    batchLoader: (
+      missingKeys: readonly string[],
+    ) => Promise<Record<string, T> | Map<string, T>>,
+  ): Promise<Record<string, T | null>> {
+    const output: Record<string, T | null> = {};
+    if (keys.length === 0) return output;
+
+    const current = await this.getMany(prefix, label, keys);
+    const missingKeys: string[] = [];
+    const seenMissing = new Set<string>();
+
+    for (const key of keys) {
+      const value = current.get(key) ?? null;
+      output[key] = value;
+      if (value === null && !seenMissing.has(key)) {
+        seenMissing.add(key);
+        missingKeys.push(key);
+      }
+    }
+
+    if (missingKeys.length === 0) return output;
+
+    const flightsToAwait: Array<{ key: string; promise: Promise<T | null> }> =
+      [];
+    const keysToLoad: string[] = [];
+    const ownFlights: Array<{
+      key: string;
+      fullKey: string;
+      generation: number;
+      resolve: (value: T | null) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+
+    for (const key of missingKeys) {
+      const fullKey = `${prefix}${key}`;
+      const existingFlight = this.flights.get(fullKey);
+      if (existingFlight) {
+        flightsToAwait.push({ key, promise: existingFlight.promise });
+        continue;
+      }
+
+      const generation = (this.loadGenerations.get(fullKey) ?? 0) + 1;
+      let resolve!: (value: T | null) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<T | null>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      this.flights.set(fullKey, { promise, generation });
+      this.loadGenerations.set(fullKey, generation);
+      keysToLoad.push(key);
+      ownFlights.push({ key, fullKey, generation, resolve, reject });
+    }
+
+    if (keysToLoad.length > 0) {
+      const epoch = this.invalidationEpoch;
+      try {
+        const loaded = await batchLoader(keysToLoad);
+        const epochValid = this.invalidationEpoch === epoch;
+        const toWrite: CacheSetEntry<T>[] = [];
+        const resolvedValues = new Map<string, T | null>();
+
+        for (const flight of ownFlights) {
+          const raw =
+            loaded instanceof Map
+              ? loaded.get(flight.key)
+              : Object.hasOwn(loaded, flight.key)
+                ? loaded[flight.key]
+                : undefined;
+          const value = raw !== undefined ? (raw ?? null) : null;
+          output[flight.key] = value;
+          resolvedValues.set(flight.key, value);
+
+          if (
+            raw !== undefined &&
+            value !== null &&
+            epochValid &&
+            (this.loadGenerations.get(flight.fullKey) ?? 0) ===
+              flight.generation
+          ) {
+            toWrite.push({ key: flight.key, value, ttlMs });
+          }
+        }
+
+        if (!epochValid && ownFlights.length > 0) {
+          this.metrics?.recordStaleWrite(label);
+        }
+
+        if (toWrite.length > 0) {
+          await this.setMany(prefix, label, toWrite, ttlMs);
+        }
+
+        for (const flight of ownFlights) {
+          flight.resolve(resolvedValues.get(flight.key) ?? null);
+        }
+      } catch (error) {
+        for (const flight of ownFlights) {
+          flight.reject(error);
+        }
+        throw error;
+      } finally {
+        for (const flight of ownFlights) {
+          const active = this.flights.get(flight.fullKey);
+          if (active?.generation === flight.generation) {
+            this.flights.delete(flight.fullKey);
+          }
+          if (this.loadGenerations.get(flight.fullKey) === flight.generation) {
+            this.loadGenerations.delete(flight.fullKey);
+          }
+        }
+      }
+    }
+
+    if (flightsToAwait.length > 0) {
+      const awaited = await Promise.all(
+        flightsToAwait.map(async ({ key, promise }) => ({
+          key,
+          value: await promise,
+        })),
+      );
+      for (const { key, value } of awaited) {
+        output[key] = value;
+      }
+    }
+
+    return output;
   }
 
   async set(
@@ -441,12 +765,14 @@ class CacheCore<T> {
     const fullKey = `${prefix}${key}`;
 
     this.discardKey(fullKey);
+    const epoch = this.invalidationEpoch;
     const encoded = this.codec.encode(value);
     await this.circuitBreaker.execute(
       "set",
       () => this.redis.set(fullKey, encoded, "PX", applyJitter(ttlMs)),
       undefined,
     );
+    const shouldHydrateL1 = this.invalidationEpoch === epoch;
     await this.invalidation
       .invalidate(label, [fullKey])
       .catch((error: unknown) => {
@@ -455,8 +781,77 @@ class CacheCore<T> {
           error,
         });
       });
-    this.setL1(label, fullKey, value, ttlMs);
+    if (shouldHydrateL1) {
+      this.setL1(label, fullKey, value, ttlMs);
+    }
     this.metrics?.recordWrite(label);
+  }
+
+  async setMany(
+    prefix: string,
+    label: string,
+    entries: readonly CacheSetEntry<T>[],
+    defaultTtlMs?: number,
+  ): Promise<void> {
+    if (entries.length === 0) return;
+
+    const prepared = entries.map((entry) => {
+      const fullKey = `${prefix}${entry.key}`;
+      const ttlMs = entry.ttlMs ?? defaultTtlMs ?? this.defaultTtlMs;
+      this.discardKey(fullKey);
+      return {
+        fullKey,
+        value: entry.value,
+        encoded: this.codec.encode(entry.value),
+        ttlMs,
+      };
+    });
+    const epoch = this.invalidationEpoch;
+
+    await this.circuitBreaker.execute(
+      "setMany",
+      async () => {
+        if (this.redis.pipeline) {
+          const pipe = this.redis.pipeline();
+          for (const item of prepared) {
+            pipe.set(item.fullKey, item.encoded, "PX", applyJitter(item.ttlMs));
+          }
+          await pipe.exec();
+          return;
+        }
+        await Promise.all(
+          prepared.map((item) =>
+            this.redis.set(
+              item.fullKey,
+              item.encoded,
+              "PX",
+              applyJitter(item.ttlMs),
+            ),
+          ),
+        );
+      },
+      undefined,
+    );
+
+    const shouldHydrateL1 = this.invalidationEpoch === epoch;
+    const fullKeys = prepared.map((item) => item.fullKey);
+    await this.invalidation
+      .invalidate(label, fullKeys)
+      .catch((error: unknown) => {
+        logger.warn("cache invalidation publish failed", {
+          keys: fullKeys,
+          error,
+        });
+      });
+
+    if (shouldHydrateL1) {
+      for (const item of prepared) {
+        this.setL1(label, item.fullKey, item.value, item.ttlMs);
+      }
+    }
+    for (const _item of prepared) {
+      this.metrics?.recordWrite(label);
+    }
   }
 
   async delete(prefix: string, label: string, ...keys: string[]): Promise<void> {
@@ -474,6 +869,63 @@ class CacheCore<T> {
         .catch((error: unknown) => {
           logger.warn("cache invalidation publish failed", {
             keys: fullKeys,
+            error,
+          });
+        });
+    }
+
+    this.metrics?.recordInvalidation(label);
+  }
+
+  async clear(prefix: string, label: string): Promise<void> {
+    this.invalidationEpoch += 1;
+    const clearedL1Keys: string[] = [];
+    for (const fullKey of this.l1.keys()) {
+      if (fullKey.startsWith(prefix)) {
+        this.l1.delete(fullKey);
+        clearedL1Keys.push(fullKey);
+      }
+    }
+    for (const fullKey of this.flights.keys()) {
+      if (fullKey.startsWith(prefix)) {
+        this.markDiscarded(fullKey);
+      }
+    }
+
+    const clearedRedisKeys: string[] = [];
+    if (this.redis.scan) {
+      const pattern = `${prefix}*`;
+      await this.circuitBreaker.execute(
+        "clear",
+        async () => {
+          let cursor = "0";
+          do {
+            const [nextCursor, keys] = await this.redis.scan!(
+              cursor,
+              "MATCH",
+              pattern,
+              "COUNT",
+              100,
+            );
+            cursor = nextCursor;
+            if (keys.length > 0) {
+              await this.redis.del(...keys);
+              clearedRedisKeys.push(...keys);
+            }
+          } while (cursor !== "0");
+        },
+        undefined,
+      );
+    }
+
+    const invalidatedKeys =
+      clearedRedisKeys.length > 0 ? clearedRedisKeys : clearedL1Keys;
+    if (invalidatedKeys.length > 0) {
+      await this.invalidation
+        .invalidate(label, invalidatedKeys)
+        .catch((error: unknown) => {
+          logger.warn("cache invalidation publish failed", {
+            keys: invalidatedKeys,
             error,
           });
         });
@@ -499,15 +951,20 @@ class NamespacedCacheView<T> implements NamespacedCache<T> {
   }
 
   namespace(name: string): NamespacedCache<T> {
+    const normalized = normalizeNamespace(name);
     return new NamespacedCacheView<T>(
       this.core,
-      `${this.namespacePrefix}${name}:`,
-      `${this.namespacePrefix}${name}`,
+      `${this.namespacePrefix}${normalized}:`,
+      `${this.namespacePrefix}${normalized}`,
     );
   }
 
   get(key: string): Promise<T | null> {
     return this.core.get(this.namespacePrefix, this.label, key);
+  }
+
+  has(key: string): Promise<boolean> {
+    return this.core.has(this.namespacePrefix, this.label, key);
   }
 
   getOrLoad(
@@ -526,16 +983,52 @@ class NamespacedCacheView<T> implements NamespacedCache<T> {
     );
   }
 
-  getMany(keys: string[]): Promise<Map<string, T | null>> {
+  getMany(keys: readonly string[]): Promise<Map<string, T | null>> {
     return this.core.getMany(this.namespacePrefix, this.label, keys);
+  }
+
+  getManyOrLoad(
+    keys: readonly string[],
+    ttlMs: number,
+    batchLoader: (
+      missingKeys: readonly string[],
+    ) => Promise<Record<string, T> | Map<string, T>>,
+  ): Promise<Record<string, T | null>> {
+    return this.core.getManyOrLoad(
+      this.namespacePrefix,
+      this.label,
+      keys,
+      ttlMs,
+      batchLoader,
+    );
   }
 
   set(key: string, value: T, ttlMs: number): Promise<void> {
     return this.core.set(this.namespacePrefix, this.label, key, value, ttlMs);
   }
 
+  setMany(
+    entries: readonly CacheSetEntry<T>[],
+    defaultTtlMs?: number,
+  ): Promise<void> {
+    return this.core.setMany(
+      this.namespacePrefix,
+      this.label,
+      entries,
+      defaultTtlMs,
+    );
+  }
+
   delete(...keys: string[]): Promise<void> {
     return this.core.delete(this.namespacePrefix, this.label, ...keys);
+  }
+
+  clear(): Promise<void> {
+    return this.core.clear(this.namespacePrefix, this.label);
+  }
+
+  onInvalidate(listener: (keys: readonly string[]) => void): () => void {
+    return this.core.onInvalidate(this.namespacePrefix, listener);
   }
 }
 

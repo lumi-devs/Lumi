@@ -3,6 +3,8 @@ export {
   type CacheMetrics,
   type CacheOptions,
   type CacheRedis,
+  type CacheRedisPipeline,
+  type CacheSetEntry,
   createCache,
   type InvalidationBus,
   type NamespacedCache,
