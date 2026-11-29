@@ -19,6 +19,12 @@ export default defineConfig({
       "apps/*/tests/**/*.test.ts",
     ],
     exclude: ["data/repos/**/tests/**/*.test.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "cobertura"],
+      include: ["src/**", "packages/*/src/**", "modules/**/*.ts"],
+      exclude: ["data/repos/**"],
+    },
   },
   resolve: {
     alias: [
