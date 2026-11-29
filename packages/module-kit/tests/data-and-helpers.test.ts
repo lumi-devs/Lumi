@@ -1,16 +1,30 @@
-import { type Guild, PermissionFlagsBits, type Role } from "discord.js";
+import {
+  type Guild,
+  type GuildMember,
+  PermissionFlagsBits,
+  type Role,
+} from "discord.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  canManageMember,
   canManageRole,
   createScopedDataStore,
   createTypedStore,
+  defineListener,
   hasPermitAccess,
+  invalidateTypedConfig,
+  isDiscordErrorCode,
   isSnowflake,
   type ModuleServices,
+  mapWithConcurrency,
   readTypedConfig,
   requireGuild,
   requireGuildId,
+  resolveBotMember,
+  resolveGuild,
+  resolveManageableRole,
+  resolveMember,
   safeFetchImage,
   type UnderlyingDataHelper,
 } from "../src/index.js";
@@ -24,21 +38,70 @@ function createMemoryHelper(): UnderlyingDataHelper {
     async get<T>(g: string, m: string, t: string, k: string) {
       return (store.get(keyOf(g, m, t, k)) as T | undefined) ?? null;
     },
+    async getMany<T>(g: string, m: string, t: string, keys: readonly string[]) {
+      const result: Record<string, T | null> = {};
+      for (const k of keys) {
+        result[k] = (store.get(keyOf(g, m, t, k)) as T | undefined) ?? null;
+      }
+      return result;
+    },
     async set<T>(g: string, m: string, t: string, k: string, v: T) {
       store.set(keyOf(g, m, t, k), v);
     },
     async delete(g: string, m: string, t: string, k: string) {
       return store.delete(keyOf(g, m, t, k)) ? 1 : 0;
     },
-    async incr(g: string, m: string, t: string, k: string, delta = 1) {
+    async incr(
+      g: string,
+      m: string,
+      t: string,
+      k: string,
+      delta = 1,
+      _options?: { ttlMs?: number },
+    ) {
       const full = keyOf(g, m, t, k);
-      const next = ((store.get(full) as number | undefined) ?? 0) + delta;
+      const next =
+        ((store.get(full) as number | undefined) ?? 0) + Math.trunc(delta);
       store.set(full, next);
       return next;
+    },
+    async incrBounded(
+      g: string,
+      m: string,
+      t: string,
+      k: string,
+      delta: number,
+      bounds: { min?: number; max?: number; ttlMs?: number },
+    ) {
+      const full = keyOf(g, m, t, k);
+      const base = (store.get(full) as number | undefined) ?? 0;
+      const next = base + Math.trunc(delta);
+      if (bounds.min !== undefined && next < bounds.min) {
+        return { ok: false, value: base };
+      }
+      if (bounds.max !== undefined && next > bounds.max) {
+        return { ok: false, value: base };
+      }
+      store.set(full, next);
+      return { ok: true, value: next };
     },
     async take<T>(g: string, m: string, t: string, k: string) {
       const full = keyOf(g, m, t, k);
       const val = (store.get(full) as T | undefined) ?? null;
+      store.delete(full);
+      return val;
+    },
+    async takeIf<T>(
+      g: string,
+      m: string,
+      t: string,
+      k: string,
+      predicate: (value: T) => boolean,
+    ) {
+      const full = keyOf(g, m, t, k);
+      if (!store.has(full)) return null;
+      const val = store.get(full) as T;
+      if (!predicate(val)) return null;
       store.delete(full);
       return val;
     },
@@ -151,6 +214,46 @@ describe("ScopedDataStore", () => {
     ]);
     expect(results.sort((a, b) => a - b)).toEqual([1, 2, 3]);
     expect(await g.get("hits")).toBe(3);
+  });
+
+  it("supports getMany, takeIf, and incrBounded with lock-guarded fallbacks", async () => {
+    const helper = createMemoryHelper();
+    const store = createScopedDataStore(helper, "ext-mod");
+    const g = store.guild("g1");
+
+    await g.set("a", 1);
+    await g.set("b", 2);
+    const many = await g.getMany<number>(["a", "b", "c", "a"]);
+    expect(many.get("a")).toBe(1);
+    expect(many.get("b")).toBe(2);
+    expect(many.get("c")).toBeNull();
+    expect(many.size).toBe(3);
+    expect((await g.getMany([])).size).toBe(0);
+
+    // takeIf only deletes when predicate matches
+    expect(await g.takeIf<number>("a", (v) => v > 5)).toBeNull();
+    expect(await g.get("a")).toBe(1);
+    expect(await g.takeIf<number>("a", (v) => v === 1)).toBe(1);
+    expect(await g.get("a")).toBeNull();
+    expect(await g.takeIf<number>("missing", () => true)).toBeNull();
+
+    // incrBounded respects min and max
+    expect(await g.incrBounded("quota", 3, { min: 0, max: 5 })).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(await g.incrBounded("quota", 3, { min: 0, max: 5 })).toEqual({
+      ok: false,
+      value: 3,
+    });
+    expect(await g.incrBounded("quota", -4, { min: 0, max: 5 })).toEqual({
+      ok: false,
+      value: 3,
+    });
+    expect(await g.incrBounded("quota", -2, { min: 0, max: 5 })).toEqual({
+      ok: true,
+      value: 1,
+    });
   });
 });
 
@@ -310,5 +413,186 @@ describe("Module Kit Helpers", () => {
     await expect(
       safeFetchImage("http://metadata.google.internal./computeMetadata/v1/"),
     ).rejects.toThrow();
+  });
+
+  it("supports readTypedConfig fallback, ttlMs, and invalidateTypedConfig", async () => {
+    let reads = 0;
+    let shouldFail = false;
+    const warnings: unknown[] = [];
+    const cacheMap = new Map<string, unknown>();
+    const services = {
+      moduleName: "cfg-mod",
+      moduleConfig: {
+        read: async () => {
+          reads += 1;
+          if (shouldFail) throw new Error("db down");
+          return { enabled: true };
+        },
+        save: async () => {},
+      },
+      cache: {
+        getOrLoad: async (
+          key: string,
+          _ttl: number,
+          loader: () => Promise<unknown>,
+        ) => {
+          if (cacheMap.has(key)) return cacheMap.get(key);
+          const loaded = await loader();
+          cacheMap.set(key, loaded);
+          return loaded;
+        },
+        delete: async (...keys: string[]) => {
+          for (const k of keys) cacheMap.delete(k);
+        },
+      },
+      observability: {
+        logger: {
+          warn: (...args: unknown[]) => warnings.push(args),
+        },
+      },
+    } as unknown as ModuleServices;
+
+    const schema = z.object({
+      enabled: z.boolean().default(false),
+    });
+
+    expect(
+      await readTypedConfig(services, schema, "main", "g1", { ttlMs: 1_000 }),
+    ).toEqual({ enabled: true });
+    expect(reads).toBe(1);
+
+    await invalidateTypedConfig(services, "main", "g1");
+    shouldFail = true;
+
+    const fallback = await readTypedConfig(services, schema, "main", "g1", {
+      fallback: { enabled: false },
+    });
+    expect(fallback).toEqual({ enabled: false });
+    expect(warnings.length).toBe(1);
+
+    await expect(
+      readTypedConfig(services, schema, "main", "g1"),
+    ).rejects.toThrow("db down");
+  });
+
+  it("resolves guilds, members, bot member, and checks member/role manageability", async () => {
+    const botMember = {
+      id: "bot",
+      permissions: {
+        has: (perm: bigint) => perm === PermissionFlagsBits.ManageRoles,
+      },
+      roles: {
+        highest: {
+          position: 10,
+          comparePositionTo: (r: Role) => (r.id === "high" ? -1 : 1),
+        },
+      },
+    } as unknown as GuildMember;
+
+    const fetchedMember = {
+      id: "u2",
+      user: { bot: false },
+      roles: { highest: { position: 5 } },
+    } as unknown as GuildMember;
+
+    const botTarget = {
+      id: "u3",
+      user: { bot: true },
+      roles: { highest: { position: 1 } },
+    } as unknown as GuildMember;
+
+    const ownerTarget = {
+      id: "owner",
+      user: { bot: false },
+      roles: { highest: { position: 1 } },
+    } as unknown as GuildMember;
+
+    const highTarget = {
+      id: "u4",
+      user: { bot: false },
+      roles: { highest: { position: 10 } },
+    } as unknown as GuildMember;
+
+    const guild = {
+      id: "g1",
+      ownerId: "owner",
+      members: {
+        me: null,
+        cache: new Map<string, GuildMember>(),
+        fetch: async (id: string) => (id === "u2" ? fetchedMember : null),
+        fetchMe: async () => botMember,
+      },
+      roles: {
+        cache: new Map<string, Role>(),
+        fetch: async (id: string) =>
+          id === "low" || id === "high"
+            ? ({ id, managed: false } as Role)
+            : null,
+      },
+    } as unknown as Guild;
+
+    const services = {
+      client: {
+        guilds: {
+          cache: new Map<string, Guild>(),
+          fetch: async (id: string) => (id === "g1" ? guild : null),
+        },
+      },
+    } as unknown as ModuleServices;
+
+    expect(await resolveGuild(services, "g1")).toBe(guild);
+    expect(await resolveGuild(services, "missing")).toBeNull();
+    expect(await resolveMember(guild, "u2")).toBe(fetchedMember);
+    expect(await resolveMember(guild, "missing")).toBeNull();
+    expect(await resolveBotMember(guild)).toBe(botMember);
+
+    expect(canManageMember(guild, fetchedMember, botMember).ok).toBe(true);
+    expect(canManageMember(guild, botTarget, botMember).ok).toBe(false);
+    expect(canManageMember(guild, ownerTarget, botMember).ok).toBe(false);
+    expect(canManageMember(guild, highTarget, botMember).ok).toBe(false);
+    expect(canManageMember(guild, fetchedMember, null).ok).toBe(false);
+
+    expect(await resolveManageableRole(guild, "low")).toMatchObject({
+      ok: true,
+      role: { id: "low" },
+    });
+    expect(await resolveManageableRole(guild, "high")).toMatchObject({
+      ok: false,
+    });
+    expect(await resolveManageableRole(guild, "missing")).toEqual({
+      ok: false,
+      role: null,
+      reason: "Role not found.",
+    });
+  });
+
+  it("matches Discord error codes, maps with concurrency, and defines typed listeners", async () => {
+    expect(isDiscordErrorCode({ code: 50013 }, 10008, 50013)).toBe(true);
+    expect(isDiscordErrorCode({ rawError: { code: 10008 } }, 10008)).toBe(true);
+    expect(isDiscordErrorCode({ code: 50001 }, 10008)).toBe(false);
+    expect(isDiscordErrorCode(null, 10008)).toBe(false);
+
+    let active = 0;
+    let maxActive = 0;
+    const out = await mapWithConcurrency([10, 20, 30, 40, 50], 2, async (v, i) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      return `${i}:${v * 2}`;
+    });
+    expect(maxActive).toBeLessThanOrEqual(2);
+    expect(out).toEqual(["0:20", "1:40", "2:60", "3:80", "4:100"]);
+    expect(await mapWithConcurrency([], 3, async () => 1)).toEqual([]);
+
+    const listener = defineListener({
+      event: "messageCreate",
+      once: true,
+      async handler(message, _services) {
+        expect(typeof message.id).toBe("string");
+      },
+    });
+    expect(listener.event).toBe("messageCreate");
+    expect(listener.once).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import type { ModuleServices } from "./types.js";
 
 export interface ScopedDataAccessor {
   get<T>(key: string, defaultValue?: T): Promise<T | null>;
+  getMany<T>(keys: readonly string[]): Promise<Map<string, T | null>>;
   getOrDefault<T>(key: string, defaultValue: T): Promise<T>;
   set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>;
   delete(key: string): Promise<boolean>;
@@ -11,7 +12,16 @@ export interface ScopedDataAccessor {
     delta?: number,
     options?: { ttlMs?: number },
   ): Promise<number>;
+  incrBounded(
+    key: string,
+    delta: number,
+    options: { min?: number; max?: number; ttlMs?: number },
+  ): Promise<{ ok: boolean; value: number }>;
   take<T>(key: string): Promise<T | null>;
+  takeIf<T>(
+    key: string,
+    predicate: (value: T) => boolean,
+  ): Promise<T | null>;
   list<T>(
     prefix?: string,
     limit?: number,
@@ -59,6 +69,12 @@ export interface UnderlyingDataHelper {
     targetId: string,
     key: string,
   ): Promise<T | null>;
+  getMany?<T>(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    keys: readonly string[],
+  ): Promise<Record<string, T | null>>;
   set<T>(
     guildId: string,
     moduleName: string,
@@ -79,12 +95,28 @@ export interface UnderlyingDataHelper {
     targetId: string,
     key: string,
     delta?: number,
+    options?: { ttlMs?: number },
   ): Promise<number>;
+  incrBounded?(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+    delta: number,
+    options: { min?: number; max?: number; ttlMs?: number },
+  ): Promise<{ ok: boolean; value: number }>;
   take?<T>(
     guildId: string,
     moduleName: string,
     targetId: string,
     key: string,
+  ): Promise<T | null>;
+  takeIf?<T>(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+    predicate: (value: T) => boolean,
   ): Promise<T | null>;
   list?<T>(query: {
     guildId?: string;
@@ -195,6 +227,26 @@ export function createScopedDataStore(
         return val ?? (defaultValue !== undefined ? defaultValue : null);
       },
 
+      async getMany<T>(
+        keys: readonly string[],
+      ): Promise<Map<string, T | null>> {
+        if (keys.length === 0) return new Map();
+        if (!helper.getMany) {
+          throw new Error("UnderlyingDataHelper.getMany is not implemented");
+        }
+        const res = await helper.getMany<T>(
+          guildId,
+          moduleName,
+          targetId,
+          keys,
+        );
+        const out = new Map<string, T | null>();
+        for (const k of keys) {
+          out.set(k, Object.hasOwn(res, k) ? (res[k] ?? null) : null);
+        }
+        return out;
+      },
+
       async getOrDefault<T>(key: string, defaultValue: T): Promise<T> {
         const val = await helper.get<T>(guildId, moduleName, targetId, key);
         return val ?? defaultValue;
@@ -218,72 +270,81 @@ export function createScopedDataStore(
         delta = 1,
         incrOptions?: { ttlMs?: number },
       ): Promise<number> {
-        if (helper.incr && incrOptions?.ttlMs === undefined) {
-          return helper.incr(guildId, moduleName, targetId, key, delta);
+        if (!helper.incr) {
+          throw new Error("UnderlyingDataHelper.incr is not implemented");
         }
-        const step = Math.trunc(delta);
-        return self.withLock(`incr:${key}`, async () => {
-          const current = await helper.get<number>(
-            guildId,
-            moduleName,
-            targetId,
-            key,
-          );
-          const base = typeof current === "number" ? current : 0;
-          const next = base + step;
-          await helper.set(
-            guildId,
-            moduleName,
-            targetId,
-            key,
-            next,
-            incrOptions,
-          );
-          return next;
-        });
+        return helper.incr(
+          guildId,
+          moduleName,
+          targetId,
+          key,
+          delta,
+          incrOptions,
+        );
       },
 
-    async take<T>(key: string): Promise<T | null> {
-      if (helper.take) {
-        return helper.take<T>(guildId, moduleName, targetId, key);
-      }
-      const val = await helper.get<T>(guildId, moduleName, targetId, key);
-      if (val !== null) {
-        await helper.delete(guildId, moduleName, targetId, key);
-      }
-      return val;
-    },
-
-    async list<T>(
-      prefix?: string,
-      limit?: number,
-    ): Promise<Array<{ key: string; value: T }>> {
-      if (!helper.list) return [];
-      const rows = await helper.list<T>({
-        guildId,
-        moduleName,
-        targetId,
-        ...(prefix !== undefined ? { prefix } : {}),
-        ...(limit !== undefined ? { limit } : {}),
-      });
-      return rows.map((row) => ({ key: row.key, value: row.value }));
-    },
-
-    async clear(): Promise<number> {
-      if (helper.deleteTarget) {
-        return helper.deleteTarget(guildId, moduleName, targetId);
-      }
-      if (!helper.list) return 0;
-      const rows = await helper.list({ guildId, moduleName, targetId });
-      let deleted = 0;
-      for (const row of rows) {
-        const res = await helper.delete(guildId, moduleName, targetId, row.key);
-        if (typeof res === "number" ? res > 0 : Boolean(res)) {
-          deleted += typeof res === "number" ? res : 1;
+      async incrBounded(
+        key: string,
+        delta: number,
+        bounds: { min?: number; max?: number; ttlMs?: number },
+      ): Promise<{ ok: boolean; value: number }> {
+        if (!helper.incrBounded) {
+          throw new Error(
+            "UnderlyingDataHelper.incrBounded is not implemented",
+          );
         }
-      }
-      return deleted;
-    },
+        return helper.incrBounded(
+          guildId,
+          moduleName,
+          targetId,
+          key,
+          delta,
+          bounds,
+        );
+      },
+
+      async take<T>(key: string): Promise<T | null> {
+        if (!helper.take) {
+          throw new Error("UnderlyingDataHelper.take is not implemented");
+        }
+        return helper.take<T>(guildId, moduleName, targetId, key);
+      },
+
+      async takeIf<T>(
+        key: string,
+        predicate: (value: T) => boolean,
+      ): Promise<T | null> {
+        if (!helper.takeIf) {
+          throw new Error("UnderlyingDataHelper.takeIf is not implemented");
+        }
+        return helper.takeIf<T>(guildId, moduleName, targetId, key, predicate);
+      },
+
+      async list<T>(
+        prefix?: string,
+        limit?: number,
+      ): Promise<Array<{ key: string; value: T }>> {
+        if (!helper.list) {
+          throw new Error("UnderlyingDataHelper.list is not implemented");
+        }
+        const rows = await helper.list<T>({
+          guildId,
+          moduleName,
+          targetId,
+          ...(prefix !== undefined ? { prefix } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        });
+        return rows.map((row) => ({ key: row.key, value: row.value }));
+      },
+
+      async clear(): Promise<number> {
+        if (!helper.deleteTarget) {
+          throw new Error(
+            "UnderlyingDataHelper.deleteTarget is not implemented",
+          );
+        }
+        return helper.deleteTarget(guildId, moduleName, targetId);
+      },
 
     async withLock<T>(
       key: string,

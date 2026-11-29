@@ -66,9 +66,247 @@ export async function tryKeyLock(
   key: string,
   ttlMs: number,
 ): Promise<LockRelease | null> {
-  if (services.helpers.cache.distributed) {
+  if (services?.helpers?.cache?.distributed) {
     return services.helpers.cache.takeLock(key, ttlMs).catch(() => null);
   }
   if (LocalLocks.has(key)) return null;
   return acquireLocal(key);
+}
+
+export type TryKeyLockResult<T> =
+  | { acquired: true; result: T }
+  | { acquired: false };
+
+/**
+ * Attempts a non-blocking key lock and runs `fn` if acquired, guaranteeing lock
+ * release in a `finally` block.
+ */
+export async function withTryKeyLock<T>(
+  services: ModuleServices,
+  key: string,
+  ttlMs: number,
+  fn: () => Promise<T>,
+): Promise<TryKeyLockResult<T>> {
+  const release = await tryKeyLock(services, key, ttlMs);
+  if (!release) {
+    return { acquired: false };
+  }
+  try {
+    const result = await fn();
+    return { acquired: true, result };
+  } finally {
+    await release().catch(() => undefined);
+  }
+}
+
+interface CoalescedSlot<I, R> {
+  input: I;
+  fn: (latestInput: I) => Promise<R>;
+  services: ModuleServices | undefined;
+  ttlMs: number | undefined;
+  promise: Promise<R>;
+  resolve: (value: R) => void;
+  reject: (reason: unknown) => void;
+}
+
+interface CoalescedFlight<I, R> {
+  pending: CoalescedSlot<I, R> | null;
+}
+
+const CoalescedFlights = new Map<string, CoalescedFlight<unknown, unknown>>();
+
+async function executeCoalesced<I, R>(
+  key: string,
+  input: I,
+  fn: (latestInput: I) => Promise<R>,
+  services?: ModuleServices,
+  ttlMs?: number,
+): Promise<R> {
+  if (services) {
+    return withKeyLock(
+      services,
+      key,
+      () => fn(input),
+      ttlMs !== undefined ? { lockTtlMs: ttlMs } : undefined,
+    );
+  }
+  return fn(input);
+}
+
+/**
+ * Single-slot in-flight coalescing per `key`: if a call is already running,
+ * concurrent callers coalesce into a single pending slot where the latest
+ * input wins, optionally serialized with `withKeyLock` when `services` is
+ * provided.
+ */
+export function withCoalescedKeyLock<I, R>(
+  key: string,
+  input: I,
+  fn: (latestInput: I) => Promise<R>,
+  services?: ModuleServices,
+  ttlMs?: number,
+): Promise<R> {
+  const existing = CoalescedFlights.get(key) as
+    | CoalescedFlight<I, R>
+    | undefined;
+  if (existing) {
+    if (existing.pending) {
+      existing.pending.input = input;
+      existing.pending.fn = fn;
+      existing.pending.services = services;
+      existing.pending.ttlMs = ttlMs;
+      return existing.pending.promise;
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<R>();
+    existing.pending = {
+      input,
+      fn,
+      services,
+      ttlMs,
+      promise,
+      resolve,
+      reject,
+    };
+    return promise;
+  }
+
+  const flight: CoalescedFlight<I, R> = { pending: null };
+  CoalescedFlights.set(key, flight as CoalescedFlight<unknown, unknown>);
+
+  const first = executeCoalesced(key, input, fn, services, ttlMs);
+
+  void (async () => {
+    try {
+      await first.catch(() => undefined);
+      while (flight.pending) {
+        const next = flight.pending;
+        flight.pending = null;
+        try {
+          const result = await executeCoalesced(
+            key,
+            next.input,
+            next.fn,
+            next.services,
+            next.ttlMs,
+          );
+          next.resolve(result);
+        } catch (error) {
+          next.reject(error);
+        }
+      }
+    } finally {
+      if (CoalescedFlights.get(key) === flight) {
+        CoalescedFlights.delete(key);
+      }
+    }
+  })();
+
+  return first;
+}
+
+export interface CooldownClaimResult {
+  ok: boolean;
+  remainingMs: number;
+  expiresAt: number;
+}
+
+const MaxLocalCooldowns = 4096;
+const LocalCooldowns = new Map<string, number>();
+
+function pruneLocalCooldowns(now: number): void {
+  for (const [k, exp] of LocalCooldowns) {
+    if (exp <= now) {
+      LocalCooldowns.delete(k);
+    }
+  }
+  while (LocalCooldowns.size >= MaxLocalCooldowns) {
+    const oldest = LocalCooldowns.keys().next().value;
+    if (oldest === undefined) break;
+    LocalCooldowns.delete(oldest);
+  }
+}
+
+function claimLocalCooldown(key: string, ttlMs: number): CooldownClaimResult {
+  const now = Date.now();
+  const existing = LocalCooldowns.get(key);
+  if (existing !== undefined && existing > now) {
+    return {
+      ok: false,
+      remainingMs: existing - now,
+      expiresAt: existing,
+    };
+  }
+  if (LocalCooldowns.size >= MaxLocalCooldowns) {
+    pruneLocalCooldowns(now);
+  }
+  const expiresAt = now + ttlMs;
+  LocalCooldowns.set(key, expiresAt);
+  return {
+    ok: true,
+    remainingMs: 0,
+    expiresAt,
+  };
+}
+
+/**
+ * Claims a cooldown key for `ttlMs` using distributed `setNx`/`getString`
+ * when available, with a bounded in-memory fallback.
+ */
+export async function claimCooldown(
+  services: ModuleServices,
+  key: string,
+  ttlMs: number,
+): Promise<CooldownClaimResult> {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+    return { ok: true, remainingMs: 0, expiresAt: Date.now() };
+  }
+
+  const cache = services?.helpers?.cache;
+  if (cache?.distributed) {
+    const now = Date.now();
+    const expiresAt = now + ttlMs;
+    try {
+      const acquired = await cache.setNx(key, String(expiresAt), ttlMs);
+      if (acquired) {
+        return { ok: true, remainingMs: 0, expiresAt };
+      }
+      const raw = await cache.getString(key).catch(() => null);
+      if (raw === null) {
+        const retryNow = Date.now();
+        const retryExpiresAt = retryNow + ttlMs;
+        const reacquired = await cache.setNx(
+          key,
+          String(retryExpiresAt),
+          ttlMs,
+        );
+        if (reacquired) {
+          return { ok: true, remainingMs: 0, expiresAt: retryExpiresAt };
+        }
+        const retryRaw = await cache.getString(key).catch(() => null);
+        const retryParsed =
+          retryRaw !== null ? Number(retryRaw) : Number.NaN;
+        if (Number.isFinite(retryParsed) && retryParsed > retryNow) {
+          return {
+            ok: false,
+            remainingMs: retryParsed - retryNow,
+            expiresAt: retryParsed,
+          };
+        }
+        return { ok: false, remainingMs: 0, expiresAt: retryNow };
+      }
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > now) {
+        return {
+          ok: false,
+          remainingMs: parsed - now,
+          expiresAt: parsed,
+        };
+      }
+      return { ok: false, remainingMs: 0, expiresAt: now };
+    } catch {
+      return claimLocalCooldown(key, ttlMs);
+    }
+  }
+
+  return claimLocalCooldown(key, ttlMs);
 }

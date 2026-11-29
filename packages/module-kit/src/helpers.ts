@@ -2,9 +2,15 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
-import { type Guild, PermissionFlagsBits, type Role } from "discord.js";
+import {
+  type ClientEvents,
+  type Guild,
+  type GuildMember,
+  PermissionFlagsBits,
+  type Role,
+} from "discord.js";
 import type { ZodType } from "zod";
-import type { ModuleServices } from "./types.js";
+import type { ListenerDefinition, ModuleServices } from "./types.js";
 
 const SnowflakePattern = /^\d{17,20}$/;
 const ConfigCacheTtlMs = 10_000;
@@ -47,29 +53,69 @@ export function requireGuildId(
   return interaction.guildId;
 }
 
+export interface ReadTypedConfigOptions<T> {
+  ttlMs?: number;
+  fallback?: T;
+}
+
+function typedConfigCacheKey(
+  moduleName: string,
+  guildId: string,
+  key?: string,
+): string {
+  return `module-config:${moduleName}:${guildId}:${key ?? "__all__"}`;
+}
+
 /**
  * Reads and validates module config using the provided Zod schema, leveraging
- * `services.cache` when available.
+ * `services.cache` when available. Logs and returns `options.fallback` if
+ * reading or validation fails and a fallback is provided.
  */
 export async function readTypedConfig<T>(
   services: ModuleServices,
   schema: ZodType<T>,
   key?: string,
   guildId = "global",
+  options?: ReadTypedConfigOptions<T>,
 ): Promise<T> {
   const moduleName = services.moduleName ?? "default";
-  const loader = async (): Promise<unknown> =>
-    services.moduleConfig.read(guildId, moduleName, key);
+  const ttlMs = options?.ttlMs ?? ConfigCacheTtlMs;
+  const cacheKey = typedConfigCacheKey(moduleName, guildId, key);
 
-  const raw = services.cache
-    ? await services.cache.getOrLoad(
-        `module-config:${moduleName}:${guildId}:${key ?? "__all__"}`,
-        ConfigCacheTtlMs,
-        loader,
-      )
-    : await loader();
+  try {
+    const loader = async (): Promise<unknown> =>
+      services.moduleConfig.read(guildId, moduleName, key);
 
-  return schema.parse(raw ?? {});
+    const raw = services.cache
+      ? await services.cache.getOrLoad(cacheKey, ttlMs, loader)
+      : await loader();
+
+    return schema.parse(raw ?? {});
+  } catch (error) {
+    services.observability?.logger?.warn?.("readTypedConfig failed", {
+      moduleName,
+      guildId,
+      key,
+      error,
+    });
+    if (options?.fallback !== undefined) {
+      return options.fallback;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Invalidates the cached entry for `readTypedConfig`.
+ */
+export async function invalidateTypedConfig(
+  services: ModuleServices,
+  key?: string,
+  guildId = "global",
+): Promise<void> {
+  if (!services.cache) return;
+  const moduleName = services.moduleName ?? "default";
+  await services.cache.delete(typedConfigCacheKey(moduleName, guildId, key));
 }
 
 function extractMemberRoleIds(member: unknown): string[] {
@@ -137,12 +183,82 @@ export async function hasPermitAccess(
 }
 
 /**
+ * Resolves a guild from `services.client.guilds` cache or fetches it, returning
+ * `null` if unavailable.
+ */
+export async function resolveGuild(
+  services: ModuleServices,
+  guildId: string,
+): Promise<Guild | null> {
+  const cached = services.client.guilds.cache.get(guildId);
+  if (cached) return cached;
+  return services.client.guilds.fetch(guildId).catch(() => null);
+}
+
+/**
+ * Resolves a guild member from `guild.members` cache or fetches it, returning
+ * `null` if unavailable.
+ */
+export async function resolveMember(
+  guild: Guild,
+  userId: string,
+): Promise<GuildMember | null> {
+  const cached = guild.members.cache.get(userId);
+  if (cached) return cached;
+  return guild.members.fetch(userId).catch(() => null);
+}
+
+/**
+ * Resolves the bot's `GuildMember` in `guild`, falling back to `fetchMe()`.
+ */
+export async function resolveBotMember(
+  guild: Guild,
+): Promise<GuildMember | null> {
+  return guild.members.me ?? guild.members.fetchMe().catch(() => null);
+}
+
+/**
+ * Checks whether the bot can manage `member` in `guild` based on bot status,
+ * ownership, `ManageRoles` permission, and role hierarchy.
+ */
+export function canManageMember(
+  guild: Guild,
+  member: GuildMember,
+  me: GuildMember | null = guild.members.me,
+): { ok: boolean; reason?: string } {
+  if (member.user.bot) {
+    return { ok: false, reason: "Cannot manage bot members." };
+  }
+  if (member.id === guild.ownerId) {
+    return { ok: false, reason: "Cannot manage the server owner." };
+  }
+  if (!me) {
+    return { ok: false, reason: "Bot member is not cached in this guild." };
+  }
+  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
+    return { ok: false, reason: "Bot lacks the Manage Roles permission." };
+  }
+  if (
+    me.id !== guild.ownerId &&
+    member.roles.highest.position >= me.roles.highest.position
+  ) {
+    return {
+      ok: false,
+      reason:
+        "Target member's highest role is higher than or equal to the bot's highest role.",
+    };
+  }
+  return { ok: true };
+}
+
+/**
  * Checks whether the bot can manage `role` in `guild` based on permissions,
  * integration management, and role hierarchy.
  */
 export function canManageRole(
   guild: Guild,
   role: Role,
+  me: GuildMember | null = guild.members.me,
 ): { ok: boolean; reason?: string } {
   if (role.id === guild.id) {
     return { ok: false, reason: "Cannot manage the @everyone role." };
@@ -150,7 +266,6 @@ export function canManageRole(
   if (role.managed) {
     return { ok: false, reason: "Cannot manage an integration-managed role." };
   }
-  const me = guild.members.me;
   if (!me) {
     return { ok: false, reason: "Bot member is not cached in this guild." };
   }
@@ -164,6 +279,108 @@ export function canManageRole(
     };
   }
   return { ok: true };
+}
+
+/**
+ * Fetches `roleId` in `guild`, resolves the bot member, and checks
+ * `canManageRole`.
+ */
+export async function resolveManageableRole(
+  guild: Guild,
+  roleId: string,
+): Promise<
+  | { ok: true; role: Role }
+  | { ok: false; role: Role | null; reason: string }
+> {
+  const role =
+    guild.roles.cache.get(roleId) ??
+    (await guild.roles.fetch(roleId).catch(() => null));
+  if (!role) {
+    return { ok: false, role: null, reason: "Role not found." };
+  }
+  const me = await resolveBotMember(guild);
+  if (!me) {
+    return {
+      ok: false,
+      role,
+      reason: "Bot member is not available in this guild.",
+    };
+  }
+  const check = canManageRole(guild, role, me);
+  if (!check.ok) {
+    return {
+      ok: false,
+      role,
+      reason: check.reason ?? "Bot cannot manage this role.",
+    };
+  }
+  return { ok: true, role };
+}
+
+/**
+ * Returns `true` if `error` is a Discord API/HTTP error matching any of
+ * `codes`.
+ */
+export function isDiscordErrorCode(
+  error: unknown,
+  ...codes: number[]
+): boolean {
+  if (!error || typeof error !== "object" || codes.length === 0) {
+    return false;
+  }
+  const record = error as { code?: unknown; rawError?: { code?: unknown } };
+  const code =
+    typeof record.code === "number"
+      ? record.code
+      : typeof record.rawError?.code === "number"
+        ? record.rawError.code
+        : undefined;
+  return code !== undefined && codes.includes(code);
+}
+
+/**
+ * Maps `items` through `fn` with at most `limit` concurrent promises,
+ * preserving input order.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const concurrency = Math.max(
+    1,
+    Math.min(items.length, Number.isFinite(limit) ? Math.floor(limit) : 1),
+  );
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      results[idx] = await fn(items[idx] as T, idx);
+    }
+  });
+
+  await Promise.all(workers);
+  return results;
+}
+
+export interface TypedListenerDefinition<E extends keyof ClientEvents> {
+  event: E;
+  once?: boolean;
+  handler: (...args: [...ClientEvents[E], ModuleServices]) => Promise<void>;
+}
+
+/**
+ * Defines a typed Discord.js event listener while returning a
+ * `ListenerDefinition` compatible with `ModuleDefinition.listeners`.
+ */
+export function defineListener<E extends keyof ClientEvents>(
+  def: TypedListenerDefinition<E>,
+): ListenerDefinition {
+  return def as unknown as ListenerDefinition;
 }
 
 function isBlockedIpv4(ip: string): boolean {

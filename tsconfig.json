@@ -35,6 +35,7 @@
       "@lumi/scheduler": ["./packages/scheduler/src"],
       "@lumi/cron": ["./packages/cron/src"],
       "@lumi/module-kit": ["./packages/module-kit/src"],
+      "@lumi/module-kit/testing": ["./packages/module-kit/src/testing.ts"],
       "@lumi/module-runtime": ["./packages/module-runtime/src"],
       "@lumi/downloader": ["./packages/downloader/src"],
       "@lumi/audio": ["./packages/audio/src"]

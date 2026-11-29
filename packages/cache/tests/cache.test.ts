@@ -1,6 +1,6 @@
 import * as devalue from "devalue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Cache } from "../src/cache.js";
+import { Cache, type NamespacedCache } from "../src/cache.js";
 
 const createMockPipeline = () => ({
   get: vi.fn().mockReturnThis(),
@@ -406,5 +406,52 @@ describe("Cache", () => {
     const entry = (shortCache as any).l1.get("flight-pttl");
     expect(entry).toBeDefined();
     expect(entry.expiresAt - before).toBeLessThanOrEqual(1_500);
+  });
+
+  it("should support per-call <V> generics on NamespacedCache<unknown> without casts", async () => {
+    interface UserPrefs {
+      theme: "dark" | "light";
+      limit: number;
+    }
+
+    const unknownCache: NamespacedCache<unknown> = new Cache<unknown>({
+      redis: mockRedis,
+      invalidation: mockInvalidation,
+    }).namespace("prefs");
+
+    await unknownCache.set<UserPrefs>(
+      "u1",
+      { theme: "dark", limit: 10 },
+      30_000,
+    );
+    const got: UserPrefs | null = await unknownCache.get<UserPrefs>("u1");
+    expect(got).toEqual({ theme: "dark", limit: 10 });
+
+    const loaded: UserPrefs | null = await unknownCache.getOrLoad<UserPrefs>(
+      "u2",
+      30_000,
+      async () => ({ theme: "light", limit: 25 }),
+    );
+    expect(loaded).toEqual({ theme: "light", limit: 25 });
+
+    await unknownCache.setMany<UserPrefs>([
+      { key: "u3", value: { theme: "dark", limit: 50 }, ttlMs: 30_000 },
+    ]);
+    const manyMap: Map<string, UserPrefs | null> =
+      await unknownCache.getMany<UserPrefs>(["u1", "u3"]);
+    expect(manyMap.get("u1")).toEqual({ theme: "dark", limit: 10 });
+    expect(manyMap.get("u3")).toEqual({ theme: "dark", limit: 50 });
+
+    const manyLoaded: Record<string, UserPrefs | null> =
+      await unknownCache.getManyOrLoad<UserPrefs>(
+        ["u1", "u4"],
+        30_000,
+        async (missing) => {
+          expect(missing).toEqual(["u4"]);
+          return { u4: { theme: "light", limit: 99 } };
+        },
+      );
+    expect(manyLoaded.u1).toEqual({ theme: "dark", limit: 10 });
+    expect(manyLoaded.u4).toEqual({ theme: "light", limit: 99 });
   });
 });

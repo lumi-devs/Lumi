@@ -42,10 +42,13 @@ Modules export a default object created with `defineModule(...)`:
 ### `ScopedDataAccessor` Methods
 
 - `get<T>(key, defaultValue?)` / `getOrDefault<T>(key, defaultValue)`
+- `getMany<T>(keys)` — batch lookup returning `Map<string, T | null>`
 - `set<T>(key, value, { ttlMs? })`
 - `delete(key)`
 - `incr(key, delta?, { ttlMs? })`
+- `incrBounded(key, delta, { min?, max?, ttlMs? })` — atomic bounded increment returning `{ ok, value }`
 - `take<T>(key)` — atomic read-and-delete
+- `takeIf<T>(key, predicate)` — conditional atomic read-and-delete
 - `list<T>(prefix?, limit?)`
 - `clear()`
 - `withLock<T>(key, fn, ttlMs?)`
@@ -92,9 +95,24 @@ Supported preconditions on `ComponentHandlerDefinition`: `customIdPrefix`, `cust
 
 Exported from `packages/module-kit/src/helpers.ts` and `packages/module-kit/src/lock.ts`:
 
-- `readTypedConfig(services, schema, key?, guildId?)` — Reads `services.moduleConfig.read(...)`, caches via `services.cache.getOrLoad` (`10s` TTL) when available, and validates with a Zod schema.
+- `readTypedConfig(services, schema, key?, guildId?, options?)` — Reads `services.moduleConfig.read(...)`, caches via `services.cache.getOrLoad` (`10s` default TTL, configurable via `options.ttlMs`), and validates with a Zod schema. When `options.fallback` is provided, read/parse errors are logged and the fallback is returned.
+- `invalidateTypedConfig(services, key?, guildId?)` — Invalidates the cached entry for `readTypedConfig`.
 - `hasPermitAccess(services, interaction, node)` — Evaluates a permit node via `services.permits.explainPermit`, respecting the guild's `enforcePermits` setting and manager bypass rules.
-- `canManageRole(guild, role)` — Verifies `@everyone`, integration-managed status, `ManageRoles` permission, and bot role hierarchy.
+- `resolveGuild(services, guildId)`, `resolveMember(guild, userId)`, `resolveBotMember(guild)` — Cache-first Discord entity resolution with safe `fetch` fallbacks returning `null` on failure.
+- `canManageMember(guild, member)`, `canManageRole(guild, role)`, `resolveManageableRole(guild, roleId)` — Verifies bot status, ownership, `@everyone` / integration-managed status, `ManageRoles` permission, and bot role hierarchy.
+- `isDiscordErrorCode(error, ...codes)` — Matches Discord API/HTTP error codes (`error.code` or `error.rawError.code`).
+- `mapWithConcurrency(items, limit, fn)` — Bounded concurrent async mapper preserving input order.
+- `defineListener(def)` — Typed `ClientEvents` listener helper returning a `ListenerDefinition`.
 - `safeFetchImage(url, options?)` — SSRF-hardened, DNS-pinned image fetcher that blocks private, loopback, link-local, and metadata IP ranges across up to 3 redirects and validates `image/*` content types (`8 MiB` / `10s` defaults).
 - `isSnowflake(value)`, `requireGuild(interaction)`, `requireGuildId(interaction)` — Input and context guards.
-- `tryWithLock(services, key, ttlMs, fn, waitMs?)` — Distributed + local lock helper enforcing positive finite `ttlMs`.
+- `withKeyLock(services, key, task, options?)`, `tryKeyLock(services, key, ttlMs)`, `withTryKeyLock(services, key, ttlMs, fn)` — Local + distributed key lock helpers.
+- `withCoalescedKeyLock(key, input, fn, services?, ttlMs?)` — Single-slot in-flight coalescing (latest input wins) with optional `withKeyLock` serialization.
+- `claimCooldown(services, key, ttlMs)` — Distributed `setNx`/`getString` cooldown claimer with bounded local fallback, returning `{ ok, remainingMs, expiresAt }`.
+
+---
+
+## 6. Testing Utilities (`@lumi/module-kit/testing`)
+
+Exported from `packages/module-kit/src/testing.ts`:
+
+- `createMockModuleServices(overrides?)` — Builds a full in-memory `ModuleServices` mock with working `moduleData` (including `getMany`, `incrBounded`, `takeIf`, TTLs, and deletion helpers), `data` (`ScopedDataStore`), `cache` (`NamespacedCache`), `helpers.cache` (`setNx`, `getString`, `setString`, `takeLock`), `moduleConfig`, `modules.isEnabled`, `observability.logger`, and `client`.

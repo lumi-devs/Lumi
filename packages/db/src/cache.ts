@@ -5,6 +5,7 @@ import type { Redis } from "ioredis";
 export interface CacheFacade {
   readonly distributed: boolean;
   get<T>(key: string): Promise<T | null>;
+  getMany<T>(keys: readonly string[]): Promise<Map<string, T | null>>;
   getString(key: string): Promise<string | null>;
   set(key: string, value: unknown, ttlMs?: number): Promise<void>;
   setString(key: string, value: string, ttlMs?: number): Promise<void>;
@@ -123,6 +124,30 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       } catch {
         return null;
       }
+    },
+    async getMany<T>(keys: readonly string[]): Promise<Map<string, T | null>> {
+      const result = new Map<string, T | null>();
+      if (keys.length === 0) return result;
+      const uniqueKeys = [...new Set(keys)];
+      if (!redis) {
+        for (const key of uniqueKeys) result.set(key, null);
+        return result;
+      }
+      const rawValues = await redis.mget(...uniqueKeys);
+      for (let i = 0; i < uniqueKeys.length; i++) {
+        const key = uniqueKeys[i]!;
+        const raw = rawValues[i];
+        if (raw === null || raw === undefined) {
+          result.set(key, null);
+          continue;
+        }
+        try {
+          result.set(key, JSON.parse(raw) as T);
+        } catch {
+          result.set(key, null);
+        }
+      }
+      return result;
     },
     async getString(key) {
       return getRaw(key);

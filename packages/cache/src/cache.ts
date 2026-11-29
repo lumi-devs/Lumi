@@ -64,25 +64,25 @@ export interface CacheSetEntry<T> {
 }
 
 export interface NamespacedCache<T> {
-  get(key: string): Promise<T | null>;
+  get<V = T>(key: string): Promise<V | null>;
   has(key: string): Promise<boolean>;
-  getOrLoad(
+  getOrLoad<V = T>(
     key: string,
     ttlMs: number,
-    loader: () => Promise<T | null>,
+    loader: () => Promise<V | null>,
     options?: { negativeTtlMs?: number },
-  ): Promise<T | null>;
-  getMany(keys: readonly string[]): Promise<Map<string, T | null>>;
-  getManyOrLoad(
+  ): Promise<V | null>;
+  getMany<V = T>(keys: readonly string[]): Promise<Map<string, V | null>>;
+  getManyOrLoad<V = T>(
     keys: readonly string[],
     ttlMs: number,
     batchLoader: (
       missingKeys: readonly string[],
-    ) => Promise<Record<string, T> | Map<string, T>>,
-  ): Promise<Record<string, T | null>>;
-  set(key: string, value: T, ttlMs: number): Promise<void>;
-  setMany(
-    entries: readonly CacheSetEntry<T>[],
+    ) => Promise<Record<string, V> | Map<string, V>>,
+  ): Promise<Record<string, V | null>>;
+  set<V = T>(key: string, value: V, ttlMs: number): Promise<void>;
+  setMany<V = T>(
+    entries: readonly CacheSetEntry<V>[],
     defaultTtlMs?: number,
   ): Promise<void>;
   delete(...keys: string[]): Promise<void>;
@@ -959,62 +959,76 @@ class NamespacedCacheView<T> implements NamespacedCache<T> {
     );
   }
 
-  get(key: string): Promise<T | null> {
-    return this.core.get(this.namespacePrefix, this.label, key);
+  get<V = T>(key: string): Promise<V | null> {
+    return this.core.get(this.namespacePrefix, this.label, key) as Promise<
+      V | null
+    >;
   }
 
   has(key: string): Promise<boolean> {
     return this.core.has(this.namespacePrefix, this.label, key);
   }
 
-  getOrLoad(
+  getOrLoad<V = T>(
     key: string,
     ttlMs: number,
-    loader: () => Promise<T | null>,
+    loader: () => Promise<V | null>,
     options?: { negativeTtlMs?: number },
-  ): Promise<T | null> {
+  ): Promise<V | null> {
     return this.core.getOrLoad(
       this.namespacePrefix,
       this.label,
       key,
       ttlMs,
-      loader,
+      loader as unknown as () => Promise<T | null>,
       options,
-    );
+    ) as Promise<V | null>;
   }
 
-  getMany(keys: readonly string[]): Promise<Map<string, T | null>> {
-    return this.core.getMany(this.namespacePrefix, this.label, keys);
+  getMany<V = T>(keys: readonly string[]): Promise<Map<string, V | null>> {
+    return this.core.getMany(
+      this.namespacePrefix,
+      this.label,
+      keys,
+    ) as unknown as Promise<Map<string, V | null>>;
   }
 
-  getManyOrLoad(
+  getManyOrLoad<V = T>(
     keys: readonly string[],
     ttlMs: number,
     batchLoader: (
       missingKeys: readonly string[],
-    ) => Promise<Record<string, T> | Map<string, T>>,
-  ): Promise<Record<string, T | null>> {
+    ) => Promise<Record<string, V> | Map<string, V>>,
+  ): Promise<Record<string, V | null>> {
     return this.core.getManyOrLoad(
       this.namespacePrefix,
       this.label,
       keys,
       ttlMs,
-      batchLoader,
+      batchLoader as unknown as (
+        missingKeys: readonly string[],
+      ) => Promise<Record<string, T> | Map<string, T>>,
+    ) as unknown as Promise<Record<string, V | null>>;
+  }
+
+  set<V = T>(key: string, value: V, ttlMs: number): Promise<void> {
+    return this.core.set(
+      this.namespacePrefix,
+      this.label,
+      key,
+      value as unknown as T,
+      ttlMs,
     );
   }
 
-  set(key: string, value: T, ttlMs: number): Promise<void> {
-    return this.core.set(this.namespacePrefix, this.label, key, value, ttlMs);
-  }
-
-  setMany(
-    entries: readonly CacheSetEntry<T>[],
+  setMany<V = T>(
+    entries: readonly CacheSetEntry<V>[],
     defaultTtlMs?: number,
   ): Promise<void> {
     return this.core.setMany(
       this.namespacePrefix,
       this.label,
-      entries,
+      entries as unknown as readonly CacheSetEntry<T>[],
       defaultTtlMs,
     );
   }
