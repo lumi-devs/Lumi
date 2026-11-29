@@ -5,8 +5,7 @@ import { DefaultAudioConfig } from "./config.js";
 import { getGuildVoicePlayer, type GuildVoicePlayer } from "./player.js";
 
 const moduleAudioManager = new AudioManager();
-const configCache = new Map<string, { config: AudioConfig; expiresAt: number }>();
-const CONFIG_TTL_MS = 60_000;
+
 interface AudioDatabaseHelper {
   getConfig(guildId: string): Promise<Record<string, unknown> | null>;
   updateConfig(guildId: string, data: Partial<AudioConfig>): Promise<unknown>;
@@ -26,12 +25,6 @@ function getAudioHelper(services: ModuleServices): AudioDatabaseHelper | null {
   return null;
 }
 
-
-export function invalidateGuildConfigCache(guildId: string): void {
-  configCache.delete(guildId);
-}
-
-
 export function getAudioManager(services?: ModuleServices): AudioManager {
   const custom = (services as { audio?: AudioManager } | undefined)?.audio;
   return custom ?? moduleAudioManager;
@@ -41,32 +34,35 @@ export async function getGuildConfig(
   guildId: string,
   services: ModuleServices,
 ): Promise<AudioConfig> {
-  const now = Date.now();
-  const cached = configCache.get(guildId);
-  if (cached && cached.expiresAt > now) {
-    return cached.config;
-  }
-
   const audioHelper = getAudioHelper(services);
-  if (audioHelper) {
-    const dbConfig = await audioHelper.getConfig(guildId);
-    if (dbConfig) {
-      const resolved: AudioConfig = {
-        defaultVolume: typeof dbConfig.defaultVolume === "number" ? dbConfig.defaultVolume : DefaultAudioConfig.defaultVolume,
-        maxQueueLength: typeof dbConfig.maxQueueLength === "number" ? dbConfig.maxQueueLength : DefaultAudioConfig.maxQueueLength,
-        djRoleId: typeof dbConfig.djRoleId === "string" ? dbConfig.djRoleId : undefined,
-        autoDisconnectDelaySec: typeof dbConfig.autoDisconnectDelaySec === "number" ? dbConfig.autoDisconnectDelaySec : DefaultAudioConfig.autoDisconnectDelaySec,
-        defaultLoopMode: (["off", "track", "queue"].includes(String(dbConfig.defaultLoopMode)) ? dbConfig.defaultLoopMode : "off") as "off" | "track" | "queue",
-        autoplay: typeof dbConfig.autoplay === "boolean" ? dbConfig.autoplay : false,
-        activeFilter: typeof dbConfig.activeFilter === "string" ? dbConfig.activeFilter : "none",
-      };
-      configCache.set(guildId, { config: resolved, expiresAt: now + CONFIG_TTL_MS });
-      return resolved;
-    }
-  }
+  if (!audioHelper) return DefaultAudioConfig;
 
-  configCache.set(guildId, { config: DefaultAudioConfig, expiresAt: now + CONFIG_TTL_MS });
-  return DefaultAudioConfig;
+  const dbConfig = await audioHelper.getConfig(guildId);
+  if (!dbConfig) return DefaultAudioConfig;
+
+  return {
+    defaultVolume:
+      typeof dbConfig.defaultVolume === "number"
+        ? dbConfig.defaultVolume
+        : DefaultAudioConfig.defaultVolume,
+    maxQueueLength:
+      typeof dbConfig.maxQueueLength === "number"
+        ? dbConfig.maxQueueLength
+        : DefaultAudioConfig.maxQueueLength,
+    djRoleId: typeof dbConfig.djRoleId === "string" ? dbConfig.djRoleId : undefined,
+    autoDisconnectDelaySec:
+      typeof dbConfig.autoDisconnectDelaySec === "number"
+        ? dbConfig.autoDisconnectDelaySec
+        : DefaultAudioConfig.autoDisconnectDelaySec,
+    defaultLoopMode: (["off", "track", "queue"].includes(
+      String(dbConfig.defaultLoopMode),
+    )
+      ? dbConfig.defaultLoopMode
+      : "off") as "off" | "track" | "queue",
+    autoplay: typeof dbConfig.autoplay === "boolean" ? dbConfig.autoplay : false,
+    activeFilter:
+      typeof dbConfig.activeFilter === "string" ? dbConfig.activeFilter : "none",
+  };
 }
 
 export async function saveGuildConfig(
@@ -78,9 +74,6 @@ export async function saveGuildConfig(
   if (audioHelper) {
     await audioHelper.updateConfig(guildId, data);
   }
-  const current = await getGuildConfig(guildId, services);
-  const updated = { ...current, ...data };
-  configCache.set(guildId, { config: updated, expiresAt: Date.now() + CONFIG_TTL_MS });
 }
 
 export function getGuildQueue(

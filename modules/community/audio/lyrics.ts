@@ -2,7 +2,7 @@
  * Clean Lyrics Resolver using LRCLIB API and Lavalink client integration.
  */
 
-export interface LyricsResult {
+interface LyricsResult {
   title: string;
   artist: string;
   lyrics: string;
@@ -143,10 +143,5 @@ export async function fetchLyrics(
   }
 
   return null;
-}
-
-/** Export for testing purposes */
-export function clearLyricsCache(): void {
-  lyricsCache.clear();
 }
 

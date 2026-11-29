@@ -65,7 +65,7 @@ async function getMemberAndVoice(
   }
 
   let member = interaction.member as GuildMember | null;
-  if (!member || !member.voice) {
+  if (!member?.voice) {
     member =
       (await interaction.guild?.members
         .fetch(interaction.user.id)
@@ -135,7 +135,7 @@ export const playCommand: CommandDefinition = {
       const isActuallyPlaying = Boolean(player?.track);
       if (wasIdle || !isActuallyPlaying) {
         const toPlay = queue.currentTrack ?? track;
-        void voicePlayer.playTrack(toPlay);
+        void voicePlayer.playTrack(toPlay, !wasIdle);
       }
     }
     const replyCard = wasIdle
@@ -145,10 +145,12 @@ export const playCommand: CommandDefinition = {
           currentQueueLength + 1,
           queue.tracks.length + 1,
         );
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(replyCard);
-    } else {
-      await interaction.reply(replyCard);
+    const sent =
+      interaction.deferred || interaction.replied
+        ? await interaction.editReply(replyCard)
+        : await interaction.reply(replyCard).then(() => interaction.fetchReply());
+    if (wasIdle && sent) {
+      voicePlayer.setNowPlayingMessage(sent);
     }
   },
 };
@@ -163,7 +165,7 @@ export const pauseCommand: CommandDefinition = {
     if (!ctx) return;
 
     const queue = getGuildQueue(ctx.guildId, services);
-    if (!queue || queue.state !== "playing") {
+    if (queue?.state !== "playing") {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Not Playing", "Audio is not currently playing."),
@@ -193,7 +195,7 @@ export const resumeCommand: CommandDefinition = {
     if (!ctx) return;
 
     const queue = getGuildQueue(ctx.guildId, services);
-    if (!queue || queue.state !== "paused") {
+    if (queue?.state !== "paused") {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Not Paused", "Audio is not currently paused."),
@@ -298,7 +300,7 @@ export const nowPlayingCommand: CommandDefinition = {
     if (!guildId) return;
 
     const queue = getGuildQueue(guildId, services);
-    if (!queue || !queue.currentTrack) {
+    if (!queue?.currentTrack) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
@@ -773,7 +775,7 @@ export const saveCommand: CommandDefinition = {
     if (!guildId) return;
 
     const queue = getGuildQueue(guildId, services);
-    if (!queue || !queue.currentTrack) {
+    if (!queue?.currentTrack) {
       await interaction.reply(
         ephemeralCard(makeErrorCard("Not Playing", "No song is currently playing to save.")),
       );
@@ -937,7 +939,7 @@ export const lyricsCommand: CommandDefinition = {
     }
 
     const res = await fetchLyrics(title, artist);
-    if (!res || !res.lyrics) {
+    if (!res?.lyrics) {
       await interaction.editReply(
         ephemeralCard(
           makeEmptyCard("Lyrics Not Found", `Could not find lyrics for "${title}".`),

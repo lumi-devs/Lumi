@@ -292,8 +292,9 @@ describe("Audio Commands", () => {
     const jsonOff = JSON.stringify(cardOff);
     const jsonOn = JSON.stringify(cardOn);
 
-    expect(jsonOff).toContain("Autoplay: Off");
-    expect(jsonOn).toContain("Autoplay: On");
+    expect(jsonOff).toContain('"custom_id":"audio:autoplay","style":2');
+    expect(jsonOn).toContain('"custom_id":"audio:autoplay","style":3');
+    expect(jsonOn).toContain("Autoplay: ON");
     expect(jsonOff).toContain("audio:autoplay");
   });
 

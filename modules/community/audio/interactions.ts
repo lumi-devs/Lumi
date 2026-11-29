@@ -1,55 +1,280 @@
-import type { AudioQueueStats, AudioTrack } from "@lumi/audio";
+import type { AudioQueue, AudioTrack } from "@lumi/audio";
 import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
 import {
+  type CardReply,
   ephemeralCard,
   makeEmptyCard,
   makeErrorCard,
   makeSuccessCard,
-  type CardReply,
 } from "@lumi/ui";
 import {
-  MessageFlags,
+  ActionRowBuilder,
   type ButtonInteraction,
   type GuildMember,
   type Interaction,
+  MessageFlags,
+  ModalBuilder,
+  type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
+  TextInputBuilder,
+  TextInputStyle,
 } from "discord.js";
 import { AudioCustomIds, AudioModuleName } from "./constants.js";
-import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import { fetchLyrics } from "./lyrics.js";
-import { resolveTrackOnline } from "./search.js";
-import { getMusicRecommendations } from "./recommendations.js";
-import { getGuildConfig, getGuildQueue, getVoicePlayer, saveGuildConfig } from "./service.js";
-import { createLyricsCard, createNowPlayingCard, createQueueCard } from "./ui.js";
+import { canControlAudio, validateVoiceAccess } from "./permissions.js";
+import type { GuildVoicePlayer } from "./player.js";
+import { getMusicRecommendations, resolveTrackOnline } from "./search.js";
+import {
+  getGuildConfig,
+  getGuildQueue,
+  getVoicePlayer,
+  saveGuildConfig,
+} from "./service.js";
+import {
+  createLyricsCard,
+  createNowPlayingCard,
+  createQueueCard,
+} from "./ui.js";
+
+type AudioComponentInteraction =
+  | ButtonInteraction
+  | StringSelectMenuInteraction
+  | ModalSubmitInteraction;
+
+const MORE_ACTION_MAP: Record<string, string> = {
+  loop: AudioCustomIds.Loop,
+  shuffle: AudioCustomIds.Shuffle,
+  save: AudioCustomIds.Save,
+  vol_set: AudioCustomIds.VolumeSet,
+  artist: AudioCustomIds.Similar,
+  rec: AudioCustomIds.Similar,
+};
+
+const NEXT_LOOP_MODE = {
+  off: "track",
+  track: "queue",
+  queue: "off",
+} as const;
+
+async function replyEphemeral(
+  interaction: AudioComponentInteraction,
+  card: CardReply,
+): Promise<void> {
+  if (interaction.deferred || interaction.replied) {
+    await interaction.editReply(card).catch(() => undefined);
+    return;
+  }
+  await interaction
+    .reply({ ...card, flags: MessageFlags.Ephemeral })
+    .catch(() => undefined);
+}
+
+function replyError(
+  interaction: AudioComponentInteraction,
+  title: string,
+  description: string,
+): Promise<void> {
+  return replyEphemeral(interaction, ephemeralCard(makeErrorCard(title, description)));
+}
+
+function replyEmpty(
+  interaction: AudioComponentInteraction,
+  title: string,
+  description: string,
+): Promise<void> {
+  return replyEphemeral(interaction, ephemeralCard(makeEmptyCard(title, description)));
+}
+
+function replySuccess(
+  interaction: AudioComponentInteraction,
+  title: string,
+  description: string,
+): Promise<void> {
+  return replyEphemeral(interaction, ephemeralCard(makeSuccessCard(title, description)));
+}
+
+function isLyricsInteraction(interaction: AudioComponentInteraction): boolean {
+  return (
+    interaction.customId === AudioCustomIds.More &&
+    interaction.isStringSelectMenu() &&
+    interaction.values[0] === "lyrics"
+  );
+}
+
+function extractTrackFromCard(
+  interaction: AudioComponentInteraction,
+): { title: string; author: string } | null {
+  const cardText = JSON.stringify(interaction.message?.components ?? []);
+  const titleMatch = cardText.match(/(?:### |\*\*)\[([^\]]+)\]\([^)]+\)/);
+  if (!titleMatch?.[1]) return null;
+  const authorMatch = cardText.match(/by `([^`]+)`/);
+  return { title: titleMatch[1], author: authorMatch?.[1] ?? "" };
+}
+
+async function handleLyricsAction(
+  interaction: AudioComponentInteraction,
+  guildId: string,
+  services: ModuleServices,
+): Promise<void> {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const track =
+    getGuildQueue(guildId, services)?.currentTrack ??
+    getVoicePlayer(guildId, services).getLastTrack() ??
+    extractTrackFromCard(interaction);
+
+  if (!track) {
+    await replyEmpty(interaction, "No Track", "No track found for this player card.");
+    return;
+  }
+
+  const result = await fetchLyrics(track.title, track.author);
+  if (result?.lyrics) {
+    await interaction.editReply(
+      createLyricsCard(result.title, result.artist, result.lyrics),
+    );
+    return;
+  }
+
+  await replyEmpty(
+    interaction,
+    "Lyrics Not Found",
+    `Could not find lyrics for "${track.title}" by ${track.author}.`,
+  );
+}
+
+async function handleSimilarAction(
+  interaction: AudioComponentInteraction,
+  queue: AudioQueue,
+  voicePlayer: GuildVoicePlayer,
+): Promise<void> {
+  const current = queue.currentTrack;
+  if (!current) {
+    await replyEmpty(
+      interaction,
+      "No Track Playing",
+      "There is no song currently playing to find recommendations for.",
+    );
+    return;
+  }
+
+  const selected = interaction.isStringSelectMenu()
+    ? interaction.values[0]
+    : "rec";
+  const mode = selected === "artist" ? "artist" : "mix";
+
+  try {
+    const queries = await getMusicRecommendations(
+      current.title,
+      current.author,
+      mode,
+    );
+    const resolved = await Promise.all(
+      queries.slice(0, 5).map((q) =>
+        resolveTrackOnline(q, {
+          id: interaction.user.id,
+          tag: interaction.user.tag,
+        }).catch(() => null),
+      ),
+    );
+    const candidates = resolved.filter((t): t is AudioTrack => t !== null);
+
+    if (candidates.length === 0) {
+      await replyEmpty(
+        interaction,
+        "No Similar Tracks",
+        "Couldn't find matching tracks for this song.",
+      );
+      return;
+    }
+
+    let added = 0;
+    for (const track of candidates) {
+      if (queue.enqueue(track)) added++;
+    }
+    const label = mode === "artist" ? current.author : "Related Mix";
+    await replySuccess(
+      interaction,
+      "Queued Recommendations",
+      `Added **${added}** track(s) matching **${label}** to the queue.`,
+    );
+
+    if (interaction.message?.editable) {
+      const updated = createNowPlayingCard(
+        queue.getStats(),
+        voicePlayer.isAutoplayEnabled(),
+      );
+      await interaction.message.edit(updated).catch(() => undefined);
+    }
+  } catch {
+    await replyError(
+      interaction,
+      "Recommendation Error",
+      "Failed to fetch similar recommendations. Please try again.",
+    );
+  }
+}
+
+async function updateNowPlayingCard(
+  interaction: AudioComponentInteraction,
+  queue: AudioQueue,
+  voicePlayer: GuildVoicePlayer,
+): Promise<void> {
+  const card = createNowPlayingCard(
+    queue.getStats(),
+    voicePlayer.isAutoplayEnabled(),
+  );
+  if (interaction.isButton()) {
+    await interaction.update(card).catch(() => undefined);
+    return;
+  }
+  if (interaction.message?.editable) {
+    await interaction.message.edit(card).catch(() => undefined);
+    await replySuccess(interaction, "Updated", "Player updated.");
+    return;
+  }
+  await replyEphemeral(interaction, card);
+}
+
+function buildVolumeModal(currentVolume: number): ModalBuilder {
+  const input = new TextInputBuilder()
+    .setCustomId("volume_value")
+    .setLabel("Volume (0 - 100%)")
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder("e.g. 50")
+    .setValue(String(currentVolume))
+    .setMinLength(1)
+    .setMaxLength(3)
+    .setRequired(true);
+
+  return new ModalBuilder()
+    .setCustomId(AudioCustomIds.VolumeModal)
+    .setTitle("Audio Volume Settings")
+    .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
+}
 
 export async function handleAudioInteraction(
   interaction: Interaction,
   services: ModuleServices,
 ): Promise<boolean> {
-  if (!interaction.isButton() && !interaction.isStringSelectMenu()) return false;
+  if (
+    !interaction.isButton() &&
+    !interaction.isStringSelectMenu() &&
+    !interaction.isModalSubmit()
+  ) {
+    return false;
+  }
   if (!interaction.customId.startsWith("audio:")) return false;
 
   const guildId = requireGuildId(interaction.guildId);
   if (!guildId) return false;
 
-  const replyEphemeral = async (card: CardReply) => {
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(card).catch(() => undefined);
-    } else {
-      await interaction.reply({ ...card, flags: MessageFlags.Ephemeral }).catch(() => undefined);
-    }
-  };
-
-  // 1. Validation checks before acknowledging interaction (prevents channel card corruption)
   if (!services.modules.isEnabled(guildId, AudioModuleName)) {
-    await replyEphemeral(
-      ephemeralCard(
-        makeErrorCard(
-          "Module Disabled",
-          "The Audio module is disabled in this server.",
-        ),
-      ),
+    await replyError(
+      interaction,
+      "Module Disabled",
+      "The Audio module is disabled in this server.",
     );
     return true;
   }
@@ -57,69 +282,67 @@ export async function handleAudioInteraction(
   const member = interaction.member as GuildMember | null;
   if (!member) return false;
 
+  if (isLyricsInteraction(interaction)) {
+    await handleLyricsAction(interaction, guildId, services);
+    return true;
+  }
+
   const botVoiceId = interaction.guild?.members.me?.voice.channelId;
   const voiceCheck = validateVoiceAccess(member, botVoiceId);
   if (!voiceCheck.allowed) {
-    await replyEphemeral(
-      ephemeralCard(
-        makeErrorCard(
-          "Voice Error",
-          voiceCheck.reason ?? "Voice check failed.",
-        ),
-      ),
+    await replyError(
+      interaction,
+      "Voice Error",
+      voiceCheck.reason ?? "Voice check failed.",
     );
     return true;
   }
 
   const config = await getGuildConfig(guildId, services);
   if (!canControlAudio(member, config)) {
-    await replyEphemeral(
-      ephemeralCard(
-        makeErrorCard(
-          "Access Denied",
-          "You do not have the DJ role required to control audio playback.",
-        ),
-      ),
+    await replyError(
+      interaction,
+      "Access Denied",
+      "You do not have the DJ role required to control audio playback.",
     );
     return true;
   }
 
   const queue = getGuildQueue(guildId, services);
   if (!queue) {
-    await replyEphemeral(
-      ephemeralCard(
-        makeErrorCard(
-          "No Audio",
-          "There is no active music queue in this server.",
-        ),
-      ),
+    await replyError(
+      interaction,
+      "No Audio",
+      "There is no active music queue in this server.",
     );
     return true;
   }
 
-  const isEphemeralAction =
-    interaction.customId === AudioCustomIds.Lyrics ||
-    interaction.customId === AudioCustomIds.Similar ||
-    interaction.customId === AudioCustomIds.Save ||
-    interaction.customId === AudioCustomIds.Remove;
-
-  // 2. Acknowledge ephemeral interaction within Discord's 3-second window
-  if (isEphemeralAction) {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  }
-
   const voicePlayer = getVoicePlayer(guildId, services);
 
-  // 3. Handle Queue pagination buttons
-  if (interaction.customId.startsWith("audio:queue_prev_") || interaction.customId.startsWith("audio:queue_next_")) {
-    const pageNum = Number.parseInt(interaction.customId.split("_").pop() ?? "1", 10);
-    const card = createQueueCard(queue.getStats(), pageNum);
-    await interaction.update(card).catch(() => undefined);
+  if (
+    interaction.isButton() &&
+    (interaction.customId.startsWith("audio:queue_prev_") ||
+      interaction.customId.startsWith("audio:queue_next_"))
+  ) {
+    const pageNum = Number.parseInt(
+      interaction.customId.split("_").pop() ?? "1",
+      10,
+    );
+    await interaction
+      .update(createQueueCard(queue.getStats(), pageNum))
+      .catch(() => undefined);
     return true;
   }
 
-  switch (interaction.customId) {
-    case AudioCustomIds.PlayPause: {
+  const actionId =
+    interaction.customId === AudioCustomIds.More &&
+    interaction.isStringSelectMenu()
+      ? (MORE_ACTION_MAP[interaction.values[0] ?? ""] ?? interaction.customId)
+      : interaction.customId;
+
+  switch (actionId) {
+    case AudioCustomIds.PlayPause:
       if (queue.state === "playing") {
         queue.pause();
         voicePlayer.pause();
@@ -128,253 +351,111 @@ export async function handleAudioInteraction(
         voicePlayer.resume();
       }
       break;
-    }
     case AudioCustomIds.Skip: {
       const next = queue.skip();
-      if (next) {
-        void voicePlayer.playTrack(next);
-      } else {
-        voicePlayer.stop();
-      }
+      if (next) void voicePlayer.playTrack(next);
+      else voicePlayer.stop();
       break;
     }
-    case AudioCustomIds.Stop: {
+    case AudioCustomIds.Stop:
       queue.stop();
       voicePlayer.stop();
       break;
-    }
-    case AudioCustomIds.Loop: {
-      const nextLoop =
-        queue.loopMode === "off"
-          ? "track"
-          : queue.loopMode === "track"
-            ? "queue"
-            : "off";
-      queue.setLoopMode(nextLoop);
+    case AudioCustomIds.Loop:
+      queue.setLoopMode(NEXT_LOOP_MODE[queue.loopMode]);
       break;
-    }
-    case AudioCustomIds.Shuffle: {
+    case AudioCustomIds.Shuffle:
       queue.shuffle();
       break;
-    }
-    case AudioCustomIds.VolUp: {
-      const newVol = queue.setVolume(queue.volume + 10);
-      voicePlayer.setVolume(newVol);
-      break;
-    }
-    case AudioCustomIds.VolDown: {
-      const newVol = queue.setVolume(queue.volume - 10);
-      voicePlayer.setVolume(newVol);
-      break;
+    case AudioCustomIds.VolumeSet:
+      if (!interaction.isModalSubmit()) {
+        await interaction.showModal(buildVolumeModal(queue.volume));
+      }
+      return true;
+    case AudioCustomIds.VolumeModal: {
+      if (!interaction.isModalSubmit()) return false;
+      const raw = interaction.fields.getTextInputValue("volume_value").trim();
+      const parsed = Number.parseInt(raw, 10);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100 || String(parsed) !== raw) {
+        await replyError(
+          interaction,
+          "Invalid Volume",
+          "Please enter a whole number between `0` and `100`.",
+        );
+        return true;
+      }
+      const applied = queue.setVolume(parsed);
+      voicePlayer.setVolume(applied);
+      if (interaction.message?.editable) {
+        await interaction.message
+          .edit(createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()))
+          .catch(() => undefined);
+      }
+      await replySuccess(interaction, "Volume Updated", `Volume set to **${applied}%**.`);
+      return true;
     }
     case AudioCustomIds.Autoplay: {
       const newState = !voicePlayer.isAutoplayEnabled();
       voicePlayer.setAutoplay(newState);
       void saveGuildConfig(guildId, services, { autoplay: newState });
-      if (newState && (!queue.currentTrack || queue.state !== "playing")) {
-        const voiceChannel = member.voice.channel;
-        if (voiceChannel) {
-          await voicePlayer.connect(voiceChannel);
-        }
+      if (newState && queue.state !== "playing") {
+        if (member.voice.channel) await voicePlayer.connect(member.voice.channel);
         const next = queue.currentTrack ?? queue.next();
-        if (next) {
-          void voicePlayer.playTrack(next);
-        } else {
-          void voicePlayer.handleTrackEnd();
-        }
+        if (next) void voicePlayer.playTrack(next);
+        else if (voicePlayer.getLastTrack()) void voicePlayer.handleTrackEnd();
       }
       break;
     }
     case AudioCustomIds.Save: {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const current = queue.currentTrack;
       if (!current) {
-        await replyEphemeral(
-          ephemeralCard(
-            makeEmptyCard("No Track Playing", "There is no song currently playing to save."),
-          ),
-        );
+        await replyEmpty(interaction, "No Track", "Nothing is currently playing.");
         return true;
       }
-      const helper = (services as { helpers?: { audio?: { saveTrack: (userId: string, track: AudioTrack) => Promise<unknown> } } }).helpers?.audio;
-      if (helper) {
-        await helper.saveTrack(interaction.user.id, current).catch(() => undefined);
+      if (services.helpers.audio) {
+        await services.helpers.audio.saveTrack(interaction.user.id, current);
       }
-      await replyEphemeral(
-        ephemeralCard(
-          makeSuccessCard(
-            "Saved Track",
-            `Saved **${current.title}** to your saved tracks!`,
-          ),
-        ),
+      await replySuccess(
+        interaction,
+        "Saved Track",
+        `Saved **${current.title}** to your favorites.`,
       );
-      return true;
-    }
-    case AudioCustomIds.Lyrics: {
-      const track = queue.currentTrack;
-      if (!track) {
-        await replyEphemeral(
-          ephemeralCard(
-            makeEmptyCard(
-              "No Track Playing",
-              "There is no song currently playing to fetch lyrics for.",
-            ),
-          ),
-        );
-        return true;
-      }
-      const result = await fetchLyrics(track.title, track.author);
-      if (result?.lyrics) {
-        await interaction.editReply(
-          createLyricsCard(result.title, result.artist, result.lyrics),
-        );
-      } else {
-        await replyEphemeral(
-          ephemeralCard(
-            makeEmptyCard(
-              "Lyrics Not Found",
-              `Could not find lyrics for "${track.title}" by ${track.author}.`,
-            ),
-          ),
-        );
-      }
       return true;
     }
     case AudioCustomIds.PlayNow: {
       if (queue.tracks.length > 0) {
         const track = queue.skipto(queue.tracks.length);
-        if (track) {
-          void voicePlayer.playTrack(track);
-        }
+        if (track) void voicePlayer.playTrack(track);
       }
       break;
     }
     case AudioCustomIds.Remove: {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       if (queue.tracks.length > 0) {
         queue.remove(queue.tracks.length - 1);
-        await replyEphemeral(
-          ephemeralCard(
-            makeSuccessCard("Removed Track", "Removed the track from the queue."),
-          ),
+        await replySuccess(
+          interaction,
+          "Removed Track",
+          "Removed the track from the queue.",
         );
-        return true;
+      } else {
+        await replyEmpty(
+          interaction,
+          "Empty Queue",
+          "No up-next tracks to remove.",
+        );
       }
-      await replyEphemeral(
-        ephemeralCard(
-          makeEmptyCard("Empty Queue", "No up-next tracks to remove."),
-        ),
-      );
       return true;
     }
-    case AudioCustomIds.Similar: {
-      const current = queue.currentTrack;
-      if (!current) {
-        await replyEphemeral(
-          ephemeralCard(
-            makeEmptyCard(
-              "No Track Playing",
-              "There is no song currently playing to find recommendations for.",
-            ),
-          ),
-        );
-        return true;
-      }
-
-      const selectedValue = interaction.isStringSelectMenu()
-        ? interaction.values[0]
-        : "rec";
-
-      const isArtist = selectedValue?.startsWith("artist_");
-      try {
-        const queries = await getMusicRecommendations(
-          current.title,
-          current.author,
-          isArtist ? "artist" : "mix",
-        );
-
-        const candidates: AudioTrack[] = [];
-        for (const q of queries) {
-          try {
-            const resolved = await resolveTrackOnline(q, {
-              id: interaction.user.id,
-              tag: interaction.user.tag,
-            });
-            if (resolved) {
-              candidates.push(resolved);
-            }
-          } catch {
-            // Skip unresolvable track
-          }
-          if (candidates.length >= 5) break;
-        }
-
-        if (!candidates.length) {
-          await replyEphemeral(
-            ephemeralCard(
-              makeEmptyCard(
-                "No Recommendations Found",
-                `Could not find similar tracks for "${current.title}".`,
-              ),
-            ),
-          );
-          return true;
-        }
-
-        for (const t of candidates) {
-          queue.enqueue(t);
-        }
-
-        if (queue.state !== "playing" && queue.state !== "paused") {
-          const next = queue.currentTrack ?? queue.next();
-          if (next) void voicePlayer.playTrack(next);
-        }
-
-        await replyEphemeral(
-          ephemeralCard(
-            makeSuccessCard(
-              "Recommendations Queued",
-              `Queued **${candidates.length}** distinct songs based on **${current.title}**!`,
-            ),
-          ),
-        );
-
-        if (interaction.message) {
-          const updatedCard = createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled());
-          await interaction.message.edit(updatedCard).catch(() => undefined);
-        }
-        return true;
-      } catch (err) {
-        await replyEphemeral(
-          ephemeralCard(
-            makeErrorCard(
-              "Recommendation Error",
-              "Failed to fetch similar recommendations in time. Please try again.",
-            ),
-          ),
-        );
-        return true;
-      }
-    }
+    case AudioCustomIds.Similar:
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      await handleSimilarAction(interaction, queue, voicePlayer);
+      return true;
     default:
       return false;
   }
 
-  await updatePlayerCard(interaction, queue.getStats(), voicePlayer.isAutoplayEnabled());
+  await updateNowPlayingCard(interaction, queue, voicePlayer);
   return true;
-}
-
-async function updatePlayerCard(
-  interaction: ButtonInteraction | StringSelectMenuInteraction,
-  stats: AudioQueueStats,
-  isAutoplay = false,
-): Promise<void> {
-  const card = createNowPlayingCard(stats, isAutoplay);
-  try {
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(card).catch(() => undefined);
-    } else {
-      await interaction.update(card).catch(() => undefined);
-    }
-  } catch {
-    // Ignore expired interaction
-  }
 }

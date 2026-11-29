@@ -2,7 +2,7 @@ import type { GuildMember, VoiceBasedChannel } from "discord.js";
 import { PermissionFlagsBits } from "discord.js";
 import type { AudioConfig } from "./config.js";
 
-export interface VoiceCheckResult {
+interface VoiceCheckResult {
   readonly allowed: boolean;
   readonly reason?: string;
   readonly voiceChannel?: VoiceBasedChannel;

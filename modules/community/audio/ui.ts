@@ -3,20 +3,146 @@ import {
   type AudioTrack,
   formatDuration,
 } from "@lumi/audio";
-import type { CardReply } from "@lumi/ui";
 import {
-  ButtonBuilder,
+  type CardReply,
+  createActionButton,
+  createStringSelectMenu,
+  row,
+} from "@lumi/ui";
+import {
   ButtonStyle,
   ContainerBuilder,
   MessageFlags,
   SectionBuilder,
-  StringSelectMenuBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
   TextDisplayBuilder,
   ThumbnailBuilder,
 } from "discord.js";
 import { AudioCustomIds, DefaultAlbumArtwork } from "./constants.js";
 
-export type AudioCardPayload = CardReply;
+type AudioCardPayload = CardReply;
+
+function wrapContainer(container: ContainerBuilder): AudioCardPayload {
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+const LOOP_LABELS: Record<AudioQueueStats["loopMode"], string> = {
+  track: "Loop: 1",
+  queue: "Loop: All",
+  off: "Loop: Off",
+};
+
+function formatRequester(track: AudioTrack): string {
+  if (track.requesterId === "autoplay") return "Autoplay";
+  return track.requesterId && /^\d+$/.test(track.requesterId)
+    ? `<@${track.requesterId}>`
+    : track.requesterTag;
+}
+
+const PARTIALS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"] as const;
+
+function createProgressBar(
+  positionMs: number,
+  durationMs: number,
+  size = 20,
+): string {
+  const ratio =
+    durationMs > 0 ? Math.min(Math.max(positionMs / durationMs, 0), 1) : 0;
+  const eighths = Math.round(ratio * size * 8);
+  const full = Math.floor(eighths / 8);
+  const rem = eighths % 8;
+  const empty = size - full - (rem ? 1 : 0);
+  return `[${"█".repeat(full)}${PARTIALS[rem] ?? ""}${"░".repeat(empty)}]`;
+}
+
+function buildNowPlayingControls(
+  stats: AudioQueueStats,
+  isAutoplay: boolean,
+) {
+  const isPaused = stats.state === "paused";
+
+  return row(
+    createActionButton({
+      customId: AudioCustomIds.PlayPause,
+      emoji: "⏯️",
+      style: isPaused ? ButtonStyle.Success : ButtonStyle.Secondary,
+    }),
+    createActionButton({
+      customId: AudioCustomIds.Skip,
+      emoji: "⏭️",
+      style: ButtonStyle.Secondary,
+      disabled: stats.queueLength === 0 && stats.loopMode === "off",
+    }),
+    createActionButton({
+      customId: AudioCustomIds.Autoplay,
+      emoji: "♾️",
+      style: isAutoplay ? ButtonStyle.Success : ButtonStyle.Secondary,
+    }),
+    createActionButton({
+      customId: AudioCustomIds.Stop,
+      emoji: "⏹️",
+      style: ButtonStyle.Danger,
+    }),
+  );
+}
+
+function buildMoreActionsRow(author: string) {
+  return row(
+    createStringSelectMenu({
+      customId: AudioCustomIds.More,
+      placeholder: "More actions...",
+      options: [
+        {
+          label: "Loop Mode",
+          value: "loop",
+          emoji: "🔁",
+          description: "Cycle loop mode (Off / Track / Queue)",
+        },
+        {
+          label: "Shuffle Queue",
+          value: "shuffle",
+          emoji: "🔀",
+          description: "Randomize upcoming tracks",
+        },
+        {
+          label: "Recommended Mix",
+          value: "rec",
+          emoji: "✨",
+          description: "Queue tracks related to this song",
+        },
+        {
+          label: `More by ${author.slice(0, 50)}`,
+          value: "artist",
+          emoji: "🎤",
+          description: "Queue more from this artist",
+        },
+        {
+          label: "Save Track",
+          value: "save",
+          emoji: "💾",
+          description: "Add to your favorites",
+        },
+        {
+          label: "View Lyrics",
+          value: "lyrics",
+          emoji: "📝",
+          description: "Show lyrics for this track",
+        },
+        {
+          label: "Volume",
+          value: "vol_set",
+          emoji: "🔊",
+          description: "Set a custom volume (0-100%)",
+        },
+      ],
+    }),
+  );
+}
 
 export function createNowPlayingCard(
   stats: AudioQueueStats,
@@ -31,120 +157,55 @@ export function createNowPlayingCard(
         "## 📻 Music Player\nNothing is currently playing.\nUse `/play <query>` to queue a track.",
       ),
     );
-    return {
-      flags: MessageFlags.IsComponentsV2,
-      components: [container],
-      allowedMentions: { parse: [] },
-    };
+    return wrapContainer(container);
   }
 
   const isPaused = stats.state === "paused";
-  const source = current.uri.includes("spotify")
-    ? "Spotify"
-    : current.uri.includes("soundcloud")
-      ? "SoundCloud"
-      : "YouTube";
+  const titleLine = current.uri
+    ? `[${current.title}](${current.uri})`
+    : current.title;
+  const pos = Math.max(0, Math.min(stats.positionMs, current.durationMs));
+  const progress = createProgressBar(pos, current.durationMs);
+  const statusLine = isPaused
+    ? `-# ⏸️ Paused  ·  Autoplay: ${isAutoplay ? "ON" : "OFF"}`
+    : `-# Autoplay: ${isAutoplay ? "ON" : "OFF"}`;
 
-  const requesterMention = current.requesterId
-    ? `<@${current.requesterId}>`
-    : current.requesterTag;
-
-  const loopLabel =
-    stats.loopMode === "track"
-      ? "Loop: 1"
-      : stats.loopMode === "queue"
-        ? "Loop: All"
-        : "Loop: Off";
-
-  const mainSection = new SectionBuilder()
-    .setThumbnailAccessory(
-      new ThumbnailBuilder().setURL(current.artworkUrl ?? DefaultAlbumArtwork),
-    )
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## 📻 Now Playing\n[${current.title}](${current.uri})\nby \`${current.author}\` • ${source}\n\nDuration: \`${formatDuration(current.durationMs)}\` • Requested by ${requesterMention}\n🔊 Volume: \`${stats.volume}%\` • ${loopLabel}`,
-      ),
-    );
-
-  container.addSectionComponents(mainSection);
-
-  // Row 1: Core Playback Controls
-  container.addActionRowComponents((builder) =>
-    builder.addComponents(
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.PlayPause)
-        .setLabel(isPaused ? "Resume" : "Pause")
-        .setStyle(isPaused ? ButtonStyle.Success : ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Skip)
-        .setLabel("Skip")
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(stats.queueLength === 0 && stats.loopMode === "off"),
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Stop)
-        .setLabel("Stop")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Loop)
-        .setLabel(loopLabel)
-        .setStyle(stats.loopMode !== "off" ? ButtonStyle.Success : ButtonStyle.Secondary),
-    ),
-  );
-
-  // Row 2: Secondary Controls
-  container.addActionRowComponents((builder) =>
-    builder.addComponents(
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Shuffle)
-        .setLabel("Shuffle")
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(stats.queueLength < 2),
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Save)
-        .setLabel("Save Track")
-        .setStyle(ButtonStyle.Secondary)
-        .setEmoji("💾"),
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Lyrics)
-        .setLabel("Lyrics")
-        .setStyle(ButtonStyle.Secondary)
-        .setEmoji("📜"),
-      new ButtonBuilder()
-        .setCustomId(AudioCustomIds.Autoplay)
-        .setLabel(isAutoplay ? "Autoplay: On" : "Autoplay: Off")
-        .setStyle(isAutoplay ? ButtonStyle.Success : ButtonStyle.Secondary)
-        .setEmoji("📻"),
-    ),
-  );
-
-  // Row 3: Similar Songs Select Menu
-  container.addActionRowComponents((builder) =>
-    builder.addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId(AudioCustomIds.Similar)
-        .setPlaceholder("✨ Queue similar recommendations...")
-        .addOptions(
-          {
-            label: `More by ${current.author.slice(0, 50)}`,
-            value: `artist_${current.id}`,
-            description: "Search and queue more tracks by this artist",
-            emoji: "🎵",
-          },
-          {
-            label: "Recommended Mix",
-            value: `rec_${current.id}`,
-            description: "Queue top related recommendation stream",
-            emoji: "✨",
-          },
+  container.addSectionComponents(
+    new SectionBuilder()
+      .setThumbnailAccessory(
+        new ThumbnailBuilder().setURL(
+          current.artworkUrl ?? DefaultAlbumArtwork,
         ),
-    ),
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          [
+            "## 📻 NOW PLAYING",
+            titleLine,
+            `By ${current.author}`,
+            "",
+            progress,
+            `\`${formatDuration(pos)} / ${formatDuration(current.durationMs)}\``,
+          ].join("\n"),
+        ),
+      ),
   );
 
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: [container],
-    allowedMentions: { parse: [] },
-  };
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(
+      `${statusLine}\n-# 🔊 ${stats.volume}%  ·  ${LOOP_LABELS[stats.loopMode]}  ·  ${stats.queueLength} up next  ·  Requested by ${formatRequester(current)}`,
+    ),
+  );
+  container.addSeparatorComponents(
+    new SeparatorBuilder()
+      .setDivider(true)
+      .setSpacing(SeparatorSpacingSize.Small),
+  );
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(false));
+  container.addActionRowComponents(buildNowPlayingControls(stats, isAutoplay));
+  container.addActionRowComponents(buildMoreActionsRow(current.author));
+
+  return wrapContainer(container);
 }
 
 export function createTrackEnqueuedCard(
@@ -153,47 +214,43 @@ export function createTrackEnqueuedCard(
   queueLength: number,
 ): AudioCardPayload {
   const container = new ContainerBuilder();
-  const requester = track.requesterId
-    ? `<@${track.requesterId}>`
-    : track.requesterTag;
-
-  const section = new SectionBuilder()
-    .setThumbnailAccessory(
-      new ThumbnailBuilder().setURL(track.artworkUrl ?? DefaultAlbumArtwork),
-    )
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## ➕ Added to Queue\n` +
-          `[${track.title}](${track.uri})\n` +
-          `by \`${track.author}\`\n\n` +
-          `Position: \`#${position || 1}\` (Total: \`${queueLength}\`) • Duration: \`${formatDuration(track.durationMs)}\`\n` +
-          `Requested by ${requester}`,
+  container.addSectionComponents(
+    new SectionBuilder()
+      .setThumbnailAccessory(
+        new ThumbnailBuilder().setURL(track.artworkUrl ?? DefaultAlbumArtwork),
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          [
+            "## ➕ Added to Queue",
+            `**[${track.title}](${track.uri})**`,
+            `by \`${track.author}\``,
+            "",
+            `**Position** \`#${position || 1}\` (Total \`${queueLength}\`) · **Duration** \`${formatDuration(track.durationMs)}\``,
+            `**Requested by** ${formatRequester(track)}`,
+          ].join("\n"),
+        ),
       ),
-    );
-
-  container.addSectionComponents(section);
-
-  const playNowBtn = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.PlayNow)
-    .setLabel("Play Now")
-    .setStyle(ButtonStyle.Success)
-    .setEmoji("▶");
-
-  const removeBtn = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Remove)
-    .setLabel("Remove")
-    .setStyle(ButtonStyle.Danger)
-    .setEmoji("🗑");
-
-  container.addActionRowComponents((builder) =>
-    builder.addComponents(playNowBtn, removeBtn),
   );
 
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: [container],
-    allowedMentions: { parse: [] },
-  };
+  container.addActionRowComponents(
+    row(
+      createActionButton({
+        customId: AudioCustomIds.PlayNow,
+        label: "Play Now",
+        emoji: "▶",
+        style: ButtonStyle.Success,
+      }),
+      createActionButton({
+        customId: AudioCustomIds.Remove,
+        label: "Remove",
+        emoji: "🗑",
+        style: ButtonStyle.Danger,
+      }),
+    ),
+  );
+
+  return wrapContainer(container);
 }
 
 export function createPlaylistEnqueuedCard(
@@ -203,35 +260,28 @@ export function createPlaylistEnqueuedCard(
   const container = new ContainerBuilder();
   const firstTrack = tracks[0];
   const totalDuration = tracks.reduce((acc, t) => acc + t.durationMs, 0);
+  const text = new TextDisplayBuilder().setContent(
+    [
+      "## 📑 Enqueued Playlist",
+      `Added **${tracks.length}** tracks to the queue`,
+      "",
+      `**Total Duration** \`${formatDuration(totalDuration)}\` · **Starting at** \`#${queueLength - tracks.length + 1}\``,
+    ].join("\n"),
+  );
 
   if (firstTrack?.artworkUrl) {
-    const section = new SectionBuilder()
-      .setThumbnailAccessory(
-        new ThumbnailBuilder().setURL(firstTrack.artworkUrl),
-      )
-      .addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(
-          `## 📑 Enqueued Playlist\n` +
-            `Added **${tracks.length}** tracks to the queue\n\n` +
-            `Total Duration: \`${formatDuration(totalDuration)}\` • Starting at position \`#${queueLength - tracks.length + 1}\``,
-        ),
-      );
-    container.addSectionComponents(section);
-  } else {
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## 📑 Enqueued Playlist\n` +
-          `Added **${tracks.length}** tracks to the queue\n\n` +
-          `Total Duration: \`${formatDuration(totalDuration)}\` • Starting at position \`#${queueLength - tracks.length + 1}\``,
-      ),
+    container.addSectionComponents(
+      new SectionBuilder()
+        .setThumbnailAccessory(
+          new ThumbnailBuilder().setURL(firstTrack.artworkUrl),
+        )
+        .addTextDisplayComponents(text),
     );
+  } else {
+    container.addTextDisplayComponents(text);
   }
 
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: [container],
-    allowedMentions: { parse: [] },
-  };
+  return wrapContainer(container);
 }
 
 export function createQueueCard(
@@ -242,7 +292,6 @@ export function createQueueCard(
   const pageSize = 10;
   const totalPages = Math.max(1, Math.ceil(stats.queueLength / pageSize));
   const currentPage = Math.min(Math.max(1, page), totalPages);
-
   const startIndex = (currentPage - 1) * pageSize;
   const currentTracks = stats.tracks.slice(startIndex, startIndex + pageSize);
 
@@ -250,57 +299,46 @@ export function createQueueCard(
     ? `**Now Playing:** [${stats.currentTrack.title}](${stats.currentTrack.uri}) (\`${formatDuration(stats.currentTrack.durationMs)}\`)\n\n`
     : "No track currently playing.\n\n";
 
-  let trackList: string;
-  if (currentTracks.length === 0 && !stats.currentTrack) {
-    trackList = "Queue is empty. Use `/play <query>` to queue tracks.";
-  } else if (currentTracks.length === 0) {
-    trackList = "";
-  } else {
-    const lines = new Array<string>(currentTracks.length);
-    for (let i = 0; i < currentTracks.length; i++) {
-      const t = currentTracks[i];
-      lines[i] = `\`${startIndex + i + 1}.\` [${t.title}](${t.uri}) - \`${formatDuration(t.durationMs)}\` (by <@${t.requesterId}>) `;
-    }
-    trackList = lines.join("\n");
-  }
-
-  const loopLabel =
-    stats.loopMode === "track"
-      ? "Loop: 1"
-      : stats.loopMode === "queue"
-        ? "Loop: All"
-        : "Loop: Off";
+  const trackList =
+    currentTracks.length === 0
+      ? stats.currentTrack
+        ? ""
+        : "Queue is empty. Use `/play <query>` to queue tracks."
+      : currentTracks
+          .map(
+            (t, i) =>
+              `\`${startIndex + i + 1}.\` [${t.title}](${t.uri}) - \`${formatDuration(t.durationMs)}\` (by ${formatRequester(t)})`,
+          )
+          .join("\n");
 
   const totalDuration = stats.tracks.reduce((acc, t) => acc + t.durationMs, 0);
 
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      `## 📑 Server Music Queue\n${currentDesc}**Up Next:**\n${trackList}\n\nPage \`${currentPage}/${totalPages}\` • Total Tracks: \`${stats.queueLength}\` • Queue Duration: \`${formatDuration(totalDuration)}\` • ${loopLabel}`,
+      `## 📑 Server Music Queue\n${currentDesc}**Up Next:**\n${trackList}\n\nPage \`${currentPage}/${totalPages}\` · Tracks: \`${stats.queueLength}\` · Duration: \`${formatDuration(totalDuration)}\` · ${LOOP_LABELS[stats.loopMode]}`,
     ),
   );
 
   if (totalPages > 1) {
-    container.addActionRowComponents((builder) =>
-      builder.addComponents(
-        new ButtonBuilder()
-          .setCustomId(`audio:queue_prev_${currentPage - 1}`)
-          .setLabel("◀ Previous")
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(currentPage <= 1),
-        new ButtonBuilder()
-          .setCustomId(`audio:queue_next_${currentPage + 1}`)
-          .setLabel("Next ▶")
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(currentPage >= totalPages),
+    container.addActionRowComponents(
+      row(
+        createActionButton({
+          customId: `audio:queue_prev_${currentPage - 1}`,
+          label: "◀ Previous",
+          style: ButtonStyle.Secondary,
+          disabled: currentPage <= 1,
+        }),
+        createActionButton({
+          customId: `audio:queue_next_${currentPage + 1}`,
+          label: "Next ▶",
+          style: ButtonStyle.Secondary,
+          disabled: currentPage >= totalPages,
+        }),
       ),
     );
   }
 
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: [container],
-    allowedMentions: { parse: [] },
-  };
+  return wrapContainer(container);
 }
 
 export function createLyricsCard(
@@ -309,25 +347,17 @@ export function createLyricsCard(
   lyrics: string,
 ): AudioCardPayload {
   const container = new ContainerBuilder();
-
-  // Discord TextDisplay component character limit is 4000
-  const maxLyricsLength = 3500;
-  const truncatedLyrics =
-    lyrics.length > maxLyricsLength
-      ? `${lyrics.slice(0, maxLyricsLength)}...\n\n*(lyrics truncated)*`
+  const maxLen = 3500;
+  const body =
+    lyrics.length > maxLen
+      ? `${lyrics.slice(0, maxLen)}...\n\n*(lyrics truncated)*`
       : lyrics;
 
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      `## 📜 Lyrics · ${title}\n` +
-        `by \`${artist}\`\n\n` +
-        `${truncatedLyrics}`,
+      `## 📜 Lyrics · ${title}\nby \`${artist}\`\n\n${body}`,
     ),
   );
 
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: [container],
-    allowedMentions: { parse: [] },
-  };
+  return wrapContainer(container);
 }
