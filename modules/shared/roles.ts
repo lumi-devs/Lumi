@@ -85,8 +85,9 @@ export async function saveConfig<T>(
   }
 }
 
-export function hasManageServer(
+function hasGuildPermission(
   interaction: ChatInputCommandInteraction,
+  permission: bigint,
 ): boolean {
   if (!interaction.guildId) return false;
   if (interaction.guild?.ownerId === interaction.user.id) return true;
@@ -94,9 +95,21 @@ export function hasManageServer(
     interaction.memberPermissions ?? interaction.member?.permissions;
   if (!permissions || typeof permissions === "string") return false;
   return (
-    permissions.has(PermissionFlagsBits.ManageGuild) ||
+    permissions.has(permission) ||
     permissions.has(PermissionFlagsBits.Administrator)
   );
+}
+
+export function hasManageServer(
+  interaction: ChatInputCommandInteraction,
+): boolean {
+  return hasGuildPermission(interaction, PermissionFlagsBits.ManageGuild);
+}
+
+export function hasManageRoles(
+  interaction: ChatInputCommandInteraction,
+): boolean {
+  return hasGuildPermission(interaction, PermissionFlagsBits.ManageRoles);
 }
 
 export async function hasRolePermit(
@@ -139,7 +152,7 @@ export async function canManageRolesCommand(
   const enforcePermits =
     (await services.config.get(interaction.guildId ?? "", "enforcePermits")) ===
     true;
-  if (!enforcePermits && hasManageServer(interaction)) return true;
+  if (!enforcePermits && hasManageRoles(interaction)) return true;
   return hasRolePermit(interaction, services, node, enforcePermits);
 }
 

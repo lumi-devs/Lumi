@@ -15,7 +15,10 @@ export function warnInvalidRegexPatterns(
   for (const invalid of invalidRegexPatterns(patterns, flags)) {
     const key = `${guildId}:${field}:${invalid.pattern}:${invalid.error}`;
     if (warned.has(key)) continue;
-    if (warned.size >= MaxWarnings) warned.clear();
+    if (warned.size >= MaxWarnings) {
+      const oldest = warned.keys().next().value;
+      if (oldest !== undefined) warned.delete(oldest);
+    }
     warned.add(key);
     services.observability?.logger?.warn?.(
       `[${label}] ignoring invalid stored regex pattern`,

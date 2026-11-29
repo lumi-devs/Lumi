@@ -1,17 +1,78 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import type { Guild } from "discord.js";
+import type { Guild, GuildChannelTypes } from "discord.js";
+import { z } from "zod";
 import { snapshotGuild } from "./snapshot.js";
 import type { BackupRecord, GuildBackupData } from "./types.js";
 
-function isGuildBackupData(value: unknown): value is GuildBackupData {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Record<string, unknown>;
-  return (
-    candidate.version === 1 &&
-    Array.isArray(candidate.roles) &&
-    Array.isArray(candidate.channels)
-  );
-}
+const BackupOverwriteSchema = z.object({
+  id: z.string().min(1),
+  type: z.number().int(),
+  allow: z.string().regex(/^\d+$/),
+  deny: z.string().regex(/^\d+$/),
+});
+
+const BackupRoleColorsSchema = z.object({
+  primaryColor: z.number().int(),
+  secondaryColor: z.number().int().nullable(),
+  tertiaryColor: z.number().int().nullable(),
+});
+
+const BackupRoleSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  color: z.number().int(),
+  colors: BackupRoleColorsSchema.optional(),
+  hoist: z.boolean(),
+  position: z.number().int(),
+  permissions: z.string().regex(/^\d+$/),
+  mentionable: z.boolean(),
+  managed: z.boolean(),
+  unicodeEmoji: z.string().nullable().optional(),
+});
+
+const BackupEmojiRefSchema = z.object({
+  id: z.string().nullable(),
+  name: z.string().nullable(),
+});
+
+const BackupForumTagSchema = z.object({
+  id: z.string().nullable(),
+  name: z.string(),
+  moderated: z.boolean(),
+  emoji: BackupEmojiRefSchema.nullable(),
+});
+
+const BackupChannelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  type: z.custom<GuildChannelTypes>(
+    (val) => typeof val === "number" && Number.isInteger(val),
+  ),
+  parentId: z.string().nullable(),
+  position: z.number().int(),
+  topic: z.string().nullable(),
+  nsfw: z.boolean(),
+  rateLimitPerUser: z.number().int(),
+  bitrate: z.number().int().nullable(),
+  userLimit: z.number().int().nullable(),
+  rtcRegion: z.string().nullable().optional(),
+  videoQualityMode: z.number().int().nullable().optional(),
+  defaultAutoArchiveDuration: z.number().int().nullable().optional(),
+  defaultThreadRateLimitPerUser: z.number().int().nullable().optional(),
+  availableTags: z.array(BackupForumTagSchema).optional(),
+  defaultReactionEmoji: BackupEmojiRefSchema.nullable().optional(),
+  defaultSortOrder: z.number().int().nullable().optional(),
+  defaultForumLayout: z.number().int().nullable().optional(),
+  permissionsLocked: z.boolean().nullable().optional(),
+  flags: z.number().int().nullable().optional(),
+  permissionOverwrites: z.array(BackupOverwriteSchema),
+});
+
+const GuildBackupDataSchema: z.ZodType<GuildBackupData> = z.object({
+  version: z.literal(1),
+  roles: z.array(BackupRoleSchema),
+  channels: z.array(BackupChannelSchema),
+});
 
 export function toBackupRecord(record: {
   id: string;
@@ -20,8 +81,9 @@ export function toBackupRecord(record: {
   data: unknown;
   createdAt: Date;
 }): BackupRecord | null {
-  if (!isGuildBackupData(record.data)) return null;
-  return { ...record, data: record.data };
+  const parsed = GuildBackupDataSchema.safeParse(record.data);
+  if (!parsed.success) return null;
+  return { ...record, data: parsed.data };
 }
 
 export async function createBackup(

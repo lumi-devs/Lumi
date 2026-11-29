@@ -10,6 +10,10 @@ interface GroupFrame {
   unboundedWildcards: number;
   prevAtom: string | null;
   prevUnbounded: boolean;
+  atomCount: number;
+  singleAtom: string | null;
+  singleAtomUnbounded: boolean;
+  bodyStart: number;
 }
 
 interface QuantifierInfo {
@@ -52,6 +56,15 @@ function recordAtom(
   atom: string | null,
   quantifier: QuantifierInfo | null,
 ): string | null {
+  frame.atomCount += 1;
+  if (frame.atomCount === 1 && !frame.hasAlternation) {
+    frame.singleAtom = atom;
+    frame.singleAtomUnbounded = Boolean(quantifier?.unbounded);
+  } else {
+    frame.singleAtom = null;
+    frame.singleAtomUnbounded = false;
+  }
+
   if (quantifier) frame.hasQuantifier = true;
   if (quantifier?.unbounded) {
     const isWildcard = atom === ".";
@@ -76,6 +89,46 @@ function recordAtom(
   return null;
 }
 
+function findDisallowedSyntax(pattern: string): string | null {
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === "\\") {
+      const next = pattern[index + 1];
+      if (next !== undefined) {
+        if (next >= "1" && next <= "9") {
+          return "Backreferences are not allowed in regular expressions.";
+        }
+        if (next === "k" && /^k<[^>]+>/.test(pattern.slice(index + 1))) {
+          return "Backreferences are not allowed in regular expressions.";
+        }
+        index += 1;
+      }
+      continue;
+    }
+    if (char === "[") {
+      index += 1;
+      while (index < pattern.length) {
+        if (pattern[index] === "\\") {
+          index += 2;
+          continue;
+        }
+        if (pattern[index] === "]") break;
+        index += 1;
+      }
+      continue;
+    }
+    if (
+      char === "(" &&
+      pattern[index + 1] === "?" &&
+      pattern[index + 2] === "<" &&
+      (pattern[index + 3] === "=" || pattern[index + 3] === "!")
+    ) {
+      return "Lookbehind is not allowed in regular expressions.";
+    }
+  }
+  return null;
+}
+
 function findUnsafeRepetition(pattern: string): string | null {
   const stack: GroupFrame[] = [
     {
@@ -84,6 +137,10 @@ function findUnsafeRepetition(pattern: string): string | null {
       unboundedWildcards: 0,
       prevAtom: null,
       prevUnbounded: false,
+      atomCount: 0,
+      singleAtom: null,
+      singleAtomUnbounded: false,
+      bodyStart: 0,
     },
   ];
 
@@ -121,14 +178,19 @@ function findUnsafeRepetition(pattern: string): string | null {
     }
 
     if (char === "(") {
+      const prefixEnd = skipGroupPrefix(pattern, index);
       stack.push({
         hasAlternation: false,
         hasQuantifier: false,
         unboundedWildcards: 0,
         prevAtom: null,
         prevUnbounded: false,
+        atomCount: 0,
+        singleAtom: null,
+        singleAtomUnbounded: false,
+        bodyStart: prefixEnd + 1,
       });
-      index = skipGroupPrefix(pattern, index);
+      index = prefixEnd;
       continue;
     }
 
@@ -136,6 +198,10 @@ function findUnsafeRepetition(pattern: string): string | null {
       if (stack.length > 1) {
         const frame = stack.pop() as GroupFrame;
         const parent = stack[stack.length - 1];
+        parent.unboundedWildcards += frame.unboundedWildcards;
+        if (parent.unboundedWildcards > 2) {
+          return "Sequential wildcard repetition is not allowed.";
+        }
         if (frame.hasAlternation || frame.hasQuantifier) {
           parent.hasQuantifier = true;
         }
@@ -143,9 +209,26 @@ function findUnsafeRepetition(pattern: string): string | null {
         if (quant && (frame.hasAlternation || frame.hasQuantifier)) {
           return "Nested repetition or repeated alternation is not allowed.";
         }
-        const err = recordAtom(parent, null, quant);
-        if (err) return err;
-        if (quant) index = quant.endIndex;
+        const groupAtom =
+          frame.singleAtom ?? `group:${pattern.slice(frame.bodyStart, index)}`;
+        if (quant) {
+          const err = recordAtom(parent, groupAtom, quant);
+          if (err) return err;
+          index = quant.endIndex;
+        } else if (frame.singleAtom !== null && frame.singleAtomUnbounded) {
+          const err = recordAtom(parent, frame.singleAtom, {
+            endIndex: index,
+            unbounded: true,
+          });
+          if (err) return err;
+        } else {
+          const err = recordAtom(parent, groupAtom, null);
+          if (err) return err;
+          if (frame.prevUnbounded) {
+            parent.prevAtom = frame.prevAtom;
+            parent.prevUnbounded = true;
+          }
+        }
       }
       continue;
     }
@@ -155,10 +238,15 @@ function findUnsafeRepetition(pattern: string): string | null {
       current.unboundedWildcards = 0;
       current.prevAtom = null;
       current.prevUnbounded = false;
+      current.singleAtom = null;
+      current.singleAtomUnbounded = false;
       continue;
     }
 
     if (char === "^" || char === "$") {
+      current.atomCount += 1;
+      current.singleAtom = null;
+      current.singleAtomUnbounded = false;
       current.prevAtom = null;
       current.prevUnbounded = false;
       continue;
@@ -191,6 +279,19 @@ function setCachedRegex(key: string, result: SafeRegexResult): void {
   compiledRegexCache.set(key, result);
 }
 
+function cloneIfStateful(
+  result: SafeRegexResult,
+  flags: string,
+): SafeRegexResult {
+  if (result.ok && (flags.includes("g") || flags.includes("y"))) {
+    return {
+      ok: true,
+      regex: new RegExp(result.regex.source, result.regex.flags),
+    };
+  }
+  return result;
+}
+
 export function compileSafeRegex(
   pattern: string,
   flags = "i",
@@ -198,13 +299,7 @@ export function compileSafeRegex(
   const cacheKey = `${flags}\0${pattern}`;
   const cached = getCachedRegex(cacheKey);
   if (cached) {
-    if (cached.ok && (flags.includes("g") || flags.includes("y"))) {
-      return {
-        ok: true,
-        regex: new RegExp(cached.regex.source, cached.regex.flags),
-      };
-    }
-    return cached;
+    return cloneIfStateful(cached, flags);
   }
 
   let result: SafeRegexResult;
@@ -215,35 +310,30 @@ export function compileSafeRegex(
       ok: false,
       error: `Regex patterns are limited to ${RegexMaxLength} characters.`,
     };
-  } else if (/\\[1-9]/.test(pattern) || /\\k<[^>]+>/.test(pattern)) {
-    result = {
-      ok: false,
-      error: "Backreferences are not allowed in regular expressions.",
-    };
-  } else if (/\(\?<[=!]/.test(pattern)) {
-    result = {
-      ok: false,
-      error: "Lookbehind is not allowed in regular expressions.",
-    };
   } else {
-    const unsafe = findUnsafeRepetition(pattern);
-    if (unsafe) {
-      result = { ok: false, error: unsafe };
+    const disallowed = findDisallowedSyntax(pattern);
+    if (disallowed) {
+      result = { ok: false, error: disallowed };
     } else {
-      try {
-        result = { ok: true, regex: new RegExp(pattern, flags) };
-      } catch (error) {
-        result = {
-          ok: false,
-          error:
-            error instanceof Error ? error.message : "Invalid regex pattern.",
-        };
+      const unsafe = findUnsafeRepetition(pattern);
+      if (unsafe) {
+        result = { ok: false, error: unsafe };
+      } else {
+        try {
+          result = { ok: true, regex: new RegExp(pattern, flags) };
+        } catch (error) {
+          result = {
+            ok: false,
+            error:
+              error instanceof Error ? error.message : "Invalid regex pattern.",
+          };
+        }
       }
     }
   }
 
   setCachedRegex(cacheKey, result);
-  return result;
+  return cloneIfStateful(result, flags);
 }
 
 export interface InvalidRegexPattern {

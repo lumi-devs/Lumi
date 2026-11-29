@@ -61,8 +61,35 @@ export function backupStats(data: GuildBackupData): BackupStats {
   return stats;
 }
 
+export function isEveryoneRole(
+  guild: Guild,
+  role: Pick<BackupRole, "id" | "position" | "name">,
+): boolean {
+  return (
+    role.id === guild.id || (role.position === 0 && role.name === "@everyone")
+  );
+}
+
+export function mapForumTags(
+  tags: ReadonlyArray<{
+    id?: string | null;
+    name: string;
+    moderated: boolean;
+    emoji?: { id?: string | null; name?: string | null } | null;
+  }>,
+): BackupForumTag[] {
+  return tags.map((tag) => ({
+    id: tag.id ?? null,
+    name: tag.name,
+    moderated: tag.moderated,
+    emoji: tag.emoji
+      ? { id: tag.emoji.id ?? null, name: tag.emoji.name ?? null }
+      : null,
+  }));
+}
+
 export function findRole(guild: Guild, role: BackupRole): Role | undefined {
-  if (role.id === guild.id) return guild.roles.everyone;
+  if (isEveryoneRole(guild, role)) return guild.roles.everyone;
   const byId = guild.roles.cache.get(role.id);
   if (byId) return byId;
   const matches = guild.roles.cache.filter(
@@ -99,7 +126,7 @@ export function roleFieldChanges(
   role: BackupRole,
   existing: Role,
 ): string[] {
-  if (role.id === guild.id || existing.id === guild.id) {
+  if (isEveryoneRole(guild, role) || existing.id === guild.id) {
     return existing.permissions.bitfield.toString() === role.permissions
       ? []
       : ["permissions"];
@@ -274,17 +301,7 @@ export function channelFieldChanges(
   }
   if (
     "availableTags" in existing &&
-    !sameForumTags(
-      existing.availableTags.map((tag) => ({
-        id: tag.id ?? null,
-        name: tag.name,
-        moderated: tag.moderated,
-        emoji: tag.emoji
-          ? { id: tag.emoji.id ?? null, name: tag.emoji.name ?? null }
-          : null,
-      })),
-      channel.availableTags,
-    )
+    !sameForumTags(mapForumTags(existing.availableTags), channel.availableTags)
   ) {
     fields.push("forumTags");
   }
@@ -370,7 +387,7 @@ export function previewBackupRestore(
   let unchangedRoles = 0;
 
   for (const role of [...data.roles].sort((a, b) => a.position - b.position)) {
-    if (role.id === guild.id) {
+    if (isEveryoneRole(guild, role)) {
       roleMap.set(role.id, guild.id);
       const fields = roleFieldChanges(guild, role, guild.roles.everyone);
       if (fields.length === 0) unchangedRoles += 1;

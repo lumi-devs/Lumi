@@ -13,6 +13,8 @@ import {
   channelFieldChanges,
   findChannel,
   findRole,
+  isEveryoneRole,
+  mapForumTags,
   orderedChannels,
   permissionOverwriteData,
   resolvedRoleOverwrites,
@@ -164,14 +166,7 @@ function channelEditData(
     data.availableTags = forumTagData(
       channel.availableTags,
       existing && "availableTags" in existing
-        ? existing.availableTags.map((tag) => ({
-            id: tag.id ?? null,
-            name: tag.name,
-            moderated: tag.moderated,
-            emoji: tag.emoji
-              ? { id: tag.emoji.id ?? null, name: tag.emoji.name ?? null }
-              : null,
-          }))
+        ? mapForumTags(existing.availableTags)
         : undefined,
     );
     data.defaultReactionEmoji = channel.defaultReactionEmoji ?? undefined;
@@ -278,7 +273,7 @@ export async function restoreBackup(
   let rolesUpdated = 0;
 
   for (const role of [...data.roles].sort((a, b) => a.position - b.position)) {
-    if (role.id === guild.id) {
+    if (isEveryoneRole(guild, role)) {
       roleMap.set(role.id, guild.id);
       const fields = roleFieldChanges(guild, role, guild.roles.everyone);
       if (fields.length > 0) {
@@ -309,6 +304,13 @@ export async function restoreBackup(
       roleMap.set(role.id, existing.id);
       const fields = roleFieldChanges(guild, role, existing);
       if (fields.length === 0) continue;
+      if (
+        bot.id !== guild.ownerId &&
+        existing.position >= bot.roles.highest.position
+      ) {
+        warnings.push(`Skipped role "${role.name}" above the bot.`);
+        continue;
+      }
       try {
         await existing.edit(roleEditData(role));
         rolesUpdated += 1;
@@ -337,10 +339,10 @@ export async function restoreBackup(
     }
   }
 
-  const botHighest = guild.members.me?.roles.highest.position ?? 0;
+  const botHighest = bot.roles.highest.position;
   const rolePositions: Array<{ role: string; position: number }> = [];
   for (const role of data.roles) {
-    if (role.id === guild.id) continue;
+    if (isEveryoneRole(guild, role)) continue;
     const actual = roleMap.get(role.id);
     if (!actual) continue;
     if (role.position >= botHighest) {
@@ -386,9 +388,11 @@ export async function restoreBackup(
       }
 
       try {
+        const shouldLockPermissions =
+          fields.includes("permissions") && channel.permissionsLocked === true;
         await existing.edit({
-          ...channelEditData(channel, channelMap),
-          ...(fields.includes("permissions")
+          ...channelEditData(channel, channelMap, existing),
+          ...(fields.includes("permissions") && !shouldLockPermissions
             ? {
                 permissionOverwrites: [
                   ...permissionOverwriteData(
@@ -414,6 +418,9 @@ export async function restoreBackup(
               }
             : {}),
         });
+        if (shouldLockPermissions && "lockPermissions" in existing) {
+          await existing.lockPermissions();
+        }
         channelsUpdated += 1;
       } catch (error) {
         warnings.push(`Could not update channel "${channel.name}".`);

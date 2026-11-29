@@ -17,6 +17,10 @@ export function securityKey(...parts: Array<string | number>): string {
   return [KeyPrefix, ...parts].join(":");
 }
 
+export function quarantineCacheKey(guildId: string, userId: string): string {
+  return `lumi:mod:${guildId}:quarantine:${userId}`;
+}
+
 export async function readModuleConfig<T>(
   services: ModuleServices,
   guildId: string,
@@ -24,11 +28,20 @@ export async function readModuleConfig<T>(
   schema: z.ZodType<T>,
   label: string,
 ): Promise<T> {
-  const stored = await services.moduleConfig.read(
-    guildId,
-    services.moduleName ?? key,
-    key,
-  );
+  let stored: unknown = null;
+  try {
+    stored = await services.moduleConfig.read(
+      guildId,
+      services.moduleName ?? key,
+      key,
+    );
+  } catch (error) {
+    services.observability?.logger?.warn?.(`[${label}] config read failed`, {
+      guildId,
+      error,
+    });
+    return schema.parse({});
+  }
   const parsed = schema.safeParse(stored ?? {});
   if (parsed.success) return parsed.data;
 
@@ -181,11 +194,15 @@ async function applyQuarantineRoles(
   quarantineRoleId: string,
   reason: string,
 ): Promise<boolean> {
+  const botHighestPosition = member.guild.members.me?.roles.highest.position;
   const preserved = member.roles.cache
     .filter(
       (role) =>
         role.id !== member.guild.id &&
-        (role.managed || Boolean(role.tags?.premiumSubscriberRole)),
+        (role.managed ||
+          Boolean(role.tags?.premiumSubscriberRole) ||
+          (botHighestPosition !== undefined &&
+            role.position >= botHighestPosition)),
     )
     .map((role) => role.id);
   const targetRoles = [...new Set([quarantineRoleId, ...preserved])];
@@ -194,7 +211,7 @@ async function applyQuarantineRoles(
     .then(async () => {
       await services.helpers.cache
         .setString(
-          `lumi:mod:${member.guild.id}:quarantine:${member.id}`,
+          quarantineCacheKey(member.guild.id, member.id),
           "true",
         )
         .catch(() => undefined);
@@ -219,6 +236,9 @@ export async function applyResponse(
   reason: string,
 ): Promise<string> {
   if (response === "log") return "logged";
+  if (targetId === guild.ownerId || targetId === guild.members.me?.id) {
+    return "failed";
+  }
 
   const member = await fetchMember(guild, targetId);
   if (response === "ban") {

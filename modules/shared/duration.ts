@@ -124,6 +124,7 @@ export function formatDurationMinutes(seconds: number): string {
  * Formats seconds as whole hours or minutes (e.g. `"2 hours"`, `"5 minutes"`).
  */
 export function formatDurationWords(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0 minutes";
   if (seconds >= 3_600) {
     const hours = Math.ceil(seconds / 3_600);
     return `${hours} hour${hours === 1 ? "" : "s"}`;

@@ -1,4 +1,5 @@
 import type { Guild } from "discord.js";
+import { mapForumTags } from "./diff.js";
 import type { BackupChannel, GuildBackupData } from "./types.js";
 
 export function snapshotGuild(guild: Guild): GuildBackupData {
@@ -52,14 +53,7 @@ export function snapshotGuild(guild: Guild): GuildBackupData {
           : undefined,
       availableTags:
         "availableTags" in channel
-          ? channel.availableTags.map((tag) => ({
-              id: tag.id ?? null,
-              name: tag.name,
-              moderated: tag.moderated,
-              emoji: tag.emoji
-                ? { id: tag.emoji.id ?? null, name: tag.emoji.name ?? null }
-                : null,
-            }))
+          ? mapForumTags(channel.availableTags)
           : undefined,
       defaultReactionEmoji:
         "defaultReactionEmoji" in channel
