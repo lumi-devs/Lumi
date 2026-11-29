@@ -12,6 +12,7 @@ export interface ScheduledJob {
 }
 
 const TickMs = 60_000;
+const StopTimeoutMs = 5_000;
 
 function minuteKey(date: Date): number {
   return Math.floor(date.getTime() / TickMs);
@@ -22,6 +23,7 @@ export class DistributedScheduler {
   private readonly jobs = new Map<string, ScheduledJob>();
   private readonly lastRunMinute = new Map<string, number>();
   private readonly running = new Set<string>();
+  private readonly inFlight = new Set<Promise<void>>();
   private tickTimer: NodeJS.Timeout | null = null;
   private alignTimer: NodeJS.Timeout | null = null;
   private started = false;
@@ -61,16 +63,30 @@ export class DistributedScheduler {
       if (!this.started) return;
       void this.tick();
       this.tickTimer = setInterval(() => void this.tick(), TickMs);
+      this.tickTimer.unref();
     }, delay);
+    this.alignTimer.unref();
   }
 
-  async stop(): Promise<void> {
+  async stop(timeoutMs = StopTimeoutMs): Promise<void> {
     this.started = false;
     if (this.alignTimer) clearTimeout(this.alignTimer);
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.alignTimer = null;
     this.tickTimer = null;
     this.lastRunMinute.clear();
+
+    if (this.inFlight.size > 0) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled(this.inFlight),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private async tick(): Promise<void> {
@@ -90,29 +106,37 @@ export class DistributedScheduler {
     await Promise.all(due.map((job) => this.runJob(job)));
   }
 
-  private async runJob(job: ScheduledJob): Promise<void> {
-    if (!this.started || !this.jobs.has(job.name)) return;
-    if (this.running.has(job.name)) return;
+  private runJob(job: ScheduledJob): Promise<void> {
+    if (!this.started || !this.jobs.has(job.name)) return Promise.resolve();
+    if (this.running.has(job.name)) return Promise.resolve();
 
     this.running.add(job.name);
-    try {
-      const lock = new DistributedLock(this.redis, `scheduler:${job.name}`, {
-        ttlMs: job.lockTtlMs ?? 60_000,
-        maxRetries: 1,
-      });
-      const acquired = await lock.acquire();
-      if (!acquired) return;
+    const task = (async () => {
       try {
-        if (!this.started || !this.jobs.has(job.name)) return;
-        await job.handler();
+        const lock = new DistributedLock(this.redis, `scheduler:${job.name}`, {
+          ttlMs: job.lockTtlMs ?? 60_000,
+          maxRetries: 1,
+        });
+        const acquired = await lock.acquire();
+        if (!acquired) return;
+        try {
+          if (!this.started || !this.jobs.has(job.name)) return;
+          await job.handler();
+        } finally {
+          await lock.release();
+        }
+      } catch (error) {
+        logger.error(`Job ${job.name} failed:`, error);
       } finally {
-        await lock.release();
+        this.running.delete(job.name);
       }
-    } catch (error) {
-      logger.error(`Job ${job.name} failed:`, error);
-    } finally {
-      this.running.delete(job.name);
-    }
+    })();
+
+    this.inFlight.add(task);
+    void task.finally(() => {
+      this.inFlight.delete(task);
+    });
+    return task;
   }
 }
 

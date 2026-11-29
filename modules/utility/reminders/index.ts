@@ -1,4 +1,3 @@
-import { requireGuildId } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
@@ -13,6 +12,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
+import { requireGuildId } from "../../shared/guards.js";
 import { cleanupDeliveredReminders } from "./cleanup.js";
 import type { ReminderConfig } from "./config.js";
 import {
@@ -48,15 +48,11 @@ async function requireReady(
   interaction: Parameters<CommandDefinition["execute"]>[0],
   services: ModuleServices,
 ): Promise<{ guildId: string; config: ReminderConfig } | null> {
-  const guildId = requireGuildId(interaction.guildId);
-  if (!guildId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Server Only", "Reminders can only be used in a server."),
-      ),
-    );
-    return null;
-  }
+  const guildId = await requireGuildId(
+    interaction,
+    "Reminders can only be used in a server.",
+  );
+  if (!guildId) return null;
   if (!services.modules.isEnabled(guildId, ModuleName)) {
     await interaction.reply(
       ephemeralCard(

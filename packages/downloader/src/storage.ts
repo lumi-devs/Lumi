@@ -5,6 +5,9 @@ import { basename, join } from "node:path";
 import { type ModuleManifest, validateManifest } from "@lumi/module-runtime";
 import { RequirementRe } from "./validate.js";
 
+const InstallTimeoutMs = 120_000;
+export const NameRe = /^[a-z][a-z0-9-]*$/;
+
 export class AddonStorage {
   readonly reposDir: string;
   readonly addonsDir: string;
@@ -17,7 +20,7 @@ export class AddonStorage {
   }
 
   private namePath(root: string, name: string): string {
-    if (!/^[a-z][a-z0-9-]*$/.test(name)) {
+    if (!NameRe.test(name)) {
       throw new Error(`Invalid storage name "${name}".`);
     }
     return join(root, name);
@@ -79,6 +82,7 @@ export class AddonStorage {
     dir: string,
     requirements: string[],
     packageName: string,
+    timeoutMs = InstallTimeoutMs,
   ): Promise<void> {
     for (const requirement of requirements) {
       if (!RequirementRe.test(requirement)) {
@@ -112,10 +116,24 @@ export class AddonStorage {
       ],
       { cwd: dir, stdout: "ignore", stderr: "pipe" },
     );
-    const [stderr, exitCode] = await Promise.all([
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, timeoutMs);
+    let stderr: string;
+    let exitCode: number;
+    try {
+      [stderr, exitCode] = await Promise.all([
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (timedOut) {
+      throw new Error(`Dependency install timed out after ${timeoutMs}ms.`);
+    }
     if (exitCode !== 0) {
       throw new Error(
         `Dependency install failed: ${stderr.trim() || `exit code ${exitCode}`}`,

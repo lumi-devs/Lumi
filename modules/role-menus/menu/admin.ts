@@ -49,6 +49,10 @@ import {
 import type { BotServices } from "../../../src/core/contracts.js";
 import { servicesForModule } from "../../../src/core/modules.js";
 import {
+  canActorManageGuildRole,
+  resolveActorMember,
+} from "../../shared/roles.js";
+import {
   MaxGroupOptions,
   MaxReactionOptions,
   MaxRoleOptions,
@@ -757,10 +761,20 @@ export async function handleRoleMenusAction(
           target,
         );
         if (!group || !roleId) return true;
+        const guild = interaction.guild;
         const role =
-          interaction.guild?.roles.cache.get(roleId) ??
-          (await interaction.guild?.roles.fetch(roleId).catch(() => null));
-        const me = interaction.guild?.members.me;
+          guild?.roles.cache.get(roleId) ??
+          (await guild?.roles.fetch(roleId).catch(() => null));
+        const me = guild?.members.me;
+        const actor = guild
+          ? await resolveActorMember(
+              guild,
+              interaction.user.id,
+              interaction.member,
+            )
+          : null;
+        const actorDecision =
+          guild && role ? canActorManageGuildRole(guild, actor, role) : null;
         const problem = !role
           ? "That role no longer exists."
           : role.id === guildId
@@ -771,9 +785,11 @@ export async function handleRoleMenusAction(
                 ? "I need the **Manage Roles** permission to assign menu roles."
                 : role.position >= (me?.roles.highest.position ?? 0)
                   ? "That role is above or equal to my highest role."
-                  : group.options.some((option) => option.roleId === role.id)
-                    ? "That role is already an option in this group."
-                    : null;
+                  : actorDecision && !actorDecision.allowed
+                    ? actorDecision.reason
+                    : group.options.some((option) => option.roleId === role.id)
+                      ? "That role is already an option in this group."
+                      : null;
         if (problem || !role) {
           await showPanel(interaction, () =>
             renderRoleMenuGroup(

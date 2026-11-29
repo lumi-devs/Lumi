@@ -1,4 +1,3 @@
-import { requireGuildId } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
@@ -14,7 +13,6 @@ import {
   formatPageFooter,
   makeCard,
   makeEmptyCard,
-  makeErrorCard,
 } from "@lumi/ui";
 import {
   AttachmentBuilder,
@@ -36,22 +34,21 @@ import {
 import { LevelingModuleName } from "./constants.js";
 import { levelForTotalXp, levelProgress } from "./formulas.js";
 import { applyRewardRoles, grantVoiceXp, grantXp } from "./level-up.js";
-import { isAudible, voiceAudibleTransition } from "./voice-sessions.js";
+import {
+  clearVoiceSessions,
+  isAudible,
+  voiceAudibleTransition,
+} from "./voice-sessions.js";
+
+import { requireGuildId } from "../../shared/guards.js";
 
 async function requireGuildIdLocal(
   interaction: ChatInputCommandInteraction,
 ): Promise<string | null> {
-  const guildId = requireGuildId(interaction.guildId);
-  if (guildId) return guildId;
-  await interaction.reply(
-    ephemeralCard(
-      makeErrorCard(
-        "Server Only",
-        "Leveling commands can only be used inside a server.",
-      ),
-    ),
+  return requireGuildId(
+    interaction,
+    "Leveling commands can only be used inside a server.",
   );
-  return null;
 }
 
 const rankDef: CommandDefinition = {
@@ -497,6 +494,7 @@ const levelingModule: ModuleDefinition = defineModule({
     return [];
   },
   async onUnload(services) {
+    clearVoiceSessions();
     services.observability.logger.info("[leveling] Module unloaded");
   },
 });

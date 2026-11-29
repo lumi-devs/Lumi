@@ -1,7 +1,13 @@
 import { logger } from "@lumi/foundation";
 import type { ConfigField } from "@lumi/module-kit";
 import { getDashboardCache } from "./dashboardCache.js";
-import { fetchModules, type RpcConfigField } from "./rpc.js";
+import { getPrisma } from "./prisma.js";
+import {
+  fetchModules,
+  type RpcConfigField,
+  setModuleStateViaRpc,
+} from "./rpc.js";
+import { ensureGuild } from "./settings.js";
 
 export type { ConfigField };
 
@@ -71,8 +77,29 @@ export async function moduleCatalog(
 
       return catalog;
     },
+    { negativeTtlMs: 0 },
   );
   return cached;
+}
+
+export async function setGuildModuleEnabled(
+  guildId: string,
+  module: string,
+  enabled: boolean,
+): Promise<{ warning?: string }> {
+  await ensureGuild(guildId);
+  await getPrisma().guildModule.upsert({
+    where: { guildId_module: { guildId, module } },
+    update: { enabled },
+    create: { guildId, module, enabled },
+  });
+  const sync = await setModuleStateViaRpc(guildId, module, enabled);
+  await invalidateModuleCatalog(guildId);
+  return sync.ok
+    ? {}
+    : {
+        warning: `${sync.error ?? "The bot did not apply the change."} It will apply on the next bot restart.`,
+      };
 }
 
 export async function invalidateModuleCatalog(guildId: string): Promise<void> {

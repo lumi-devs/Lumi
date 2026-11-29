@@ -4,16 +4,13 @@ import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import { verifyGuildTargets } from "#lib/server/guildTargets.js";
 import { readGuildSettings, setGuildSettings } from "#lib/server/settings.js";
-import { checkbox, formString, parseInput } from "#lib/server/validation.js";
+import {
+  checkbox,
+  formString,
+  OptionalIdSchema,
+  parseInput,
+} from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";
-
-const OptionalSnowflake = z
-  .string()
-  .trim()
-  .refine((value) => value === "" || /^\d{16,22}$/.test(value), {
-    message: "Expected a Discord snowflake ID or an empty value.",
-  })
-  .transform((value) => (value === "" ? null : value));
 
 const SettingsSchema = z.object({
   prefix: z
@@ -25,10 +22,10 @@ const SettingsSchema = z.object({
       message: "The prefix cannot contain whitespace.",
     }),
   enforcePermits: z.boolean(),
-  messageLogChannel: OptionalSnowflake,
-  moderationLogChannel: OptionalSnowflake,
-  securityLogChannel: OptionalSnowflake,
-  auditLogChannel: OptionalSnowflake,
+  messageLogChannel: OptionalIdSchema,
+  moderationLogChannel: OptionalIdSchema,
+  securityLogChannel: OptionalIdSchema,
+  auditLogChannel: OptionalIdSchema,
 });
 
 function logChannels(settings: Record<string, unknown>): {
@@ -95,7 +92,7 @@ export const actions: Actions = {
     });
     if (!targets.ok) return fail(targets.status, { error: targets.message });
 
-    await setGuildSettings(guildId, {
+    const { warning } = await setGuildSettings(guildId, {
       prefix: parsed.data.prefix,
       enforcePermits: parsed.data.enforcePermits,
       logChannels: channels,
@@ -111,6 +108,9 @@ export const actions: Actions = {
         logChannelCount: Object.keys(channels).length,
       },
     });
-    return { success: "Server settings saved." };
+    return {
+      success: "Server settings saved.",
+      ...(warning ? { warning } : {}),
+    };
   },
 };

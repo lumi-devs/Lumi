@@ -1,5 +1,6 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { commandsExecuted } from "@lumi/observability";
+import { isBotOwner } from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import type {
   AnySelectMenuInteraction,
@@ -10,18 +11,16 @@ import type {
 } from "discord.js";
 import {
   hasAdminAccess,
-  hasPermitAccess,
   permitEnforcementEnabled,
   roleIdsFrom,
 } from "./access.js";
 import { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
+import { requireAdminAccess, runCommandGuards } from "./commandGuards.js";
 import { handlePingButton } from "./commands.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
-import { isModuleLocked } from "./locks.js";
 import { type CommandRegistry, servicesForModule } from "./modules.js";
-import { isBotOwner } from "@lumi/permits";
 
 export interface PermitPanelLike {
   handleModalSubmit(interaction: ModalSubmitInteraction): Promise<void>;
@@ -69,7 +68,9 @@ async function handleAutocomplete(
       (await hasAdminAccess({
         guildId: interaction.guildId,
         userId: interaction.user.id,
-        roleIds: roleIdsFrom(interaction.member, interaction.guildId),
+        roleIds: interaction.guildId
+      ? roleIdsFrom(interaction.member, interaction.guildId)
+      : [],
         guildOwnerId: interaction.guild?.ownerId,
         memberPermissions: interaction.memberPermissions,
         enforcePermits: await permitEnforcementEnabled(
@@ -103,95 +104,13 @@ async function handleAutocomplete(
   await interaction.respond([]).catch(() => undefined);
 }
 
-async function requireAdmin(
-  interaction: Interaction,
-  context: DispatchContext,
-  message: string,
-  enforcePermits?: boolean,
-): Promise<boolean> {
-  if (
-    !interaction.isRepliable() ||
-    !interaction.guildId ||
-    !("member" in interaction)
-  ) {
-    return false;
-  }
-  const allowed = await hasAdminAccess({
-    guildId: interaction.guildId,
-    userId: interaction.user.id,
-    roleIds: roleIdsFrom(interaction.member, interaction.guildId),
-    guildOwnerId: interaction.guild?.ownerId,
-    memberPermissions: interaction.memberPermissions,
-    enforcePermits:
-      enforcePermits ??
-      (await permitEnforcementEnabled(
-        context.services.configService,
-        interaction.guildId,
-      )),
-    client: context.client,
-    permits: context.services.permits,
-  });
-  if (!allowed) {
+function replyInteractionError(interaction: Interaction) {
+  return async (title: string, body: string): Promise<void> => {
+    if (!interaction.isRepliable()) return;
     await interaction
-      .reply(ui.ephemeralCard(ui.makeErrorCard("Missing Permissions", message)))
+      .reply(ui.ephemeralCard(ui.makeErrorCard(title, body)))
       .catch(() => undefined);
-  }
-  return allowed;
-}
-
-async function requirePermit(
-  interaction: Interaction,
-  context: DispatchContext,
-  permitNode: string,
-  enforcePermits?: boolean,
-): Promise<boolean> {
-  if (!interaction.isRepliable()) return false;
-  if (!interaction.guildId || !("member" in interaction)) {
-    await interaction
-      .reply(
-        ui.ephemeralCard(
-          ui.makeErrorCard(
-            "Server Only",
-            "That command can only be used in a server.",
-          ),
-        ),
-      )
-      .catch(() => undefined);
-    return false;
-  }
-
-  const allowed = await hasPermitAccess(
-    {
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      roleIds: roleIdsFrom(interaction.member, interaction.guildId),
-      channelId: interaction.channelId ?? undefined,
-      guildOwnerId: interaction.guild?.ownerId,
-      enforcePermits:
-        enforcePermits ??
-        (await permitEnforcementEnabled(
-          context.services.configService,
-          interaction.guildId,
-        )),
-      client: context.client,
-      permits: context.services.permits,
-    },
-    permitNode,
-  );
-
-  if (!allowed) {
-    await interaction
-      .reply(
-        ui.ephemeralCard(
-          ui.makeErrorCard(
-            "Missing Permit",
-            `You need the **${permitNode}** permit on this server.`,
-          ),
-        ),
-      )
-      .catch(() => undefined);
-  }
-  return allowed;
+  };
 }
 
 async function handleChatInput(
@@ -199,178 +118,46 @@ async function handleChatInput(
   context: DispatchContext,
 ): Promise<void> {
   if (!interaction.isChatInputCommand()) return;
+  const replyError = replyInteractionError(interaction);
   const command = context.registry.get(interaction.commandName);
   if (!command) {
-    await interaction
-      .reply(
-        ui.ephemeralCard(
-          ui.makeErrorCard(
-            "Unknown Command",
-            "That command is not registered.",
-          ),
-        ),
-      )
-      .catch(() => undefined);
+    await replyError("Unknown Command", "That command is not registered.");
     return;
   }
 
-  if (command.module && interaction.guildId) {
-    const enabled = context.moduleLoader.isActive(
-      interaction.guildId,
-      command.module,
-    );
-    if (!enabled) {
-      await interaction
-        .reply(
-          ui.ephemeralCard(
-            ui.makeErrorCard(
-              "Module Disabled",
-              `The **${command.module}** module is disabled on this server. Open \`/lumi\` to enable it.`,
-            ),
-          ),
-        )
-        .catch(() => undefined);
-      return;
-    }
-    if (
-      await isModuleLocked(
-        context.services.redis,
-        interaction.guildId,
-        command.module,
-      )
-    ) {
-      await interaction
-        .reply(
-          ui.ephemeralCard(
-            ui.makeErrorCard(
-              "Temporarily Locked",
-              `The **${command.module}** module is locked while panic mode is active.`,
-            ),
-          ),
-        )
-        .catch(() => undefined);
-      return;
-    }
-  }
+  const memberPermissions =
+    interaction.memberPermissions ??
+    (interaction.member &&
+    "permissions" in interaction.member &&
+    typeof interaction.member.permissions !== "string"
+      ? interaction.member.permissions
+      : null);
 
-  if (command.ownerOnly && !isBotOwner(interaction.user.id)) {
-    await interaction
-      .reply(
-        ui.ephemeralCard(
-          ui.makeErrorCard(
-            "Owner Only",
-            "That command is restricted to bot owners.",
-          ),
-        ),
-      )
-      .catch(() => undefined);
-    return;
-  }
-
-  if (
-    (command.guildOnly || command.dmPermission === false) &&
-    !interaction.guildId
-  ) {
-    await interaction
-      .reply(
-        ui.ephemeralCard(
-          ui.makeErrorCard(
-            "Server Only",
-            "That command can only be used in a server.",
-          ),
-        ),
-      )
-      .catch(() => undefined);
-    return;
-  }
-
-  let enforcePermits: boolean | undefined;
-  if (
-    (command.requiresAdmin || command.requiredPermit) &&
-    interaction.guildId
-  ) {
-    enforcePermits = await permitEnforcementEnabled(
-      context.services.configService,
-      interaction.guildId,
-    );
-  }
-
-  if (command.requiresAdmin) {
-    if (!interaction.guildId) {
-      await interaction
-        .reply(
-          ui.ephemeralCard(
-            ui.makeErrorCard(
-              "Server Only",
-              "That command can only be used in a server.",
-            ),
-          ),
-        )
-        .catch(() => undefined);
-      return;
-    }
-    const allowed = await requireAdmin(
-      interaction,
-      context,
-      "You need **Manage Server** or an admin permit to use that command.",
-      enforcePermits,
-    );
-    if (!allowed) return;
-  }
-
-  if (
-    command.requiredPermit &&
-    !(await requirePermit(
-      interaction,
-      context,
-      command.requiredPermit,
-      enforcePermits,
-    ))
-  ) {
-    return;
-  }
-
-  const scope = `${interaction.guildId ?? "dm"}:${interaction.user.id}:${interaction.commandName}`;
-  if (command.cooldownSeconds && command.cooldownSeconds > 0) {
-    const hits = await context.services.helpers.cache.incr(
-      `command-cooldown:${scope}`,
-      command.cooldownSeconds * 1000,
-    );
-    if (hits > 1) {
-      await interaction
-        .reply(
-          ui.ephemeralCard(
-            ui.makeErrorCard(
-              "Slow Down",
-              `That command is on cooldown for ${command.cooldownSeconds}s.`,
-            ),
-          ),
-        )
-        .catch(() => undefined);
-      return;
-    }
-  }
-
-  const release =
-    command.concurrency === undefined
-      ? null
-      : await context.services.helpers.cache.takeLock(
-          `command-running:${scope}`,
-          60_000,
-        );
-  if (command.concurrency !== undefined && !release) {
-    await interaction
-      .reply(
-        ui.ephemeralCard(
-          ui.makeErrorCard(
-            "Already Running",
-            "That command is already running for you.",
-          ),
-        ),
-      )
-      .catch(() => undefined);
-    return;
-  }
+  const botPermissions =
+    interaction.appPermissions ??
+    (interaction.channelId
+      ? interaction.guild?.members?.me?.permissionsIn(interaction.channelId)
+      : interaction.guild?.members?.me?.permissions) ??
+    null;
+  const guard = await runCommandGuards({
+    command,
+    client: context.client,
+    services: context.services,
+    moduleLoader: context.moduleLoader,
+    guildId: interaction.guildId,
+    guildOwnerId: interaction.guild?.ownerId,
+    channelId: interaction.channelId ?? undefined,
+    userId: interaction.user.id,
+    roleIds: interaction.guildId
+      ? roleIdsFrom(interaction.member, interaction.guildId)
+      : [],
+    memberPermissions,
+    botPermissions,
+    hasMember: "member" in interaction,
+    replyError,
+  });
+  if (!guard.allowed) return;
+  const release = guard.release;
 
   try {
     if (command.module === null) {
@@ -405,31 +192,46 @@ async function handleChatInput(
       module: command.module ?? "builtin",
       status: "error",
     });
-    const card = commandErrorCard(error, record.id);
-    if (interaction.deferred && !interaction.replied) {
-      await interaction.editReply(card).catch((err) => {
-        context.logger.error("Failed to deliver error edit to interaction", {
-          traceId: record.id,
-          error: err,
-        });
-      });
-    } else if (interaction.replied) {
-      await interaction.followUp(card).catch((err) => {
-        context.logger.error("Failed to deliver error followUp to interaction", {
-          traceId: record.id,
-          error: err,
-        });
-      });
-    } else {
-      await interaction.reply(card).catch((err) => {
-        context.logger.error("Failed to deliver error reply to interaction", {
-          traceId: record.id,
-          error: err,
-        });
-      });
-    }
+    await deliverErrorCard(interaction, error, record.id, context.logger);
   } finally {
     await release?.();
+  }
+}
+
+async function deliverErrorCard(
+  interaction: {
+    deferred: boolean;
+    replied: boolean;
+    editReply: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
+    followUp: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
+    reply: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
+  },
+  error: unknown,
+  traceId: string,
+  logger: DispatchContext["logger"],
+): Promise<void> {
+  const card = commandErrorCard(error, traceId);
+  if (interaction.deferred && !interaction.replied) {
+    await interaction.editReply(card).catch((err) => {
+      logger.error("Failed to deliver error edit to interaction", {
+        traceId,
+        error: err,
+      });
+    });
+  } else if (interaction.replied) {
+    await interaction.followUp(card).catch((err) => {
+      logger.error("Failed to deliver error followUp to interaction", {
+        traceId,
+        error: err,
+      });
+    });
+  } else {
+    await interaction.reply(card).catch((err) => {
+      logger.error("Failed to deliver error reply to interaction", {
+        traceId,
+        error: err,
+      });
+    });
   }
 }
 
@@ -461,11 +263,18 @@ async function handleComponent(
 
   const guildId = interaction.guildId;
   if (!guildId) return;
-  const allowed = await requireAdmin(
-    interaction,
-    context,
-    "You need **Manage Server** or an admin permit to manage permits.",
-  );
+  const allowed = await requireAdminAccess({
+    client: context.client,
+    services: context.services,
+    guildId,
+    guildOwnerId: interaction.guild?.ownerId,
+    userId: interaction.user.id,
+    roleIds: roleIdsFrom(interaction.member, guildId),
+    memberPermissions: interaction.memberPermissions,
+    hasMember: "member" in interaction,
+    message: "You need **Manage Server** or an admin permit to manage permits.",
+    replyError: replyInteractionError(interaction),
+  });
   if (!allowed) return;
 
   const panel = context.createPermitPanel(guildId, interaction);
@@ -538,29 +347,7 @@ export async function handleInteraction(
       error,
     });
     if (interaction.isRepliable()) {
-      const card = commandErrorCard(error, record.id);
-      if (interaction.deferred && !interaction.replied) {
-        await interaction.editReply(card).catch((err) => {
-          context.logger.error("Failed to deliver error edit to interaction", {
-            traceId: record.id,
-            error: err,
-          });
-        });
-      } else if (interaction.replied) {
-        await interaction.followUp(card).catch((err) => {
-          context.logger.error("Failed to deliver error followUp to interaction", {
-            traceId: record.id,
-            error: err,
-          });
-        });
-      } else {
-        await interaction.reply(card).catch((err) => {
-          context.logger.error("Failed to deliver error reply to interaction", {
-            traceId: record.id,
-            error: err,
-          });
-        });
-      }
+      await deliverErrorCard(interaction, error, record.id, context.logger);
     }
   }
 }

@@ -89,6 +89,7 @@ const onAuditLogListener: ListenerDefinition = {
     guild: Guild,
     services: ModuleServices,
   ) {
+    if (!services.modules.isEnabled(guild.id, ModuleName)) return;
     const action = ActionNames[entry.action];
     if (!action) return;
     const executorId = entry.executorId;

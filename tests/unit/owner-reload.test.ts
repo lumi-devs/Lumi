@@ -78,7 +78,7 @@ describe("Owner Commands — Reload & Autocomplete", () => {
     };
 
     await ownerCmd.execute(interaction as any, {} as any);
-    expect(deferReply).toHaveBeenCalledWith({ ephemeral: true });
+    expect(deferReply).toHaveBeenCalledWith({ flags: 64 });
     expect(reloadModule).toHaveBeenCalledWith("confessions");
     expect(editReply).toHaveBeenCalled();
   });

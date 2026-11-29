@@ -14,7 +14,7 @@ import type { ErrorStore } from "./errorStore.js";
 import type { GuildSync } from "./guildSync.js";
 import type { CommandRegistry } from "./modules.js";
 import { isBotOwner } from "@lumi/permits";
-import { handlePrefixMessage } from "./prefix.js";
+import { handlePrefixMessage, resolvePrefix } from "./prefix.js";
 
 export interface ClientEventsOptions {
   readonly client: Client;
@@ -65,7 +65,9 @@ export function registerClientEvents(options: ClientEventsOptions): void {
   });
 
   client.on("messageCreate", async (message) => {
-    if (!message.inGuild()) return;
+    if (!message.inGuild() || message.author.bot) return;
+    const prefix = await resolvePrefix(client, services, message);
+    if (!prefix) return;
     if (
       !isBotOwner(message.author.id) &&
       ((await isUserBlacklisted(
@@ -87,6 +89,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       moduleLoader,
       logger,
       services,
+      errorStore,
     });
   });
 
@@ -111,17 +114,46 @@ export function registerClientEvents(options: ClientEventsOptions): void {
     await guildSync.markLeft(guild.id);
   });
 
+  client.on("shardError", (error, shardId) => {
+    logger.error("Shard error", { shardId, error });
+    void errorStore
+      ?.record({ error, source: `shard:${shardId}` })
+      .catch(() => undefined);
+  });
+
+  client.on("shardDisconnect", (closeEvent, shardId) => {
+    logger.warn("Shard disconnected", {
+      shardId,
+      code: closeEvent.code,
+      reason: closeEvent.reason,
+      wasClean: closeEvent.wasClean,
+    });
+  });
+
+  client.on("shardReconnecting", (shardId) => {
+    logger.warn("Shard reconnecting", { shardId });
+  });
+
+  client.on("shardResume", (shardId, replayedEvents) => {
+    logger.info("Shard resumed", { shardId, replayedEvents });
+  });
+
   client.once("clientReady", async () => {
-    for (const guild of client.guilds.cache.values()) {
+    const guilds = Array.from(client.guilds.cache.values());
+    for (const guild of guilds) {
       try {
         await guildSync.syncRecord(guild);
-        await guildSync.syncModules(guild.id);
       } catch (error) {
         logger.error("Failed to sync guild on ready", {
           guildId: guild.id,
           error,
         });
       }
+    }
+    try {
+      await guildSync.syncAllModules(guilds.map((guild) => guild.id));
+    } catch (error) {
+      logger.error("Failed to sync guild modules on ready", { error });
     }
     try {
       await commandSync.syncAll();

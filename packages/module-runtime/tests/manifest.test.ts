@@ -91,4 +91,23 @@ describe("validateManifest", () => {
       validateManifest({ ...base, entry: "../outside.ts" }),
     ).toThrow();
   });
+
+  it("accepts optional minBotVersion, maxBotVersion, and endUserDataStatement", () => {
+    const manifest = validateManifest({
+      ...base,
+      minBotVersion: "2.0.0",
+      maxBotVersion: "<3.0.0",
+      endUserDataStatement: "Stores AFK status messages per user.",
+    });
+    expect(manifest.minBotVersion).toBe("2.0.0");
+    expect(manifest.maxBotVersion).toBe("<3.0.0");
+    expect(manifest.endUserDataStatement).toBe(
+      "Stores AFK status messages per user.",
+    );
+
+    expect(() =>
+      validateManifest({ ...base, endUserDataStatement: "x".repeat(1001) }),
+    ).toThrow();
+    expect(() => validateManifest({ ...base, minBotVersion: "" })).toThrow();
+  });
 });

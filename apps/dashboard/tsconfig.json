@@ -16,7 +16,8 @@
       "@lumi/permits": ["../../packages/permits/src"],
       "@lumi/redis": ["../../packages/redis/src"],
       "@lumi/scheduler": ["../../packages/scheduler/src"],
-      "@lumi/ui": ["../../packages/ui/src"]
+      "@lumi/ui": ["../../packages/ui/src"],
+      "@lumi/audio": ["../../packages/audio/src"]
     }
   },
   "include": ["src", "vite.config.ts"]

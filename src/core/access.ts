@@ -9,13 +9,12 @@ export interface PermitAccessOptions {
   channelId?: string;
   guildOwnerId?: string | null;
   enforcePermits?: boolean;
+  memberPermissions?: { has(permission: bigint): boolean } | null;
   client?: unknown;
   permits: PermitRepository;
 }
 
-export interface AdminAccessOptions extends PermitAccessOptions {
-  memberPermissions?: { has(permission: bigint): boolean } | null;
-}
+export interface AdminAccessOptions extends PermitAccessOptions {}
 
 export async function permitEnforcementEnabled(
   config: Pick<ConfigService, "get">,
@@ -37,6 +36,9 @@ export async function hasPermitAccess(
       guildOwnerId: options.guildOwnerId ?? undefined,
       permitNode,
       ...(options.enforcePermits ? { managerBypass: false } : {}),
+      ...(options.memberPermissions
+        ? { memberPermissions: options.memberPermissions }
+        : {}),
     },
     options.client as Client | undefined,
   );

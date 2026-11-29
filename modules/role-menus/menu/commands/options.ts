@@ -4,6 +4,10 @@ import {
   type ChatInputCommandInteraction,
   PermissionFlagsBits,
 } from "discord.js";
+import {
+  canActorManageGuildRole,
+  resolveActorMember,
+} from "../../../shared/roles.js";
 import type { RoleMenusConfig } from "../config.js";
 import type { GroupRecord } from "../service.js";
 
@@ -48,8 +52,9 @@ export async function addOption(
     );
     return;
   }
-  const me = interaction.guild?.members.me;
-  if (!me) {
+  const guild = interaction.guild;
+  const me = guild?.members.me;
+  if (!guild || !me) {
     await interaction.reply(
       ephemeralCard(
         makeErrorCard("Unavailable", "I cannot inspect my server member."),
@@ -65,6 +70,18 @@ export async function addOption(
           "That role is above or equal to my highest role.",
         ),
       ),
+    );
+    return;
+  }
+  const actor = await resolveActorMember(
+    guild,
+    interaction.user.id,
+    interaction.member,
+  );
+  const actorDecision = canActorManageGuildRole(guild, actor, role);
+  if (!actorDecision.allowed) {
+    await interaction.reply(
+      ephemeralCard(makeErrorCard("Role Too High", actorDecision.reason)),
     );
     return;
   }

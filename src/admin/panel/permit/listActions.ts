@@ -1,6 +1,6 @@
 import { errorMessage } from "@lumi/foundation";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
-import { replyEphemeralError } from "../common.js";
+import { parsePermitId, replyEphemeralError } from "../common.js";
 import { showEditModal } from "./editDialog.js";
 import type { PermitHost } from "./host.js";
 import { missingPermitCard } from "./listViews.js";
@@ -38,8 +38,8 @@ export async function handleListAction(
   if (customId.startsWith("permit_move:")) {
     const [, direction, rawId, rawPage] = customId.split(":");
     if (direction !== "up" && direction !== "down") return true;
-    const permitId = Number(rawId);
-    if (!Number.isInteger(permitId)) return true;
+    const permitId = parsePermitId(rawId);
+    if (permitId === null) return true;
     await host.permitRepo.movePermit(host.guildId, permitId, direction);
     await interaction.update(await host.reorderCard(pageFrom(rawPage)));
     return true;
@@ -54,27 +54,31 @@ export async function handleListAction(
   }
 
   if (customId.startsWith("permit_view:")) {
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
     host.clearFlow();
-    await interaction.update(
-      await host.detailCard(Number(customId.split(":")[1])),
-    );
+    await interaction.update(await host.detailCard(permitId));
     return true;
   }
 
   if (customId.startsWith("permit_edit:")) {
-    await showEditModal(host, Number(customId.split(":")[1]));
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
+    await showEditModal(host, permitId);
     return true;
   }
 
   if (customId.startsWith("permit_delete:")) {
-    await interaction.update(
-      await host.deleteCard(Number(customId.split(":")[1])),
-    );
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
+    await interaction.update(await host.deleteCard(permitId));
     return true;
   }
 
   if (customId.startsWith("permit_confirm_delete:")) {
-    await handleConfirmDelete(host, Number(customId.split(":")[1]));
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
+    await handleConfirmDelete(host, permitId);
     return true;
   }
 
@@ -88,10 +92,10 @@ export async function handleListSelect(
   if (customId !== "permit_select") return false;
   const interaction = host.interaction;
   if (!interaction.isStringSelectMenu()) return true;
-  const value = interaction.values[0];
-  if (value === undefined) return true;
+  const permitId = parsePermitId(interaction.values[0]);
+  if (permitId === null) return true;
   host.clearFlow();
-  await interaction.update(await host.detailCard(Number(value)));
+  await interaction.update(await host.detailCard(permitId));
   return true;
 }
 

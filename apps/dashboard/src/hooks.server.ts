@@ -1,13 +1,22 @@
 import { logger } from "@lumi/foundation";
 import type { Handle } from "@sveltejs/kit/hooks";
 import "dotenv/config";
+import { isCrossOriginMutatingRequest } from "#lib/server/csrf.js";
 import {
+  clearSessionCookie,
   readSession,
   SessionCookie,
   setSessionCookie,
 } from "#lib/server/session.js";
 
 export const handle: Handle = async ({ event, resolve }) => {
+  if (isCrossOriginMutatingRequest(event.request, event.url.origin)) {
+    return new Response("Forbidden: cross-origin request", {
+      status: 403,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+
   const cookie = event.cookies.get(SessionCookie);
 
   event.locals.sessionId = null;
@@ -21,7 +30,7 @@ export const handle: Handle = async ({ event, resolve }) => {
         event.locals.session = loaded.record;
         setSessionCookie(event.cookies, loaded.id);
       } else {
-        event.cookies.delete(SessionCookie, { path: "/" });
+        clearSessionCookie(event.cookies);
       }
     } catch (error) {
       logger.error("[dashboard] could not load session", error);

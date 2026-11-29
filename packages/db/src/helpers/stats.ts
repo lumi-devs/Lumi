@@ -31,6 +31,18 @@ function toNumber(value: unknown): number {
   return 0;
 }
 
+function collectTotals<Row>(
+  rows: readonly Row[],
+  getKey: (row: Row) => string,
+  getValue: (row: Row) => unknown,
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    map.set(getKey(row), toNumber(getValue(row)));
+  }
+  return map;
+}
+
 const SeriesTables = new Set(["stats_message_buckets", "stats_voice_buckets"]);
 const SeriesColumns = new Set(["count", "seconds"]);
 const SeriesFilterColumns = new Set(["user_id", "channel_id"]);
@@ -44,30 +56,30 @@ export function createStatsHelpers(ctx: DbContext) {
     guildId: string,
     since: Date,
   ): Promise<Map<string, number>> {
+    const groupField = by === "userId" ? "userId" : "channelId";
+    const where = { guildId, bucketStart: { gte: since } };
     if (model === "statsMessageBucket") {
       const rows = await prisma.statsMessageBucket.groupBy({
-        by: [by === "userId" ? "userId" : "channelId"],
-        where: { guildId, bucketStart: { gte: since } },
+        by: [groupField],
+        where,
         _sum: { count: true },
       });
-      const map = new Map<string, number>();
-      for (const row of rows) {
-        const key = by === "userId" ? row.userId : row.channelId;
-        map.set(key, toNumber(row._sum.count));
-      }
-      return map;
+      return collectTotals(
+        rows,
+        (row) => row[groupField],
+        (row) => row._sum.count,
+      );
     }
     const rows = await prisma.statsVoiceBucket.groupBy({
-      by: [by === "userId" ? "userId" : "channelId"],
-      where: { guildId, bucketStart: { gte: since } },
+      by: [groupField],
+      where,
       _sum: { seconds: true },
     });
-    const map = new Map<string, number>();
-    for (const row of rows) {
-      const key = by === "userId" ? row.userId : row.channelId;
-      map.set(key, toNumber(row._sum.seconds));
-    }
-    return map;
+    return collectTotals(
+      rows,
+      (row) => row[groupField],
+      (row) => row._sum.seconds,
+    );
   }
 
   async function sliceSeries(

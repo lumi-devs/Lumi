@@ -1,7 +1,7 @@
 import { errorMessage } from "@lumi/foundation";
 import type { PermitTargetType } from "@lumi/permits";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
-import { replyEphemeralError } from "../common.js";
+import { parsePermitId, replyEphemeralError } from "../common.js";
 import type { AssignFlow } from "../../permits/flows.js";
 import {
   expiryFromValue,
@@ -18,7 +18,8 @@ export async function handleAssignAction(
   const interaction = host.interaction;
 
   if (customId.startsWith("permit_assign:")) {
-    const permitId = Number(customId.split(":")[1]);
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
     const permit = await host.permitRepo.getPermit(host.guildId, permitId);
     if (!permit) {
       await interaction.update(missingPermitCard());
@@ -40,7 +41,8 @@ export async function handleAssignAction(
   }
 
   if (customId.startsWith("permit_unassign:")) {
-    const permitId = Number(customId.split(":")[1]);
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
     const permit = await host.permitRepo.getPermit(host.guildId, permitId);
     if (!permit) {
       await interaction.update(missingPermitCard());
@@ -74,7 +76,8 @@ export async function handleAssignSelect(
   if (!interaction.isAnySelectMenu()) return true;
 
   if (customId.startsWith("permit_unassign_select:")) {
-    const permitId = Number(customId.split(":")[1]);
+    const permitId = parsePermitId(customId.split(":")[1]);
+    if (permitId === null) return true;
     const permit = await host.permitRepo.getPermit(host.guildId, permitId);
     if (!permit) {
       await interaction.update(missingPermitCard());

@@ -62,6 +62,7 @@ function fakeLoader(initial: LoadedModule[]) {
   return {
     discover: vi.fn(async () => Array.from(modules.values())),
     loadAll: vi.fn(async (targets: LoadedModule[]) => targets),
+    loadOne: vi.fn(async (target: LoadedModule) => target),
     unload: vi.fn(async (name: string) => {
       const module = modules.get(name);
       if (!module) return [];
@@ -158,7 +159,7 @@ describe("ModuleHost", () => {
 
     await host.mount("afk");
 
-    expect(loader.loadAll).toHaveBeenCalledWith([addon], expect.anything());
+    expect(loader.loadOne).toHaveBeenCalledWith(addon, expect.anything());
     expect(registry.get("afk")?.module).toBe("afk");
   });
 
@@ -205,5 +206,44 @@ describe("ModuleHost", () => {
 
     expect(registry.get("ping")).toBeUndefined();
     expect(registry.get("reloaded")?.module).toBe("demo");
+  });
+
+  it("updates module state from modules invalidation bus and unsubscribes on unloadAll", async () => {
+    const demo = loadedModule("demo");
+    const registry = new CommandRegistry();
+    const loader = {
+      ...fakeLoader([demo]),
+      setEnabled: vi.fn(async () => {}),
+    };
+    let handler: ((keys: string[]) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const invalidation = {
+      subscribe: vi.fn((_ns: string, cb: (keys: string[]) => void) => {
+        handler = cb;
+        return unsubscribe;
+      }),
+    };
+    const host = new ModuleHost({
+      client: { on: vi.fn(), once: vi.fn(), off: vi.fn() } as any,
+      loader: loader as any,
+      registry,
+      services: {} as never,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      syncCommands: vi.fn(async () => {}),
+      invalidation,
+    });
+
+    expect(invalidation.subscribe).toHaveBeenCalledWith(
+      "modules",
+      expect.any(Function),
+    );
+    handler?.(["guild-1:demo:0", "guild-2:demo:1", "guild-only"]);
+
+    expect(loader.setEnabled).toHaveBeenCalledWith("demo", "guild-1", false);
+    expect(loader.setEnabled).toHaveBeenCalledWith("demo", "guild-2", true);
+    expect(loader.setEnabled).toHaveBeenCalledTimes(2);
+
+    await host.unloadAll();
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 });

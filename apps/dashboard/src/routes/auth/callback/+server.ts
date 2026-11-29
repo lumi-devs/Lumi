@@ -10,9 +10,11 @@ import {
 import { serverConfig } from "#lib/server/env.js";
 import { dashboardKey, getRedis } from "#lib/server/redis.js";
 import { safeReturnTo } from "#lib/server/returnTo.js";
-import { createSession, setSessionCookie } from "#lib/server/session.js";
-
-const OAuthStateCookie = "lumi_oauth_state";
+import {
+  createSession,
+  OAuthStateCookie,
+  setSessionCookie,
+} from "#lib/server/session.js";
 
 interface StatePayload {
   verifier: string;
@@ -65,8 +67,7 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
   cookies.delete(OAuthStateCookie, { path: "/auth" });
 
   const key = dashboardKey("oauth", state);
-  const raw = await getRedis().get(key);
-  await getRedis().del(key);
+  const raw = await getRedis().getdel(key);
   if (!raw) {
     fail("The sign-in request expired. Start again.");
   }

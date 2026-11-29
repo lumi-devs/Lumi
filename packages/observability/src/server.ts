@@ -1,21 +1,26 @@
+import type { Logger } from "@lumi/foundation";
 import { registry } from "./metrics.js";
 
-export interface Logger {
-  info: (message: string, meta?: unknown) => void;
-  warn: (message: string, meta?: unknown) => void;
-  error: (message: string, meta?: unknown) => void;
-  debug: (message: string, meta?: unknown) => void;
+export interface MetricsServerOptions {
+  isLive?: () => boolean;
+  isDraining?: () => boolean;
 }
 
 export interface MetricsServer {
   stop(): void;
+  setDraining(draining: boolean): void;
 }
 
 export function startMetricsServer(
   port: number,
   isReady: () => boolean,
   logger: Logger,
+  options?: MetricsServerOptions,
 ): MetricsServer {
+  let draining = false;
+  const isDraining = (): boolean =>
+    draining || (options?.isDraining?.() ?? false);
+
   const server = Bun.serve({
     port,
     fetch: async (request) => {
@@ -26,8 +31,19 @@ export function startMetricsServer(
         });
       }
       if (url.pathname === "/healthz") {
-        const ready = isReady();
-        return Response.json({ ok: ready }, { status: ready ? 200 : 503 });
+        const live = options?.isLive?.() !== false;
+        return Response.json(
+          { ok: live, draining: isDraining() },
+          { status: live ? 200 : 503 },
+        );
+      }
+      if (url.pathname === "/readyz") {
+        const currentDraining = isDraining();
+        const ready = isReady() && !currentDraining;
+        return Response.json(
+          ready ? { ok: true } : { ok: false, draining: currentDraining },
+          { status: ready ? 200 : 503 },
+        );
       }
       return new Response("not found", { status: 404 });
     },
@@ -37,5 +53,8 @@ export function startMetricsServer(
 
   return {
     stop: () => server.stop(true),
+    setDraining: (nextDraining: boolean) => {
+      draining = nextDraining;
+    },
   };
 }

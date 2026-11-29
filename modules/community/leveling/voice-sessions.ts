@@ -2,6 +2,10 @@ import type { VoiceState } from "discord.js";
 
 const voiceSessions = new Map<string, number>();
 
+export function clearVoiceSessions(): void {
+  voiceSessions.clear();
+}
+
 function sessionKey(guildId: string, userId: string): string {
   return `${guildId}:${userId}`;
 }

@@ -84,4 +84,34 @@ describeBun("AddonStorage requirements", () => {
     expect(packageJson.name).toBe("lumi-addon-sample");
     expect(packageJson.dependencies).toBeUndefined();
   });
+
+  it("times out and kills bun add if it hangs", async () => {
+    const root = await tempRoot();
+    const storage = new AddonStorage(root);
+    const dir = join(root, "module");
+    await mkdir(dir);
+
+    let killed = false;
+    let resolveExit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => {
+      resolveExit = resolve;
+    });
+    const originalSpawn = Bun.spawn;
+    Bun.spawn = (() => ({
+      stderr: new Response("").body!,
+      exited,
+      kill: () => {
+        killed = true;
+        resolveExit(137);
+      },
+    })) as unknown as typeof Bun.spawn;
+    try {
+      await expect(
+        storage.installRequirements(dir, ["lodash@^4.17.21"], "sample", 20),
+      ).rejects.toThrow("timed out after 20ms");
+      expect(killed).toBe(true);
+    } finally {
+      Bun.spawn = originalSpawn;
+    }
+  });
 });

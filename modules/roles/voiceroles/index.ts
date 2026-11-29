@@ -12,7 +12,13 @@ import {
   makeSuccessCard,
 } from "@lumi/ui";
 import { ChannelType, SlashCommandBuilder, type VoiceState } from "discord.js";
-import { canManageRolesCommand, roleMentions } from "../../shared/roles.js";
+import {
+  botMember,
+  canManageGuildRole,
+  canManageRolesCommand,
+  resolveActorMember,
+  roleMentions,
+} from "../../shared/roles.js";
 import { getVoiceRolesConfig, VoiceRolesConfigSchema } from "./config.js";
 import {
   deleteVoiceRoleMapping,
@@ -129,6 +135,30 @@ const voiceRolesCommand: CommandDefinition = {
     if (subcommand === "add") {
       const channel = interaction.options.getChannel("channel", true);
       const role = interaction.options.getRole("role", true);
+      const guildRole =
+        guild.roles.cache.get(role.id) ??
+        (await guild.roles.fetch(role.id).catch(() => null));
+      if (!guildRole) {
+        await interaction.reply(
+          ephemeralCard(
+            makeErrorCard("Role Not Found", "That role is not in this server."),
+          ),
+        );
+        return;
+      }
+      const bot = await botMember(guild);
+      const actor = await resolveActorMember(
+        guild,
+        interaction.user.id,
+        interaction.member,
+      );
+      const hierarchy = canManageGuildRole(guild, bot, actor, guildRole);
+      if (!hierarchy.allowed) {
+        await interaction.reply(
+          ephemeralCard(makeErrorCard("Cannot Manage Role", hierarchy.reason)),
+        );
+        return;
+      }
       const category = interaction.options.getChannel("category");
       const grace = interaction.options.getInteger("grace");
       await upsertVoiceRoleMapping(services, {

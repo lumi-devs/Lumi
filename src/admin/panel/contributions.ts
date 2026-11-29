@@ -1,6 +1,9 @@
-import { ButtonStyle } from "discord.js";
 import { createActionButton } from "@lumi/ui";
-import { adminRegistry } from "./registry.js";
+import { ButtonStyle, type ModalSubmitInteraction } from "discord.js";
+import {
+  handleRoleMenusAction,
+  handleRoleMenusModal,
+} from "../../../modules/role-menus/menu/admin.js";
 import {
   handleAutoroleAction,
   handleAutoroleModal,
@@ -10,15 +13,91 @@ import {
   handleVoiceRolesModal,
 } from "../../../modules/roles/voiceroles/admin.js";
 import {
-  handleRoleMenusAction,
-  handleRoleMenusModal,
-} from "../../../modules/role-menus/menu/admin.js";
-import {
   handleTempVcGeneratorModal,
   handleTempVcModuleAction,
 } from "../../../modules/utility/tempvc/admin.js";
+import type { BotServices } from "../../core/contracts.js";
+import type { ModuleActionParams, PanelInteraction } from "./common.js";
+import { adminRegistry } from "./registry.js";
 
 let registered = false;
+
+interface PrefixedContributionConfig {
+  moduleName: string;
+  actionId: string;
+  prefix: string;
+  label: string;
+  emoji: string;
+  onAction: (
+    interaction: PanelInteraction,
+    services: BotServices,
+    params: ModuleActionParams,
+  ) => Promise<boolean>;
+  onModal: (
+    interaction: ModalSubmitInteraction,
+    services: BotServices,
+    guildId: string,
+    parts: string[],
+  ) => Promise<boolean>;
+}
+
+function registerPrefixedContribution(config: PrefixedContributionConfig): void {
+  adminRegistry.register({
+    moduleName: config.moduleName,
+    getButtons: (safePage: number) => [
+      createActionButton({
+        customId: `lumi:${config.actionId}:${safePage}`,
+        label: config.label,
+        emoji: config.emoji,
+        style: ButtonStyle.Primary,
+      }),
+    ],
+    handleAction: (interaction, services, params) => {
+      const { action } = params;
+      if (action === config.actionId || action.startsWith(config.prefix)) {
+        return config.onAction(interaction, services, params);
+      }
+      return Promise.resolve(false);
+    },
+    handleModal: (interaction, services, guildId, parts) => {
+      const action = parts[1];
+      if (action?.startsWith(config.prefix)) {
+        return config.onModal(interaction, services, guildId, parts);
+      }
+      return Promise.resolve(false);
+    },
+  });
+}
+
+const PrefixedContributions: readonly PrefixedContributionConfig[] = [
+  {
+    moduleName: "autorole",
+    actionId: "autorole",
+    prefix: "ar",
+    label: "Manage",
+    emoji: "🚪",
+    onAction: handleAutoroleAction,
+    onModal: handleAutoroleModal,
+  },
+  {
+    moduleName: "voiceroles",
+    actionId: "voiceroles",
+    prefix: "vr",
+    label: "Mappings",
+    emoji: "🔊",
+    onAction: handleVoiceRolesAction,
+    onModal: handleVoiceRolesModal,
+  },
+  {
+    moduleName: "role-menus",
+    actionId: "rolemenus",
+    prefix: "rm",
+    label: "Manage Menus",
+    emoji: "🎭",
+    onAction: handleRoleMenusAction,
+    onModal: handleRoleMenusModal,
+  },
+];
 
 export function ensureAdminContributions(): void {
   if (registered) return;
@@ -54,83 +133,9 @@ export function ensureAdminContributions(): void {
     },
   });
 
-  adminRegistry.register({
-    moduleName: "autorole",
-    getButtons: (safePage: number) => [
-      createActionButton({
-        customId: `lumi:autorole:${safePage}`,
-        label: "Manage",
-        emoji: "🚪",
-        style: ButtonStyle.Primary,
-      }),
-    ],
-    handleAction: (interaction, services, params) => {
-      const { action } = params;
-      if (action === "autorole" || action.startsWith("ar")) {
-        return handleAutoroleAction(interaction, services, params);
-      }
-      return Promise.resolve(false);
-    },
-    handleModal: (interaction, services, guildId, parts) => {
-      const action = parts[1];
-      if (action?.startsWith("ar")) {
-        return handleAutoroleModal(interaction, services, guildId, parts);
-      }
-      return Promise.resolve(false);
-    },
-  });
-
-  adminRegistry.register({
-    moduleName: "voiceroles",
-    getButtons: (safePage: number) => [
-      createActionButton({
-        customId: `lumi:voiceroles:${safePage}`,
-        label: "Mappings",
-        emoji: "🔊",
-        style: ButtonStyle.Primary,
-      }),
-    ],
-    handleAction: (interaction, services, params) => {
-      const { action } = params;
-      if (action === "voiceroles" || action.startsWith("vr")) {
-        return handleVoiceRolesAction(interaction, services, params);
-      }
-      return Promise.resolve(false);
-    },
-    handleModal: (interaction, services, guildId, parts) => {
-      const action = parts[1];
-      if (action?.startsWith("vr")) {
-        return handleVoiceRolesModal(interaction, services, guildId, parts);
-      }
-      return Promise.resolve(false);
-    },
-  });
-
-  adminRegistry.register({
-    moduleName: "role-menus",
-    getButtons: (safePage: number) => [
-      createActionButton({
-        customId: `lumi:rolemenus:${safePage}`,
-        label: "Manage Menus",
-        emoji: "🎭",
-        style: ButtonStyle.Primary,
-      }),
-    ],
-    handleAction: (interaction, services, params) => {
-      const { action } = params;
-      if (action === "rolemenus" || action.startsWith("rm")) {
-        return handleRoleMenusAction(interaction, services, params);
-      }
-      return Promise.resolve(false);
-    },
-    handleModal: (interaction, services, guildId, parts) => {
-      const action = parts[1];
-      if (action?.startsWith("rm")) {
-        return handleRoleMenusModal(interaction, services, guildId, parts);
-      }
-      return Promise.resolve(false);
-    },
-  });
+  for (const config of PrefixedContributions) {
+    registerPrefixedContribution(config);
+  }
 }
 
 // Auto-register on import

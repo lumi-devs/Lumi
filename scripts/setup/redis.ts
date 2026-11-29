@@ -1,3 +1,4 @@
+import { errorMessage } from "@lumi/foundation";
 import { Redis } from "ioredis";
 import { redisOptionsFromEnv } from "../../src/core/redis.ts";
 import { envRecord, isPlaceholder } from "./shared.ts";
@@ -45,7 +46,7 @@ export async function checkRedis(
     const reply = await client.ping();
     return reply === "PONG" ? null : `Unexpected PING reply: ${reply}`;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return errorMessage(error);
   } finally {
     client.disconnect();
   }

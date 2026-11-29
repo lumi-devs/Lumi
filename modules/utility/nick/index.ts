@@ -14,6 +14,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { roleIdsOf } from "../../shared/roles.js";
 import { canChangeNickname } from "./hierarchy.js";
 
 const NickConfigSchema = z.object({
@@ -39,18 +40,6 @@ const getNickConfig = async (
 
 type AnyGuildMember =
   GuildMember | APIInteractionGuildMember | null | undefined;
-
-function roleIdsOf(member: AnyGuildMember): string[] {
-  if (!member) return [];
-  const roles: unknown = member.roles;
-  if (Array.isArray(roles)) {
-    return roles.filter(
-      (roleId): roleId is string => typeof roleId === "string",
-    );
-  }
-  const cache = (roles as { cache?: Map<string, unknown> } | undefined)?.cache;
-  return cache ? [...cache.keys()] : [];
-}
 
 function topRolePosition(guild: Guild, member: AnyGuildMember): number {
   return roleIdsOf(member).reduce((top, roleId) => {
@@ -123,7 +112,7 @@ const nickDef: CommandDefinition = {
     const isSelf = !requestedUser || requestedUser.id === interaction.user.id;
 
     if (isSelf) {
-      if (!config.allowSelfNick && !(await hasNickPermit(interaction, services))) {
+      if (!config.allowSelfNick) {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(

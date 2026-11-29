@@ -64,17 +64,6 @@ const LevelingDefaults: LevelingConfig = {
   whitelistedRoles: [],
 };
 
-function asNumber(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function asString(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.length > 0 ? value : fallback;
-}
-
-function asBoolean(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
-}
 
 function asRewards(value: unknown): LevelReward[] {
   if (!Array.isArray(value)) return [];
@@ -171,50 +160,73 @@ export async function getLevelingConfig(
       : LevelingDefaults.levelFormula,
     xpPerMessage: Math.floor(
       clamp(
-        asNumber(stored.xpPerMessage, LevelingDefaults.xpPerMessage),
+        typeof stored.xpPerMessage === "number" &&
+          Number.isFinite(stored.xpPerMessage)
+          ? stored.xpPerMessage
+          : LevelingDefaults.xpPerMessage,
         1,
         1000,
       ),
     ),
     cooldownSeconds: Math.floor(
       clamp(
-        asNumber(stored.cooldownSeconds, LevelingDefaults.cooldownSeconds),
+        typeof stored.cooldownSeconds === "number" &&
+          Number.isFinite(stored.cooldownSeconds)
+          ? stored.cooldownSeconds
+          : LevelingDefaults.cooldownSeconds,
         1,
         3600,
       ),
     ),
-    voiceEnabled: asBoolean(stored.voiceEnabled, LevelingDefaults.voiceEnabled),
+    voiceEnabled:
+      typeof stored.voiceEnabled === "boolean"
+        ? stored.voiceEnabled
+        : LevelingDefaults.voiceEnabled,
     voiceXpPerMinute: Math.floor(
       clamp(
-        asNumber(stored.voiceXpPerMinute, LevelingDefaults.voiceXpPerMinute),
+        typeof stored.voiceXpPerMinute === "number" &&
+          Number.isFinite(stored.voiceXpPerMinute)
+          ? stored.voiceXpPerMinute
+          : LevelingDefaults.voiceXpPerMinute,
         1,
         1000,
       ),
     ),
-    announceEnabled: asBoolean(
-      stored.announceEnabled,
-      LevelingDefaults.announceEnabled,
-    ),
+    announceEnabled:
+      typeof stored.announceEnabled === "boolean"
+        ? stored.announceEnabled
+        : LevelingDefaults.announceEnabled,
     announceChannel: isSnowflake(announceChannel) ? announceChannel : null,
-    announceMessage: asString(
-      stored.announceMessage,
-      LevelingDefaults.announceMessage,
+    announceMessage: (
+      typeof stored.announceMessage === "string" &&
+      stored.announceMessage.length > 0
+        ? stored.announceMessage
+        : LevelingDefaults.announceMessage
     ).slice(0, 500),
     minMessageLength: Math.floor(
       clamp(
-        asNumber(stored.minMessageLength, LevelingDefaults.minMessageLength),
+        typeof stored.minMessageLength === "number" &&
+          Number.isFinite(stored.minMessageLength)
+          ? stored.minMessageLength
+          : LevelingDefaults.minMessageLength,
         0,
         500,
       ),
     ),
     roleRewards: asRewards(stored.roleRewards),
-    roleStack: asBoolean(stored.roleStack, LevelingDefaults.roleStack),
-    keepXpOnLeave: asBoolean(
-      stored.keepXpOnLeave,
-      LevelingDefaults.keepXpOnLeave,
-    ),
+    roleStack:
+      typeof stored.roleStack === "boolean"
+        ? stored.roleStack
+        : LevelingDefaults.roleStack,
+    keepXpOnLeave:
+      typeof stored.keepXpOnLeave === "boolean"
+        ? stored.keepXpOnLeave
+        : LevelingDefaults.keepXpOnLeave,
     globalMultiplier: clamp(
-      asNumber(stored.globalMultiplier, LevelingDefaults.globalMultiplier),
+      typeof stored.globalMultiplier === "number" &&
+        Number.isFinite(stored.globalMultiplier)
+        ? stored.globalMultiplier
+        : LevelingDefaults.globalMultiplier,
       0,
       100,
     ),

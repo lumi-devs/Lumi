@@ -1,7 +1,7 @@
 import { error, fail } from "@sveltejs/kit";
 import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
-import { requireGuildId } from "#lib/server/auth.js";
+import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import {
   type DiscordChannel,
   fetchGuildChannels,
@@ -19,30 +19,43 @@ import {
   type ConfigField,
   invalidateModuleCatalog,
   moduleCatalog,
+  setGuildModuleEnabled,
 } from "#lib/server/modules.js";
-import { getPrisma } from "#lib/server/prisma.js";
-import { setModuleStateViaRpc } from "#lib/server/rpc.js";
 import {
   deleteGuildSetting,
-  ensureGuild,
   readGuildSettings,
   setGuildSetting,
+  updateGuildSetting,
 } from "#lib/server/settings.js";
-import { assertCsrf, formString } from "#lib/server/validation.js";
+import { formString, IdSchema } from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const TempVcModuleName = "tempvc";
 
-const Snowflake = z.string().regex(/^\d{16,22}$/);
+class GeneratorActionError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function combineWarnings(
+  ...warnings: Array<string | undefined>
+): string | undefined {
+  const parts = warnings.filter((w): w is string => Boolean(w));
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
 
 const TempVcGeneratorSchema = z.object({
-  channelId: Snowflake,
+  channelId: IdSchema,
   templateName: z.string().min(1).max(100).optional(),
   userLimit: z.number().int().min(0).max(99).optional(),
 });
 
 const AddGeneratorSchema = z.object({
-  channelId: Snowflake,
+  channelId: IdSchema,
   templateName: z.string().trim().max(100).optional(),
   userLimit: z
     .union([z.literal(""), z.coerce.number().int().min(0).max(99)])
@@ -170,11 +183,8 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
   save: async (event) => {
-    const guildId = await requireGuildId(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const module = await requireModule(guildId, event.params.module ?? "");
-
-    const data = await event.request.formData();
-    const userId = assertCsrf(event, data);
 
     const fields = editableFields(module);
     const parsed = parseConfigForm(fields, data);
@@ -192,28 +202,30 @@ export const actions: Actions = {
       guildId,
       targetIds(fields, parsed.values, previous),
     );
-    let warning: string | undefined;
+    let targetWarning: string | undefined;
     if (!targets.ok) {
       if (targets.status !== 502) {
         return fail(targets.status, { error: targets.message });
       }
-      warning = `${targets.message} Saved without verifying Discord targets.`;
+      targetWarning = `${targets.message} Saved without verifying Discord targets.`;
     }
 
-    await setGuildSetting(guildId, module.configKey, parsed.values);
+    const { warning: settingWarning } = await setGuildSetting(
+      guildId,
+      module.configKey,
+      parsed.values,
+    );
+    let moduleWarning: string | undefined;
     const enabledField = enabledConfigField(fields);
     if (enabledField) {
       const enabled = parsed.values[enabledField.key] === true;
-      await ensureGuild(guildId);
-      await getPrisma().guildModule.upsert({
-        where: { guildId_module: { guildId, module: module.name } },
-        update: { enabled },
-        create: { guildId, module: module.name, enabled },
-      });
-      const sync = await setModuleStateViaRpc(guildId, module.name, enabled);
-      if (!sync.ok) {
-        warning = `${sync.error ?? "The bot did not apply the change."} It will apply on the next bot restart.`;
-      }
+      ({ warning: moduleWarning } = await setGuildModuleEnabled(
+        guildId,
+        module.name,
+        enabled,
+      ));
+    } else {
+      await invalidateModuleCatalog(guildId);
     }
     await recordAudit({
       guildId,
@@ -223,7 +235,11 @@ export const actions: Actions = {
       targetType: "module",
       changes: { configKey: module.configKey },
     });
-    await invalidateModuleCatalog(guildId);
+    const warning = combineWarnings(
+      targetWarning,
+      settingWarning,
+      moduleWarning,
+    );
     return {
       success: `Saved ${module.displayName} configuration.`,
       ...(warning ? { warning } : {}),
@@ -231,27 +247,24 @@ export const actions: Actions = {
   },
 
   reset: async (event) => {
-    const guildId = await requireGuildId(event);
+    const { guildId, userId } = await requireGuildForm(event);
     const module = await requireModule(guildId, event.params.module ?? "");
 
-    const data = await event.request.formData();
-    const userId = assertCsrf(event, data);
-
-    await deleteGuildSetting(guildId, module.configKey);
-    let warning: string | undefined;
+    const { warning: settingWarning } = await deleteGuildSetting(
+      guildId,
+      module.configKey,
+    );
+    let moduleWarning: string | undefined;
     const enabledField = enabledConfigField(editableFields(module));
     if (enabledField) {
       const enabled = enabledField.default === true;
-      await ensureGuild(guildId);
-      await getPrisma().guildModule.upsert({
-        where: { guildId_module: { guildId, module: module.name } },
-        update: { enabled },
-        create: { guildId, module: module.name, enabled },
-      });
-      const sync = await setModuleStateViaRpc(guildId, module.name, enabled);
-      if (!sync.ok) {
-        warning = `${sync.error ?? "The bot did not apply the change."} It will apply on the next bot restart.`;
-      }
+      ({ warning: moduleWarning } = await setGuildModuleEnabled(
+        guildId,
+        module.name,
+        enabled,
+      ));
+    } else {
+      await invalidateModuleCatalog(guildId);
     }
     await recordAudit({
       guildId,
@@ -261,7 +274,7 @@ export const actions: Actions = {
       targetType: "module",
       changes: { configKey: module.configKey },
     });
-    await invalidateModuleCatalog(guildId);
+    const warning = combineWarnings(settingWarning, moduleWarning);
     return {
       success: `Reset ${module.displayName} configuration.`,
       ...(warning ? { warning } : {}),
@@ -269,19 +282,15 @@ export const actions: Actions = {
   },
 
   toggle: async (event) => {
-    const guildId = await requireGuildId(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const module = await requireModule(guildId, event.params.module ?? "");
-    const data = await event.request.formData();
-    const userId = assertCsrf(event, data);
     const enabled = formString(data, "enabled") === "true";
 
-    await ensureGuild(guildId);
-    await getPrisma().guildModule.upsert({
-      where: { guildId_module: { guildId, module: module.name } },
-      update: { enabled },
-      create: { guildId, module: module.name, enabled },
-    });
-    const sync = await setModuleStateViaRpc(guildId, module.name, enabled);
+    const { warning } = await setGuildModuleEnabled(
+      guildId,
+      module.name,
+      enabled,
+    );
     await recordAudit({
       guildId,
       userId,
@@ -289,10 +298,6 @@ export const actions: Actions = {
       targetId: module.name,
       targetType: "module",
     });
-    await invalidateModuleCatalog(guildId);
-    const warning = sync.ok
-      ? undefined
-      : `${sync.error ?? "The bot did not apply the change."} It will apply on the next bot restart.`;
     return {
       success: `${module.displayName} ${enabled ? "enabled" : "disabled"}.`,
       ...(warning ? { warning } : {}),
@@ -300,14 +305,11 @@ export const actions: Actions = {
   },
 
   addGenerator: async (event) => {
-    const guildId = await requireGuildId(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const module = await requireModule(guildId, event.params.module ?? "");
     if (module.name !== TempVcModuleName) {
       return fail(404, { error: "Module not found." });
     }
-
-    const data = await event.request.formData();
-    const userId = assertCsrf(event, data);
 
     const parsed = AddGeneratorSchema.safeParse({
       channelId: formString(data, "channelId"),
@@ -333,15 +335,6 @@ export const actions: Actions = {
       return fail(400, { error: "Choose an existing voice channel." });
     }
 
-    const current = await readModuleConfig(guildId, module);
-    const generators = parseGenerators(current.generators);
-    if (generators.some((entry) => entry.channelId === channel.id)) {
-      return fail(400, { error: "That channel is already a generator." });
-    }
-    if (generators.length >= 50) {
-      return fail(400, { error: "A guild can have at most 50 generators." });
-    }
-
     const generator: TempVcGenerator = {
       channelId: channel.id,
       ...(parsed.data.templateName
@@ -351,10 +344,43 @@ export const actions: Actions = {
         ? { userLimit: parsed.data.userLimit }
         : {}),
     };
-    await setGuildSetting(guildId, module.configKey, {
-      ...current,
-      generators: [...generators, generator],
-    });
+
+    let warning: string | undefined;
+    try {
+      ({ warning } = await updateGuildSetting(
+        guildId,
+        module.configKey,
+        (raw) => {
+          const current =
+            raw && typeof raw === "object" && !Array.isArray(raw)
+              ? (raw as Record<string, unknown>)
+              : {};
+          const generators = parseGenerators(current.generators);
+          if (generators.some((entry) => entry.channelId === channel.id)) {
+            throw new GeneratorActionError(
+              400,
+              "That channel is already a generator.",
+            );
+          }
+          if (generators.length >= 50) {
+            throw new GeneratorActionError(
+              400,
+              "A guild can have at most 50 generators.",
+            );
+          }
+          return {
+            ...current,
+            generators: [...generators, generator],
+          };
+        },
+      ));
+    } catch (err) {
+      if (err instanceof GeneratorActionError) {
+        return fail(err.status, { error: err.message });
+      }
+      throw err;
+    }
+
     await recordAudit({
       guildId,
       userId,
@@ -363,35 +389,57 @@ export const actions: Actions = {
       targetType: "channel",
       changes: { generator },
     });
-    return { success: `Added #${channel.name} as a generator.` };
+    return {
+      success: `Added #${channel.name} as a generator.`,
+      ...(warning ? { warning } : {}),
+    };
   },
 
   removeGenerator: async (event) => {
-    const guildId = await requireGuildId(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const module = await requireModule(guildId, event.params.module ?? "");
     if (module.name !== TempVcModuleName) {
       return fail(404, { error: "Module not found." });
     }
 
-    const data = await event.request.formData();
-    const userId = assertCsrf(event, data);
-
     const channelId = formString(data, "channelId").trim();
-    if (!Snowflake.safeParse(channelId).success) {
+    if (!IdSchema.safeParse(channelId).success) {
       return fail(400, { error: "Invalid generator channel." });
     }
 
-    const current = await readModuleConfig(guildId, module);
-    const generators = parseGenerators(current.generators);
-    const next = generators.filter((entry) => entry.channelId !== channelId);
-    if (next.length === generators.length) {
-      return fail(404, { error: "That generator was already removed." });
+    let warning: string | undefined;
+    try {
+      ({ warning } = await updateGuildSetting(
+        guildId,
+        module.configKey,
+        (raw) => {
+          const current =
+            raw && typeof raw === "object" && !Array.isArray(raw)
+              ? (raw as Record<string, unknown>)
+              : {};
+          const generators = parseGenerators(current.generators);
+          const next = generators.filter(
+            (entry) => entry.channelId !== channelId,
+          );
+          if (next.length === generators.length) {
+            throw new GeneratorActionError(
+              404,
+              "That generator was already removed.",
+            );
+          }
+          return {
+            ...current,
+            generators: next,
+          };
+        },
+      ));
+    } catch (err) {
+      if (err instanceof GeneratorActionError) {
+        return fail(err.status, { error: err.message });
+      }
+      throw err;
     }
 
-    await setGuildSetting(guildId, module.configKey, {
-      ...current,
-      generators: next,
-    });
     await recordAudit({
       guildId,
       userId,
@@ -399,6 +447,9 @@ export const actions: Actions = {
       targetId: channelId,
       targetType: "channel",
     });
-    return { success: "Generator removed." };
+    return {
+      success: "Generator removed.",
+      ...(warning ? { warning } : {}),
+    };
   },
 };

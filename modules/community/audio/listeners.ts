@@ -1,9 +1,10 @@
 import { requireGuildId } from "@lumi/foundation";
 import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
-import type { Interaction, VoiceState } from "discord.js";
+import type { Interaction, VoiceState, GuildMember } from "discord.js";
 import { AudioModuleName } from "./constants.js";
 import { handleAudioInteraction } from "./interactions.js";
 import { getGuildConfig, getGuildQueue, getVoicePlayer } from "./service.js";
+import { destroyVoicePlayer, clearAllVoicePlayers } from "./player.js";
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
 
 export function clearDisconnectTimer(guildId: string): void {
@@ -89,7 +90,32 @@ export const voiceStateListener: ListenerDefinition = {
 export const audioInteractionListener: ListenerDefinition = {
   event: "interactionCreate",
   async handler(interaction: Interaction, services: ModuleServices) {
-    if (!interaction.isButton()) return;
+    if (!interaction.isButton() && !interaction.isStringSelectMenu()) return;
     await handleAudioInteraction(interaction, services);
+  },
+};
+/** Clean up voice player and timers when bot is kicked or leaves a guild */
+export const guildMemberRemoveListener: ListenerDefinition = {
+  event: "guildMemberRemove",
+  async handler(member: GuildMember, services: ModuleServices) {
+    const botId = services.client.user?.id;
+    if (!botId || member.id !== botId) return;
+
+    const guildId = member.guild.id;
+    clearDisconnectTimer(guildId);
+    destroyVoicePlayer(guildId);
+    services.observability.logger.info(
+      `[audio] Cleaned up voice player for guild ${guildId} (bot removed)`,
+    );
+  },
+};
+
+/** Clean up all voice players on bot shutdown */
+export const clientDestroyListener: ListenerDefinition = {
+  event: "clientDestroy",
+  async handler(_client, services: ModuleServices) {
+    clearAllVoicePlayers();
+    disconnectTimers.clear();
+    services.observability.logger.info("[audio] Cleaned up all voice players and timers (shutdown)");
   },
 };

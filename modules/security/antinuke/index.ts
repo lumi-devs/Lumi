@@ -5,7 +5,7 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard, makeInfoCard } from "@lumi/ui";
+import { ephemeralCard, makeInfoCard } from "@lumi/ui";
 import {
   AuditLogEvent,
   type Guild,
@@ -13,6 +13,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { requireGuildId } from "../../shared/guards.js";
 import {
   applyResponse,
   fetchMember,
@@ -142,6 +143,7 @@ const onAuditLogListener: ListenerDefinition = {
     guild: Guild,
     services: ModuleServices,
   ) {
+    if (!services.modules.isEnabled(guild.id, ModuleName)) return;
     const config = await readModuleConfig(
       services,
       guild.id,
@@ -252,22 +254,19 @@ const antinukeCommand: CommandDefinition = {
     .setDescription("Show anti-nuke thresholds and status"),
   requiredPermit: "admin.config",
   async execute(interaction, services) {
-    if (!interaction.guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Anti-nuke status is per server."),
-        ),
-      );
-      return;
-    }
+    const guildId = await requireGuildId(
+      interaction,
+      "Anti-nuke status is per server.",
+    );
+    if (!guildId) return;
     const config = await readModuleConfig(
       services,
-      interaction.guildId,
+      guildId,
       ModuleName,
       AntiNukeConfigSchema,
       ModuleName,
     );
-    const security = await getSecurityConfig(services, interaction.guildId);
+    const security = await getSecurityConfig(services, guildId);
     await interaction.reply(
       ephemeralCard(
         makeInfoCard("☢️ Anti-Nuke", [

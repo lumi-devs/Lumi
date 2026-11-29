@@ -1,9 +1,7 @@
 import { stat } from "node:fs/promises";
+import { isMissingPath } from "@lumi/module-runtime";
 
-export function isMissingPath(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
+export { isMissingPath };
 
 export async function pathExists(path: string): Promise<boolean> {
   try {

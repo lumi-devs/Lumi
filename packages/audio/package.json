@@ -1,0 +1,22 @@
+{
+  "name": "@lumi/audio",
+  "version": "2.0.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "build:native": "gcc -O3 -shared -fPIC -lm -o native/libaudio_dsp.so native/audio_dsp.c",
+    "build": "bun run build:native && tsc",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lumi/foundation": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5"
+  }
+}

@@ -1,3 +1,4 @@
+import { isSnowflake } from "@lumi/foundation";
 import { isPlaceholder } from "./shared.ts";
 
 export function validateBotToken(value: string): string | null {
@@ -24,7 +25,7 @@ export function validateBotToken(value: string): string | null {
 export function validateOwnerIds(value: string): string | null {
   const ids = value.split(/[\s,]+/).filter(Boolean);
   if (ids.length === 0) return "Missing OWNER_IDS.";
-  const invalid = ids.filter((id) => !/^\d{17,20}$/.test(id));
+  const invalid = ids.filter((id) => !isSnowflake(id));
   if (invalid.length > 0) {
     return `OWNER_IDS must be comma-separated Discord user IDs. Invalid: ${invalid.join(", ")}`;
   }

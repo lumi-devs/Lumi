@@ -1,3 +1,4 @@
+import type { AudioQueueStats } from "@lumi/audio";
 import { logger } from "@lumi/foundation";
 import { serverConfig } from "./env.js";
 
@@ -320,7 +321,9 @@ export async function setModuleStateViaRpc(
   return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
 
-export async function invalidateGuildConfig(guildId: string): Promise<void> {
+export async function invalidateGuildConfig(
+  guildId: string,
+): Promise<{ ok: boolean; error?: string }> {
   const result = await rpcRequest(
     `/api/v1/guilds/${encodeURIComponent(guildId)}/config/invalidate`,
     { method: "POST" },
@@ -330,7 +333,9 @@ export async function invalidateGuildConfig(guildId: string): Promise<void> {
       guildId,
       error: result.error,
     });
+    return { ok: false, error: result.error };
   }
+  return { ok: true };
 }
 
 export async function restoreBackupViaRpc(
@@ -347,4 +352,50 @@ export async function restoreBackupViaRpc(
   return result.ok
     ? { ok: true, result: result.data.result }
     : { ok: false, error: `Restore failed: ${result.error}` };
+}
+
+export interface AudioControlRequest {
+  action:
+    | "play"
+    | "pause"
+    | "resume"
+    | "skip"
+    | "skipto"
+    | "stop"
+    | "volume"
+    | "loop"
+    | "shuffle"
+    | "clear"
+    | "move"
+    | "remove";
+  volume?: number;
+  loopMode?: "off" | "track" | "queue";
+  query?: string;
+  position?: number;
+  fromIndex?: number;
+  toIndex?: number;
+  removeIndices?: number[];
+}
+
+export async function getGuildAudioStats(
+  guildId: string,
+): Promise<RpcResult<{ stats: AudioQueueStats | null }>> {
+  return rpcRequest<{ stats: AudioQueueStats | null }>(
+    `/api/v1/guilds/${encodeURIComponent(guildId)}/audio`,
+    { method: "GET" },
+  );
+}
+
+export async function sendGuildAudioControl(
+  guildId: string,
+  control: AudioControlRequest,
+): Promise<RpcResult<{ stats: AudioQueueStats }>> {
+  return rpcRequest<{ stats: AudioQueueStats }>(
+    `/api/v1/guilds/${encodeURIComponent(guildId)}/audio/control`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(control),
+    },
+  );
 }

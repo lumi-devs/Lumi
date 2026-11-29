@@ -86,3 +86,7 @@ export async function deleteTicketOpenSession(
   memory.delete(token);
   await services.helpers.cache.del(key(token)).catch(() => undefined);
 }
+
+export function clearTicketSessions(): void {
+  memory.clear();
+}

@@ -21,6 +21,12 @@ import {
 
 export type HubView = "home" | "modules" | "settings" | "permits" | "addons";
 
+export function parsePermitId(raw: string | undefined): number | null {
+  if (!raw || raw.trim().length === 0) return null;
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 export type HubInteraction =
   | ChatInputCommandInteraction
   | ButtonInteraction

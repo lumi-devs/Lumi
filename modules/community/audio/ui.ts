@@ -18,7 +18,10 @@ import { AudioCustomIds, DefaultAlbumArtwork } from "./constants.js";
 
 export type AudioCardPayload = CardReply;
 
-export function createNowPlayingCard(stats: AudioQueueStats): AudioCardPayload {
+export function createNowPlayingCard(
+  stats: AudioQueueStats,
+  isAutoplay = false,
+): AudioCardPayload {
   const container = new ContainerBuilder();
   const current = stats.currentTrack;
 
@@ -59,86 +62,82 @@ export function createNowPlayingCard(stats: AudioQueueStats): AudioCardPayload {
     )
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `## 📻 Now Playing\n` +
-          `[${current.title}](${current.uri})\n` +
-          `by \`${current.author}\` • ${source}\n\n` +
-          `Duration: \`${formatDuration(current.durationMs)}\` • Requested by ${requesterMention}\n` +
-          `🔊 Volume: \`${stats.volume}%\` • ${loopLabel}`,
+        `## 📻 Now Playing\n[${current.title}](${current.uri})\nby \`${current.author}\` • ${source}\n\nDuration: \`${formatDuration(current.durationMs)}\` • Requested by ${requesterMention}\n🔊 Volume: \`${stats.volume}%\` • ${loopLabel}`,
       ),
     );
 
   container.addSectionComponents(mainSection);
 
   // Row 1: Core Playback Controls
-  const row1Btn1 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.PlayPause)
-    .setLabel(isPaused ? "Resume" : "Pause")
-    .setStyle(isPaused ? ButtonStyle.Success : ButtonStyle.Primary);
-
-  const row1Btn2 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Skip)
-    .setLabel("Skip")
-    .setStyle(ButtonStyle.Primary)
-    .setDisabled(stats.queueLength === 0 && stats.loopMode === "off");
-
-  const row1Btn3 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Stop)
-    .setLabel("Stop")
-    .setStyle(ButtonStyle.Danger);
-
-  const row1Btn4 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Loop)
-    .setLabel(loopLabel)
-    .setStyle(stats.loopMode !== "off" ? ButtonStyle.Success : ButtonStyle.Secondary);
-
   container.addActionRowComponents((builder) =>
-    builder.addComponents(row1Btn1, row1Btn2, row1Btn3, row1Btn4),
+    builder.addComponents(
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.PlayPause)
+        .setLabel(isPaused ? "Resume" : "Pause")
+        .setStyle(isPaused ? ButtonStyle.Success : ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Skip)
+        .setLabel("Skip")
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(stats.queueLength === 0 && stats.loopMode === "off"),
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Stop)
+        .setLabel("Stop")
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Loop)
+        .setLabel(loopLabel)
+        .setStyle(stats.loopMode !== "off" ? ButtonStyle.Success : ButtonStyle.Secondary),
+    ),
   );
 
   // Row 2: Secondary Controls
-  const row2Btn1 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Shuffle)
-    .setLabel("Shuffle")
-    .setStyle(ButtonStyle.Secondary)
-    .setDisabled(stats.queueLength < 2);
-
-  const row2Btn2 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Save)
-    .setLabel("Save Track")
-    .setStyle(ButtonStyle.Secondary)
-    .setEmoji("💾");
-
-  const row2Btn3 = new ButtonBuilder()
-    .setCustomId(AudioCustomIds.Lyrics)
-    .setLabel("Lyrics")
-    .setStyle(ButtonStyle.Secondary)
-    .setEmoji("📜");
-
   container.addActionRowComponents((builder) =>
-    builder.addComponents(row2Btn1, row2Btn2, row2Btn3),
+    builder.addComponents(
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Shuffle)
+        .setLabel("Shuffle")
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(stats.queueLength < 2),
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Save)
+        .setLabel("Save Track")
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji("💾"),
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Lyrics)
+        .setLabel("Lyrics")
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji("📜"),
+      new ButtonBuilder()
+        .setCustomId(AudioCustomIds.Autoplay)
+        .setLabel(isAutoplay ? "Autoplay: On" : "Autoplay: Off")
+        .setStyle(isAutoplay ? ButtonStyle.Success : ButtonStyle.Secondary)
+        .setEmoji("📻"),
+    ),
   );
 
   // Row 3: Similar Songs Select Menu
-  const selectMenu = new StringSelectMenuBuilder()
-    .setCustomId(AudioCustomIds.Similar)
-    .setPlaceholder("✨ Queue similar recommendations...")
-    .addOptions(
-      {
-        label: `More by ${current.author.slice(0, 50)}`,
-        value: `artist_${current.id}`,
-        description: "Search and queue more tracks by this artist",
-        emoji: "🎵",
-      },
-      {
-        label: "Recommended Mix",
-        value: `rec_${current.id}`,
-        description: "Queue top related recommendation stream",
-        emoji: "✨",
-      },
-    );
-
   container.addActionRowComponents((builder) =>
-    builder.addComponents(selectMenu),
+    builder.addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(AudioCustomIds.Similar)
+        .setPlaceholder("✨ Queue similar recommendations...")
+        .addOptions(
+          {
+            label: `More by ${current.author.slice(0, 50)}`,
+            value: `artist_${current.id}`,
+            description: "Search and queue more tracks by this artist",
+            emoji: "🎵",
+          },
+          {
+            label: "Recommended Mix",
+            value: `rec_${current.id}`,
+            description: "Queue top related recommendation stream",
+            emoji: "✨",
+          },
+        ),
+    ),
   );
 
   return {
@@ -251,16 +250,18 @@ export function createQueueCard(
     ? `**Now Playing:** [${stats.currentTrack.title}](${stats.currentTrack.uri}) (\`${formatDuration(stats.currentTrack.durationMs)}\`)\n\n`
     : "No track currently playing.\n\n";
 
-  let trackList = "";
+  let trackList: string;
   if (currentTracks.length === 0 && !stats.currentTrack) {
     trackList = "Queue is empty. Use `/play <query>` to queue tracks.";
+  } else if (currentTracks.length === 0) {
+    trackList = "";
   } else {
-    trackList = currentTracks
-      .map(
-        (t, idx) =>
-          `\`${startIndex + idx + 1}.\` [${t.title}](${t.uri}) - \`${formatDuration(t.durationMs)}\` (by <@${t.requesterId}>)`,
-      )
-      .join("\n");
+    const lines = new Array<string>(currentTracks.length);
+    for (let i = 0; i < currentTracks.length; i++) {
+      const t = currentTracks[i];
+      lines[i] = `\`${startIndex + i + 1}.\` [${t.title}](${t.uri}) - \`${formatDuration(t.durationMs)}\` (by <@${t.requesterId}>) `;
+    }
+    trackList = lines.join("\n");
   }
 
   const loopLabel =
@@ -274,27 +275,24 @@ export function createQueueCard(
 
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      `## 📑 Server Music Queue\n` +
-        `${currentDesc}**Up Next:**\n${trackList}\n\n` +
-        `Page \`${currentPage}/${totalPages}\` • Total Tracks: \`${stats.queueLength}\` • Queue Duration: \`${formatDuration(totalDuration)}\` • ${loopLabel}`,
+      `## 📑 Server Music Queue\n${currentDesc}**Up Next:**\n${trackList}\n\nPage \`${currentPage}/${totalPages}\` • Total Tracks: \`${stats.queueLength}\` • Queue Duration: \`${formatDuration(totalDuration)}\` • ${loopLabel}`,
     ),
   );
 
   if (totalPages > 1) {
-    const prevBtn = new ButtonBuilder()
-      .setCustomId(`audio:queue_prev_${currentPage - 1}`)
-      .setLabel("◀ Previous")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(currentPage <= 1);
-
-    const nextBtn = new ButtonBuilder()
-      .setCustomId(`audio:queue_next_${currentPage + 1}`)
-      .setLabel("Next ▶")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(currentPage >= totalPages);
-
     container.addActionRowComponents((builder) =>
-      builder.addComponents(prevBtn, nextBtn),
+      builder.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`audio:queue_prev_${currentPage - 1}`)
+          .setLabel("◀ Previous")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(currentPage <= 1),
+        new ButtonBuilder()
+          .setCustomId(`audio:queue_next_${currentPage + 1}`)
+          .setLabel("Next ▶")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(currentPage >= totalPages),
+      ),
     );
   }
 

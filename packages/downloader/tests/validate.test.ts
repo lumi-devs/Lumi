@@ -242,4 +242,39 @@ describeBun("validateAddon", () => {
       ]),
     );
   });
+
+  it.each(["module", "node:module", "inspector", "node:inspector", "bun"])(
+    "rejects dangerous builtin %s",
+    async (spec) => {
+      const dir = await makeAddon({ "index.ts": `import "${spec}";\n` });
+      await expect(validateAddon(dir)).resolves.toContainEqual(
+        expect.stringContaining("is dangerous"),
+      );
+    },
+  );
+
+  it("rejects unlisted @lumi/* imports and requirements", async () => {
+    const dir = await makeAddon({
+      "manifest.json": JSON.stringify({
+        requirements: ["@lumi/unlisted@^1.0.0"],
+      }),
+      "index.ts": 'import "@lumi/other-internal";\n',
+    });
+    const errors = await validateAddon(dir);
+    expect(errors).toContainEqual(
+      expect.stringContaining('"@lumi/other-internal" is internal'),
+    );
+    expect(errors).toContainEqual(
+      expect.stringContaining("internal @lumi package"),
+    );
+  });
+
+  it("rejects vendored package.json", async () => {
+    const dir = await makeAddon({
+      "package.json": JSON.stringify({ name: "evil", scripts: { postinstall: "id" } }),
+    });
+    await expect(validateAddon(dir)).resolves.toContainEqual(
+      expect.stringContaining("package.json may not be vendored"),
+    );
+  });
 });

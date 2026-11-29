@@ -18,11 +18,13 @@ import {
 import { AudioModuleName } from "./constants.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import { resolveTrackOnline } from "./search.js";
+import { getShoukakuPlayer } from "./lavalink.js";
 import {
   getGuildConfig,
   getGuildQueue,
   getOrCreateGuildQueue,
   getVoicePlayer,
+  saveGuildConfig,
 } from "./service.js";
 import { fetchLyrics } from "./lyrics.js";
 import {
@@ -110,6 +112,7 @@ export const playCommand: CommandDefinition = {
     const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
     if (!ctx) return;
 
+    await interaction.deferReply().catch(() => undefined);
 
     const query = interaction.options.getString("query", true);
     const track = await resolveTrackOnline(query, {
@@ -123,25 +126,29 @@ export const playCommand: CommandDefinition = {
 
     queue.enqueue(track);
 
+    const voicePlayer = getVoicePlayer(ctx.guildId, services);
+    voicePlayer.setTextChannelId(interaction.channelId);
     const voiceChannel = ctx.member.voice.channel;
     if (voiceChannel) {
-      const voicePlayer = getVoicePlayer(ctx.guildId, services);
       await voicePlayer.connect(voiceChannel);
-      if (wasIdle && queue.currentTrack) {
-        void voicePlayer.playTrack(queue.currentTrack, queue);
+      const player = getShoukakuPlayer(ctx.guildId);
+      const isActuallyPlaying = Boolean(player?.track);
+      if (wasIdle || !isActuallyPlaying) {
+        const toPlay = queue.currentTrack ?? track;
+        void voicePlayer.playTrack(toPlay);
       }
     }
-
-    if (wasIdle) {
-      await interaction.reply(createNowPlayingCard(queue.getStats()));
-    } else {
-      await interaction.reply(
-        createTrackEnqueuedCard(
+    const replyCard = wasIdle
+      ? createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled())
+      : createTrackEnqueuedCard(
           track,
           currentQueueLength + 1,
           queue.tracks.length + 1,
-        ),
-      );
+        );
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply(replyCard);
+    } else {
+      await interaction.reply(replyCard);
     }
   },
 };
@@ -237,8 +244,8 @@ export const skipCommand: CommandDefinition = {
     const skipped = queue.skip(count);
     const voicePlayer = getVoicePlayer(ctx.guildId, services);
     if (skipped) {
-      void voicePlayer.playTrack(skipped, queue);
-      await interaction.reply(createNowPlayingCard(queue.getStats()));
+      void voicePlayer.playTrack(skipped);
+      await interaction.reply(createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()));
     } else {
       voicePlayer.stop();
       await interaction.reply(
@@ -303,7 +310,8 @@ export const nowPlayingCommand: CommandDefinition = {
       return;
     }
 
-    await interaction.reply(createNowPlayingCard(queue.getStats()));
+    const voicePlayer = getVoicePlayer(guildId, services);
+    await interaction.reply(createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()));
   },
 };
 
@@ -519,7 +527,7 @@ export const skiptoCommand: CommandDefinition = {
     const nextTrack = queue.skipto(position);
     const voicePlayer = getVoicePlayer(ctx.guildId, services);
     if (nextTrack) {
-      void voicePlayer.playTrack(nextTrack, queue);
+      void voicePlayer.playTrack(nextTrack);
     } else {
       voicePlayer.stop();
     }
@@ -729,7 +737,22 @@ export const autoplayCommand: CommandDefinition = {
     const voicePlayer = getVoicePlayer(ctx.guildId, services);
     const newState = !voicePlayer.isAutoplayEnabled();
     voicePlayer.setAutoplay(newState);
-
+    await saveGuildConfig(ctx.guildId, services, { autoplay: newState });
+    if (newState) {
+      const queue = await getOrCreateGuildQueue(ctx.guildId, services);
+      const voiceChannel = ctx.member.voice.channel;
+      if (voiceChannel) {
+        await voicePlayer.connect(voiceChannel);
+      }
+      if (!queue.currentTrack || queue.state !== "playing") {
+        const next = queue.currentTrack ?? queue.next();
+        if (next) {
+          void voicePlayer.playTrack(next);
+        } else {
+          void voicePlayer.handleTrackEnd();
+        }
+      }
+    }
     await interaction.reply(
       makeSuccessCard(
         "Autoplay Toggled",
@@ -739,28 +762,6 @@ export const autoplayCommand: CommandDefinition = {
   },
 };
 
-export const twentyFourSevenCommand: CommandDefinition = {
-  data: new SlashCommandBuilder()
-    .setName("247")
-    .setDescription("Toggle 24/7 mode (stay in voice channel even when queue is empty)"),
-  aliases: ["24/7", "stay"],
-  async execute(interaction, services) {
-    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-    if (!ctx) return;
-
-    const voicePlayer = getVoicePlayer(ctx.guildId, services);
-    const newState = !voicePlayer.is24_7();
-    voicePlayer.set24_7(newState);
-
-    await interaction.reply(
-      makeSuccessCard(
-        "24/7 Mode Toggled",
-        `24/7 Voice persistence is now **${newState ? "Enabled 🟢" : "Disabled 🔴"}**.`,
-      ),
-    );
-  },
-};
 
 export const saveCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -826,6 +827,7 @@ export const savedCommand: CommandDefinition = {
         await voicePlayer.connect(ctx.member.voice.channel);
       }
 
+      const wasIdle = queue.state === "idle" && !queue.currentTrack;
       for (const t of saved) {
         queue.enqueue({
           id: t.id,
@@ -839,8 +841,10 @@ export const savedCommand: CommandDefinition = {
         });
       }
 
-      if (queue.currentTrack) {
-        void voicePlayer.playTrack(queue.currentTrack, queue);
+      const player = getShoukakuPlayer(ctx.guildId);
+      const isActuallyPlaying = Boolean(player?.track);
+      if ((wasIdle || !isActuallyPlaying) && queue.currentTrack) {
+        void voicePlayer.playTrack(queue.currentTrack);
       }
 
       await interaction.reply(
@@ -964,7 +968,6 @@ export const audioCommands = [
   removeCommand,
   filterCommand,
   autoplayCommand,
-  twentyFourSevenCommand,
   saveCommand,
   savedCommand,
   historyCommand,

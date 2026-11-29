@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { createModuleHandler } from "../../src/core/rpcRoutes.ts";
+import { createModuleHandler } from "../../src/core/rpc/guilds.ts";
 
 function request(body: unknown, method = "POST", remoteAddress = "127.0.0.1") {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]) as never as {
@@ -32,9 +32,10 @@ function response() {
 }
 
 describe("createModuleHandler", () => {
-  it("resyncs guild commands after applying a module state change", async () => {
+  it("resyncs guild commands and invalidates cache after applying a module state change", async () => {
     const setEnabled = vi.fn(async () => {});
     const syncCommands = vi.fn(async () => {});
+    const invalidate = vi.fn(async () => {});
     const handler = createModuleHandler({
       moduleLoader: {
         listGlobal: () => [{ name: "demo" }] as never,
@@ -42,6 +43,7 @@ describe("createModuleHandler", () => {
         isEnabled: () => false,
       },
       syncCommands,
+      invalidation: { invalidate },
       token: undefined,
     });
 
@@ -50,6 +52,7 @@ describe("createModuleHandler", () => {
 
     expect(setEnabled).toHaveBeenCalledWith("demo", "123", false);
     expect(syncCommands).toHaveBeenCalledWith("123");
+    expect(invalidate).toHaveBeenCalledWith("modules", ["123:demo:0"]);
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toEqual({ module: "demo", enabled: false });
   });

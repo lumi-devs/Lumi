@@ -155,6 +155,12 @@ export class PermitRepository {
     permitId: number,
     data: PermitUpdate,
   ): Promise<PermitWithAssignments | null> {
+    const existing = await this.prisma.permit.findUnique({
+      where: { id: permitId },
+      select: { builtin: true },
+    });
+    if (!existing || existing.builtin) return null;
+
     const update: Prisma.PermitUpdateInput = {};
     if (data.name !== undefined) update.name = data.name;
     if (data.nodes !== undefined) {

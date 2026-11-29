@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { logger } from "@lumi/foundation";
 import type { Redis } from "ioredis";
 
 export interface CacheFacade {
@@ -27,10 +28,13 @@ const ReleaseLockScript =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 const IncrTtlScript =
-  "local val = redis.call('INCRBY', KEYS[1], ARGV[1]); if val == tonumber(ARGV[1]) then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end; return val";
+  "local val = redis.call('INCRBY', KEYS[1], ARGV[1]); if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end; return val";
 interface Flight {
   promise: Promise<unknown>;
 }
+
+const BreakerThreshold = 5;
+const BreakerCooldownMs = 30_000;
 
 /**
  * Raw Redis JSON facade used by modules and by cross-process coordination
@@ -41,10 +45,72 @@ interface Flight {
  */
 export function createCacheFacade(redis: Redis | undefined): CacheFacade {
   const flights = new Map<string, Flight>();
+  const generations = new Map<string, number>();
+  let breakerFailures = 0;
+  let breakerOpenUntil = 0;
+
+  function canUseRedis(): boolean {
+    if (!redis) return false;
+    return Date.now() >= breakerOpenUntil;
+  }
+
+  function recordRedisSuccess(): void {
+    breakerFailures = 0;
+    breakerOpenUntil = 0;
+  }
+
+  function recordRedisFailure(operation: string, error: unknown): void {
+    breakerFailures += 1;
+    if (breakerFailures >= BreakerThreshold) {
+      breakerOpenUntil = Date.now() + BreakerCooldownMs;
+    }
+    logger.warn("cache facade redis operation failed", {
+      operation,
+      failures: breakerFailures,
+      error,
+    });
+  }
+
+  function invalidateFlight(key: string): void {
+    if (flights.has(key)) {
+      flights.delete(key);
+    }
+    if (generations.has(key)) {
+      generations.set(key, (generations.get(key) ?? 0) + 1);
+    }
+  }
 
   async function getRaw(key: string): Promise<string | null> {
     if (!redis) return null;
     return redis.get(key);
+  }
+
+  async function incrementBy(
+    key: string,
+    amount: number,
+    ttlMs?: number,
+  ): Promise<number> {
+    if (!redis) return 0;
+    if (!ttlMs) return redis.incrby(key, amount);
+    const result = await redis.eval(
+      IncrTtlScript,
+      1,
+      key,
+      amount,
+      Math.max(1, ttlMs),
+    );
+    return Number(result);
+  }
+
+  async function updateSet(
+    op: "sadd" | "srem",
+    key: string,
+    members: string | readonly string[],
+  ): Promise<number> {
+    if (!redis) return 0;
+    const values = typeof members === "string" ? [members] : [...members];
+    if (values.length === 0) return 0;
+    return op === "sadd" ? redis.sadd(key, ...values) : redis.srem(key, ...values);
   }
 
   const facade: CacheFacade = {
@@ -62,6 +128,7 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       return getRaw(key);
     },
     async set(key, value, ttlMs) {
+      invalidateFlight(key);
       if (!redis) return;
       const payload = JSON.stringify(value);
       if (ttlMs === undefined) {
@@ -71,6 +138,7 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       await redis.set(key, payload, "PX", Math.max(1, ttlMs));
     },
     async setString(key, value, ttlMs) {
+      invalidateFlight(key);
       if (!redis) return;
       if (ttlMs === undefined) {
         await redis.set(key, value);
@@ -79,6 +147,7 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       await redis.set(key, value, "PX", Math.max(1, ttlMs));
     },
     async del(key) {
+      invalidateFlight(key);
       if (!redis) return;
       await redis.del(key);
     },
@@ -90,14 +159,34 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       const existing = flights.get(key);
       if (existing) return existing.promise as Promise<T | null>;
 
+      const generation = (generations.get(key) ?? 0) + 1;
+      generations.set(key, generation);
+
       const run = (async (): Promise<T | null> => {
-        const cached = await facade.get<T>(key);
-        if (cached !== null) return cached;
+        if (canUseRedis()) {
+          try {
+            const cached = await facade.get<T>(key);
+            recordRedisSuccess();
+            if (cached !== null) return cached;
+          } catch (error) {
+            recordRedisFailure("getOrLoad.get", error);
+          }
+        }
 
         const loaded = await loader();
         if (loaded === null || loaded === undefined) return null;
 
-        await facade.set(key, loaded, ttlMs);
+        if (generations.get(key) === generation && canUseRedis()) {
+          try {
+            if (redis) {
+              const payload = JSON.stringify(loaded);
+              await redis.set(key, payload, "PX", Math.max(1, ttlMs));
+              recordRedisSuccess();
+            }
+          } catch (error) {
+            recordRedisFailure("getOrLoad.set", error);
+          }
+        }
         return loaded;
       })();
 
@@ -106,6 +195,7 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
         return await run;
       } finally {
         if (flights.get(key)?.promise === run) flights.delete(key);
+        if (generations.get(key) === generation) generations.delete(key);
       }
     },
     async setNx(key, value, ttlMs) {
@@ -120,40 +210,16 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       return result === "OK";
     },
     async incr(key, ttlMs) {
-      if (!redis) return 0;
-      if (!ttlMs) return redis.incr(key);
-      const result = await redis.eval(
-        IncrTtlScript,
-        1,
-        key,
-        1,
-        Math.max(1, ttlMs),
-      );
-      return Number(result);
+      return incrementBy(key, 1, ttlMs);
     },
     async incrBy(key, amount, ttlMs) {
-      if (!redis) return 0;
-      if (!ttlMs) return redis.incrby(key, amount);
-      const result = await redis.eval(
-        IncrTtlScript,
-        1,
-        key,
-        amount,
-        Math.max(1, ttlMs),
-      );
-      return Number(result);
+      return incrementBy(key, amount, ttlMs);
     },
     async sAdd(key, members) {
-      if (!redis) return 0;
-      const values = typeof members === "string" ? [members] : [...members];
-      if (values.length === 0) return 0;
-      return redis.sadd(key, ...values);
+      return updateSet("sadd", key, members);
     },
     async sRem(key, members) {
-      if (!redis) return 0;
-      const values = typeof members === "string" ? [members] : [...members];
-      if (values.length === 0) return 0;
-      return redis.srem(key, ...values);
+      return updateSet("srem", key, members);
     },
     async sMembers(key) {
       if (!redis) return [];
@@ -176,7 +242,14 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       );
       if (acquired !== "OK") return null;
       return async () => {
-        await redis.eval(ReleaseLockScript, 1, lockKey, token);
+        try {
+          await redis.eval(ReleaseLockScript, 1, lockKey, token);
+        } catch (error) {
+          logger.error("cache facade lock release failed", {
+            key: lockKey,
+            error,
+          });
+        }
       };
     },
   };

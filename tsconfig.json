@@ -36,7 +36,8 @@
       "@lumi/cron": ["./packages/cron/src"],
       "@lumi/module-kit": ["./packages/module-kit/src"],
       "@lumi/module-runtime": ["./packages/module-runtime/src"],
-      "@lumi/downloader": ["./packages/downloader/src"]
+      "@lumi/downloader": ["./packages/downloader/src"],
+      "@lumi/audio": ["./packages/audio/src"]
     }
   },
   "exclude": ["node_modules", "dist", "build", "apps/dashboard"]

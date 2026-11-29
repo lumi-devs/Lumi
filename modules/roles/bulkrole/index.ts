@@ -15,9 +15,10 @@ import {
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import {
   botMember,
-  canBotManageGuildRole,
+  canManageGuildRole,
   canManageRolesCommand,
   parseRoleIds,
+  resolveActorMember,
   roleMentions,
 } from "../../shared/roles.js";
 import { BulkRoleConfigSchema } from "./config.js";
@@ -268,7 +269,12 @@ const bulkRoleCommand: CommandDefinition = {
         );
         return;
       }
-      const hierarchy = canBotManageGuildRole(guild, bot, guildRole);
+      const actor = await resolveActorMember(
+        guild,
+        interaction.user.id,
+        interaction.member,
+      );
+      const hierarchy = canManageGuildRole(guild, bot, actor, guildRole);
       if (!hierarchy.allowed && !dryRun) {
         await interaction.reply(
           ephemeralCard(makeErrorCard("Cannot Manage Role", hierarchy.reason)),

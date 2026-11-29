@@ -5,7 +5,6 @@ export function createSecurityHelpers(ctx: DbContext) {
   const model = ctx.prisma.securityBackup;
 
   return {
-    available: true,
     async createBackup(args: {
       guildId: string;
       reason: string;

@@ -16,7 +16,7 @@ import { createStatsHelpers } from "./helpers/stats.js";
 import { createTicketsHelpers } from "./helpers/tickets.js";
 import { createUtilityHelpers } from "./helpers/utility.js";
 import { createVerificationHelpers } from "./helpers/verification.js";
-
+import { createAudioHelpers } from "./helpers/audio.js";
 let defaultPool: Pool | null = null;
 let defaultPrisma: PrismaClient | null = null;
 
@@ -93,6 +93,7 @@ export function createDbHelpers(redis?: Redis) {
     verification: createVerificationHelpers(ctx),
     utility: createUtilityHelpers(ctx),
     moderation: createModerationHelpers(ctx),
+    audio: createAudioHelpers(prisma, redis),
     moduleData: createModuleDataHelpers(ctx),
   };
 }
@@ -124,4 +125,5 @@ export type {
   ModuleDataQuery,
   ModuleDataSetOptions,
 } from "./helpers/moduleData.js";
+export type { AudioTrackRecord } from "./helpers/audio.js";
 export type { StatsSeriesPoint, StatsSnapshotCounts } from "./helpers/stats.js";

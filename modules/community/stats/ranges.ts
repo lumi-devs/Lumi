@@ -1,4 +1,8 @@
 import {
+  formatDurationMinutes,
+  parseDuration,
+} from "../../shared/duration.js";
+import {
   DefaultLookback,
   type Lookback,
   LookbackValues,
@@ -25,27 +29,7 @@ export interface TimedValue {
   value: number;
 }
 
-export function parseDuration(input: string | null | undefined): number | null {
-  if (typeof input !== "string") return null;
-  const match = /^\s*(\d+(?:\.\d+)?)\s*(s|m|h|d|w)\s*$/i.exec(input);
-  if (!match) return null;
-  const amount = Number(match[1]);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  switch (match[2]?.toLowerCase()) {
-    case "s":
-      return Math.round(amount * SecondMs);
-    case "m":
-      return Math.round(amount * MinuteMs);
-    case "h":
-      return Math.round(amount * HourMs);
-    case "d":
-      return Math.round(amount * DayMs);
-    case "w":
-      return Math.round(amount * 7 * DayMs);
-    default:
-      return null;
-  }
-}
+export { formatDurationMinutes as formatDuration, parseDuration };
 
 export function clampLookbackMs(ms: number): number {
   if (!Number.isFinite(ms) || ms <= 0) return LookbackMs[DefaultLookback];
@@ -252,17 +236,6 @@ export function rankOf(
     if (value > target) ahead++;
   }
   return { rank: ahead + 1, total };
-}
-
-export function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0m";
-  const totalMinutes = Math.round(seconds / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) {
-    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-  }
-  return `${minutes}m`;
 }
 
 export function formatCount(value: number): string {

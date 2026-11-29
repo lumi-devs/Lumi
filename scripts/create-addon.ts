@@ -85,7 +85,7 @@ function main(): void {
 
   fs.writeFileSync(
     path.join(targetDir, "manifest.json"),
-    JSON.stringify(manifest, null, 2) + "\n",
+    `${JSON.stringify(manifest, null, 2)}\n`,
   );
 
   const indexSource = `import { defineModule } from "@lumi/module-kit";

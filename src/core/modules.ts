@@ -5,6 +5,7 @@ import {
   createScopedDataStore,
 } from "@lumi/module-kit";
 import type { LoadedModule, ModuleLoader } from "@lumi/module-runtime";
+import type { InvalidationBus } from "@lumi/redis";
 import type {
   Client,
   RESTPostAPIApplicationCommandsJSONBody,
@@ -127,6 +128,7 @@ export interface ModuleHostOptions {
   services: BotServices;
   logger: ModuleHostLogger;
   syncCommands: () => Promise<void>;
+  invalidation?: Pick<InvalidationBus, "subscribe">;
 }
 
 function guildIdFrom(args: unknown[]): string | null {
@@ -136,11 +138,15 @@ function guildIdFrom(args: unknown[]): string | null {
       id?: unknown;
       guildId?: unknown;
       guild?: { id?: unknown };
+      message?: { guildId?: unknown; guild?: { id?: unknown } };
       ownerId?: unknown;
       roles?: unknown;
     };
     if (typeof value.guildId === "string") return value.guildId;
     if (typeof value.guild?.id === "string") return value.guild.id;
+    if (typeof value.message?.guildId === "string") return value.message.guildId;
+    if (typeof value.message?.guild?.id === "string")
+      return value.message.guild.id;
     if (
       typeof value.id === "string" &&
       ("ownerId" in value || "roles" in value)
@@ -165,9 +171,29 @@ export class ModuleHost implements AddonRuntime {
     (...args: unknown[]) => void
   >();
   private readonly options: ModuleHostOptions;
+  private unsubscribeInvalidation?: () => void;
 
   constructor(options: ModuleHostOptions) {
     this.options = options;
+    this.unsubscribeInvalidation = options.invalidation?.subscribe(
+      "modules",
+      (keys) => {
+        for (const key of keys) {
+          const [guildId, moduleName, flag] = key.split(":");
+          if (!guildId || !moduleName || (flag !== "0" && flag !== "1")) {
+            continue;
+          }
+          void this.options.loader
+            .setEnabled(moduleName, guildId, flag === "1")
+            .catch((error) => {
+              this.options.logger.error(
+                "Failed to apply module invalidation",
+                { guildId, moduleName, error },
+              );
+            });
+        }
+      },
+    );
   }
 
   addStatic(commands: BuiltinCommandDefinition[]): void {
@@ -195,12 +221,30 @@ export class ModuleHost implements AddonRuntime {
       throw new Error(`Add-on "${name}" was not discovered.`);
     }
 
-    await this.options.loader.loadAll(
-      [target],
+    const loaded = await this.options.loader.loadOne(
+      target,
       servicesForModule(this.options.services),
     );
-    const loaded = this.options.loader.getModule(target.manifest.name);
-    if (loaded) this.attach(loaded);
+    if (!loaded) {
+      throw new Error(`Add-on "${name}" failed to load.`);
+    }
+    const disabledRows =
+      await this.options.services.prisma?.guildModule.findMany({
+        where: { module: loaded.manifest.name, enabled: false },
+        select: { guildId: true },
+      });
+    if (disabledRows) {
+      await Promise.all(
+        disabledRows.map((row) =>
+          this.options.loader.setEnabled(
+            loaded.manifest.name,
+            row.guildId,
+            false,
+          ),
+        ),
+      );
+    }
+    this.attach(loaded);
     await this.options.syncCommands();
   }
 
@@ -217,6 +261,8 @@ export class ModuleHost implements AddonRuntime {
   }
 
   async unloadAll(): Promise<void> {
+    this.unsubscribeInvalidation?.();
+    this.unsubscribeInvalidation = undefined;
     const names = this.options.loader
       .listAll()
       .map((module) => module.manifest.name);
@@ -248,7 +294,25 @@ export class ModuleHost implements AddonRuntime {
     this.detach(target.manifest.name);
     await this.options.loader.reload(target.manifest.name);
     const loaded = this.options.loader.getModule(target.manifest.name);
-    if (loaded) this.attach(loaded);
+    if (loaded) {
+      const disabledRows =
+        await this.options.services.prisma?.guildModule.findMany({
+          where: { module: loaded.manifest.name, enabled: false },
+          select: { guildId: true },
+        });
+      if (disabledRows) {
+        await Promise.all(
+          disabledRows.map((row) =>
+            this.options.loader.setEnabled(
+              loaded.manifest.name,
+              row.guildId,
+              false,
+            ),
+          ),
+        );
+      }
+      this.attach(loaded);
+    }
     await this.options.syncCommands();
   }
 
@@ -276,15 +340,9 @@ export class ModuleHost implements AddonRuntime {
           ),
         );
       };
-      if (listener.once) {
-        const binding = { once: true, handler: wrapped };
-        this.addEventListener(event, binding);
-        disposers.push(() => this.removeEventListener(event, binding));
-      } else {
-        const binding = { once: false, handler: wrapped };
-        this.addEventListener(event, binding);
-        disposers.push(() => this.removeEventListener(event, binding));
-      }
+      const binding = { once: Boolean(listener.once), handler: wrapped };
+      this.addEventListener(event, binding);
+      disposers.push(() => this.removeEventListener(event, binding));
     }
     this.disposers.set(moduleName, disposers);
 

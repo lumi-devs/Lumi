@@ -2,10 +2,11 @@ import { fail } from "@sveltejs/kit";
 import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
-import { invalidateModuleCatalog, moduleCatalog } from "#lib/server/modules.js";
+import {
+  moduleCatalog,
+  setGuildModuleEnabled,
+} from "#lib/server/modules.js";
 import { getPrisma } from "#lib/server/prisma.js";
-import { setModuleStateViaRpc } from "#lib/server/rpc.js";
-import { ensureGuild } from "#lib/server/settings.js";
 import { checkbox, formString, parseInput } from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -74,18 +75,11 @@ export const actions: Actions = {
     if (!module) return fail(404, { error: "That module is not available." });
 
     const enabled = checkbox(data, "enabled");
-    await ensureGuild(guildId);
-    await getPrisma().guildModule.upsert({
-      where: { guildId_module: { guildId, module: parsed.data.module } },
-      update: { enabled },
-      create: { guildId, module: parsed.data.module, enabled },
-    });
-    const sync = await setModuleStateViaRpc(
+    const { warning } = await setGuildModuleEnabled(
       guildId,
       parsed.data.module,
       enabled,
     );
-    await invalidateModuleCatalog(guildId);
     await recordAudit({
       guildId,
       userId,
@@ -96,11 +90,7 @@ export const actions: Actions = {
     });
     return {
       success: `${module.displayName} ${enabled ? "enabled" : "disabled"}.`,
-      ...(sync.ok
-        ? {}
-        : {
-            warning: `${sync.error ?? "The bot did not apply the change."} It will apply on the next bot restart.`,
-          }),
+      ...(warning ? { warning } : {}),
     };
   },
 

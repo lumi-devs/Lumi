@@ -19,6 +19,7 @@ import { getTempVcConfig, isModuleEnabled } from "./config.js";
 import { handleTempVcInteraction } from "./interactions.js";
 import {
   buildControlPanelForChannel,
+  clearLocalCreateCooldowns,
   sweepExpiredTempChannels,
   TempVcConfigSchema,
 } from "./panel.js";
@@ -166,6 +167,7 @@ const tempvcModule: ModuleDefinition = defineModule({
     return [];
   },
   async onUnload(services) {
+    clearLocalCreateCooldowns();
     services.observability.logger.info("[tempvc] Module unloaded");
   },
 });

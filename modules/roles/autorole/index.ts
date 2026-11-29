@@ -15,9 +15,12 @@ import {
 import { type GuildMember, type Role, SlashCommandBuilder } from "discord.js";
 import {
   addMemberRoles,
+  botMember,
+  canManageGuildRole,
   canManageRolesCommand,
   fetchMember,
   parseRoleIds,
+  resolveActorMember,
   roleMentions,
 } from "../../shared/roles.js";
 import {
@@ -198,6 +201,28 @@ const autoroleCommand: CommandDefinition = {
           ),
         );
         return;
+      }
+      const bot = await botMember(guild);
+      const actor = await resolveActorMember(
+        guild,
+        interaction.user.id,
+        interaction.member,
+      );
+      for (const roleId of roleIds) {
+        const role = guild.roles.cache.get(roleId);
+        if (!role) continue;
+        const decision = canManageGuildRole(guild, bot, actor, role);
+        if (!decision.allowed) {
+          await interaction.reply(
+            ephemeralCard(
+              makeErrorCard(
+                "Cannot Manage Role",
+                `<@&${roleId}>: ${decision.reason}`,
+              ),
+            ),
+          );
+          return;
+        }
       }
       const delay = interaction.options.getInteger("delay");
       const next = {

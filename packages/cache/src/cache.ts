@@ -68,13 +68,59 @@ interface LoadFlight<T> {
 const DELETE_IF_VALUE_SCRIPT =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
-interface CacheState<T> {
-  l1: Map<string, L1Entry<T>>;
-  flights: Map<string, LoadFlight<T>>;
-  loadGenerations: Map<string, number>;
+function applyJitter(ttlMs: number): number {
+  const factor = 0.9 + Math.random() * 0.2;
+  return Math.max(1, Math.round(ttlMs * factor));
 }
 
-export class Cache<T = unknown> implements NamespacedCache<T> {
+class CircuitBreaker {
+  private failures = 0;
+  private state: "closed" | "open" | "half-open" = "closed";
+  private openedAt = 0;
+
+  constructor(
+    private readonly failureThreshold = 5,
+    private readonly resetTimeoutMs = 30_000,
+  ) {}
+
+  async execute<R>(
+    operation: string,
+    fn: () => Promise<R>,
+    fallback: R,
+  ): Promise<R> {
+    if (this.state === "open") {
+      if (Date.now() - this.openedAt < this.resetTimeoutMs) {
+        return fallback;
+      }
+      this.state = "half-open";
+    }
+
+    try {
+      const result = await fn();
+      this.failures = 0;
+      this.state = "closed";
+      return result;
+    } catch (error) {
+      this.failures += 1;
+      if (
+        this.state === "half-open" ||
+        this.failures >= this.failureThreshold
+      ) {
+        this.state = "open";
+        this.openedAt = Date.now();
+      }
+      logger.warn("cache redis operation failed", {
+        operation,
+        state: this.state,
+        failures: this.failures,
+        error,
+      });
+      return fallback;
+    }
+  }
+}
+
+class CacheCore<T> {
   private readonly redis: CacheRedis;
   private readonly invalidation: InvalidationBus;
   private readonly metrics?: CacheMetrics;
@@ -84,14 +130,13 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
   private readonly l1MaxTtlMs: number;
   private readonly codec: Codec<T>;
 
-  private readonly l1: Map<string, L1Entry<T>>;
-  private readonly flights: Map<string, LoadFlight<T>>;
-  private readonly loadGenerations: Map<string, number>;
+  readonly l1 = new Map<string, L1Entry<T>>();
+  readonly flights = new Map<string, LoadFlight<T>>();
+  private readonly loadGenerations = new Map<string, number>();
+  private invalidationEpoch = 0;
+  private readonly circuitBreaker = new CircuitBreaker();
 
-  private namespacePrefix = "";
-  private label = "default";
-
-  constructor(options: CacheOptions, shared?: CacheState<T>) {
+  constructor(options: CacheOptions) {
     this.redis = options.redis;
     this.invalidation = options.invalidation;
     this.metrics = options.metrics;
@@ -100,17 +145,7 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     this.l1MaxSize = options.l1MaxSize ?? 10_000;
     this.l1MaxTtlMs = options.l1MaxTtlMs ?? options.defaultTtlMs ?? 60_000;
     this.codec = createCodec<T>();
-
-    if (shared) {
-      this.l1 = shared.l1;
-      this.flights = shared.flights;
-      this.loadGenerations = shared.loadGenerations;
-    } else {
-      this.l1 = new Map();
-      this.flights = new Map();
-      this.loadGenerations = new Map();
-      this.setupInvalidationHandlers();
-    }
+    this.setupInvalidationHandlers();
   }
 
   private setupInvalidationHandlers(): void {
@@ -119,35 +154,10 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     });
 
     this.invalidation.onResync(() => {
+      this.invalidationEpoch += 1;
       this.l1.clear();
       for (const fullKey of this.flights.keys()) this.markDiscarded(fullKey);
     });
-  }
-
-  namespace(name: string): NamespacedCache<T> {
-    const child = new Cache<T>(
-      {
-        redis: this.redis,
-        invalidation: this.invalidation,
-        metrics: this.metrics,
-        defaultTtlMs: this.defaultTtlMs,
-        defaultNegativeTtlMs: this.defaultNegativeTtlMs,
-        l1MaxSize: this.l1MaxSize,
-        l1MaxTtlMs: this.l1MaxTtlMs,
-      },
-      {
-        l1: this.l1,
-        flights: this.flights,
-        loadGenerations: this.loadGenerations,
-      },
-    );
-    child.namespacePrefix = `${this.namespacePrefix}${name}:`;
-    child.label = `${this.namespacePrefix}${name}`;
-    return child;
-  }
-
-  private makeKey(key: string): string {
-    return `${this.namespacePrefix}${key}`;
   }
 
   private discard(keys: readonly string[]): void {
@@ -157,6 +167,7 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
   }
 
   private discardKey(fullKey: string): void {
+    this.invalidationEpoch += 1;
     this.l1.delete(fullKey);
     this.markDiscarded(fullKey);
   }
@@ -182,18 +193,23 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     return entry;
   }
 
-  private recordL1Hit(value: T | null): void {
-    if (value === null) this.metrics?.recordNegativeHit(this.label);
-    else this.metrics?.recordHit(this.label);
+  private recordL1Hit(label: string, value: T | null): void {
+    if (value === null) this.metrics?.recordNegativeHit(label);
+    else this.metrics?.recordHit(label);
   }
 
-  private setL1(fullKey: string, value: T | null, ttlMs: number): void {
+  private setL1(
+    label: string,
+    fullKey: string,
+    value: T | null,
+    ttlMs: number,
+  ): void {
     if (this.l1.has(fullKey)) this.l1.delete(fullKey);
     while (this.l1.size >= this.l1MaxSize) {
       const oldestKey = this.l1.keys().next().value;
       if (oldestKey === undefined) break;
       this.l1.delete(oldestKey);
-      this.metrics?.recordEviction(this.label);
+      this.metrics?.recordEviction(label);
     }
     this.l1.set(fullKey, {
       value,
@@ -201,50 +217,61 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     });
   }
 
-  async get(key: string): Promise<T | null> {
-    const fullKey = this.makeKey(key);
+  async get(prefix: string, label: string, key: string): Promise<T | null> {
+    const fullKey = `${prefix}${key}`;
 
     const cached = this.getL1(fullKey);
     if (cached) {
-      this.recordL1Hit(cached.value);
+      this.recordL1Hit(label, cached.value);
       return cached.value;
     }
 
-    const redisValue = await this.redis.get(fullKey);
+    const epoch = this.invalidationEpoch;
+    const redisValue = await this.circuitBreaker.execute(
+      "get",
+      () => this.redis.get(fullKey),
+      null,
+    );
     if (redisValue === null) {
-      this.metrics?.recordMiss(this.label);
+      this.metrics?.recordMiss(label);
       return null;
     }
 
     try {
       const decoded = this.codec.decode(redisValue);
-      this.setL1(fullKey, decoded, this.defaultTtlMs);
-      this.recordL1Hit(decoded);
+      if (this.invalidationEpoch === epoch) {
+        const ttlMs =
+          decoded === null ? this.defaultNegativeTtlMs : this.defaultTtlMs;
+        this.setL1(label, fullKey, decoded, ttlMs);
+      }
+      this.recordL1Hit(label, decoded);
       return decoded;
     } catch {
-      this.metrics?.recordMiss(this.label);
+      this.metrics?.recordMiss(label);
       return null;
     }
   }
 
   async getOrLoad(
+    prefix: string,
+    label: string,
     key: string,
     ttlMs: number,
     loader: () => Promise<T | null>,
     options?: { negativeTtlMs?: number },
   ): Promise<T | null> {
-    const fullKey = this.makeKey(key);
+    const fullKey = `${prefix}${key}`;
 
     const cached = this.getL1(fullKey);
     if (cached) {
-      this.recordL1Hit(cached.value);
+      this.recordL1Hit(label, cached.value);
       return cached.value;
     }
 
     const existingFlight = this.flights.get(fullKey);
     if (existingFlight) return existingFlight.promise;
 
-    this.metrics?.recordMiss(this.label);
+    this.metrics?.recordMiss(label);
 
     const generation = (this.loadGenerations.get(fullKey) ?? 0) + 1;
     let resolve!: (value: T | null) => void;
@@ -257,6 +284,7 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     this.flights.set(fullKey, { promise, generation });
     this.loadGenerations.set(fullKey, generation);
     void this.runFlight(
+      label,
       fullKey,
       ttlMs,
       loader,
@@ -277,6 +305,7 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
   }
 
   private async runFlight(
+    label: string,
     fullKey: string,
     ttlMs: number,
     loader: () => Promise<T | null>,
@@ -285,13 +314,19 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
   ): Promise<T | null> {
     const startedAt = Date.now();
     try {
-      const redisValue = await this.redis.get(fullKey);
+      const redisValue = await this.circuitBreaker.execute(
+        "get",
+        () => this.redis.get(fullKey),
+        null,
+      );
       if (redisValue !== null) {
         try {
           const decoded = this.codec.decode(redisValue);
           const writeTtlMs = decoded === null ? negativeTtlMs : ttlMs;
-          this.setL1(fullKey, decoded, writeTtlMs);
-          this.recordL1Hit(decoded);
+          if ((this.loadGenerations.get(fullKey) ?? 0) === generation) {
+            this.setL1(label, fullKey, decoded, writeTtlMs);
+          }
+          this.recordL1Hit(label, decoded);
           return decoded;
         } catch {
           // ignore corrupted Redis value and proceed to reload
@@ -300,17 +335,21 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
 
       const value = await loader();
       if ((this.loadGenerations.get(fullKey) ?? 0) !== generation) {
-        this.metrics?.recordStaleWrite(this.label);
+        this.metrics?.recordStaleWrite(label);
         return value;
       }
 
       const encoded =
         value === null ? this.codec.encodeNull() : this.codec.encode(value);
       const writeTtlMs = value === null ? negativeTtlMs : ttlMs;
-      await this.redis.set(fullKey, encoded, "PX", writeTtlMs);
+      await this.circuitBreaker.execute(
+        "set",
+        () => this.redis.set(fullKey, encoded, "PX", applyJitter(writeTtlMs)),
+        undefined,
+      );
 
       if ((this.loadGenerations.get(fullKey) ?? 0) !== generation) {
-        this.metrics?.recordStaleWrite(this.label);
+        this.metrics?.recordStaleWrite(label);
         await this.dropIfStill(fullKey, encoded).catch((error: unknown) => {
           logger.error("cache stale write cleanup failed", {
             key: fullKey,
@@ -320,24 +359,28 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
         return value;
       }
 
-      this.setL1(fullKey, value, writeTtlMs);
-      if (value !== null) this.metrics?.recordWrite(this.label);
-      this.metrics?.recordFillDuration(this.label, Date.now() - startedAt);
+      this.setL1(label, fullKey, value, writeTtlMs);
+      if (value !== null) this.metrics?.recordWrite(label);
+      this.metrics?.recordFillDuration(label, Date.now() - startedAt);
       return value;
     } finally {
       const current = this.flights.get(fullKey);
       if (current?.generation === generation) {
         this.flights.delete(fullKey);
-        this.loadGenerations.delete(fullKey);
-      } else if (!current) {
+      }
+      if (this.loadGenerations.get(fullKey) === generation) {
         this.loadGenerations.delete(fullKey);
       }
     }
   }
 
-  async getMany(keys: string[]): Promise<Map<string, T | null>> {
+  async getMany(
+    prefix: string,
+    label: string,
+    keys: string[],
+  ): Promise<Map<string, T | null>> {
     const result = new Map<string, T | null>();
-    const fullKeys = keys.map((key) => this.makeKey(key));
+    const fullKeys = keys.map((key) => `${prefix}${key}`);
     const missingIndexes: number[] = [];
 
     for (let i = 0; i < keys.length; i++) {
@@ -345,7 +388,7 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
       const cached = this.getL1(fullKeys[i]!);
       if (cached) {
         result.set(key, cached.value);
-        this.recordL1Hit(cached.value);
+        this.recordL1Hit(label, cached.value);
       } else {
         missingIndexes.push(i);
         result.set(key, null);
@@ -354,8 +397,11 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
 
     if (missingIndexes.length === 0) return result;
 
-    const redisValues = await this.redis.mget(
-      ...missingIndexes.map((index) => fullKeys[index]!),
+    const epoch = this.invalidationEpoch;
+    const redisValues = await this.circuitBreaker.execute(
+      "mget",
+      () => this.redis.mget(...missingIndexes.map((index) => fullKeys[index]!)),
+      [],
     );
 
     for (let i = 0; i < missingIndexes.length; i++) {
@@ -363,17 +409,21 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
       const key = keys[keyIndex]!;
       const redisValue = redisValues[i];
       if (redisValue === null || redisValue === undefined) {
-        this.metrics?.recordMiss(this.label);
+        this.metrics?.recordMiss(label);
         result.set(key, null);
         continue;
       }
       try {
         const decoded = this.codec.decode(redisValue);
-        this.setL1(fullKeys[keyIndex]!, decoded, this.defaultTtlMs);
+        if (this.invalidationEpoch === epoch) {
+          const ttlMs =
+            decoded === null ? this.defaultNegativeTtlMs : this.defaultTtlMs;
+          this.setL1(label, fullKeys[keyIndex]!, decoded, ttlMs);
+        }
         result.set(key, decoded);
-        this.recordL1Hit(decoded);
+        this.recordL1Hit(label, decoded);
       } catch {
-        this.metrics?.recordMiss(this.label);
+        this.metrics?.recordMiss(label);
         result.set(key, null);
       }
     }
@@ -381,26 +431,117 @@ export class Cache<T = unknown> implements NamespacedCache<T> {
     return result;
   }
 
-  async set(key: string, value: T, ttlMs: number): Promise<void> {
-    const fullKey = this.makeKey(key);
+  async set(
+    prefix: string,
+    label: string,
+    key: string,
+    value: T,
+    ttlMs: number,
+  ): Promise<void> {
+    const fullKey = `${prefix}${key}`;
 
     this.discardKey(fullKey);
     const encoded = this.codec.encode(value);
-    await this.redis.set(fullKey, encoded, "PX", ttlMs);
-    this.setL1(fullKey, value, ttlMs);
-    this.metrics?.recordWrite(this.label);
+    await this.circuitBreaker.execute(
+      "set",
+      () => this.redis.set(fullKey, encoded, "PX", applyJitter(ttlMs)),
+      undefined,
+    );
+    await this.invalidation
+      .invalidate(label, [fullKey])
+      .catch((error: unknown) => {
+        logger.warn("cache invalidation publish failed", {
+          key: fullKey,
+          error,
+        });
+      });
+    this.setL1(label, fullKey, value, ttlMs);
+    this.metrics?.recordWrite(label);
   }
 
-  async delete(...keys: string[]): Promise<void> {
-    const fullKeys = keys.map((key) => this.makeKey(key));
+  async delete(prefix: string, label: string, ...keys: string[]): Promise<void> {
+    const fullKeys = keys.map((key) => `${prefix}${key}`);
     for (const fullKey of fullKeys) this.discardKey(fullKey);
 
     if (fullKeys.length > 0) {
-      await this.redis.del(...fullKeys);
-      await this.invalidation.invalidate(this.label, fullKeys);
+      await this.circuitBreaker.execute(
+        "del",
+        () => this.redis.del(...fullKeys),
+        undefined,
+      );
+      await this.invalidation
+        .invalidate(label, fullKeys)
+        .catch((error: unknown) => {
+          logger.warn("cache invalidation publish failed", {
+            keys: fullKeys,
+            error,
+          });
+        });
     }
 
-    this.metrics?.recordInvalidation(this.label);
+    this.metrics?.recordInvalidation(label);
+  }
+}
+
+class NamespacedCacheView<T> implements NamespacedCache<T> {
+  constructor(
+    private readonly core: CacheCore<T>,
+    private readonly namespacePrefix: string,
+    private readonly label: string,
+  ) {}
+
+  protected get l1(): Map<string, L1Entry<T>> {
+    return this.core.l1;
+  }
+
+  protected get flights(): Map<string, LoadFlight<T>> {
+    return this.core.flights;
+  }
+
+  namespace(name: string): NamespacedCache<T> {
+    return new NamespacedCacheView<T>(
+      this.core,
+      `${this.namespacePrefix}${name}:`,
+      `${this.namespacePrefix}${name}`,
+    );
+  }
+
+  get(key: string): Promise<T | null> {
+    return this.core.get(this.namespacePrefix, this.label, key);
+  }
+
+  getOrLoad(
+    key: string,
+    ttlMs: number,
+    loader: () => Promise<T | null>,
+    options?: { negativeTtlMs?: number },
+  ): Promise<T | null> {
+    return this.core.getOrLoad(
+      this.namespacePrefix,
+      this.label,
+      key,
+      ttlMs,
+      loader,
+      options,
+    );
+  }
+
+  getMany(keys: string[]): Promise<Map<string, T | null>> {
+    return this.core.getMany(this.namespacePrefix, this.label, keys);
+  }
+
+  set(key: string, value: T, ttlMs: number): Promise<void> {
+    return this.core.set(this.namespacePrefix, this.label, key, value, ttlMs);
+  }
+
+  delete(...keys: string[]): Promise<void> {
+    return this.core.delete(this.namespacePrefix, this.label, ...keys);
+  }
+}
+
+export class Cache<T = unknown> extends NamespacedCacheView<T> {
+  constructor(options: CacheOptions) {
+    super(new CacheCore<T>(options), "", "default");
   }
 }
 

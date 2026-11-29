@@ -172,14 +172,6 @@ async function createWebVerificationUrl(
   baseUrl: string,
 ): Promise<string | null> {
   const tokens = services.helpers.verification;
-  if (!tokens.available) {
-    services.observability?.logger?.warn?.(
-      "web verification database unavailable, falling back to emoji verification",
-      { guildId: member.guild.id, userId: member.id },
-    );
-    return null;
-  }
-
   const token = generateVerificationToken();
   const expiresAt = new Date(Date.now() + config.timeoutMinutes * 60_000);
   try {
@@ -498,7 +490,6 @@ const verificationTokenCleanup: TaskDefinition = {
   cron: "0 * * * *",
   async handler(services) {
     const tokens = services.helpers.verification;
-    if (!tokens.available) return;
 
     try {
       const count = await tokens.deleteExpiredTokens(new Date());

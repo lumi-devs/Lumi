@@ -28,6 +28,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { tryWithLock } from "../../shared/lock.js";
 import { safeRegexTest } from "../../shared/regex.js";
 import { warnInvalidRegexPatterns } from "../../shared/regex-warnings.js";
 import {
@@ -164,6 +165,23 @@ function applyFilters(
   return { reasons, heat };
 }
 
+async function updateHeat(
+  services: ModuleServices,
+  key: string,
+  delta: number,
+  decayPerMinute: number,
+): Promise<number> {
+  const stored = await getStoredJson<HeatState>(services, key);
+  const now = Date.now();
+  const elapsedMinutes = stored ? Math.floor((now - stored.at) / 60_000) : 0;
+  const decayed = stored
+    ? Math.max(0, stored.heat - elapsedMinutes * decayPerMinute)
+    : 0;
+  const heat = decayed + delta;
+  await setStoredJson(services, key, { heat, at: now }, 86_400);
+  return heat;
+}
+
 async function heatFor(
   services: ModuleServices,
   guildId: string,
@@ -172,15 +190,16 @@ async function heatFor(
   config: AutomodConfig,
 ): Promise<number> {
   const key = securityKey("automod", "heat", guildId, userId);
-  const stored = await getStoredJson<HeatState>(services, key);
-  const now = Date.now();
-  const elapsedMinutes = stored ? Math.floor((now - stored.at) / 60_000) : 0;
-  const decayed = stored
-    ? Math.max(0, stored.heat - elapsedMinutes * config.decayPerMinute)
-    : 0;
-  const heat = decayed + delta;
-  await setStoredJson(services, key, { heat, at: now }, 86_400);
-  return heat;
+  const lockKey = securityKey("automod", "heat-lock", guildId, userId);
+  const locked = await tryWithLock(
+    services,
+    lockKey,
+    5_000,
+    () => updateHeat(services, key, delta, config.decayPerMinute),
+    2_000,
+  );
+  if (locked.ok) return locked.value;
+  return updateHeat(services, key, delta, config.decayPerMinute);
 }
 
 async function timeoutMember(
@@ -200,6 +219,7 @@ async function punish(
   member: GuildMember,
   config: AutomodConfig,
   heat: number,
+  deleted: boolean,
 ): Promise<string> {
   const guild = message.guild;
   if (!guild) return "failed";
@@ -222,19 +242,22 @@ async function punish(
       : "failed";
   }
   if (config.warnThreshold > 0 && heat >= config.warnThreshold) {
-    await message
-      .reply(
-        cardMessage(
-          noPingCard(
-            makeWarningCard("🤖 Automod Warning", [
-              `**Member**\n<@${member.id}>`,
-              `**Heat**\n${heat}`,
-              "Slow down or you will be timed out.",
-            ]),
-          ),
-        ),
-      )
-      .catch(() => undefined);
+    const payload = cardMessage(
+      noPingCard(
+        makeWarningCard("🤖 Automod Warning", [
+          `**Member**\n<@${member.id}>`,
+          `**Heat**\n${heat}`,
+          "Slow down or you will be timed out.",
+        ]),
+      ),
+    );
+    if (deleted) {
+      if ("send" in message.channel) {
+        await message.channel.send(payload).catch(() => undefined);
+      }
+    } else {
+      await message.reply(payload).catch(() => undefined);
+    }
     return "warned";
   }
   return "logged";
@@ -247,6 +270,7 @@ const onMessageListener: ListenerDefinition = {
     const guild = message.guild;
     const member = message.member;
     if (!member) return;
+    if (!services.modules.isEnabled(guild.id, ModuleName)) return;
 
     const config = await readModuleConfig(
       services,
@@ -345,8 +369,12 @@ const onMessageListener: ListenerDefinition = {
       }
     }
 
+    let deleted = false;
     if (filterReasons.length > 0) {
-      await message.delete().catch(() => undefined);
+      deleted = await message
+        .delete()
+        .then(() => true)
+        .catch(() => false);
     }
 
     if (
@@ -386,7 +414,14 @@ const onMessageListener: ListenerDefinition = {
       return;
     }
 
-    const outcome = await punish(services, message, member, config, total);
+    const outcome = await punish(
+      services,
+      message,
+      member,
+      config,
+      total,
+      deleted,
+    );
     if (outcome !== "warned" && outcome !== "logged") {
       await deleteStored(
         services,

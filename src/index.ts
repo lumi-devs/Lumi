@@ -26,6 +26,7 @@ import {
   shutdown,
 } from "@lumi/core";
 import { connectDatabase, disconnectDatabase } from "@lumi/db";
+import { AudioManager } from "@lumi/audio";
 import { AddonManager } from "@lumi/downloader";
 import { createModuleLoader } from "@lumi/module-runtime";
 import { type MetricsServer, startMetricsServer } from "@lumi/observability";
@@ -119,6 +120,7 @@ async function main(): Promise<void> {
     moduleLoader,
     prisma,
     commandSync.syncGuild,
+    coreServices.invalidation,
   );
   const guildSync = createGuildSync({
     prisma,
@@ -136,6 +138,7 @@ async function main(): Promise<void> {
     notify: createAddonNotifier(client),
     runtime: () => host,
   });
+  const audioManager = new AudioManager();
 
   const services: BotServices = {
     client,
@@ -158,6 +161,7 @@ async function main(): Promise<void> {
     ui,
     discord: { PermissionFlagsBits },
     observability: { healthMonitor, logger },
+    audio: audioManager,
   };
 
   host = new ModuleHost({
@@ -167,6 +171,7 @@ async function main(): Promise<void> {
     services,
     logger,
     syncCommands: () => commandSync.syncAll(),
+    invalidation: coreServices.invalidation,
   });
   const rpcPort = Number.parseInt(process.env.RPC_HTTP_PORT ?? "8091", 10);
   const rpcHost = process.env.RPC_HTTP_HOST ?? "127.0.0.1";
@@ -191,6 +196,8 @@ async function main(): Promise<void> {
       token: process.env.RPC_INTERNAL_TOKEN,
       getSyncGuildCommands: () => syncGuildCommands,
       configCache: coreServices.configCache,
+      invalidation: coreServices.invalidation,
+      audioManager,
     }),
   });
   await rpc.start();
@@ -265,11 +272,13 @@ async function main(): Promise<void> {
   logger.info("Lumi v2 is ready!");
 
   registerShutdownHandlers(logger, [
-    { name: "metrics", action: () => metricsServer?.stop() },
+    { name: "drain", action: () => metricsServer?.setDraining(true) },
     { name: "scheduler", action: () => scheduler.stop() },
     { name: "rpc", action: () => rpc.stop() },
     { name: "modules", action: () => host.unloadAll() },
     { name: "discord", action: () => shutdown(client) },
+    { name: "metrics", action: () => metricsServer?.stop() },
+    { name: "config", action: () => configService.close() },
     { name: "invalidation", action: () => coreServices.invalidation.close() },
     { name: "database", action: () => disconnectDatabase() },
     { name: "redis", action: () => redis.quit() },

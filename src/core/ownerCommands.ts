@@ -4,7 +4,7 @@ import { errorMessage } from "@lumi/foundation";
 import * as ui from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
 import type { ChatInputCommandInteraction, Client } from "discord.js";
-import { SlashCommandBuilder } from "discord.js";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
   clearGuildBlacklisted,
   clearUserBlacklisted,
@@ -32,14 +32,13 @@ async function replyJson(
   data: unknown,
 ): Promise<void> {
   await interaction.reply({
-    content: "Export attached.",
+    ...ui.ephemeralCard(ui.makeInfoCard("Export", `Attached \`${filename}\`.`)),
     files: [
       {
         attachment: Buffer.from(JSON.stringify(data, null, 2)),
         name: filename,
       },
     ],
-    ephemeral: true,
   });
 }
 
@@ -399,7 +398,15 @@ export function createOwnerCommands(
               return;
             }
             try {
-              const response = await fetch(attachment.url);
+              const response = await fetch(attachment.url, {
+                signal: AbortSignal.timeout(10_000),
+              });
+              if (!response.ok) {
+                await fail(
+                  `Failed to download attachment (HTTP ${response.status}).`,
+                );
+                return;
+              }
               const parsed = (await response.json()) as unknown;
               if (
                 !parsed ||
@@ -464,7 +471,7 @@ export function createOwnerCommands(
               .trim()
               .toLowerCase();
             const startedAt = Date.now();
-            await interaction.deferReply({ ephemeral: true });
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             try {
               await options.reloadModule(name);
               const elapsed = Date.now() - startedAt;

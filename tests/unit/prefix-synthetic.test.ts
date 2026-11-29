@@ -118,4 +118,76 @@ describe("prefix synthetic interaction", () => {
     expect(checkedReplied).toBe(true);
     expect(checkedDeferred).toBe(true);
   });
+
+  it("returns null for omitted boolean options and parses provided boolean values", async () => {
+    const message = fakeMessage(",test --explicit true");
+    let ran = false;
+
+    const command = {
+      data: {
+        name: "test",
+        toJSON: () => ({
+          name: "test",
+          options: [
+            { name: "explicit", type: 5 },
+            { name: "omitted", type: 5 },
+          ],
+        }),
+      },
+      execute: async (interaction: ChatInputCommandInteraction) => {
+        expect(interaction.options.getBoolean("explicit")).toBe(true);
+        expect(interaction.options.getBoolean("omitted")).toBe(null);
+        ran = true;
+      },
+    };
+
+    const context = {
+      client: message.client,
+      registry: {
+        get: (name: string) => (name === "test" ? command : undefined),
+      },
+      moduleLoader: { isActive: () => true },
+      services: {
+        configService: { get: async () => "," },
+        permits: {},
+      },
+      logger: { error: vi.fn() },
+    };
+
+    await handlePrefixMessage(message as never, context as never);
+    expect(ran).toBe(true);
+  });
+
+  it("captures multi-word trailing string arguments for commands like ,play", async () => {
+    const message = fakeMessage(",play lo-fi beats to study to");
+    let capturedQuery: string | null = null;
+    const command = {
+      data: {
+        name: "play",
+        toJSON: () => ({
+          name: "play",
+          options: [{ name: "query", type: 3 }],
+        }),
+      },
+      execute: async (interaction: ChatInputCommandInteraction) => {
+        capturedQuery = interaction.options.getString("query");
+      },
+    };
+
+    const context = {
+      client: message.client,
+      registry: {
+        get: (name: string) => (name === "play" ? command : undefined),
+      },
+      moduleLoader: { isActive: () => true },
+      services: {
+        configService: { get: async () => "," },
+        permits: {},
+      },
+      logger: { error: vi.fn() },
+    };
+
+    await handlePrefixMessage(message as never, context as never);
+    expect(capturedQuery).toBe("lo-fi beats to study to");
+  });
 });

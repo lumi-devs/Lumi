@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createGitAuth } from "../src/git.js";
+import { createGitAuth, redact } from "../src/git.js";
 
 const previousToken = process.env.GIT_TOKEN;
 const previousUsername = process.env.GIT_USERNAME;
@@ -45,5 +45,16 @@ describe("git authentication", () => {
       username: "custom-user",
       password: "test-token",
     });
+  });
+
+  it("redacts Bearer tokens and GIT_TOKEN from error messages", () => {
+    process.env.GIT_TOKEN = "ghp_super_secret_token_123";
+    const redacted = redact(
+      "Authorization: Bearer abc.def.ghi failed with ghp_super_secret_token_123 at https://user:pw@example.com/repo.git",
+    );
+    expect(redacted).not.toContain("abc.def.ghi");
+    expect(redacted).not.toContain("ghp_super_secret_token_123");
+    expect(redacted).not.toContain("user:pw");
+    expect(redacted).toContain("Bearer <redacted>");
   });
 });

@@ -195,10 +195,12 @@ function privilegedResult(
 
   if (options.managerBypass === false) return null;
 
-  const member = client?.guilds.cache.get(guildId)?.members.cache.get(userId);
+  const permissions =
+    options.memberPermissions ??
+    client?.guilds.cache.get(guildId)?.members.cache.get(userId)?.permissions;
   const manager = Boolean(
-    member?.permissions.has(PermissionFlagsBits.Administrator) ||
-    member?.permissions.has(PermissionFlagsBits.ManageGuild),
+    permissions?.has(PermissionFlagsBits.Administrator) ||
+    permissions?.has(PermissionFlagsBits.ManageGuild),
   );
 
   if (!manager) return null;

@@ -1,40 +1,7 @@
-import {
-  type CardReply,
-  ephemeralCard,
-  makeErrorCard,
-  makeSuccessCard,
-} from "@lumi/ui";
-import type { ChatInputCommandInteraction } from "discord.js";
+import type { CardReply } from "@lumi/ui";
 import type { TempVcInteraction } from "./types.js";
 
-type TempVcReplyTarget = ChatInputCommandInteraction | TempVcInteraction;
-
-async function replyCard(
-  interaction: TempVcReplyTarget,
-  card: CardReply,
-): Promise<void> {
-  if (interaction.deferred || interaction.replied) {
-    await interaction.followUp(card).catch(() => undefined);
-    return;
-  }
-  await interaction.reply(card).catch(() => undefined);
-}
-
-export async function replyError(
-  interaction: TempVcReplyTarget,
-  title: string,
-  body: string,
-): Promise<void> {
-  await replyCard(interaction, ephemeralCard(makeErrorCard(title, body)));
-}
-
-export async function replySuccess(
-  interaction: TempVcReplyTarget,
-  title: string,
-  body: string,
-): Promise<void> {
-  await replyCard(interaction, ephemeralCard(makeSuccessCard(title, body)));
-}
+export { replyError, replySuccess } from "../../shared/replies.js";
 
 export async function showCard(
   interaction: TempVcInteraction,

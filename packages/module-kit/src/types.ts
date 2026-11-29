@@ -10,6 +10,7 @@ import type {
   ChatInputCommandInteraction,
   Client,
   PermissionFlagsBits,
+  PermissionResolvable,
   RESTPostAPIApplicationCommandsJSONBody,
   SlashCommandBuilder,
   SlashCommandOptionsOnlyBuilder,
@@ -90,6 +91,8 @@ export interface CommandDefinition<S = ModuleServices> {
   guildOnly?: boolean;
   dmPermission?: boolean;
   defaultMemberPermissions?: bigint | null;
+  botPermissions?: readonly PermissionResolvable[];
+  userPermissions?: readonly PermissionResolvable[];
   cooldownSeconds?: number;
   concurrency?: number;
 }

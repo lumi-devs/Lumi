@@ -5,7 +5,7 @@
 set -euo pipefail
 
 RESTORE_TARGET="${1:-postgres}"
-BACKUP_FILE="${2}"
+BACKUP_FILE="${2:-}"
 
 # Load environment
 if [[ -f /etc/lumi.env ]]; then
@@ -14,16 +14,76 @@ elif [[ -f .env ]]; then
   source .env
 fi
 
-# Default values
-DB_HOST="${DATABASE_HOST:-localhost}"
-DB_PORT="${DATABASE_PORT:-5432}"
-DB_NAME="${DATABASE_NAME:-lumi}"
-DB_USER="${DATABASE_USER:-lumi}"
-DB_PASSWORD="${DATABASE_PASSWORD}"
+# Parse DATABASE_URL if set
+_url_db_host=""
+_url_db_port=""
+_url_db_name=""
+_url_db_user=""
+_url_db_pass=""
+if [[ -n "${DATABASE_URL:-}" ]]; then
+  _db_url="${DATABASE_URL#postgres://}"
+  _db_url="${_db_url#postgresql://}"
+  _db_url="${_db_url%%\?*}"
+  if [[ "${_db_url}" == *@* ]]; then
+    _db_auth="${_db_url%%@*}"
+    _db_url="${_db_url#*@}"
+    if [[ "${_db_auth}" == *:* ]]; then
+      _url_db_user="${_db_auth%%:*}"
+      _url_db_pass="${_db_auth#*:}"
+    else
+      _url_db_user="${_db_auth}"
+    fi
+  fi
+  if [[ "${_db_url}" == */* ]]; then
+    _db_hostport="${_db_url%%/*}"
+    _url_db_name="${_db_url#*/}"
+  else
+    _db_hostport="${_db_url}"
+  fi
+  if [[ "${_db_hostport}" == *:* ]]; then
+    _url_db_host="${_db_hostport%%:*}"
+    _url_db_port="${_db_hostport#*:}"
+  elif [[ -n "${_db_hostport}" ]]; then
+    _url_db_host="${_db_hostport}"
+  fi
+fi
 
-REDIS_HOST="${REDIS_HOST:-localhost}"
-REDIS_PORT="${REDIS_PORT:-6379}"
-REDIS_PASSWORD="${REDIS_PASSWORD}"
+# Parse REDIS_URL if set
+_url_redis_host=""
+_url_redis_port=""
+_url_redis_pass=""
+if [[ -n "${REDIS_URL:-}" ]]; then
+  _redis_url="${REDIS_URL#redis://}"
+  _redis_url="${_redis_url#rediss://}"
+  _redis_url="${_redis_url%%\?*}"
+  if [[ "${_redis_url}" == *@* ]]; then
+    _redis_auth="${_redis_url%%@*}"
+    _redis_url="${_redis_url#*@}"
+    if [[ "${_redis_auth}" == *:* ]]; then
+      _url_redis_pass="${_redis_auth#*:}"
+    else
+      _url_redis_pass="${_redis_auth}"
+    fi
+  fi
+  _redis_hostport="${_redis_url%%/*}"
+  if [[ "${_redis_hostport}" == *:* ]]; then
+    _url_redis_host="${_redis_hostport%%:*}"
+    _url_redis_port="${_redis_hostport#*:}"
+  elif [[ -n "${_redis_hostport}" ]]; then
+    _url_redis_host="${_redis_hostport}"
+  fi
+fi
+
+# Default values
+DB_HOST="${DATABASE_HOST:-${_url_db_host:-localhost}}"
+DB_PORT="${DATABASE_PORT:-${_url_db_port:-5432}}"
+DB_NAME="${DATABASE_NAME:-${_url_db_name:-lumi}}"
+DB_USER="${DATABASE_USER:-${_url_db_user:-lumi}}"
+DB_PASSWORD="${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:-${_url_db_pass:-}}}"
+
+REDIS_HOST="${REDIS_HOST:-${_url_redis_host:-localhost}}"
+REDIS_PORT="${REDIS_PORT:-${_url_redis_port:-6379}}"
+REDIS_PASSWORD="${REDIS_PASSWORD:-${_url_redis_pass:-}}"
 
 log() {
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
@@ -171,8 +231,11 @@ download_from_s3() {
   local local_path="$2"
   local s3_bucket="${BACKUP_S3_BUCKET:-lumi-backups}"
   
-  if [[ -z "${AWS_ACCESS_KEY_ID}" ]]; then
+  if [[ -z "${AWS_ACCESS_KEY_ID:-}" ]]; then
     error "AWS credentials not configured"
+  fi
+  if ! command -v aws &> /dev/null; then
+    error "Required command 'aws' not found"
   fi
   
   log "Downloading from s3://${s3_bucket}/${s3_path}"

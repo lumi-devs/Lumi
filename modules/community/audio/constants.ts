@@ -13,6 +13,7 @@ export const AudioCustomIds = {
   PlayNow: "audio:play_now",
   Remove: "audio:remove",
   Similar: "audio:similar_songs",
+  Autoplay: "audio:autoplay",
 } as const;
 
 export const DefaultAlbumArtwork =

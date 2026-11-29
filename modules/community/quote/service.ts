@@ -8,6 +8,7 @@ import {
   makeSuccessCard,
   row,
 } from "@lumi/ui";
+import { replyError } from "../../shared/replies.js";
 import type { ButtonInteraction } from "discord.js";
 import {
   AttachmentBuilder,
@@ -340,14 +341,6 @@ async function deliverQuote(
   }
 
   return { quoteMessage, linkMessage: undefined };
-}
-
-async function replyError(
-  interaction: PrefixAwareInteraction,
-  title: string,
-  body: string,
-): Promise<void> {
-  await interaction.reply(ephemeralCard(makeErrorCard(title, body)));
 }
 
 export async function executeQuote(options: {

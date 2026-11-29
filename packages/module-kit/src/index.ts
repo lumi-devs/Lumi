@@ -41,4 +41,5 @@ export function defineModule<T extends ModuleDefinition>(def: T): T {
 
 export * from "./data.js";
 export * from "./lock.js";
+export * from "./permissions.js";
 export * from "./types.js";

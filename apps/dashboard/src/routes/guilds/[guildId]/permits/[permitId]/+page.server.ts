@@ -8,7 +8,7 @@ import { serverConfig } from "#lib/server/env.js";
 import { verifyGuildTargets } from "#lib/server/guildTargets.js";
 import { canManageOwnerOnlyPermit } from "#lib/server/permissions.js";
 import { getPrisma } from "#lib/server/prisma.js";
-import { describeError, isPrismaCode } from "#lib/server/prismaErrors.js";
+import { isPrismaCode } from "#lib/server/prismaErrors.js";
 import { fetchPermitNodes } from "#lib/server/rpc.js";
 import {
   DateInputSchema,
@@ -263,7 +263,7 @@ export const actions: Actions = {
         });
       }
       logger.error("[dashboard] permit assign failed", assignError);
-      return fail(500, { error: describeError(assignError) });
+      return fail(500, { error: "Could not create the assignment." });
     }
 
     await recordAudit({

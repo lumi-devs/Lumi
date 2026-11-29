@@ -10,6 +10,7 @@
       "src/**/*.ts",
       "modules/**/*.ts",
       "packages/**/*.ts",
+      "scripts/**/*.ts",
       "tests/**/*.ts",
       "apps/dashboard/src/**/*.ts"
     ]

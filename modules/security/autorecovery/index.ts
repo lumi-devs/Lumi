@@ -18,6 +18,7 @@ import {
   latestBackup,
   restoreBackup,
 } from "../../shared/backup-store/index.js";
+import { requireGuildId } from "../../shared/guards.js";
 import {
   deleteStored,
   getStoredJson,
@@ -140,17 +141,14 @@ const recoveryCommand: CommandDefinition = {
     ),
   requiredPermit: "admin.config",
   async execute(interaction, services) {
-    if (!interaction.guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Auto recovery runs per server."),
-        ),
-      );
-      return;
-    }
+    const guildId = await requireGuildId(
+      interaction,
+      "Auto recovery runs per server.",
+    );
+    if (!guildId) return;
     const config = await readModuleConfig(
       services,
-      interaction.guildId,
+      guildId,
       ModuleName,
       AutoRecoveryConfigSchema,
       ModuleName,
@@ -160,7 +158,7 @@ const recoveryCommand: CommandDefinition = {
     if (sub === "status") {
       const flag = await getStoredJson<RecoveryFlag>(
         services,
-        recoveryKey(interaction.guildId),
+        recoveryKey(guildId),
       );
       await interaction.reply(
         ephemeralCard(
@@ -189,7 +187,7 @@ const recoveryCommand: CommandDefinition = {
     }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const result = await recover(services, interaction.guildId);
+    const result = await recover(services, guildId);
     await interaction.editReply(
       ephemeralCard(
         result.ok

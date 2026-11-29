@@ -6,9 +6,10 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard, makeInfoCard } from "@lumi/ui";
+import { ephemeralCard, makeInfoCard } from "@lumi/ui";
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
+import { requireGuildId } from "../../shared/guards.js";
 import { safeRegexTest } from "../../shared/regex.js";
 import { warnInvalidRegexPatterns } from "../../shared/regex-warnings.js";
 import {
@@ -89,6 +90,7 @@ const onMemberAddListener: ListenerDefinition = {
   event: "guildMemberAdd",
   async handler(member: GuildMember, services: ModuleServices) {
     const guild = member.guild;
+    if (!services.modules.isEnabled(guild.id, ModuleName)) return;
     const config = await readModuleConfig(
       services,
       guild.id,
@@ -167,6 +169,7 @@ const onMemberAddListener: ListenerDefinition = {
     if (reasons.length === 0) return;
 
     const outcome = await applyJoinAction(
+      services,
       security,
       member,
       action,
@@ -202,17 +205,14 @@ const joinGateCommand: CommandDefinition = {
     .setDescription("Show join gate configuration"),
   requiredPermit: "admin.config",
   async execute(interaction, services) {
-    if (!interaction.guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Join gate runs per server."),
-        ),
-      );
-      return;
-    }
+    const guildId = await requireGuildId(
+      interaction,
+      "Join gate runs per server.",
+    );
+    if (!guildId) return;
     const config = await readModuleConfig(
       services,
-      interaction.guildId,
+      guildId,
       ModuleName,
       JoinGateConfigSchema,
       ModuleName,

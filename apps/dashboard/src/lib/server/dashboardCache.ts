@@ -154,7 +154,3 @@ export function getDashboardCache(): DashboardCache {
   dashboardCacheInstance = cache;
   return cache;
 }
-
-export function getDashboardCacheStats() {
-  return dashboardCacheMetrics.getStats();
-}

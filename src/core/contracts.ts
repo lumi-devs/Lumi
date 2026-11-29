@@ -11,6 +11,7 @@ import type { PermitRepository } from "@lumi/permits";
 import type { DistributedScheduler } from "@lumi/scheduler";
 import type * as Ui from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
+import type { AudioManager } from "@lumi/audio";
 import type { Client, PermissionFlagsBits } from "discord.js";
 import type { Redis } from "ioredis";
 import type { ConfigService } from "./ConfigService.js";
@@ -37,4 +38,5 @@ export interface BotServices {
     readonly logger: Logger;
     readonly healthMonitor?: HealthMonitor;
   };
+  readonly audio?: AudioManager;
 }

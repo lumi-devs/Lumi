@@ -1,3 +1,4 @@
+import { errorMessage } from "@lumi/foundation";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createAuditLog } from "./audit.js";
 import { isWhitelistScope, MinCustomPermitNumber } from "./constants.js";
@@ -216,13 +217,13 @@ export async function importPermits(
       );
       continue;
     }
-    const nodes = rawNodes.filter(
-      (node): node is string => typeof node === "string",
-    );
+    const nodes = rawNodes
+      .filter((node): node is string => typeof node === "string")
+      .map((node) => node.trim());
     if (
       nodes.length === 0 ||
       nodes.length !== rawNodes.length ||
-      nodes.some((node) => node.trim().length === 0)
+      nodes.some((node) => node.length === 0)
     ) {
       result.errors.push(
         `Failed to import permit ${permitData.name}: invalid permission nodes`,
@@ -354,11 +355,17 @@ export async function importPermits(
       await db.$transaction(async (tx) => {
         const existing = await tx.permit.findUnique({
           where: { guildId_name: { guildId, name: permitData.name } },
-          select: { id: true },
+          select: { id: true, builtin: true },
         });
 
         if (existing && !overwriteExisting) {
           result.skipped++;
+          return;
+        }
+        if (existing?.builtin) {
+          result.errors.push(
+            `Failed to import permit ${permitData.name}: cannot overwrite built-in permit`,
+          );
           return;
         }
         if (existing) {
@@ -422,9 +429,8 @@ export async function importPermits(
 
       if (imported) result.imported++;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       result.errors.push(
-        `Failed to import permit ${permitData.name}: ${message}`,
+        `Failed to import permit ${permitData.name}: ${errorMessage(error)}`,
       );
     }
   }

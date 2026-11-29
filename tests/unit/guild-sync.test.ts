@@ -105,4 +105,52 @@ describe("createGuildSync", () => {
       data: { leftAt: expect.any(Date) },
     });
   });
+
+  it("batches module warming across all guilds into one query", async () => {
+    const findMany = vi.fn(async () => [
+      { guildId: "g1", module: "afk" },
+      { guildId: "g2", module: "welcome" },
+    ]);
+    const setEnabled = vi.fn(async () => {});
+    const sync = createGuildSync({
+      prisma: { guildModule: { findMany } } as never,
+      permits: {} as never,
+      moduleLoader: {
+        listAll: () => [
+          { manifest: { name: "afk" } },
+          { manifest: { name: "welcome" } },
+        ],
+        setEnabled,
+      } as never,
+      logger: { warn: vi.fn() } as never,
+    });
+
+    await sync.syncAllModules(["g1", "g2", "g3"]);
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { guildId: { in: ["g1", "g2", "g3"] }, enabled: false },
+      select: { guildId: true, module: true },
+    });
+    expect(setEnabled).toHaveBeenCalledWith("afk", "g1", false);
+    expect(setEnabled).toHaveBeenCalledWith("welcome", "g1", true);
+    expect(setEnabled).toHaveBeenCalledWith("afk", "g2", true);
+    expect(setEnabled).toHaveBeenCalledWith("welcome", "g2", false);
+    expect(setEnabled).toHaveBeenCalledWith("afk", "g3", true);
+    expect(setEnabled).toHaveBeenCalledWith("welcome", "g3", true);
+  });
+
+  it("skips DB query in syncAllModules when guildIds is empty", async () => {
+    const findMany = vi.fn(async () => []);
+    const sync = createGuildSync({
+      prisma: { guildModule: { findMany } } as never,
+      permits: {} as never,
+      moduleLoader: { listAll: () => [], setEnabled: vi.fn() } as never,
+      logger: { warn: vi.fn() } as never,
+    });
+
+    await sync.syncAllModules([]);
+
+    expect(findMany).not.toHaveBeenCalled();
+  });
 });

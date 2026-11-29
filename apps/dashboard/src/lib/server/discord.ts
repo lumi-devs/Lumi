@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { logger } from "@lumi/foundation";
-import { z } from "zod/v4";
+import { z } from "zod";
 import { getDashboardCache } from "./dashboardCache.js";
 import { serverConfig } from "./env.js";
 import { dashboardKey } from "./redis.js";

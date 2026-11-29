@@ -34,6 +34,43 @@ describe("createCacheFacade locks", () => {
     expect(evalCalls[0]?.[0]).toContain("redis.call('get'");
     expect(evalCalls[0]?.slice(1, 3)).toEqual([1, "lock:job"]);
   });
+
+  it("catches Redis errors during lock release", async () => {
+    const redis = {
+      set: async () => "OK",
+      eval: async () => {
+        throw new Error("redis down");
+      },
+    } as unknown as FacadeRedis;
+
+    const release = await createCacheFacade(redis).takeLock("job", 1_000);
+    await expect(release?.()).resolves.toBeUndefined();
+  });
+
+  it("uses PTTL == -1 in IncrTtlScript and fails over in getOrLoad", async () => {
+    const evalCalls: unknown[][] = [];
+    let failGet = true;
+    const redis = {
+      eval: async (...args: unknown[]) => {
+        evalCalls.push(args);
+        return 1;
+      },
+      get: async () => {
+        if (failGet) throw new Error("redis down");
+        return null;
+      },
+      set: async () => "OK",
+      del: async () => 1,
+    } as unknown as FacadeRedis;
+
+    const facade = createCacheFacade(redis);
+    await facade.incr("counter", 5_000);
+    expect(evalCalls[0]?.[0]).toContain("redis.call('PTTL', KEYS[1]) == -1");
+
+    const loaded = await facade.getOrLoad("k", 1_000, async () => "val");
+    expect(loaded).toBe("val");
+    failGet = false;
+  });
 });
 
 describe("stats series allowlist", () => {

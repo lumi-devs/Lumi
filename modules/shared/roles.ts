@@ -180,7 +180,7 @@ export function roleFromGuild(guild: Guild, roleId: string): Role | null {
 export function canBotManageGuildRole(
   guild: Guild,
   bot: GuildMember | null,
-  role: Role,
+  role: Pick<Role, "position" | "managed">,
 ): RoleHierarchyDecision {
   return canManageRole({
     botIsOwner: bot?.id === guild.ownerId,
@@ -188,6 +188,52 @@ export function canBotManageGuildRole(
     rolePosition: role.position,
     roleManaged: role.managed,
   });
+}
+
+export async function resolveActorMember(
+  guild: Guild,
+  userId: string,
+  member?: GuildMember | APIInteractionGuildMember | null,
+): Promise<GuildMember | null> {
+  if (member && "roles" in member && "highest" in member.roles) {
+    return member as GuildMember;
+  }
+  return guild.members.cache.get(userId) ?? (await fetchMember(guild, userId));
+}
+
+export function canActorManageGuildRole(
+  guild: Guild,
+  actor: GuildMember | null,
+  role: Pick<Role, "position">,
+): RoleHierarchyDecision {
+  if (!actor) {
+    return {
+      allowed: false,
+      reason: "I could not verify your server roles. Try again.",
+    };
+  }
+  if (
+    actor.id === guild.ownerId ||
+    actor.roles.highest.position > role.position
+  ) {
+    return { allowed: true };
+  }
+  return {
+    allowed: false,
+    reason:
+      "You cannot manage a role equal to or higher than your highest role.",
+  };
+}
+
+export function canManageGuildRole(
+  guild: Guild,
+  bot: GuildMember | null,
+  actor: GuildMember | null,
+  role: Pick<Role, "position" | "managed">,
+): RoleHierarchyDecision {
+  const botDecision = canBotManageGuildRole(guild, bot, role);
+  if (!botDecision.allowed) return botDecision;
+  return canActorManageGuildRole(guild, actor, role);
 }
 
 export async function botMember(guild: Guild): Promise<GuildMember | null> {

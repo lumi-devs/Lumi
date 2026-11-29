@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { errorMessage } from "@lumi/foundation";
 import type { ModuleManifest } from "@lumi/module-runtime";
 import type { PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import { isMissingPath, pathExists } from "./fs.js";
-import { checkout, clone, fetch, head } from "./git.js";
+import { checkout, clone, fetch, head, originUrl } from "./git.js";
+import { assertSafeRepoUrl } from "./network.js";
 import { repoNameFromUrl } from "./repoName.js";
-import { AddonStorage } from "./storage.js";
+import { AddonStorage, NameRe } from "./storage.js";
 import type {
   AddonLogger,
   AddonNotifier,
@@ -24,8 +26,6 @@ import type {
 import { validateAddon } from "./validate.js";
 
 const AutoUpdateKey = "lumi:addons:autoupdate";
-const RepoNameRe = /^[a-z][a-z0-9-]*$/;
-const ModuleNameRe = /^[a-z][a-z0-9-]*$/;
 const BranchRe = /^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_.-]+)*$/;
 
 function isValidBranchName(ref: string): boolean {
@@ -58,12 +58,8 @@ export interface AddonManagerOptions {
   readonly notify?: AddonNotifier;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function assertModuleName(name: string): void {
-  if (!ModuleNameRe.test(name)) {
+  if (!NameRe.test(name)) {
     throw new Error(`Invalid add-on name "${name}".`);
   }
 }
@@ -142,20 +138,9 @@ export class AddonManager {
     url: string,
     branch?: string,
   ): Promise<RepoRecord> {
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(url);
-    } catch {
-      throw new Error("Repository URL is not valid.");
-    }
-    if (parsedUrl.protocol !== "https:") {
-      throw new Error("Repository URLs must be HTTPS.");
-    }
-    if (parsedUrl.username || parsedUrl.password) {
-      throw new Error("Repository URLs must not contain credentials.");
-    }
+    assertSafeRepoUrl(url);
     const repoName = name.trim() || repoNameFromUrl(url);
-    if (!RepoNameRe.test(repoName)) {
+    if (!NameRe.test(repoName)) {
       throw new Error(
         "Repository names must be lowercase letters, digits, and dashes.",
       );
@@ -178,6 +163,12 @@ export class AddonManager {
       const dir = this.storage.repoDir(repoName);
 
       if (await pathExists(join(dir, ".git"))) {
+        const existingOrigin = await originUrl(dir);
+        if (existingOrigin !== url) {
+          throw new Error(
+            `Existing repository at "${dir}" has origin "${existingOrigin ?? "none"}" which does not match "${url}".`,
+          );
+        }
         const commit = await head(dir);
         const repo = await this.prisma.downloaderRepo.create({
           data: { name: repoName, url, branch: ref, commit },
@@ -306,23 +297,9 @@ export class AddonManager {
       await this.assertNoConflicts(manifest);
 
       const target = this.storage.addonDir(manifest.name);
-      const staging = await this.storage.stageModule(source);
       let committed = false;
       try {
-        const stagedErrors = await validateAddon(staging, {
-          expectedName: manifest.name,
-        });
-        if (stagedErrors.length > 0) {
-          throw new Error(
-            `Validation failed after staging:\n${stagedErrors.map((error) => `• ${error}`).join("\n")}`,
-          );
-        }
-        await this.storage.installRequirements(
-          staging,
-          manifest.requirements,
-          manifest.name,
-        );
-        await this.storage.commitModule(staging, target);
+        await this.stageAndInstall(source, target, manifest);
         committed = true;
         await this.prisma.downloaderModule.create({
           data: {
@@ -334,15 +311,14 @@ export class AddonManager {
         });
         await this.runtime.mount(manifest.name);
       } catch (error) {
-        await rm(staging, { recursive: true, force: true });
         if (committed) {
           await rm(target, { recursive: true, force: true });
         }
         await this.prisma.downloaderModule
           .delete({ where: { name: manifest.name } })
-          .catch((error: unknown) => {
+          .catch((cleanupError: unknown) => {
             this.logger.warn(
-              `Could not remove the install record for ${manifest.name}: ${errorMessage(error)}`,
+              `Could not remove the install record for ${manifest.name}: ${errorMessage(cleanupError)}`,
             );
           });
         throw error;
@@ -352,9 +328,89 @@ export class AddonManager {
     });
   }
 
+  private async stageAndInstall(
+    source: string,
+    target: string,
+    manifest: ModuleManifest,
+  ): Promise<void> {
+    const staging = await this.storage.stageModule(source);
+    try {
+      const stagedErrors = await validateAddon(staging, {
+        expectedName: manifest.name,
+      });
+      if (stagedErrors.length > 0) {
+        throw new Error(
+          `Validation failed after staging:\n${stagedErrors.map((error) => `• ${error}`).join("\n")}`,
+        );
+      }
+      await this.storage.installRequirements(
+        staging,
+        manifest.requirements,
+        manifest.name,
+      );
+      await this.storage.commitModule(staging, target);
+    } catch (error) {
+      await rm(staging, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  private async rollbackUpdate(
+    applied: ReadonlyArray<{
+      name: string;
+      version: string | null;
+      commit: string | null;
+    }>,
+    repoDir: string,
+    oldCommit: string | null,
+    repoUrl: string,
+    branch: string | null,
+    repoName: string,
+  ): Promise<void> {
+    for (const appliedModule of applied) {
+      try {
+        const target = this.storage.addonDir(appliedModule.name);
+        await rm(target, { recursive: true, force: true });
+        await cp(this.storage.backupDir(appliedModule.name), target, {
+          recursive: true,
+          force: true,
+        });
+        await this.prisma.downloaderModule.update({
+          where: { name: appliedModule.name },
+          data: {
+            version: appliedModule.version,
+            commit: appliedModule.commit,
+          },
+        });
+        await this.runtime.reload(appliedModule.name);
+      } catch (error) {
+        this.logger.warn(
+          `Could not roll back ${appliedModule.name}: ${errorMessage(error)}`,
+        );
+      }
+    }
+    await this.restoreRepo(repoDir, oldCommit, repoUrl, branch).catch(
+      (error: unknown) => {
+        this.logger.warn(
+          `Could not restore ${repoName}: ${errorMessage(error)}`,
+        );
+      },
+    );
+    for (const appliedModule of applied) {
+      await rm(this.storage.backupDir(appliedModule.name), {
+        recursive: true,
+        force: true,
+      }).catch((error: unknown) => {
+        this.logger.warn(
+          `Could not clean up backup for ${appliedModule.name}: ${errorMessage(error)}`,
+        );
+      });
+    }
+  }
+
   private async assertNoConflicts(manifest: ModuleManifest): Promise<void> {
     for (const conflict of manifest.conflicts) {
-      if (this.runtime.has(conflict)) {
+      if (conflict !== manifest.name && this.runtime.has(conflict)) {
         throw new Error(
           `"${manifest.name}" conflicts with loaded module "${conflict}".`,
         );
@@ -363,7 +419,7 @@ export class AddonManager {
 
     const installed = await this.prisma.downloaderModule.findMany();
     for (const row of installed) {
-      if (manifest.conflicts.includes(row.name)) {
+      if (row.name !== manifest.name && manifest.conflicts.includes(row.name)) {
         throw new Error(
           `"${manifest.name}" conflicts with installed add-on "${row.name}".`,
         );
@@ -371,12 +427,14 @@ export class AddonManager {
     }
 
     const manifests = await Promise.all(
-      installed.map(async (row) => ({
-        row,
-        manifest: await this.storage
-          .readManifest(this.storage.addonDir(row.name))
-          .catch(() => null),
-      })),
+      installed
+        .filter((row) => row.name !== manifest.name)
+        .map(async (row) => ({
+          row,
+          manifest: await this.storage
+            .readManifest(this.storage.addonDir(row.name))
+            .catch(() => null),
+        })),
     );
     for (const other of manifests) {
       if (other.manifest?.conflicts.includes(manifest.name)) {
@@ -490,13 +548,24 @@ export class AddonManager {
       }
 
       for (const trackedModule of tracked) {
-        const errors = await validateAddon(join(dir, trackedModule.name)).catch(
-          (error) => [errorMessage(error)],
-        );
+        const source = join(dir, trackedModule.name);
+        const errors = await validateAddon(source).catch((error) => [
+          errorMessage(error),
+        ]);
         if (errors.length > 0) {
           failures.push({
             module: trackedModule.name,
             error: errors.join("; "),
+          });
+          continue;
+        }
+        try {
+          const manifest = await this.storage.readManifest(source);
+          await this.assertNoConflicts(manifest);
+        } catch (error) {
+          failures.push({
+            module: trackedModule.name,
+            error: errorMessage(error),
           });
         }
       }
@@ -539,35 +608,16 @@ export class AddonManager {
           version: trackedModule.version,
           commit: trackedModule.commit,
         });
-        let staging: string | null = null;
         try {
           const source = join(dir, trackedModule.name);
           const manifest = await this.storage.readManifest(source);
-          staging = await this.storage.stageModule(source);
-          const stagedErrors = await validateAddon(staging, {
-            expectedName: manifest.name,
-          });
-          if (stagedErrors.length > 0) {
-            throw new Error(
-              `Validation failed after staging:\n${stagedErrors.map((error) => `• ${error}`).join("\n")}`,
-            );
-          }
-          await this.storage.installRequirements(
-            staging,
-            manifest.requirements,
-            manifest.name,
-          );
-          await this.storage.commitModule(staging, target);
-          staging = null;
+          await this.stageAndInstall(source, target, manifest);
           await this.prisma.downloaderModule.update({
             where: { name: trackedModule.name },
             data: { version: manifest.version, commit: newCommit },
           });
           await this.runtime.reload(trackedModule.name);
         } catch (error) {
-          if (staging) {
-            await rm(staging, { recursive: true, force: true });
-          }
           failures.push({
             module: trackedModule.name,
             error: errorMessage(error),
@@ -577,35 +627,14 @@ export class AddonManager {
       }
 
       if (failures.length > 0) {
-        for (const appliedModule of applied) {
-          const target = this.storage.addonDir(appliedModule.name);
-          await rm(target, { recursive: true, force: true });
-          await cp(this.storage.backupDir(appliedModule.name), target, {
-            recursive: true,
-            force: true,
-          });
-          await this.prisma.downloaderModule.update({
-            where: { name: appliedModule.name },
-            data: {
-              version: appliedModule.version,
-              commit: appliedModule.commit,
-            },
-          });
-          await this.runtime
-            .reload(appliedModule.name)
-            .catch((error: unknown) => {
-              this.logger.warn(
-                `Could not reload the restored copy of ${appliedModule.name}: ${errorMessage(error)}`,
-              );
-            });
-        }
-        await this.restoreRepo(dir, oldCommit, repo.url, repo.branch);
-        for (const appliedModule of applied) {
-          await rm(this.storage.backupDir(appliedModule.name), {
-            recursive: true,
-            force: true,
-          });
-        }
+        await this.rollbackUpdate(
+          applied,
+          dir,
+          oldCommit,
+          repo.url,
+          repo.branch,
+          name,
+        );
         return {
           repo: name,
           oldCommit,

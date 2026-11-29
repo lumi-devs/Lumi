@@ -36,12 +36,18 @@
     "dashboard:typecheck": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && ./node_modules/.bin/svelte-check --tsconfig ./tsconfig.json && ./node_modules/.bin/tsc --noEmit"
   },
   "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "@distube/ytdl-core": "^5.2.1",
     "@prisma/client": "^7.10.1",
     "canvas": "^3.2.3",
     "discord.js": "^14.28.1",
     "ioredis": "^6.1.0",
     "isomorphic-git": "^1.44.19",
+    "libsodium-wrappers": "^0.8.4",
+    "makeitaquote": "^12.1.6",
+    "opusscript": "^0.1.1",
     "prisma": "^7.10.1",
+    "shoukaku": "^4.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

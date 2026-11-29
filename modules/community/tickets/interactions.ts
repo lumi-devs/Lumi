@@ -2,13 +2,10 @@ import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
 import {
   cardCreateOptions,
-  cardMessage,
   createActionButton,
   createStringSelectMenu,
   ephemeralCard,
-  makeErrorCard,
   makeInfoCard,
-  makeSuccessCard,
   row,
 } from "@lumi/ui";
 import {
@@ -26,6 +23,7 @@ import {
   TextInputStyle,
   type ThreadChannel,
 } from "discord.js";
+import { tryWithLock } from "../../shared/lock.js";
 import { applyAutoTags } from "./autotags.js";
 import {
   getTicketsConfig,
@@ -104,35 +102,7 @@ function memberRoleIds(interaction: Interaction): string[] {
   return Array.isArray(roles) ? roles : [...roles.cache.keys()];
 }
 
-async function replyError(
-  interaction: Interaction,
-  title: string,
-  body: string,
-): Promise<void> {
-  const payload = ephemeralCard(makeErrorCard(title, body));
-  if (interaction.isRepliable()) {
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(cardMessage(payload)).catch(() => undefined);
-    } else {
-      await interaction.reply(payload).catch(() => undefined);
-    }
-  }
-}
-
-async function replySuccess(
-  interaction: Interaction,
-  title: string,
-  body: string,
-): Promise<void> {
-  const payload = ephemeralCard(makeSuccessCard(title, body));
-  if (interaction.isRepliable()) {
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(cardMessage(payload)).catch(() => undefined);
-    } else {
-      await interaction.reply(payload).catch(() => undefined);
-    }
-  }
-}
+import { replyError, replySuccess } from "../../shared/replies.js";
 
 function buildTextModal(
   questions: { index: number; question: TicketTextQuestion }[],
@@ -381,45 +351,77 @@ async function createTicketFromAnswers(
   }
 
   const member = interaction.member as GuildMember | null;
-  const number = (await countGuildTickets(services, guildId)) + 1;
   const subject = answers[0]?.trim().slice(0, 120) || null;
-  const threadName = ticketThreadName(category.namingTemplate, {
-    number,
-    user:
-      (interaction.member as GuildMember | null)?.displayName ??
-      interaction.user.displayName,
-    username: interaction.user.username,
-    userId: interaction.user.id,
-    category: category.name,
-  });
 
-  let thread: ThreadChannel;
-  try {
-    thread = await parent.threads.create({
-      name: threadName,
-      type: ChannelType.PrivateThread,
-      invitable: false,
-      reason: `Ticket opened by ${interaction.user.tag}`,
-    } as never);
-  } catch {
+  const locked = await tryWithLock(
+    services,
+    `tickets:create:${guildId}`,
+    15_000,
+    async () => {
+      const number = (await countGuildTickets(services, guildId)) + 1;
+      const threadName = ticketThreadName(category.namingTemplate, {
+        number,
+        user:
+          (interaction.member as GuildMember | null)?.displayName ??
+          interaction.user.displayName,
+        username: interaction.user.username,
+        userId: interaction.user.id,
+        category: category.name,
+      });
+
+      let thread: ThreadChannel;
+      try {
+        thread = await parent.threads.create({
+          name: threadName,
+          type: ChannelType.PrivateThread,
+          invitable: false,
+          reason: `Ticket opened by ${interaction.user.tag}`,
+        } as never);
+      } catch {
+        return { ok: false as const, reason: "thread" as const };
+      }
+
+      try {
+        const ticket = await services.helpers.tickets.createTicket({
+          guildId,
+          channelId: thread.id,
+          userId: interaction.user.id,
+          categoryId: category.id,
+          subject,
+          priority: isPriority(category.defaultPriority)
+            ? category.defaultPriority
+            : "normal",
+        });
+        return { ok: true as const, thread, ticket };
+      } catch {
+        await thread.delete("Ticket creation failed").catch(() => undefined);
+        return { ok: false as const, reason: "db" as const };
+      }
+    },
+    5_000,
+  );
+
+  if (!locked.ok) {
     await replyError(
       interaction,
-      "Ticket Creation Failed",
-      "I could not create a private thread here. Check my **Create Private Threads** permission.",
+      "Ticket Busy",
+      "Another ticket is currently being created. Please try again in a moment.",
     );
     return;
   }
 
-  const ticket = await services.helpers.tickets.createTicket({
-    guildId,
-    channelId: thread.id,
-    userId: interaction.user.id,
-    categoryId: category.id,
-    subject,
-    priority: isPriority(category.defaultPriority)
-      ? category.defaultPriority
-      : "normal",
-  });
+  if (!locked.value.ok) {
+    await replyError(
+      interaction,
+      "Ticket Creation Failed",
+      locked.value.reason === "thread"
+        ? "I could not create a private thread here. Check my **Create Private Threads** permission."
+        : "Could not save the ticket. Please try again.",
+    );
+    return;
+  }
+
+  const { thread, ticket } = locked.value;
 
   await thread.members.add(interaction.user.id).catch(() => undefined);
   if (member) {
@@ -459,10 +461,7 @@ async function createTicketFromAnswers(
     .send({
       ...cardCreateOptions(openingCard),
       ...(pingRoles.length > 0
-        ? {
-            content: pingRoles.map((roleId) => `<@&${roleId}>`).join(" "),
-            allowedMentions: { roles: pingRoles },
-          }
+        ? { allowedMentions: { roles: pingRoles } }
         : {}),
     })
     .catch(() => undefined);

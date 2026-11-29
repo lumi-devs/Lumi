@@ -1,7 +1,8 @@
 import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard, type makeInfoCard } from "@lumi/ui";
+import { ephemeralCard, type makeInfoCard } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
+import { replyError } from "../../../shared/replies.js";
 import {
   accessContextFromInteraction,
   isTicketAdmin,
@@ -36,13 +37,7 @@ export async function replyCard(
   }
 }
 
-export async function replyError(
-  interaction: ChatInputCommandInteraction,
-  title: string,
-  body: string,
-): Promise<void> {
-  await replyCard(interaction, makeErrorCard(title, body));
-}
+export { replyError };
 
 export async function ensureModule(
   interaction: ChatInputCommandInteraction,

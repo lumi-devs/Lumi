@@ -28,6 +28,7 @@ export interface ModuleDataSetOptions {
 const DefaultLimit = 1_000;
 const MaxLimit = 5_000;
 const CacheTtlMs = 60_000;
+const VersionTtlMs = CacheTtlMs * 2;
 const NegativeTtlMs = 10_000;
 
 function cacheKey(
@@ -98,7 +99,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     targetId: string,
   ): Promise<void> {
     try {
-      await cache.incr(versionKey(guildId, moduleName, targetId));
+      await cache.incr(versionKey(guildId, moduleName, targetId), VersionTtlMs);
     } catch {
       return;
     }
@@ -121,18 +122,6 @@ export function createModuleDataHelpers(ctx: DbContext) {
     } catch {
       await bumpVersion(guildId, moduleName, targetId);
     }
-  }
-
-  async function targetsForUser(
-    moduleName: string,
-    userId: string,
-  ): Promise<Array<{ guildId: string; targetId: string }>> {
-    const rows = await prisma.moduleData.findMany({
-      where: { moduleName, targetId: userId },
-      select: { guildId: true, targetId: true },
-      distinct: ["guildId", "targetId"],
-    });
-    return rows;
   }
 
   return {
@@ -197,7 +186,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
           cacheTtl(row.expiresAt),
         );
       } catch {
-        return value;
+        // ignore cache write failure
       }
       return value;
     },
@@ -310,33 +299,35 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async deleteModule(guildId: string, moduleName: string): Promise<number> {
-      const targets = await prisma.moduleData.findMany({
-        where: { guildId, moduleName },
-        select: { targetId: true },
-        distinct: ["targetId"],
-      });
-      const result = await prisma.moduleData.deleteMany({
-        where: { guildId, moduleName },
-      });
+      const rows = await prisma.$queryRaw<Array<{ targetId: string }>>`
+        DELETE FROM module_data
+        WHERE guild_id = ${guildId}
+          AND module_name = ${moduleName}
+        RETURNING target_id AS "targetId"
+      `;
+      const targetIds = new Set(rows.map((row) => row.targetId));
       await Promise.all(
-        targets.map((target) =>
-          bumpVersion(guildId, moduleName, target.targetId),
+        [...targetIds].map((targetId) =>
+          bumpVersion(guildId, moduleName, targetId),
         ),
       );
-      return result.count;
+      return rows.length;
     },
 
     async deleteForUser(moduleName: string, userId: string): Promise<number> {
-      const targets = await targetsForUser(moduleName, userId);
-      const result = await prisma.moduleData.deleteMany({
-        where: { moduleName, targetId: userId },
-      });
+      const rows = await prisma.$queryRaw<Array<{ guildId: string }>>`
+        DELETE FROM module_data
+        WHERE module_name = ${moduleName}
+          AND target_id = ${userId}
+        RETURNING guild_id AS "guildId"
+      `;
+      const guildIds = new Set(rows.map((row) => row.guildId));
       await Promise.all(
-        targets.map((target) =>
-          bumpVersion(target.guildId, moduleName, target.targetId),
+        [...guildIds].map((guildId) =>
+          bumpVersion(guildId, moduleName, userId),
         ),
       );
-      return result.count;
+      return rows.length;
     },
 
     async list<T>(query: ModuleDataQuery): Promise<Array<ModuleDataEntry<T>>> {

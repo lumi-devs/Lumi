@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { logger } from "@lumi/foundation";
 import { fail } from "@sveltejs/kit";
 import { z } from "zod";
@@ -15,7 +15,10 @@ import {
 import { getPrisma } from "#lib/server/prisma.js";
 import { consumeRateLimit } from "#lib/server/rateLimit.js";
 import { dashboardKey, getRedis } from "#lib/server/redis.js";
-import { readGuildSettings } from "#lib/server/settings.js";
+import {
+  hashVerificationToken,
+  readVerificationSettings,
+} from "#lib/server/security.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const TokenRe = /^[A-Za-z0-9_-]{20,200}$/;
@@ -25,11 +28,6 @@ const RateLimitWindowSeconds = 600;
 const RateLimitMax = 20;
 const PageRateLimitMax = 60;
 
-const VerificationSettingsSchema = z.object({
-  verifiedRoleId: z.string().nullable().default(null),
-  pendingRoleId: z.string().nullable().default(null),
-});
-
 const CaptchaSchema = z.object({
   tokenHash: z.string(),
   answer: z.number(),
@@ -37,10 +35,6 @@ const CaptchaSchema = z.object({
 
 type PageState =
   "ready" | "invalid" | "used" | "expired" | "misconfigured" | "rate_limited";
-
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
 
 async function issueCaptcha(tokenHash: string): Promise<{
   nonce: string;
@@ -60,7 +54,7 @@ async function issueCaptcha(tokenHash: string): Promise<{
 
 async function loadToken(token: string) {
   if (!TokenRe.test(token)) return { state: "invalid" as const, row: null };
-  const tokenHash = hashToken(token);
+  const tokenHash = hashVerificationToken(token);
   const row = await getPrisma().verificationToken.findUnique({
     where: { tokenHash },
   });
@@ -70,17 +64,6 @@ async function loadToken(token: string) {
     return { state: "expired" as const, row };
   }
   return { state: "ready" as const, row };
-}
-
-async function verificationSettings(guildId: string) {
-  const settings = await readGuildSettings(guildId);
-  const raw = settings.verification;
-  const parsed = VerificationSettingsSchema.safeParse(
-    raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {},
-  );
-  return parsed.success
-    ? parsed.data
-    : { verifiedRoleId: null, pendingRoleId: null };
 }
 
 function roleName(roles: DiscordRole[], roleId: string | null): string | null {
@@ -128,7 +111,7 @@ export const load: PageServerLoad = async (event) => {
       select: { id: true, name: true, icon: true },
     }),
     fetchBotUser(row.userId).catch(() => null),
-    verificationSettings(row.guildId),
+    readVerificationSettings(row.guildId),
     fetchGuildRoles(row.guildId).catch(() => [] as DiscordRole[]),
   ]);
 
@@ -137,7 +120,9 @@ export const load: PageServerLoad = async (event) => {
     : null;
   const state: PageState = verifiedRole ? "ready" : "misconfigured";
   const captcha =
-    state === "ready" ? await issueCaptcha(hashToken(token)) : null;
+    state === "ready"
+      ? await issueCaptcha(hashVerificationToken(token))
+      : null;
 
   return {
     state,
@@ -169,8 +154,6 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
   default: async (event) => {
     const token = event.params.token ?? "";
-    const data = await event.request.formData();
-
     const ip = event.getClientAddress();
     const allowed = await consumeRateLimit(
       "verify-submit",
@@ -184,6 +167,8 @@ export const actions: Actions = {
       });
     }
 
+    const data = await event.request.formData();
+
     const loaded = await loadToken(token);
     if (loaded.state === "invalid" || !loaded.row) {
       return fail(400, { error: "This verification link is invalid." });
@@ -196,7 +181,7 @@ export const actions: Actions = {
     }
 
     const row = loaded.row;
-    const settings = await verificationSettings(row.guildId);
+    const settings = await readVerificationSettings(row.guildId);
     if (!settings.verifiedRoleId) {
       return fail(503, {
         error:
@@ -212,8 +197,7 @@ export const actions: Actions = {
     }
 
     const captchaKey = dashboardKey("captcha", nonce);
-    const rawCaptcha = await getRedis().get(captchaKey);
-    await getRedis().del(captchaKey);
+    const rawCaptcha = await getRedis().getdel(captchaKey);
     if (!rawCaptcha) {
       return fail(400, {
         error: "The captcha expired. Submit the form again.",
@@ -231,7 +215,10 @@ export const actions: Actions = {
       return fail(400, { error: "The captcha was invalid. Try again." });
     }
 
-    if (captcha.tokenHash !== hashToken(token) || captcha.answer !== answer) {
+    if (
+      captcha.tokenHash !== hashVerificationToken(token) ||
+      captcha.answer !== answer
+    ) {
       return fail(400, {
         error: "That answer is not correct. Try the new question.",
       });

@@ -9,12 +9,12 @@ import {
   saveCommand,
   savedCommand,
   skipCommand,
-  twentyFourSevenCommand,
 } from "../commands.js";
-import { FilterPresets, type AudioQueueStats } from "@lumi/audio";
+import { AudioQueue, FilterPresets, type AudioQueueStats } from "@lumi/audio";
 import { describe, expect, it } from "vitest";
 import { fetchLyrics } from "../lyrics.js";
 import { isLavalinkAvailable } from "../lavalink.js";
+import { DefaultAudioConfig } from "../config.js";
 import { canControlAudio, validateVoiceAccess } from "../permissions.js";
 import { getAutoplayTrack, resolveTrack, resolveTrackOnline } from "../search.js";
 import { getVoicePlayer } from "../service.js";
@@ -74,11 +74,7 @@ describe("Audio Permissions", () => {
       roles: { cache: new Map() },
     };
     expect(
-      canControlAudio(adminMember as never, {
-        defaultVolume: 100,
-        maxQueueLength: 250,
-        autoDisconnectDelaySec: 180,
-      }),
+      canControlAudio(adminMember as never, DefaultAudioConfig),
     ).toBe(true);
 
     const regularMember = {
@@ -87,10 +83,8 @@ describe("Audio Permissions", () => {
     };
     expect(
       canControlAudio(regularMember as never, {
-        defaultVolume: 100,
-        maxQueueLength: 250,
+        ...DefaultAudioConfig,
         djRoleId: "dj-role",
-        autoDisconnectDelaySec: 180,
       }),
     ).toBe(true);
   });
@@ -228,15 +222,14 @@ describe("Audio Commands", () => {
     expect(lyricsCard.components[0]?.toJSON().type).toBe(17);
   });
 
-  it("registers advanced music commands (filters, autoplay, 24/7, save, saved, history, lyrics)", () => {
+  it("registers advanced music commands (filters, autoplay, save, saved, history, lyrics)", () => {
     expect(filterCommand.data.name).toBe("filter");
     expect(autoplayCommand.data.name).toBe("autoplay");
-    expect(twentyFourSevenCommand.data.name).toBe("247");
     expect(saveCommand.data.name).toBe("save");
     expect(savedCommand.data.name).toBe("saved");
     expect(historyCommand.data.name).toBe("history");
     expect(lyricsCommand.data.name).toBe("lyrics");
-    expect(audioCommands.length).toBe(21);
+    expect(audioCommands.length).toBe(20);
   });
 
   it("fetches lyrics via lrclib clean resolver", async () => {
@@ -271,5 +264,66 @@ describe("Audio Commands", () => {
       expect(recommended.title).toBeDefined();
       expect(recommended.uri).toBeDefined();
     }
+  });
+  it("renders interactive Autoplay button reflecting enabled state", () => {
+    const stats: AudioQueueStats = {
+      guildId: "g-auto",
+      state: "playing",
+      currentTrack: {
+        id: "t1",
+        title: "Test Song",
+        author: "Test Artist",
+        durationMs: 180000,
+        uri: "https://example.com/song",
+        requesterId: "u1",
+        requesterTag: "User#1",
+      },
+      positionMs: 10000,
+      volume: 100,
+      loopMode: "off",
+      queueLength: 0,
+      totalDurationMs: 180000,
+      tracks: [],
+    };
+
+    const cardOff = createNowPlayingCard(stats, false);
+    const cardOn = createNowPlayingCard(stats, true);
+
+    const jsonOff = JSON.stringify(cardOff);
+    const jsonOn = JSON.stringify(cardOn);
+
+    expect(jsonOff).toContain("Autoplay: Off");
+    expect(jsonOn).toContain("Autoplay: On");
+    expect(jsonOff).toContain("audio:autoplay");
+  });
+
+  it("resolves queries with colons without failing search prefix detection", async () => {
+    const requester = { id: "123", tag: "User#0001" };
+    const track = await resolveTrackOnline("Naruto: Blue Bird", requester);
+    expect(track).toBeDefined();
+    expect(track.title).toContain("Naruto: Blue Bird");
+  });
+
+  it("preserves enqueued autoplay track as currentTrack on empty queue", () => {
+    const queue = new AudioQueue("guild-test-auto");
+    expect(queue.state).toBe("idle");
+    expect(queue.currentTrack).toBeNull();
+
+    const recommendedTrack = {
+      id: "rec_1",
+      title: "Recommended Song",
+      author: "Recommended Artist",
+      durationMs: 200000,
+      uri: "https://example.com/rec",
+      requesterId: "autoplay",
+      requesterTag: "AutoPlay 🤖",
+    };
+
+    queue.enqueue(recommendedTrack);
+    const trackToPlay = queue.currentTrack ?? queue.next();
+
+    expect(trackToPlay).not.toBeNull();
+    expect(trackToPlay?.title).toBe("Recommended Song");
+    expect(queue.state).toBe("playing");
   });
 });

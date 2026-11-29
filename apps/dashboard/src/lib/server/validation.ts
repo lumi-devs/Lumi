@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { error, type RequestEvent } from "@sveltejs/kit";
+import { type ActionFailure, error, fail, type RequestEvent } from "@sveltejs/kit";
 import { type ZodType, z } from "zod";
 
 export function safeEqual(left: string, right: string): boolean {
@@ -90,6 +90,26 @@ export function splitLines(value: string): string[] {
         .filter(Boolean),
     ),
   );
+}
+
+export type DomainFailureStatus = 400 | 404 | 409 | 500 | 502 | 503;
+
+export type DomainResult<
+  T extends Record<string, unknown> = { success: string },
+> = ({ ok: true } & T) | { ok: false; status: DomainFailureStatus; error: string };
+
+/** Converts a server domain result into a SvelteKit action response or `fail(...)`. */
+export function actionResult<T extends Record<string, unknown>>(
+  result: DomainResult<T>,
+): ActionFailure<{ error: string }> | Omit<T, "ok"> {
+  if (!result.ok) return fail(result.status, { error: result.error });
+  const { ok: _, ...rest } = result;
+  return rest;
+}
+
+export function optionalText(data: FormData, name: string): string | null {
+  const value = formString(data, name).trim();
+  return value === "" ? null : value;
 }
 
 export { z };

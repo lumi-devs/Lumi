@@ -1,5 +1,14 @@
+function assertSegment(segment: string): string {
+  if (segment.includes(":")) {
+    throw new Error("Redis key segment must not contain ':'");
+  }
+  return segment;
+}
+
 export function createKeys(namespace = "lumi") {
-  const prefix = (parts: string[]): string => [namespace, ...parts].join(":");
+  assertSegment(namespace);
+  const prefix = (parts: string[]): string =>
+    [namespace, ...parts.map(assertSegment)].join(":");
 
   return {
     guild: (guildId: string) => prefix(["guild", guildId]),
@@ -15,12 +24,7 @@ export function createKeys(namespace = "lumi") {
       targetId: string,
       dataKey: string,
     ) =>
-      prefix([
-        "kv",
-        guildId,
-        moduleName,
-        `${targetId.length}:${targetId}:${dataKey}`,
-      ]),
+      `${prefix(["kv", guildId, moduleName])}:${targetId.length}:${targetId}:${dataKey}`,
     afk: (guildId: string, userId: string) => prefix(["afk", guildId, userId]),
     afkMentions: (guildId: string, userId: string) =>
       prefix(["afk", "mentions", guildId, userId]),
@@ -31,10 +35,13 @@ export function createKeys(namespace = "lumi") {
     quarantine: (guildId: string, userId: string) =>
       prefix(["mod", guildId, "quarantine", userId]),
     panelSession: (messageId: string) => prefix(["panel", messageId]),
-    lock: (name: string) => prefix(["lock", name]),
+    lock: (name: string) => `${prefix(["lock"])}:${name.length}:${name}`,
     moduleLock: (guildId: string, moduleName: string) =>
       prefix(["lock", "module", guildId, moduleName]),
     botStats: () => prefix(["stats", "bot"]),
+    audioQueue: (guildId: string) => prefix(["audio", "queue", guildId]),
+    audioStats: (guildId: string) => prefix(["audio", "stats", guildId]),
+    audioSaved: (userId: string) => prefix(["audio", "saved", userId]),
   };
 }
 
@@ -49,4 +56,7 @@ export const TTL = {
   cooldown: 5,
   lock: 10,
   panelSession: 3_600,
+  audioQueue: 300,
+  audioStats: 30,
+  audioSaved: 600,
 } as const;

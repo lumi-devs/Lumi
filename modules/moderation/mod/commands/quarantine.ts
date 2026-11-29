@@ -80,7 +80,20 @@ export const quarantineDef: CommandDefinition = {
     }
 
     const oldRoles = member.roles.cache
-      .filter((r) => r.id !== guild.id)
+      .filter(
+        (r) =>
+          r.id !== guild.id &&
+          !r.managed &&
+          !r.tags?.premiumSubscriberRole &&
+          r.id !== config.quarantineRoleId,
+      )
+      .map((r) => r.id);
+    const preservedRoles = member.roles.cache
+      .filter(
+        (r) =>
+          r.id !== guild.id &&
+          (r.managed || Boolean(r.tags?.premiumSubscriberRole)),
+      )
       .map((r) => r.id);
     const quarantineRole = guild.roles.cache.get(config.quarantineRoleId);
 
@@ -89,7 +102,17 @@ export const quarantineDef: CommandDefinition = {
       return;
     }
 
-    await member.roles.set([quarantineRole], reason);
+    const targetRoles = [...new Set([quarantineRole.id, ...preservedRoles])];
+    try {
+      await member.roles.set(targetRoles, reason);
+    } catch {
+      await replyError(
+        interaction,
+        "Failed",
+        "I could not update that member's roles. Check my role hierarchy and permissions.",
+      );
+      return;
+    }
 
     await services.helpers.moderation.create({
       guildId: guild.id,

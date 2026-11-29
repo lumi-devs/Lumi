@@ -82,7 +82,14 @@ export class InvalidationBus {
       ...(this.localListeners.get("") ?? []),
     ]);
     for (const listener of listeners) {
-      listener(msg.keys);
+      try {
+        listener(msg.keys);
+      } catch (error) {
+        logger.error("invalidation listener failed", {
+          namespace: msg.namespace,
+          error,
+        });
+      }
     }
   }
 
@@ -96,6 +103,9 @@ export class InvalidationBus {
 
     return () => {
       listeners.delete(listener);
+      if (listeners.size === 0) {
+        this.localListeners.delete(namespace);
+      }
     };
   }
 

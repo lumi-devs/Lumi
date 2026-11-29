@@ -179,6 +179,81 @@ async function exceedsDailyCap(
 export function createEconomyHelpers(ctx: DbContext) {
   const { prisma } = ctx;
 
+  async function transferBank(
+    direction: "deposit" | "withdraw",
+    input: EconomyBankInput,
+  ): Promise<EconomyOperationResult> {
+    const { guildId, userId, amount, guard = {}, description } = input;
+    const failure = validateAmount(amount, guard);
+    const fee = resolveFee(amount, guard);
+    if (failure || fee === null) {
+      return failed(failure ?? "invalid_amount", fee ?? 0n);
+    }
+    const netAmount = amount - fee;
+    const isDeposit = direction === "deposit";
+    const capField = isDeposit ? "fromUserId" : "toUserId";
+    const feeDescription = isDeposit ? "Deposit fee" : "Withdrawal fee";
+
+    return prisma.$transaction(async (tx) => {
+      if (
+        await exceedsDailyCap(
+          tx,
+          guildId,
+          userId,
+          capField,
+          [direction],
+          amount,
+          guard.dailyCap,
+        )
+      ) {
+        return failed("daily_cap_exceeded", fee, netAmount);
+      }
+
+      const updated = await tx.economyUser.updateMany({
+        where: isDeposit
+          ? { guildId, userId, balance: { gte: amount } }
+          : { guildId, userId, bankBalance: { gte: amount } },
+        data: isDeposit
+          ? {
+              balance: { decrement: amount },
+              bankBalance: { increment: netAmount },
+            }
+          : {
+              balance: { increment: netAmount },
+              bankBalance: { decrement: amount },
+            },
+      });
+      if (updated.count !== 1) {
+        return failed("insufficient_funds", fee, netAmount);
+      }
+
+      const ledger: Prisma.EconomyTransactionCreateManyInput[] = [
+        {
+          guildId,
+          [capField]: userId,
+          amount,
+          type: direction,
+          description: description ?? null,
+        },
+      ];
+      if (fee > 0n) {
+        ledger.push({
+          guildId,
+          [capField]: userId,
+          amount: fee,
+          type: `${direction}_fee`,
+          description: feeDescription,
+        });
+      }
+      await tx.economyTransaction.createMany({ data: ledger });
+
+      const user = await tx.economyUser.findUniqueOrThrow({
+        where: { guildId_userId: { guildId, userId } },
+      });
+      return succeeded(fee, netAmount, user);
+    });
+  }
+
   return {
     findUser: (guildId: string, userId: string) =>
       prisma.economyUser.findUnique({
@@ -447,132 +522,12 @@ export function createEconomyHelpers(ctx: DbContext) {
     async depositToBank(
       input: EconomyBankInput,
     ): Promise<EconomyOperationResult> {
-      const { guildId, userId, amount, guard = {}, description } = input;
-      const failure = validateAmount(amount, guard);
-      const fee = resolveFee(amount, guard);
-      if (failure || fee === null) {
-        return failed(failure ?? "invalid_amount", fee ?? 0n);
-      }
-      const netAmount = amount - fee;
-
-      const result = await prisma.$transaction(async (tx) => {
-        if (
-          await exceedsDailyCap(
-            tx,
-            guildId,
-            userId,
-            "fromUserId",
-            ["deposit"],
-            amount,
-            guard.dailyCap,
-          )
-        ) {
-          return failed("daily_cap_exceeded", fee, netAmount);
-        }
-
-        const updated = await tx.economyUser.updateMany({
-          where: { guildId, userId, balance: { gte: amount } },
-          data: {
-            balance: { decrement: amount },
-            bankBalance: { increment: netAmount },
-          },
-        });
-        if (updated.count !== 1) {
-          return failed("insufficient_funds", fee, netAmount);
-        }
-
-        const ledger: Prisma.EconomyTransactionCreateManyInput[] = [
-          {
-            guildId,
-            fromUserId: userId,
-            amount,
-            type: "deposit",
-            description: description ?? null,
-          },
-        ];
-        if (fee > 0n) {
-          ledger.push({
-            guildId,
-            fromUserId: userId,
-            amount: fee,
-            type: "deposit_fee",
-            description: "Deposit fee",
-          });
-        }
-        await tx.economyTransaction.createMany({ data: ledger });
-
-        const user = await tx.economyUser.findUniqueOrThrow({
-          where: { guildId_userId: { guildId, userId } },
-        });
-        return succeeded(fee, netAmount, user);
-      });
-
-      return result;
+      return transferBank("deposit", input);
     },
     async withdrawFromBank(
       input: EconomyBankInput,
     ): Promise<EconomyOperationResult> {
-      const { guildId, userId, amount, guard = {}, description } = input;
-      const failure = validateAmount(amount, guard);
-      const fee = resolveFee(amount, guard);
-      if (failure || fee === null) {
-        return failed(failure ?? "invalid_amount", fee ?? 0n);
-      }
-      const netAmount = amount - fee;
-
-      const result = await prisma.$transaction(async (tx) => {
-        if (
-          await exceedsDailyCap(
-            tx,
-            guildId,
-            userId,
-            "toUserId",
-            ["withdraw"],
-            amount,
-            guard.dailyCap,
-          )
-        ) {
-          return failed("daily_cap_exceeded", fee, netAmount);
-        }
-
-        const updated = await tx.economyUser.updateMany({
-          where: { guildId, userId, bankBalance: { gte: amount } },
-          data: {
-            balance: { increment: netAmount },
-            bankBalance: { decrement: amount },
-          },
-        });
-        if (updated.count !== 1) {
-          return failed("insufficient_funds", fee, netAmount);
-        }
-
-        const ledger: Prisma.EconomyTransactionCreateManyInput[] = [
-          {
-            guildId,
-            toUserId: userId,
-            amount,
-            type: "withdraw",
-            description: description ?? null,
-          },
-        ];
-        if (fee > 0n) {
-          ledger.push({
-            guildId,
-            toUserId: userId,
-            amount: fee,
-            type: "withdraw_fee",
-            description: "Withdrawal fee",
-          });
-        }
-        await tx.economyTransaction.createMany({ data: ledger });
-
-        const user = await tx.economyUser.findUniqueOrThrow({
-          where: { guildId_userId: { guildId, userId } },
-        });
-        return succeeded(fee, netAmount, user);
-      });
-
-      return result;
+      return transferBank("withdraw", input);
     },
     async claimReward(
       guildId: string,
@@ -582,36 +537,14 @@ export function createEconomyHelpers(ctx: DbContext) {
       cooldownMs: number,
     ) {
       const cutoff = new Date(now.getTime() - cooldownMs);
-      const result =
-        field === "lastDailyAt"
-          ? await prisma.economyUser.updateMany({
-              where: {
-                guildId,
-                userId,
-                OR: [{ lastDailyAt: null }, { lastDailyAt: { lte: cutoff } }],
-              },
-              data: { lastDailyAt: now },
-            })
-          : field === "lastWeeklyAt"
-            ? await prisma.economyUser.updateMany({
-                where: {
-                  guildId,
-                  userId,
-                  OR: [
-                    { lastWeeklyAt: null },
-                    { lastWeeklyAt: { lte: cutoff } },
-                  ],
-                },
-                data: { lastWeeklyAt: now },
-              })
-            : await prisma.economyUser.updateMany({
-                where: {
-                  guildId,
-                  userId,
-                  OR: [{ lastWorkAt: null }, { lastWorkAt: { lte: cutoff } }],
-                },
-                data: { lastWorkAt: now },
-              });
+      const result = await prisma.economyUser.updateMany({
+        where: {
+          guildId,
+          userId,
+          OR: [{ [field]: null }, { [field]: { lte: cutoff } }],
+        } as Prisma.EconomyUserWhereInput,
+        data: { [field]: now } as Prisma.EconomyUserUpdateManyMutationInput,
+      });
       return result.count === 1;
     },
     async exportUserData(guildId: string, userId: string) {

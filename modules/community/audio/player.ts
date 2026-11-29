@@ -1,20 +1,26 @@
 import type { AudioQueue, AudioTrack, FilterPresetName } from "@lumi/audio";
-import type { VoiceBasedChannel } from "discord.js";
+import { scaleLogarithmicVolume } from "@lumi/audio";
+import type { Client, VoiceBasedChannel } from "discord.js";
 import {
   applyPlayerFilter,
-  getLavalinkManager,
+  getShoukaku,
+  getShoukakuPlayer,
   isLavalinkAvailable,
 } from "./lavalink.js";
-import { getAutoplayTrack } from "./search.js";
+import { getAutoplayTrack, resolvedLavalinkTracks } from "./search.js";
+import { createNowPlayingCard } from "./ui.js";
+import type { Player } from "shoukaku";
 
 export class GuildVoicePlayer {
   readonly guildId: string;
   private readonly getQueueFn: () => AudioQueue | undefined;
   private lastTrack: AudioTrack | null = null;
   private autoplayEnabled = false;
-  private twentyFourSeven = false;
   private activeChannelId: string | null = null;
-  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private textChannelId: string | null = null;
+  private disconnectTimer: NodeJS.Timeout | null = null;
+  private listenersAttached = false;
+  private servicesGetter?: () => unknown;
 
   constructor(guildId: string, getQueueFn: () => AudioQueue | undefined) {
     this.guildId = guildId;
@@ -29,145 +35,203 @@ export class GuildVoicePlayer {
     return this.autoplayEnabled;
   }
 
-  set24_7(enabled: boolean): void {
-    this.twentyFourSeven = enabled;
-    if (enabled) {
-      this.cancelDisconnect();
+  getLastTrack(): AudioTrack | null {
+    return this.lastTrack;
+  }
+  setTextChannelId(id: string): void {
+    this.textChannelId = id;
+  }
+
+  setServicesGetter(fn: () => unknown): void {
+    this.servicesGetter = fn;
+  }
+
+  private async announceTrack(queue: AudioQueue): Promise<void> {
+    if (!this.textChannelId || !this.servicesGetter) return;
+    const rawServices = this.servicesGetter();
+    if (!rawServices || typeof rawServices !== "object" || !("client" in rawServices)) return;
+    const client = (rawServices as { client: Client }).client;
+    const channel = client.channels.cache.get(this.textChannelId);
+    if (channel && "send" in channel && typeof channel.send === "function") {
+      const card = createNowPlayingCard(queue.getStats(), this.autoplayEnabled);
+      await channel.send(card).catch(() => undefined);
     }
   }
 
-  is24_7(): boolean {
-    return this.twentyFourSeven;
+  private attachPlayerListeners(player: Player): void {
+    if (this.listenersAttached) return;
+    this.listenersAttached = true;
+
+    player.on("end", (reason) => {
+      if (reason.reason === "finished") {
+        void this.handleTrackEnd();
+      }
+    });
+
+    player.on("exception", (err) => {
+      console.error(`[shoukaku:${this.guildId}] Track exception:`, err);
+      void this.handleTrackEnd();
+    });
+
+    player.on("closed", () => {
+      this.listenersAttached = false;
+    });
   }
 
-  async connect(channel: VoiceBasedChannel): Promise<void> {
+  async connect(channel: VoiceBasedChannel): Promise<Player> {
     this.activeChannelId = channel.id;
     this.cancelDisconnect();
 
-    const lavalink = getLavalinkManager();
-    if (!lavalink || !isLavalinkAvailable()) {
+    const shoukaku = getShoukaku();
+    if (!shoukaku || !isLavalinkAvailable()) {
       throw new Error("Lavalink audio engine is currently unavailable.");
     }
 
-    let lPlayer = lavalink.getPlayer(this.guildId);
-    if (!lPlayer) {
-      lPlayer = lavalink.createPlayer({
+    let player = getShoukakuPlayer(this.guildId);
+    if (!player) {
+      player = await shoukaku.joinVoiceChannel({
         guildId: this.guildId,
-        voiceChannelId: channel.id,
-        volume: 100,
-        selfDeaf: true,
+        channelId: channel.id,
+        shardId: channel.guild.shardId,
+        deaf: true,
       });
+      this.attachPlayerListeners(player);
+    } else {
+      const conn = shoukaku.connections.get(this.guildId);
+      if (conn && conn.channelId !== channel.id) {
+        player = await shoukaku.joinVoiceChannel({
+          guildId: this.guildId,
+          channelId: channel.id,
+          shardId: channel.guild.shardId,
+          deaf: true,
+        });
+      }
     }
 
-    if (!lPlayer.connected || lPlayer.voiceChannelId !== channel.id) {
-      lPlayer.voiceChannelId = channel.id;
-      await lPlayer.connect();
-    }
+    return player;
   }
 
-  async playTrack(track: AudioTrack, queue: AudioQueue): Promise<boolean> {
+  async playTrack(track: AudioTrack): Promise<boolean> {
     this.lastTrack = track;
     this.cancelDisconnect();
 
-    const lavalink = getLavalinkManager();
-    if (!lavalink || !isLavalinkAvailable()) {
+    const shoukaku = getShoukaku();
+    if (!shoukaku || !isLavalinkAvailable()) {
       throw new Error("Lavalink audio node is unavailable.");
     }
 
-    let lPlayer = lavalink.getPlayer(this.guildId);
-    if (!lPlayer) {
+    let player = getShoukakuPlayer(this.guildId);
+    if (!player) {
       if (!this.activeChannelId) {
         throw new Error("No active voice channel configured for player.");
       }
-      lPlayer = lavalink.createPlayer({
+      player = await shoukaku.joinVoiceChannel({
         guildId: this.guildId,
-        voiceChannelId: this.activeChannelId,
-        volume: queue.volume,
-        selfDeaf: true,
+        channelId: this.activeChannelId,
+        shardId: 0,
+        deaf: true,
       });
-      await lPlayer.connect();
+      this.attachPlayerListeners(player);
     }
 
-    const searchQuery = track.uri.startsWith("http")
-      ? track.uri
-      : `ytmsearch:${track.title} ${track.author}`;
-
-    const res = await lPlayer.search(
-      { query: searchQuery },
-      { id: track.requesterId },
-    );
-
-    if (!res || !res.tracks.length) {
-      // Fallback search by title and artist
-      const fallbackRes = await lPlayer.search(
-        { query: `ytmsearch:${track.title} ${track.author}` },
-        { id: track.requesterId },
-      );
-      if (!fallbackRes || !fallbackRes.tracks.length) {
-        throw new Error(`Track could not be resolved: ${track.title}`);
+    const preResolved = resolvedLavalinkTracks.get(track.id) ?? resolvedLavalinkTracks.get(track.uri);
+    if (preResolved) {
+      const encoded = preResolved.encoded ?? preResolved.track;
+      if (encoded) {
+        await player.playTrack({ track: { encoded } });
+        const q = this.getQueueFn();
+        if (q) void this.announceTrack(q);
+        return true;
       }
-      await lPlayer.queue.add(fallbackRes.tracks[0]!);
-    } else {
-      await lPlayer.queue.add(res.tracks[0]!);
     }
 
-    if (!lPlayer.playing && !lPlayer.paused) {
-      await lPlayer.play();
+    const node = player.node;
+    const isUrl = track.uri.startsWith("http");
+    const searches = isUrl
+      ? [track.uri]
+      : [
+          `ytmsearch:${track.title} ${track.author}`,
+          `ytsearch:${track.title} ${track.author}`,
+          `scsearch:${track.title} ${track.author}`,
+        ];
+
+    let resolvedEncoded: string | null = null;
+    for (const search of searches) {
+      try {
+        const res = await node.rest.resolve(search);
+        if (res && "data" in res) {
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            resolvedEncoded = res.data[0].encoded;
+            break;
+          } else if (res.data && typeof res.data === "object" && "encoded" in res.data) {
+            resolvedEncoded = (res.data as { encoded: string }).encoded;
+            break;
+          }
+        }
+      } catch {
+        // Try next prefix
+      }
     }
 
+    if (!resolvedEncoded) {
+      throw new Error(`Track could not be resolved from any audio source: ${track.title}`);
+    }
+
+    await player.playTrack({ track: { encoded: resolvedEncoded } });
+    const q = this.getQueueFn();
+    if (q) void this.announceTrack(q);
     return true;
   }
 
   pause(): boolean {
-    const lPlayer = getLavalinkManager()?.getPlayer(this.guildId);
-    if (!lPlayer) return false;
-    void lPlayer.pause();
+    const player = getShoukakuPlayer(this.guildId);
+    if (!player) return false;
+    void player.setPaused(true);
     return true;
   }
 
   resume(): boolean {
-    const lPlayer = getLavalinkManager()?.getPlayer(this.guildId);
-    if (!lPlayer) return false;
-    void lPlayer.resume();
+    const player = getShoukakuPlayer(this.guildId);
+    if (!player) return false;
+    void player.setPaused(false);
     return true;
   }
 
   setVolume(volume: number): void {
-    const lPlayer = getLavalinkManager()?.getPlayer(this.guildId);
-    if (lPlayer) {
-      void lPlayer.setVolume(Math.max(0, Math.min(200, volume)));
+    const player = getShoukakuPlayer(this.guildId);
+    if (player) {
+      const scaled = scaleLogarithmicVolume(Math.max(0, Math.min(100, volume)));
+      void player.setFilters({ volume: scaled / 100 });
     }
   }
 
   async setFilter(presetName: FilterPresetName): Promise<void> {
-    const lPlayer = getLavalinkManager()?.getPlayer(this.guildId);
-    if (lPlayer) {
-      await applyPlayerFilter(lPlayer, presetName);
+    const player = getShoukakuPlayer(this.guildId);
+    if (player) {
+      await applyPlayerFilter(player, presetName);
     }
   }
 
   stop(): void {
-    const lPlayer = getLavalinkManager()?.getPlayer(this.guildId);
-    if (lPlayer) {
-      void lPlayer.stopPlaying();
-      lPlayer.queue.tracks.length = 0;
+    const player = getShoukakuPlayer(this.guildId);
+    if (player) {
+      void player.stopTrack();
     }
     this.lastTrack = null;
     const queue = this.getQueueFn();
     if (queue) {
       queue.clear();
     }
-    if (!this.twentyFourSeven) {
-      this.scheduleDisconnect();
-    }
+    this.scheduleDisconnect();
   }
 
   destroy(): void {
     this.cancelDisconnect();
-    const lPlayer = getLavalinkManager()?.getPlayer(this.guildId);
-    if (lPlayer) {
-      void lPlayer.destroy();
+    const shoukaku = getShoukaku();
+    if (shoukaku) {
+      void shoukaku.leaveVoiceChannel(this.guildId);
     }
+    this.listenersAttached = false;
     voicePlayers.delete(this.guildId);
   }
 
@@ -176,19 +240,25 @@ export class GuildVoicePlayer {
     if (!queue) return;
     const next = queue.next();
     if (next) {
-      void this.playTrack(next, queue);
+      void this.playTrack(next).catch((err) => {
+        console.error(`[audio:${this.guildId}] Failed to play track:`, err);
+        void this.handleTrackEnd();
+      });
       return;
     }
 
     // Autoplay logic if queue is empty
-    if (this.autoplayEnabled && this.lastTrack) {
+    if (this.autoplayEnabled) {
       try {
         const recommended = await getAutoplayTrack(this.lastTrack);
         if (recommended) {
           queue.enqueue(recommended);
-          const autoNext = queue.next();
+          const autoNext = queue.currentTrack ?? queue.next();
           if (autoNext) {
-            void this.playTrack(autoNext, queue);
+            void this.playTrack(autoNext).catch((err) => {
+              console.error(`[audio:${this.guildId}] Autoplay playback error:`, err);
+              this.scheduleDisconnect();
+            });
             return;
           }
         }
@@ -197,16 +267,14 @@ export class GuildVoicePlayer {
       }
     }
 
-    if (!this.twentyFourSeven) {
-      this.scheduleDisconnect();
-    }
+    this.scheduleDisconnect();
   }
 
   private scheduleDisconnect(delayMs = 60_000): void {
     this.cancelDisconnect();
     this.disconnectTimer = setTimeout(() => {
       const queue = this.getQueueFn();
-      if (!this.twentyFourSeven && (!queue || !queue.currentTrack)) {
+      if (!queue || !queue.currentTrack) {
         this.destroy();
       }
     }, delayMs);
@@ -232,4 +300,18 @@ export function getGuildVoicePlayer(
     voicePlayers.set(guildId, player);
   }
   return player;
+}
+
+export function destroyVoicePlayer(guildId: string): void {
+  const player = voicePlayers.get(guildId);
+  if (player) {
+    player.destroy();
+  }
+}
+
+export function clearAllVoicePlayers(): void {
+  for (const player of voicePlayers.values()) {
+    player.destroy();
+  }
+  voicePlayers.clear();
 }

@@ -22,3 +22,7 @@ export function requireGuildId(
 ): string | null {
   return typeof guildId === "string" && guildId.length > 0 ? guildId : null;
 }
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}

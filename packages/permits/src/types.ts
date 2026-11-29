@@ -57,6 +57,7 @@ export interface EvaluatePermitOptions {
   readonly permitNode: string;
   readonly at?: Date;
   readonly managerBypass?: boolean;
+  readonly memberPermissions?: { has(permission: bigint): boolean } | null;
 }
 
 export interface PermitChainTarget {

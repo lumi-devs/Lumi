@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ModuleManager } from "../../src/core/ModuleManager.ts";
 
-function setup() {
+function setup(invalidation?: { invalidate: ReturnType<typeof vi.fn> }) {
   const moduleLoader = { setEnabled: vi.fn(async () => {}) };
   const prisma = {
     guild: { upsert: vi.fn(async () => ({})) },
@@ -12,6 +12,7 @@ function setup() {
     moduleLoader as any,
     prisma as any,
     syncCommands,
+    invalidation as any,
   );
   return { manager, moduleLoader, prisma, syncCommands };
 }
@@ -38,5 +39,20 @@ describe("ModuleManager", () => {
 
     expect(moduleLoader.setEnabled).toHaveBeenCalledWith("afk", "guild", true);
     expect(syncCommands).toHaveBeenCalledWith("guild");
+  });
+
+  it("publishes module state changes to InvalidationBus when provided", async () => {
+    const invalidation = { invalidate: vi.fn(async () => {}) };
+    const { manager } = setup(invalidation);
+
+    await manager.disable("guild-1", "afk");
+    await manager.enable("guild-1", "afk");
+
+    expect(invalidation.invalidate).toHaveBeenNthCalledWith(1, "modules", [
+      "guild-1:afk:0",
+    ]);
+    expect(invalidation.invalidate).toHaveBeenNthCalledWith(2, "modules", [
+      "guild-1:afk:1",
+    ]);
   });
 });

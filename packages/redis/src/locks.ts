@@ -1,3 +1,4 @@
+import { logger } from "@lumi/foundation";
 import type Redis from "ioredis";
 import { createKeys, TTL } from "./keys.js";
 
@@ -57,7 +58,14 @@ export class DistributedLock {
     if (!this.acquired || token === null) return;
     this.acquired = false;
     this.token = null;
-    await this.redis.eval(RELEASE_LOCK_SCRIPT, 1, this.key, token);
+    try {
+      await this.redis.eval(RELEASE_LOCK_SCRIPT, 1, this.key, token);
+    } catch (error) {
+      logger.error("distributed lock release failed", {
+        key: this.key,
+        error,
+      });
+    }
   }
 }
 

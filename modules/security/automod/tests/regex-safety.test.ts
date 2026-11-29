@@ -12,9 +12,11 @@ describe("safe regular expressions", () => {
     expect(compileSafeRegex("(?<word>ab)+").ok).toBe(true);
     expect(compileSafeRegex("[()]+").ok).toBe(true);
     expect(compileSafeRegex("a|b").ok).toBe(true);
+    expect(compileSafeRegex("^.*foo.*$").ok).toBe(true);
+    expect(compileSafeRegex("\\w+\\s+\\w+\\s+\\w+").ok).toBe(true);
   });
 
-  it("rejects nested repetition and repeated alternation", () => {
+  it("rejects nested repetition, repeated alternation, and sequential unbounded quantifiers", () => {
     for (const pattern of [
       "(a+)+$",
       "(a|aa)+$",
@@ -24,6 +26,10 @@ describe("safe regular expressions", () => {
       "((ab)+)+",
       "(?:(a|aa))+",
       "((a|b)c)+",
+      ".*.*.*.*$",
+      ".+.+.+$",
+      ".*a.*b.*c$",
+      "a+a+a+",
     ]) {
       expect(compileSafeRegex(pattern).ok, pattern).toBe(false);
     }

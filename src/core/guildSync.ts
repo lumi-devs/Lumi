@@ -14,6 +14,7 @@ export interface GuildSyncOptions {
 export interface GuildSync {
   syncRecord(guild: Guild): Promise<void>;
   syncModules(guildId: string): Promise<void>;
+  syncAllModules(guildIds: string[]): Promise<void>;
   markLeft(guildId: string): Promise<void>;
 }
 
@@ -55,15 +56,7 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
 
 
   async function syncModules(guildId: string): Promise<void> {
-    let rows: Array<{ module: string; enabled: boolean }> = [];
-    try {
-      rows = await prisma.guildModule.findMany({ where: { guildId } });
-    } catch (error) {
-      logger.warn("Could not load guild module state, defaulting to enabled", {
-        guildId,
-        error,
-      });
-    }
+    const rows = await prisma.guildModule.findMany({ where: { guildId } });
 
     const state = new Map(
       rows.map((row) => [row.module, row.enabled] as const),
@@ -80,5 +73,42 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     );
   }
 
-  return { syncRecord, syncModules, markLeft };
+  /** Batches startup module-state warming into one query across all guilds. */
+  async function syncAllModules(guildIds: string[]): Promise<void> {
+    if (guildIds.length === 0) return;
+
+    const disabledRows = await prisma.guildModule.findMany({
+      where: { guildId: { in: guildIds }, enabled: false },
+      select: { guildId: true, module: true },
+    });
+
+    const disabledByGuild = new Map<string, Set<string>>();
+    for (const row of disabledRows) {
+      let set = disabledByGuild.get(row.guildId);
+      if (!set) {
+        set = new Set();
+        disabledByGuild.set(row.guildId, set);
+      }
+      set.add(row.module);
+    }
+
+    const modules = moduleLoader.listAll();
+    const updates: Array<Promise<void>> = [];
+    for (const guildId of guildIds) {
+      const disabled = disabledByGuild.get(guildId);
+      for (const module of modules) {
+        const moduleName = module.manifest.name;
+        updates.push(
+          moduleLoader.setEnabled(
+            moduleName,
+            guildId,
+            !disabled?.has(moduleName),
+          ),
+        );
+      }
+    }
+    await Promise.all(updates);
+  }
+
+  return { syncRecord, syncModules, syncAllModules, markLeft };
 }

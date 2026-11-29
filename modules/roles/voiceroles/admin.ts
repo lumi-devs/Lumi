@@ -33,6 +33,11 @@ import {
 import type { BotServices } from "../../../src/core/contracts.js";
 import { servicesForModule } from "../../../src/core/modules.js";
 import {
+  botMember,
+  canManageGuildRole,
+  resolveActorMember,
+} from "../../shared/roles.js";
+import {
   backButton,
   cut,
   type HubInteraction,
@@ -233,6 +238,7 @@ export async function renderVoiceRoleAdd(
   channelId: string,
   categoryId: string | null,
   page = 0,
+  notice?: string,
 ): Promise<CardReply> {
   const channel = await channelLabel(interaction.guild ?? null, channelId);
   const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [
@@ -263,6 +269,7 @@ export async function renderVoiceRoleAdd(
     rows,
     `${services.moduleLoader.getModule(VoiceRolesModuleName)?.manifest.emoji ?? "🎙️"} Link Voice Channel`,
     [
+      ...(notice ? [`**${notice}**`] : []),
       `**Target channel**\n${channel}`,
       `**Category restriction**\n${categoryId ? `<#${categoryId}>` : "*none*"}`,
       "-# Pick a category restriction if desired, then choose the role to link.",
@@ -376,6 +383,44 @@ export async function handleVoiceRolesAction(
       const roleId = interaction.values[0];
       if (!roleId) return true;
       const categoryId = extra === "none" ? null : extra;
+      const guild = interaction.guild;
+      const role = guild
+        ? (guild.roles.cache.get(roleId) ??
+          (await guild.roles.fetch(roleId).catch(() => null)))
+        : null;
+      if (!guild || !role) {
+        await showPanel(interaction, () =>
+          renderVoiceRoleAdd(
+            interaction,
+            services,
+            target,
+            categoryId,
+            pageNumber(extra2),
+            "❌ That role no longer exists.",
+          ),
+        );
+        return true;
+      }
+      const bot = await botMember(guild);
+      const actor = await resolveActorMember(
+        guild,
+        interaction.user.id,
+        interaction.member,
+      );
+      const hierarchy = canManageGuildRole(guild, bot, actor, role);
+      if (!hierarchy.allowed) {
+        await showPanel(interaction, () =>
+          renderVoiceRoleAdd(
+            interaction,
+            services,
+            target,
+            categoryId,
+            pageNumber(extra2),
+            `❌ ${hierarchy.reason}`,
+          ),
+        );
+        return true;
+      }
       const config = await getVoiceRolesConfig(
         servicesForModule(services),
         guildId,

@@ -64,17 +64,11 @@ export const noPingCard = (card: CardReply): CardReply => ({
   allowedMentions: { parse: [] },
 });
 
-function buildContainer(
+function appendHeader(
+  c: ContainerBuilder,
   title: string,
-  body: string | string[],
-  opts: CardOptions = {},
-  accentColor?: number,
-): ContainerBuilder {
-  const c = new ContainerBuilder();
-  if (accentColor !== undefined && !opts.noAccent) {
-    c.setAccentColor(accentColor);
-  }
-
+  opts: CardOptions,
+): void {
   const headerParts: string[] = [];
   if (opts.breadcrumbs && opts.breadcrumbs.length > 0) {
     headerParts.push(formatBreadcrumbs(opts.breadcrumbs));
@@ -103,7 +97,14 @@ function buildContainer(
       sep.setSpacing(1).setDivider(opts.divider ?? true),
     );
   }
+}
 
+function appendBody(
+  c: ContainerBuilder,
+  title: string,
+  body: string | string[],
+  opts: CardOptions,
+): void {
   if (opts.sections && opts.sections.length > 0) {
     for (const [index, sec] of opts.sections.entries()) {
       if (index > 0 && opts.separatorBetweenSections) {
@@ -131,17 +132,21 @@ function buildContainer(
       c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
       c.addTextDisplayComponents(new TextDisplayBuilder().setContent(part));
     }
-  } else {
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      if (i > 0)
-        c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
-      if (part && part.length > 0) {
-        c.addTextDisplayComponents(new TextDisplayBuilder().setContent(part));
-      }
-    }
+    return;
   }
 
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (i > 0) {
+      c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
+    }
+    if (part && part.length > 0) {
+      c.addTextDisplayComponents(new TextDisplayBuilder().setContent(part));
+    }
+  }
+}
+
+function appendMedia(c: ContainerBuilder, opts: CardOptions): void {
   const headerUrls = (opts.headerImages ?? [])
     .filter((url) => url && url.length > 0)
     .slice(0, 10);
@@ -158,7 +163,9 @@ function buildContainer(
   if (opts.mediaGallery) {
     c.addMediaGalleryComponents(opts.mediaGallery);
   }
+}
 
+function appendFooter(c: ContainerBuilder, opts: CardOptions): void {
   if (opts.footer) {
     c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
     c.addTextDisplayComponents(
@@ -170,13 +177,29 @@ function buildContainer(
   if (opts.separatorAboveActionRows && actionRows.length > 0) {
     c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
   }
-  for (let r = 0; r < actionRows.length; r++) {
-    const row = actionRows[r]!;
+  for (const row of actionRows) {
     c.addActionRowComponents((builder) => {
       builder.addComponents(...row.components);
       return builder;
     });
   }
+}
+
+function buildContainer(
+  title: string,
+  body: string | string[],
+  opts: CardOptions = {},
+  accentColor?: number,
+): ContainerBuilder {
+  const c = new ContainerBuilder();
+  if (accentColor !== undefined && !opts.noAccent) {
+    c.setAccentColor(accentColor);
+  }
+
+  appendHeader(c, title, opts);
+  appendBody(c, title, body, opts);
+  appendMedia(c, opts);
+  appendFooter(c, opts);
 
   return c;
 }

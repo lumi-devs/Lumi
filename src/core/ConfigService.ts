@@ -27,7 +27,21 @@ export interface ConfigServiceOptions {
 }
 
 export class ConfigService {
-  constructor(private readonly options: ConfigServiceOptions) {}
+  private readonly unsubscribe?: () => void;
+
+  constructor(private readonly options: ConfigServiceOptions) {
+    if (options.invalidation && options.cache) {
+      this.unsubscribe = options.invalidation.subscribe("config", (keys) => {
+        if (keys.length > 0) {
+          void options.cache?.delete(...keys);
+        }
+      });
+    }
+  }
+
+  close(): void {
+    this.unsubscribe?.();
+  }
 
   private async load(guildId: string): Promise<GuildSettings> {
     const guild = await this.options.prisma.guild.findUnique({

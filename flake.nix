@@ -26,6 +26,7 @@
             prisma-engines
             stdenv.cc.cc.lib
             biome
+            ffmpeg
           ];
 
           env = {

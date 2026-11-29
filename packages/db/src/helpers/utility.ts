@@ -1,5 +1,15 @@
+import { logger } from "@lumi/foundation";
 import type { Prisma } from "@prisma/client";
 import type { DbContext } from "../context.js";
+
+function isPrismaErrorCode(error: unknown, code: string): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === code
+  );
+}
 
 const TerminalReminderStatuses = ["delivered", "cancelled", "failed"] as const;
 
@@ -199,34 +209,21 @@ export function createUtilityHelpers(ctx: DbContext) {
         }),
     },
     tempvc: {
-      findChannel: async (channelId: string) => {
-        try {
-          return (
-            (await prisma.tempVcChannel.findUnique({
-              where: { channelId },
-            })) ?? null
-          );
-        } catch {
-          return null;
-        }
-      },
-      listOwned: async (guildId: string, ownerId: string) => {
-        try {
-          const rows = await prisma.tempVcChannel.findMany({
-            where: { guildId, ownerId },
-            orderBy: { createdAt: "desc" },
-          });
-          return Array.isArray(rows) ? rows : [];
-        } catch {
-          return [];
-        }
-      },
+      findChannel: async (channelId: string) =>
+        (await prisma.tempVcChannel.findUnique({ where: { channelId } })) ??
+        null,
+      listOwned: (guildId: string, ownerId: string) =>
+        prisma.tempVcChannel.findMany({
+          where: { guildId, ownerId },
+          orderBy: { createdAt: "desc" },
+        }),
       create: async (data: Prisma.TempVcChannelUncheckedCreateInput) => {
         try {
           await prisma.tempVcChannel.create({ data });
           return true;
-        } catch {
-          return false;
+        } catch (error) {
+          if (isPrismaErrorCode(error, "P2002")) return false;
+          throw error;
         }
       },
       update: async (channelId: string, data: Record<string, unknown>) => {
@@ -236,41 +233,32 @@ export function createUtilityHelpers(ctx: DbContext) {
             data: data as Prisma.TempVcChannelUpdateInput,
           });
           return true;
-        } catch {
-          return false;
+        } catch (error) {
+          if (isPrismaErrorCode(error, "P2025")) return false;
+          throw error;
         }
       },
       delete: async (channelId: string) => {
         try {
           await prisma.tempVcChannel.delete({ where: { channelId } });
-        } catch {
-          return;
+        } catch (error) {
+          if (isPrismaErrorCode(error, "P2025")) return;
+          throw error;
         }
       },
       deleteByOwner: (guildId: string, ownerId: string) =>
         prisma.tempVcChannel.deleteMany({ where: { guildId, ownerId } }),
-      count: async (where: Prisma.TempVcChannelWhereInput) => {
-        try {
-          const count = await prisma.tempVcChannel.count({ where });
-          return typeof count === "number" ? count : null;
-        } catch {
-          return null;
-        }
-      },
-      listExpired: async () => {
-        try {
-          const rows = await prisma.tempVcChannel.findMany({
-            where: { expiresAt: { not: null, lte: new Date() } },
-          });
-          return Array.isArray(rows) ? rows : [];
-        } catch {
-          return [];
-        }
-      },
+      count: (where: Prisma.TempVcChannelWhereInput) =>
+        prisma.tempVcChannel.count({ where }),
+      listExpired: () =>
+        prisma.tempVcChannel.findMany({
+          where: { expiresAt: { not: null, lte: new Date() } },
+        }),
       claimCreateCooldown: async (key: string, cooldownMs: number) => {
         try {
           return await cache.setNx(key, "1", cooldownMs);
-        } catch {
+        } catch (error) {
+          logger.warn("tempvc cooldown redis check failed", { key, error });
           return true;
         }
       },

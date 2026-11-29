@@ -4,11 +4,13 @@ import {
   RegexMaxLength,
 } from "../../../../../modules/shared/regex.js";
 import type { ConfigField } from "./modules";
-import { checkbox, formString, splitLines, splitList } from "./validation";
-
-const Snowflake = z
-  .string()
-  .regex(/^\d{16,22}$/, "Expected a Discord snowflake ID.");
+import {
+  checkbox,
+  formString,
+  IdSchema,
+  splitLines,
+  splitList,
+} from "./validation";
 
 const RegexFields = new Set(["regexRules", "filterUsernamePatterns"]);
 
@@ -30,18 +32,6 @@ export function enabledConfigField(
   return fields.find(
     (field) => field.key === "enabled" && field.type === "boolean",
   );
-}
-
-export function effectiveModuleEnabled(
-  fields: ConfigField[],
-  config: ConfigValues,
-  moduleEnabled: boolean,
-): boolean {
-  if (!moduleEnabled) return false;
-  const field = enabledConfigField(fields);
-  if (!field) return true;
-  const displayed = displayValues([field], config);
-  return displayed[field.key] === true;
 }
 
 export function displayValues(
@@ -69,10 +59,10 @@ function fieldSchema(field: ConfigField): z.ZodType<unknown> {
       }
       case "channel":
       case "role":
-        return Snowflake;
+        return IdSchema;
       case "multi-channel":
       case "multi-role":
-        return z.array(Snowflake).max(100);
+        return z.array(IdSchema).max(100);
       case "multi-string":
         return z.array(z.string().min(1).max(200)).max(100);
       case "json":

@@ -1,4 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
+import { formatDurationWords as formatDuration } from "../../shared/duration.js";
 import type { TicketsConfig } from "./config.js";
 import { getTicketsConfig } from "./config.js";
 import {
@@ -46,15 +47,6 @@ export function claimingEnabledFor(
 
 function roleList(ids: readonly string[]): string {
   return ids.map((id) => `<@&${id}>`).join(", ");
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds >= 3600) {
-    const hours = Math.ceil(seconds / 3600);
-    return `${hours} hour${hours === 1 ? "" : "s"}`;
-  }
-  const minutes = Math.max(1, Math.ceil(seconds / 60));
-  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 export async function validateTicketOpen(

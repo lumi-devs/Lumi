@@ -1,10 +1,12 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import type { Cookies } from "@sveltejs/kit";
 import { z } from "zod";
 import { serverConfig } from "./env.js";
 import { dashboardKey, getRedis } from "./redis.js";
+import { safeEqual } from "./validation.js";
 
 export const SessionCookie = "lumi_dashboard_session";
+export const OAuthStateCookie = "lumi_oauth_state";
 
 const SessionSchema = z.object({
   userId: z.string().min(1),
@@ -37,12 +39,6 @@ function sessionKey(id: string): string {
 
 function signId(id: string): string {
   return hmac(`session-cookie:${id}`);
-}
-
-function safeEqual(left: string, right: string): boolean {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function cookieValue(id: string): string {

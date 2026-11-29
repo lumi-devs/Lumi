@@ -5,6 +5,7 @@
   const links = [
     { href: "", label: "Overview" },
     { href: "/modules", label: "Modules" },
+    { href: "/music", label: "Music" },
     { href: "/permits", label: "Permits" },
     { href: "/settings", label: "Server settings" },
     { href: "/cases", label: "Cases & audit" },

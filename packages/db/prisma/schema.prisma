@@ -37,7 +37,8 @@ model Guild {
   economyConfig     EconomyConfig?
   tempVcConfig      TempVcConfig?
   moduleData        ModuleData[]
-
+  audioConfig       AudioConfig?
+  audioHistory      AudioHistory[]
   @@map("guilds")
 }
 
@@ -727,4 +728,52 @@ model UserBlacklist {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("user_blacklist")
+}
+
+// Audio Subsystem
+model AudioConfig {
+  id                     String   @id @default(cuid())
+  guildId                String   @unique @map("guild_id")
+  guild                  Guild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  defaultVolume          Int      @default(100) @map("default_volume")
+  maxQueueLength         Int      @default(250) @map("max_queue_length")
+  djRoleId               String?  @map("dj_role_id")
+  autoDisconnectDelaySec Int      @default(60) @map("auto_disconnect_delay_sec")
+  defaultLoopMode        String   @default("off") @map("default_loop_mode")
+  autoplay               Boolean  @default(false)
+  activeFilter           String   @default("none") @map("active_filter")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("audio_configs")
+}
+
+model AudioSavedTrack {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  title      String
+  author     String
+  durationMs Int      @map("duration_ms")
+  uri        String
+  artworkUrl String?  @map("artwork_url")
+  savedAt    DateTime @default(now()) @map("saved_at")
+
+  @@unique([userId, uri])
+  @@index([userId])
+  @@map("audio_saved_tracks")
+}
+
+model AudioHistory {
+  id         String   @id @default(cuid())
+  guildId    String   @map("guild_id")
+  guild      Guild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  title      String
+  author     String
+  durationMs Int      @map("duration_ms")
+  uri        String
+  artworkUrl String?  @map("artwork_url")
+  playedBy   String   @map("played_by")
+  playedAt   DateTime @default(now()) @map("played_at")
+
+  @@index([guildId, playedAt])
+  @@map("audio_history")
 }

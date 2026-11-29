@@ -1,6 +1,10 @@
 import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import {
+  type GuildMember,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from "discord.js";
 import { getModerationConfig } from "../config.js";
 import {
   canActOn,
@@ -10,6 +14,42 @@ import {
   replyError,
   resolveActor,
 } from "../helpers.js";
+
+const MaxTimeoutMs = 2_147_483_647;
+const unmuteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function cancelScheduledUnmute(guildId: string, userId: string): void {
+  const key = `${guildId}:${userId}`;
+  const existing = unmuteTimers.get(key);
+  if (existing) {
+    clearTimeout(existing);
+    unmuteTimers.delete(key);
+  }
+}
+
+export function clearUnmuteTimers(): void {
+  for (const timer of unmuteTimers.values()) {
+    clearTimeout(timer);
+  }
+  unmuteTimers.clear();
+}
+
+function scheduleUnmute(member: GuildMember, remainingMs: number): void {
+  const key = `${member.guild.id}:${member.id}`;
+  cancelScheduledUnmute(member.guild.id, member.id);
+  const delay = Math.min(remainingMs, MaxTimeoutMs);
+  const timer = setTimeout(() => {
+    unmuteTimers.delete(key);
+    const next = remainingMs - delay;
+    if (next > 0) {
+      scheduleUnmute(member, next);
+      return;
+    }
+    member.voice.setMute(false, "VC mute expired").catch(() => {});
+  }, delay);
+  timer.unref?.();
+  unmuteTimers.set(key, timer);
+}
 
 export const vcmuteDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -82,12 +122,9 @@ export const vcmuteDef: CommandDefinition = {
     await member.voice.setMute(true, reason);
 
     if (duration > 0) {
-      setTimeout(
-        () => {
-          member.voice.setMute(false, "VC mute expired").catch(() => {});
-        },
-        duration * 60 * 1000,
-      );
+      scheduleUnmute(member, duration * 60 * 1000);
+    } else {
+      cancelScheduledUnmute(guild.id, target.id);
     }
 
     await services.helpers.moderation.create({
@@ -138,6 +175,25 @@ export const vcmuteRemoveDef: CommandDefinition = {
       return;
     }
 
+    const actor = await resolveActor(interaction);
+    if (!actor) {
+      await replyError(
+        interaction,
+        "Cannot verify roles",
+        "I could not verify your server roles. Try again.",
+      );
+      return;
+    }
+    if (!canActOn(actor, member)) {
+      await replyError(
+        interaction,
+        "Cannot unmute",
+        "You cannot VC unmute a member with an equal or higher role.",
+      );
+      return;
+    }
+
+    cancelScheduledUnmute(guild.id, target.id);
     await member.voice.setMute(false, reason);
 
     await services.helpers.moderation.create({

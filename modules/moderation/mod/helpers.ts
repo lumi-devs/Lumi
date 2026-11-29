@@ -1,7 +1,6 @@
 import { isSnowflake } from "@lumi/foundation";
 import {
   type CardReply,
-  ephemeralCard,
   makeErrorCard,
   makeSuccessCard,
   makeWarningCard,
@@ -145,10 +144,4 @@ export function actionCard(
   return makeWarningCard(title, lines);
 }
 
-export async function replyError(
-  interaction: ChatInputCommandInteraction,
-  title: string,
-  body: string,
-): Promise<void> {
-  await interaction.reply(ephemeralCard(makeErrorCard(title, body)));
-}
+export { replyError } from "../../shared/replies.js";

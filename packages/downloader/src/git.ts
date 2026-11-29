@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { errorMessage } from "@lumi/foundation";
 import git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
 
@@ -17,14 +18,16 @@ const gitHttp = {
   },
 };
 
-function redact(value: string): string {
-  return value
+export function redact(value: string): string {
+  let result = value
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1<redacted>@")
-    .replace(/(authorization:\s*basic\s+)[a-z0-9+/=]+/gi, "$1<redacted>");
-}
-
-function errorMessage(error: unknown): string {
-  return redact(error instanceof Error ? error.message : String(error));
+    .replace(/(authorization:\s*basic\s+)[a-z0-9+/=]+/gi, "$1<redacted>")
+    .replace(/\b(bearer\s+)[^\s"',;)]+/gi, "$1<redacted>");
+  const token = process.env.GIT_TOKEN;
+  if (token) {
+    result = result.replaceAll(token, "<redacted>");
+  }
+  return result;
 }
 
 export function createGitAuth(repoUrl: string) {
@@ -69,7 +72,7 @@ export async function clone(
       onAuth: createGitAuth(url),
     });
   } catch (error) {
-    throw new Error(`git clone failed: ${errorMessage(error)}`);
+    throw new Error(`git clone failed: ${redact(errorMessage(error))}`);
   }
 }
 
@@ -92,13 +95,22 @@ export async function fetch(
     });
     return result.fetchHead ?? null;
   } catch (error) {
-    throw new Error(`git fetch failed: ${errorMessage(error)}`);
+    throw new Error(`git fetch failed: ${redact(errorMessage(error))}`);
   }
 }
 
 export async function head(dir: string): Promise<string | null> {
   try {
     return await git.resolveRef({ fs, dir, ref: "HEAD" });
+  } catch {
+    return null;
+  }
+}
+
+export async function originUrl(dir: string): Promise<string | null> {
+  try {
+    const value = await git.getConfig({ fs, dir, path: "remote.origin.url" });
+    return typeof value === "string" && value.length > 0 ? value : null;
   } catch {
     return null;
   }
@@ -111,6 +123,6 @@ export async function checkout(dir: string, commit: string): Promise<void> {
   try {
     await git.checkout({ fs, dir, ref: commit, force: true });
   } catch (error) {
-    throw new Error(`git checkout failed: ${errorMessage(error)}`);
+    throw new Error(`git checkout failed: ${redact(errorMessage(error))}`);
   }
 }

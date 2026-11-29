@@ -3,8 +3,7 @@ import { authorizeUrl, createPkce, randomState } from "#lib/server/discord.js";
 import { serverConfig } from "#lib/server/env.js";
 import { dashboardKey, getRedis } from "#lib/server/redis.js";
 import { safeReturnTo } from "#lib/server/returnTo.js";
-
-const OAuthStateCookie = "lumi_oauth_state";
+import { OAuthStateCookie } from "#lib/server/session.js";
 
 export const GET: RequestHandler = async ({ cookies, url }) => {
   const state = randomState();

@@ -1,8 +1,7 @@
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { disconnectDatabase, getPrismaClient } from "@lumi/db";
 
 async function main() {
+  const prisma = getPrismaClient();
   console.log("🌱 Seeding development data...");
 
   // Create a test guild
@@ -15,15 +14,15 @@ async function main() {
       icon: null,
       ownerId: "111111111111111111",
       settings: {
-        moderation: {
+        mod: {
           logChannelId: "777777777777777777",
           dmOnAction: true,
         },
-        logging: {
+        logs: {
           ignoredChannels: [],
           ignoredEvents: [],
         },
-        "roles.autorole": {
+        autorole: {
           roleIds: ["555555555555555555"],
           botRoleIds: [],
         },
@@ -35,15 +34,15 @@ async function main() {
   // Enable some modules for the guild
   const modules = [
     {
-      module: "moderation",
+      module: "mod",
       config: { logChannelId: "777777777777777777", dmOnAction: true },
     },
-    { module: "logging", config: { ignoredChannels: [], ignoredEvents: [] } },
+    { module: "logs", config: { ignoredChannels: [], ignoredEvents: [] } },
     {
-      module: "roles.autorole",
+      module: "autorole",
       config: { roleIds: ["555555555555555555"], botRoleIds: [] },
     },
-    { module: "utility.reminders", config: {} },
+    { module: "reminders", config: {} },
   ];
 
   for (const item of modules) {
@@ -97,5 +96,5 @@ main()
     process.exit(1);
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await disconnectDatabase();
   });

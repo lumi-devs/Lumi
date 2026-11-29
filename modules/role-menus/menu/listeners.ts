@@ -1,15 +1,14 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { cardCreateOptions, ephemeralCard, makeErrorCard } from "@lumi/ui";
+import { cardCreateOptions } from "@lumi/ui";
 import {
-  type ButtonInteraction,
   type Interaction,
   MessageFlags,
   type MessageReaction,
   type PartialMessageReaction,
   type PartialUser,
-  type StringSelectMenuInteraction,
   type User,
 } from "discord.js";
+import { replyError } from "../../shared/replies.js";
 import { RoleMenuIds } from "./ids.js";
 import { reactionForOption } from "./posting.js";
 import type { GroupRecord } from "./service.js";
@@ -27,16 +26,6 @@ import {
 } from "./ui.js";
 
 const ModuleName = "role-menus";
-
-async function replyError(
-  interaction: ButtonInteraction | StringSelectMenuInteraction,
-  title: string,
-  message: string,
-): Promise<void> {
-  await interaction
-    .reply(ephemeralCard(makeErrorCard(title, message)))
-    .catch(() => undefined);
-}
 
 async function handleComponent(
   interaction: Interaction,

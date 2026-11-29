@@ -7,15 +7,17 @@ import type { PermitRepository } from "@lumi/permits";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
 import type { SyncGuildCommands } from "./commandSync.js";
+import type { AudioManager } from "@lumi/audio";
+import { createAddonHandler } from "./rpc/addons.js";
+import { createAudioHandler } from "./rpc/audio.js";
 import {
-  createAddonHandler,
   createBackupHandler,
   createConfigHandler,
   createGuildHandler,
   createModuleHandler,
   createPermitNodesHandler,
   createStatusHandler,
-} from "./rpcRoutes.js";
+} from "./rpc/guilds.js";
 
 export interface RpcRouterOptions {
   readonly client: Client;
@@ -28,6 +30,10 @@ export interface RpcRouterOptions {
   readonly token: string | undefined;
   readonly getSyncGuildCommands: () => SyncGuildCommands | undefined;
   readonly configCache: { delete(...keys: string[]): Promise<void> };
+  readonly invalidation?: {
+    invalidate(namespace: string, keys: string[]): Promise<void>;
+  };
+  readonly audioManager?: AudioManager;
 }
 
 export function createRpcRouter(
@@ -61,24 +67,31 @@ export function createRpcRouter(
     prisma,
     syncCommands: (guildId) =>
       options.getSyncGuildCommands()?.(guildId) ?? Promise.resolve(),
+    invalidation: options.invalidation,
     token,
   });
   const configHandler = createConfigHandler({
     configCache: options.configCache,
+    invalidation: options.invalidation,
     token,
   });
   const backupHandler = createBackupHandler({
     client,
     prisma,
     services: { observability: { logger } },
+    configCache: options.configCache,
+    invalidation: options.invalidation,
     token,
   });
+  const audioHandler = options.audioManager
+    ? createAudioHandler({
+        audioManager: options.audioManager,
+        token,
+      })
+    : null;
 
   return async (req, res) => {
-    const url = new URL(
-      req.url ?? "/",
-      `http://${req.headers.host ?? "localhost"}`,
-    );
+    const url = new URL(req.url ?? "/", "http://localhost");
 
     if (url.pathname.startsWith("/api/v1/addons")) {
       await addonHandler(req, res);
@@ -108,6 +121,20 @@ export function createRpcRouter(
       (/\/modules$/.test(url.pathname) || url.pathname.includes("/modules/"))
     ) {
       await moduleHandler(req, res);
+      return;
+    }
+
+    if (
+      url.pathname.startsWith("/api/v1/guilds/") &&
+      url.pathname.includes("/audio")
+    ) {
+      if (audioHandler) {
+        await audioHandler(req, res);
+      } else {
+        res.statusCode = 404;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ error: "Audio manager not initialized" }));
+      }
       return;
     }
 

@@ -98,4 +98,48 @@ describe("Cache", () => {
     await cache.set("key1", { bigint }, 60_000);
     expect(mockRedis.set).toHaveBeenCalled();
   });
+
+  it("should invalidate on set and apply ±10% L2 TTL jitter", async () => {
+    await cache.set("key1", { value: "hello" }, 10_000);
+    expect(mockInvalidation.invalidate).toHaveBeenCalledWith("default", [
+      "key1",
+    ]);
+    const ttlArg = mockRedis.set.mock.calls[0]?.[3] as number;
+    expect(ttlArg).toBeGreaterThanOrEqual(9_000);
+    expect(ttlArg).toBeLessThanOrEqual(11_000);
+  });
+
+  it("should fail open to loader when Redis errors and trip circuit breaker", async () => {
+    mockRedis.get.mockRejectedValue(new Error("ECONNREFUSED"));
+    mockRedis.set.mockRejectedValue(new Error("ECONNREFUSED"));
+
+    for (let i = 0; i < 5; i++) {
+      const val = await cache.getOrLoad(`k-${i}`, 10_000, async () => ({
+        ok: i,
+      }));
+      expect(val).toEqual({ ok: i });
+    }
+
+    const callsBeforeOpen = mockRedis.get.mock.calls.length;
+    const valWhileOpen = await cache.get("missing-while-open");
+    expect(valWhileOpen).toBeNull();
+    expect(mockRedis.get.mock.calls.length).toBe(callsBeforeOpen);
+  });
+
+  it("should not populate L1 in get when invalidated during in-flight Redis read", async () => {
+    let resolveGet!: (v: string | null) => void;
+    mockRedis.get.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((res) => {
+          resolveGet = res;
+        }),
+    );
+
+    const pending = cache.get("race-key");
+    await cache.delete("race-key");
+    resolveGet(JSON.stringify([{ value: 1 }, { value: "stale" }]));
+    // Use devalue-encoded value or simply check L1 remains empty after invalidation
+    await pending.catch(() => undefined);
+    expect((cache as any).l1.has("race-key")).toBe(false);
+  });
 });

@@ -8,7 +8,11 @@ import { purgeDef } from "./commands/purge.js";
 import { quarantineDef, unquarantineDef } from "./commands/quarantine.js";
 import { softbanDef } from "./commands/softban.js";
 import { timeoutDef } from "./commands/timeout.js";
-import { vcmuteDef, vcmuteRemoveDef } from "./commands/voice.js";
+import {
+  clearUnmuteTimers,
+  vcmuteDef,
+  vcmuteRemoveDef,
+} from "./commands/voice.js";
 import { warnDef } from "./commands/warn.js";
 import { ModerationModuleName } from "./constants.js";
 
@@ -68,6 +72,7 @@ const modModule: ModuleDefinition = defineModule({
     return [];
   },
   async onUnload(services) {
+    clearUnmuteTimers();
     services.observability.logger.info("[mod] Module unloaded");
   },
 });

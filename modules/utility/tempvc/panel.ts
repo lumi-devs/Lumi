@@ -47,6 +47,10 @@ export interface ManagedChannel {
 
 const localCreateCooldowns = new Map<string, number>();
 
+export function clearLocalCreateCooldowns(): void {
+  localCreateCooldowns.clear();
+}
+
 type CreateCooldown =
   { acquired: true; key: string } | { acquired: false; waitMs: number };
 

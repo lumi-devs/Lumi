@@ -4,7 +4,6 @@ export function createVerificationHelpers(ctx: DbContext) {
   const model = ctx.prisma.verificationToken;
 
   return {
-    available: true,
     async createToken(data: {
       guildId: string;
       userId: string;

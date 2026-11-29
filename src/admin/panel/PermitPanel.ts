@@ -1,6 +1,7 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { isBotOwner, type Permit, type PermitRepository } from "@lumi/permits";
 import type { CardReply } from "@lumi/ui";
+import { parsePermitId } from "./common.js";
 import {
   type AssignFlow,
   type CreateFlow,
@@ -192,7 +193,9 @@ export class PermitPanel implements PermitHost {
       return;
     }
     if (customId.startsWith("permit_edit_modal:")) {
-      await handleEditSubmit(this, Number(customId.split(":")[1]));
+      const permitId = parsePermitId(customId.split(":")[1]);
+      if (permitId === null) return;
+      await handleEditSubmit(this, permitId);
     }
   }
 

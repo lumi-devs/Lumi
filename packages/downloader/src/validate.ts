@@ -1,5 +1,6 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { errorMessage } from "@lumi/foundation";
 import type { ModuleManifest } from "@lumi/module-runtime";
 import { validateManifest } from "@lumi/module-runtime";
 import { pathExists } from "./fs.js";
@@ -31,14 +32,19 @@ const ForbiddenPackages = new Set([
 ]);
 
 const DangerousBuiltins = new Set([
+  "bun",
+  "bun:ffi",
+  "bun:jsc",
   "child_process",
   "node:child_process",
   "worker_threads",
   "node:worker_threads",
   "cluster",
   "node:cluster",
-  "bun:ffi",
-  "bun:jsc",
+  "inspector",
+  "node:inspector",
+  "module",
+  "node:module",
   "v8",
   "node:v8",
   "vm",
@@ -137,11 +143,13 @@ function checkImport(
     return;
   }
 
-  if (spec.startsWith("node:") || spec === "bun" || spec.startsWith("bun:"))
-    return;
+  if (spec.startsWith("node:") || spec.startsWith("bun:")) return;
 
   const pkg = packageName(spec);
-  if (ForbiddenPackages.has(pkg)) {
+  if (
+    ForbiddenPackages.has(pkg) ||
+    (pkg.startsWith("@lumi/") && !RuntimePackages.has(pkg))
+  ) {
     errors.push(
       `${rel}: "${pkg}" is internal and cannot be imported by add-ons.`,
     );
@@ -200,9 +208,7 @@ export async function validateAddon(
       JSON.parse(await readFile(manifestPath, "utf-8")),
     );
   } catch (error) {
-    return [
-      `manifest.json: ${error instanceof Error ? error.message : String(error)}`,
-    ];
+    return [`manifest.json: ${errorMessage(error)}`];
   }
 
   if (options.expectedName) {
@@ -236,10 +242,25 @@ export async function validateAddon(
       errors.push(
         `requirement "${requirement}" is not a registry package spec.`,
       );
+      continue;
+    }
+    const pkg = packageName(requirement);
+    if (
+      ForbiddenPackages.has(pkg) ||
+      (pkg.startsWith("@lumi/") && !RuntimePackages.has(pkg))
+    ) {
+      errors.push(
+        `requirement "${requirement}" is an internal @lumi package and cannot be required by add-ons.`,
+      );
     }
   }
 
-  for (const blocked of ["node_modules", ".npmrc", "bunfig.toml"]) {
+  for (const blocked of [
+    "node_modules",
+    ".npmrc",
+    "bunfig.toml",
+    "package.json",
+  ]) {
     if (await pathExists(join(root, blocked))) {
       errors.push(
         `${blocked} may not be vendored; declare dependencies in manifest requirements.`,

@@ -175,6 +175,41 @@ export async function fetchMember(
   return guild.members.fetch(userId).catch(() => null);
 }
 
+async function applyQuarantineRoles(
+  services: ModuleServices,
+  member: GuildMember,
+  quarantineRoleId: string,
+  reason: string,
+): Promise<boolean> {
+  const preserved = member.roles.cache
+    .filter(
+      (role) =>
+        role.id !== member.guild.id &&
+        (role.managed || Boolean(role.tags?.premiumSubscriberRole)),
+    )
+    .map((role) => role.id);
+  const targetRoles = [...new Set([quarantineRoleId, ...preserved])];
+  return member.roles
+    .set(targetRoles, reason)
+    .then(async () => {
+      await services.helpers.cache
+        .setString(
+          `lumi:mod:${member.guild.id}:quarantine:${member.id}`,
+          "true",
+        )
+        .catch(() => undefined);
+      return true;
+    })
+    .catch((error: unknown) => {
+      services.observability?.logger?.warn?.("security quarantine failed", {
+        guildId: member.guild.id,
+        targetId: member.id,
+        error: errorMessage(error),
+      });
+      return false;
+    });
+}
+
 export async function applyResponse(
   services: ModuleServices,
   guild: Guild,
@@ -203,26 +238,17 @@ export async function applyResponse(
 
   if (!config.quarantineRoleId) return "failed";
   if (!member) return "failed";
-  const quarantined = await member.roles
-    .set([config.quarantineRoleId], reason)
-    .then(async () => {
-      await services.helpers.cache
-        .setString(`lumi:mod:${guild.id}:quarantine:${targetId}`, "true")
-        .catch(() => undefined);
-      return true;
-    })
-    .catch((error: unknown) => {
-      services.observability?.logger?.warn?.("security quarantine failed", {
-        guildId: guild.id,
-        targetId,
-        error: errorMessage(error),
-      });
-      return false;
-    });
+  const quarantined = await applyQuarantineRoles(
+    services,
+    member,
+    config.quarantineRoleId,
+    reason,
+  );
   return quarantined ? "quarantined" : "failed";
 }
 
 export async function applyJoinAction(
+  services: ModuleServices,
   config: SecurityConfig,
   member: GuildMember,
   action: JoinAction,
@@ -247,10 +273,12 @@ export async function applyJoinAction(
     }
     case "quarantine": {
       if (!config.quarantineRoleId) return "failed";
-      const quarantined = await member.roles
-        .set([config.quarantineRoleId], reason)
-        .then(() => true)
-        .catch(() => false);
+      const quarantined = await applyQuarantineRoles(
+        services,
+        member,
+        config.quarantineRoleId,
+        reason,
+      );
       return quarantined ? "quarantined" : "failed";
     }
   }

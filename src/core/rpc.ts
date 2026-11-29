@@ -38,12 +38,12 @@ export class RpcServer {
         if (!res.headersSent) {
           res.statusCode = 500;
           res.setHeader("content-type", "application/json");
-          const message =
-            error instanceof Error ? error.message : "Internal Server Error";
-          res.end(JSON.stringify({ error: message }));
+          res.end(JSON.stringify({ error: "Internal Server Error" }));
         }
       }
     });
+    this.server.requestTimeout = 30_000;
+    this.server.headersTimeout = 10_000;
   }
 
   async start(): Promise<void> {

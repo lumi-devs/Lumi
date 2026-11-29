@@ -1,6 +1,13 @@
-import { execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+const PackageSpecRe =
+  /^(?:@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*(?:@[0-9A-Za-z.*+^~<>=|_ -]+)?$/;
+
+function isSafePackageSpec(spec: unknown): spec is string {
+  return typeof spec === "string" && PackageSpecRe.test(spec);
+}
 
 function printUsage(): void {
   console.log(`
@@ -58,15 +65,26 @@ function linkAddon(targetInput: string): void {
   console.log(`   data/addons/${name} -> ${resolved}`);
 
   if (Array.isArray(manifest.requirements) && manifest.requirements.length > 0) {
-    const reqs = manifest.requirements as string[];
-    console.log(`\n📦 Installing manifest requirements: ${reqs.join(", ")}`);
-    try {
-      execSync(
-        `bun add --production --ignore-scripts --no-save ${reqs.join(" ")}`,
-        { stdio: "inherit", cwd: resolved },
+    const rawReqs: unknown[] = manifest.requirements;
+    const invalidReqs = rawReqs.filter((req) => !isSafePackageSpec(req));
+    if (invalidReqs.length > 0) {
+      console.error(
+        `Error: Invalid package spec(s) in manifest.requirements: ${invalidReqs.map(String).join(", ")}`,
       );
-    } catch (err) {
-      console.warn("Warning: Could not automatically install requirements:", err);
+      process.exit(1);
+    }
+
+    const reqs = rawReqs as string[];
+    console.log(`\n📦 Installing manifest requirements: ${reqs.join(", ")}`);
+    const result = spawnSync(
+      "bun",
+      ["add", "--production", "--ignore-scripts", "--no-save", ...reqs],
+      { cwd: resolved, stdio: "inherit" },
+    );
+    if (result.error) {
+      console.warn("Warning: Could not automatically install requirements:", result.error);
+    } else if (result.status !== 0) {
+      console.warn(`Warning: bun add exited with status ${result.status ?? "unknown"}`);
     }
   }
 
@@ -99,13 +117,34 @@ function main(): void {
     process.exit(args.length === 0 ? 1 : 0);
   }
 
-  if (args[0] === "unlink" && args[1]) {
-    unlinkAddon(args[1]);
-  } else if (process.argv[1]?.includes("unlink") || args[0]?.startsWith("--unlink=")) {
-    unlinkAddon(args[0]?.replace("--unlink=", "") || args[1]!);
-  } else {
-    linkAddon(args[0]!);
+  const [first, second] = args;
+  if (first === "unlink" || first === "--unlink") {
+    if (!second) {
+      console.error("Error: Missing add-on name to unlink.");
+      printUsage();
+      process.exit(1);
+    }
+    unlinkAddon(second);
+    return;
   }
+
+  if (first?.startsWith("--unlink=")) {
+    const name = first.slice("--unlink=".length);
+    if (!name) {
+      console.error("Error: Missing add-on name to unlink.");
+      printUsage();
+      process.exit(1);
+    }
+    unlinkAddon(name);
+    return;
+  }
+
+  if (!first) {
+    printUsage();
+    process.exit(1);
+  }
+
+  linkAddon(first);
 }
 
 main();

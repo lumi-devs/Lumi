@@ -15,7 +15,11 @@ export {
   prometheusCacheMetrics,
   registry,
 } from "./metrics.js";
-export { type MetricsServer, startMetricsServer } from "./server.js";
+export {
+  type MetricsServer,
+  type MetricsServerOptions,
+  startMetricsServer,
+} from "./server.js";
 
 export interface HealthCheckOutcome {
   readonly healthy: boolean;

@@ -24,7 +24,6 @@ export default defineConfig({
     alias: [
       { find: "@lumi/core", replacement: resolve(root, "src/core") },
       { find: "@lumi/admin", replacement: resolve(root, "src/admin") },
-      { find: "@lumi/ui", replacement: resolve(root, "packages/ui/src") },
       ...packageAliases,
     ],
   },
