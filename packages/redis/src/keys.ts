@@ -39,9 +39,6 @@ export function createKeys(namespace = "lumi") {
     moduleLock: (guildId: string, moduleName: string) =>
       prefix(["lock", "module", guildId, moduleName]),
     botStats: () => prefix(["stats", "bot"]),
-    audioQueue: (guildId: string) => prefix(["audio", "queue", guildId]),
-    audioStats: (guildId: string) => prefix(["audio", "stats", guildId]),
-    audioSaved: (userId: string) => prefix(["audio", "saved", userId]),
   };
 }
 

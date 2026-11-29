@@ -1,9 +1,13 @@
-import type { PrismaClient } from "@prisma/client";
+import type {
+  AudioConfig,
+  AudioSavedTrack,
+  PrismaClient,
+} from "@prisma/client";
+import { TTL } from "@lumi/redis";
 import type { Redis } from "ioredis";
-import { createKeys, TTL } from "@lumi/redis";
+import { createCacheFacade, createTieredRecordCache } from "../cache.js";
 
 export interface AudioTrackRecord {
-  id?: string;
   title: string;
   author: string;
   durationMs: number;
@@ -12,39 +16,42 @@ export interface AudioTrackRecord {
 }
 
 export function createAudioHelpers(prisma: PrismaClient, redis?: Redis) {
-  const keys = createKeys();
+  const cache = createCacheFacade(redis);
+
+  const configCache = createTieredRecordCache<AudioConfig>(cache, {
+    prefix: "audio:cfg:",
+    positiveTtlMs: TTL.config * 1000,
+    negativeTtlMs: 30_000,
+    maxEntries: 2_000,
+  });
+
+  const savedCache = createTieredRecordCache<AudioSavedTrack[]>(cache, {
+    prefix: "audio:saved:",
+    positiveTtlMs: TTL.audioSaved * 1000,
+    negativeTtlMs: 30_000,
+    maxEntries: 2_000,
+  });
+
+  const toTrackMetadata = (track: AudioTrackRecord) => ({
+    title: track.title,
+    author: track.author,
+    durationMs: track.durationMs,
+    artworkUrl: track.artworkUrl ?? null,
+  });
+
+  const loadConfig = async (guildId: string): Promise<AudioConfig> => {
+    const existing = await prisma.audioConfig.findUnique({
+      where: { guildId },
+    });
+    return existing ?? prisma.audioConfig.create({ data: { guildId } });
+  };
 
   return {
-    async getConfig(guildId: string) {
-      if (redis) {
-        const cached = await redis.get(keys.guildConfig(guildId, "audio"));
-        if (cached) {
-          try {
-            return JSON.parse(cached);
-          } catch {}
-        }
-      }
-
-      let config = await prisma.audioConfig.findUnique({
-        where: { guildId },
-      });
-
-      if (!config) {
-        config = await prisma.audioConfig.create({
-          data: { guildId },
-        });
-      }
-
-      if (redis) {
-        await redis.set(
-          keys.guildConfig(guildId, "audio"),
-          JSON.stringify(config),
-          "EX",
-          TTL.config,
-        );
-      }
-
-      return config;
+    async getConfig(guildId: string): Promise<AudioConfig> {
+      const cached = await configCache.getOrLoad(guildId, () =>
+        loadConfig(guildId),
+      );
+      return cached ?? loadConfig(guildId);
     },
 
     async updateConfig(
@@ -62,116 +69,54 @@ export function createAudioHelpers(prisma: PrismaClient, redis?: Redis) {
       const updated = await prisma.audioConfig.upsert({
         where: { guildId },
         update: data,
-        create: {
-          guildId,
-          ...data,
-        },
+        create: { guildId, ...data },
       });
-
-      if (redis) {
-        await redis.set(
-          keys.guildConfig(guildId, "audio"),
-          JSON.stringify(updated),
-          "EX",
-          TTL.config,
-        );
-      }
-
+      await configCache.set(guildId, updated);
       return updated;
     },
 
     async saveTrack(userId: string, track: AudioTrackRecord) {
+      const metadata = toTrackMetadata(track);
       const saved = await prisma.audioSavedTrack.upsert({
-        where: {
-          userId_uri: {
-            userId,
-            uri: track.uri,
-          },
-        },
-        update: {
-          title: track.title,
-          author: track.author,
-          durationMs: track.durationMs,
-          artworkUrl: track.artworkUrl ?? null,
-          savedAt: new Date(),
-        },
-        create: {
-          userId,
-          title: track.title,
-          author: track.author,
-          durationMs: track.durationMs,
-          uri: track.uri,
-          artworkUrl: track.artworkUrl ?? null,
-        },
+        where: { userId_uri: { userId, uri: track.uri } },
+        update: { ...metadata, savedAt: new Date() },
+        create: { userId, uri: track.uri, ...metadata },
       });
-
-      if (redis) {
-        await redis.del(keys.audioSaved(userId));
-      }
-
+      await savedCache.invalidate(userId);
       return saved;
     },
 
     async getSavedTracks(userId: string, limit = 50, offset = 0) {
-      if (redis && offset === 0 && limit <= 50) {
-        const cached = await redis.get(keys.audioSaved(userId));
-        if (cached) {
-          try {
-            return JSON.parse(cached);
-          } catch {}
-        }
+      if (offset === 0 && limit <= 50) {
+        const cached = await savedCache.getOrLoad(userId, () =>
+          prisma.audioSavedTrack.findMany({
+            where: { userId },
+            orderBy: { savedAt: "desc" },
+            take: 50,
+          }),
+        );
+        return cached ? cached.slice(0, limit) : [];
       }
-
-      const tracks = await prisma.audioSavedTrack.findMany({
+      return prisma.audioSavedTrack.findMany({
         where: { userId },
         orderBy: { savedAt: "desc" },
         take: limit,
         skip: offset,
       });
-
-      if (redis && offset === 0 && limit <= 50) {
-        await redis.set(
-          keys.audioSaved(userId),
-          JSON.stringify(tracks),
-          "EX",
-          TTL.audioSaved,
-        );
-      }
-
-      return tracks;
     },
 
-    async removeSavedTrack(userId: string, uri: string) {
-      const deleted = await prisma.audioSavedTrack.deleteMany({
-        where: { userId, uri },
-      });
-
-      if (redis) {
-        await redis.del(keys.audioSaved(userId));
-      }
-
-      return deleted.count > 0;
-    },
-
-    async recordHistory(
-      guildId: string,
-      track: AudioTrackRecord,
-      playedBy: string,
-    ) {
+    recordHistory(guildId: string, track: AudioTrackRecord, playedBy: string) {
       return prisma.audioHistory.create({
         data: {
           guildId,
-          title: track.title,
-          author: track.author,
-          durationMs: track.durationMs,
           uri: track.uri,
-          artworkUrl: track.artworkUrl ?? null,
+          ...toTrackMetadata(track),
           playedBy,
         },
       });
     },
 
-    async getHistory(guildId: string, limit = 20) {
+    getHistory(guildId: string, limit = 20) {
       return prisma.audioHistory.findMany({
         where: { guildId },
         orderBy: { playedAt: "desc" },

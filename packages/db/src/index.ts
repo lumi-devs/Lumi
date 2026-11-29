@@ -100,7 +100,12 @@ export function createDbHelpers(redis?: Redis) {
 
 export type DbHelpers = ReturnType<typeof createDbHelpers>;
 
-export type { CacheFacade } from "./cache.js";
+export { createCacheFacade, createTieredRecordCache } from "./cache.js";
+export type {
+  CacheFacade,
+  TieredRecordCache,
+  TieredRecordCacheOptions,
+} from "./cache.js";
 export type { DbContext } from "./context.js";
 export type {
   EconomyBalanceSnapshot,

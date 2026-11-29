@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, VoiceRole } from "@prisma/client";
+import { createTieredRecordCache } from "../cache.js";
 import type { DbContext } from "../context.js";
 
 export interface AutorolePendingAddInput {
@@ -51,8 +52,26 @@ export interface VoiceSessionInput {
   nowMs: number;
 }
 
+const VoiceRoleMappingPositiveTtlMs = 60_000;
+const VoiceRoleMappingNegativeTtlMs = 30_000;
+
 export function createRoleHelpers(ctx: DbContext) {
-  const { prisma } = ctx;
+  const { prisma, cache } = ctx;
+  const voiceRoleMappingCache = createTieredRecordCache<VoiceRole>(cache, {
+    prefix: "lumi:voicerole:map:",
+    positiveTtlMs: VoiceRoleMappingPositiveTtlMs,
+    negativeTtlMs: VoiceRoleMappingNegativeTtlMs,
+    maxEntries: 5_000,
+  });
+  const voiceRoleGuildListCache = createTieredRecordCache<VoiceRole[]>(cache, {
+    prefix: "lumi:voicerole:guild:",
+    positiveTtlMs: VoiceRoleMappingPositiveTtlMs,
+    negativeTtlMs: VoiceRoleMappingNegativeTtlMs,
+    maxEntries: 2_000,
+  });
+
+  const voiceRoleKey = (guildId: string, channelId: string): string =>
+    `${guildId}:${channelId}`;
 
   return {
     autorole: {
@@ -206,17 +225,33 @@ export function createRoleHelpers(ctx: DbContext) {
         }),
     },
     voiceRole: {
-      listMappings: (guildId: string) =>
-        prisma.voiceRole.findMany({
-          where: { guildId },
-          orderBy: { channelId: "asc" },
-        }),
-      findMapping: (guildId: string, channelId: string) =>
-        prisma.voiceRole.findUnique({
-          where: { guildId_channelId: { guildId, channelId } },
-        }),
-      upsertMapping: (input: VoiceRoleMappingInput) =>
-        prisma.voiceRole.upsert({
+      /**
+       * Lists voice role mappings for a guild using L1 + Redis L2 caching
+       * with negative caching when no mappings exist.
+       */
+      listMappings: async (guildId: string): Promise<VoiceRole[]> =>
+        (await voiceRoleGuildListCache.getOrLoad(guildId, async () => {
+          const rows = await prisma.voiceRole.findMany({
+            where: { guildId },
+            orderBy: { channelId: "asc" },
+          });
+          return rows.length > 0 ? rows : null;
+        })) ?? [],
+      /**
+       * Looks up a voice role mapping by guildId and channelId using L1 + Redis
+       * L2 caching with negative caching for unmapped channels.
+       */
+      findMapping: (
+        guildId: string,
+        channelId: string,
+      ): Promise<VoiceRole | null> =>
+        voiceRoleMappingCache.getOrLoad(voiceRoleKey(guildId, channelId), () =>
+          prisma.voiceRole.findUnique({
+            where: { guildId_channelId: { guildId, channelId } },
+          }),
+        ),
+      async upsertMapping(input: VoiceRoleMappingInput): Promise<VoiceRole> {
+        const row = await prisma.voiceRole.upsert({
           where: {
             guildId_channelId: {
               guildId: input.guildId,
@@ -236,7 +271,16 @@ export function createRoleHelpers(ctx: DbContext) {
             roleId: input.roleId,
             graceSeconds: input.graceSeconds,
           },
-        }),
+        });
+        await Promise.all([
+          voiceRoleMappingCache.set(
+            voiceRoleKey(input.guildId, input.channelId),
+            row,
+          ),
+          voiceRoleGuildListCache.invalidate(input.guildId),
+        ]);
+        return row;
+      },
       async deleteMapping(
         guildId: string,
         channelId: string,
@@ -247,17 +291,36 @@ export function createRoleHelpers(ctx: DbContext) {
         const result = await prisma.voiceRole.deleteMany({
           where: { guildId, channelId },
         });
+        await Promise.all([
+          voiceRoleMappingCache.set(voiceRoleKey(guildId, channelId), null),
+          voiceRoleGuildListCache.invalidate(guildId),
+        ]);
         return result.count > 0;
       },
-      async setEnabled(guildId: string, channelId: string, enabled: boolean) {
+      async setEnabled(
+        guildId: string,
+        channelId: string,
+        enabled: boolean,
+      ): Promise<VoiceRole | null> {
         const existing = await prisma.voiceRole.findUnique({
           where: { guildId_channelId: { guildId, channelId } },
         });
-        if (!existing) return null;
-        return prisma.voiceRole.update({
+        if (!existing) {
+          await voiceRoleMappingCache.set(
+            voiceRoleKey(guildId, channelId),
+            null,
+          );
+          return null;
+        }
+        const updated = await prisma.voiceRole.update({
           where: { id: existing.id },
           data: { enabled },
         });
+        await Promise.all([
+          voiceRoleMappingCache.set(voiceRoleKey(guildId, channelId), updated),
+          voiceRoleGuildListCache.invalidate(guildId),
+        ]);
+        return updated;
       },
       upsertSession: (input: VoiceSessionInput) =>
         prisma.voiceRoleSession.upsert({

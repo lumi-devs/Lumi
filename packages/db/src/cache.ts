@@ -256,3 +256,123 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
 
   return facade;
 }
+
+export interface TieredRecordCacheOptions {
+  readonly prefix: string;
+  readonly positiveTtlMs: number;
+  readonly negativeTtlMs: number;
+  readonly maxEntries?: number;
+}
+
+export interface TieredRecordCache<T> {
+  getOrLoad(key: string, loader: () => Promise<T | null>): Promise<T | null>;
+  set(key: string, value: T | null): Promise<void>;
+  invalidate(key: string): Promise<void>;
+  clearLocal(): void;
+}
+
+interface TieredL1Entry<T> {
+  readonly value: T | null;
+  readonly expiresAtMs: number;
+}
+
+const TieredNullSentinel = "__null__";
+
+/**
+ * Centralized two-tier (bounded L1 memory + Redis L2) record cache with
+ * negative caching and singleflight request coalescing for DB helpers.
+ */
+export function createTieredRecordCache<T>(
+  cache: CacheFacade,
+  options: TieredRecordCacheOptions,
+): TieredRecordCache<T> {
+  const maxEntries = Math.max(1, options.maxEntries ?? 5_000);
+  const l1 = new Map<string, TieredL1Entry<T>>();
+  const inflight = new Map<string, Promise<T | null>>();
+
+  const redisKey = (key: string): string => `${options.prefix}${key}`;
+
+  function getL1(key: string): TieredL1Entry<T> | undefined {
+    const entry = l1.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAtMs <= Date.now()) {
+      l1.delete(key);
+      return undefined;
+    }
+    return entry;
+  }
+
+  function setL1(key: string, value: T | null, ttlMs: number): void {
+    if (l1.size >= maxEntries && !l1.has(key)) {
+      const oldestKey = l1.keys().next().value;
+      if (oldestKey !== undefined) l1.delete(oldestKey);
+    }
+    l1.delete(key);
+    l1.set(key, { value, expiresAtMs: Date.now() + ttlMs });
+  }
+
+  async function writeThrough(key: string, value: T | null): Promise<void> {
+    const ttl = value !== null ? options.positiveTtlMs : options.negativeTtlMs;
+    setL1(key, value, ttl);
+    if (!cache.distributed) return;
+    try {
+      if (value !== null) {
+        await cache.set(redisKey(key), value, ttl);
+      } else {
+        await cache.setString(redisKey(key), TieredNullSentinel, ttl);
+      }
+    } catch {
+      return;
+    }
+  }
+
+  return {
+    async getOrLoad(key, loader) {
+      const hit = getL1(key);
+      if (hit !== undefined) return hit.value;
+
+      const existingFlight = inflight.get(key);
+      if (existingFlight) return existingFlight;
+
+      const flight = (async (): Promise<T | null> => {
+        if (cache.distributed) {
+          try {
+            const raw = await cache.getString(redisKey(key));
+            if (raw === TieredNullSentinel) {
+              setL1(key, null, options.negativeTtlMs);
+              return null;
+            }
+            if (raw !== null) {
+              const parsed = JSON.parse(raw) as T;
+              setL1(key, parsed, options.positiveTtlMs);
+              return parsed;
+            }
+          } catch {
+            // Fall through to loader on Redis or JSON error.
+          }
+        }
+
+        const loaded = (await loader()) ?? null;
+        await writeThrough(key, loaded);
+        return loaded;
+      })();
+
+      inflight.set(key, flight);
+      try {
+        return await flight;
+      } finally {
+        inflight.delete(key);
+      }
+    },
+    set: writeThrough,
+    async invalidate(key) {
+      l1.delete(key);
+      if (cache.distributed) {
+        await cache.del(redisKey(key)).catch(() => undefined);
+      }
+    },
+    clearLocal() {
+      l1.clear();
+    },
+  };
+}

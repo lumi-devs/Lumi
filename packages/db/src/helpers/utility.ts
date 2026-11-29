@@ -1,5 +1,6 @@
 import { logger } from "@lumi/foundation";
-import type { Prisma } from "@prisma/client";
+import type { AfkEntry, Prisma } from "@prisma/client";
+import { createTieredRecordCache } from "../cache.js";
 import type { DbContext } from "../context.js";
 
 function isPrismaErrorCode(error: unknown, code: string): boolean {
@@ -13,6 +14,16 @@ function isPrismaErrorCode(error: unknown, code: string): boolean {
 
 const TerminalReminderStatuses = ["delivered", "cancelled", "failed"] as const;
 
+const TempVcChannelPositiveTtlMs = 60_000;
+const TempVcChannelNegativeTtlMs = 30_000;
+
+interface CachedTempVcRecord {
+  guildId: string;
+  channelId: string;
+  ownerId: string;
+  expiresAt: Date | string | null;
+}
+
 export interface ReminderCreateInput {
   guildId: string;
   userId: string;
@@ -24,31 +35,91 @@ export interface ReminderCreateInput {
 
 export function createUtilityHelpers(ctx: DbContext) {
   const { prisma, cache } = ctx;
+  const afkCache = createTieredRecordCache<AfkEntry | null>(cache, {
+    prefix: "lumi:afk:entry:",
+    positiveTtlMs: 60_000,
+    negativeTtlMs: 30_000,
+    maxEntries: 5_000,
+  });
+  const tempVcCache = createTieredRecordCache<CachedTempVcRecord>(cache, {
+    prefix: "lumi:tempvc:ch:",
+    positiveTtlMs: TempVcChannelPositiveTtlMs,
+    negativeTtlMs: TempVcChannelNegativeTtlMs,
+    maxEntries: 5_000,
+  });
 
   return {
     afk: {
       findEntry: (guildId: string, userId: string) =>
-        prisma.afkEntry
-          .findUnique({
-            where: { guildId_userId: { guildId, userId } },
-          })
-          .catch(() => null),
-      listEntries: (guildId: string, userIds: string[]) =>
-        prisma.afkEntry.findMany({
-          where: { guildId, userId: { in: userIds } },
-        }),
-      upsertEntry: (guildId: string, userId: string, reason: string) =>
-        prisma.afkEntry.upsert({
+        afkCache.getOrLoad(`${guildId}:${userId}`, () =>
+          prisma.afkEntry
+            .findUnique({
+              where: { guildId_userId: { guildId, userId } },
+            })
+            .catch(() => null),
+        ),
+      listEntries: async (
+        guildId: string,
+        userIds: string[],
+      ): Promise<AfkEntry[]> => {
+        if (userIds.length === 0) return [];
+        const uniqueUserIds = [...new Set(userIds)];
+        const missingUserIds = new Set<string>();
+        let batchPromise: Promise<Map<string, AfkEntry>> | undefined;
+
+        const loadBatch = (userId: string): Promise<AfkEntry | null> => {
+          missingUserIds.add(userId);
+          if (!batchPromise) {
+            batchPromise = Promise.resolve().then(async () => {
+              const ids = [...missingUserIds];
+              missingUserIds.clear();
+              batchPromise = undefined;
+              const rows = await prisma.afkEntry.findMany({
+                where: { guildId, userId: { in: ids } },
+              });
+              return new Map(rows.map((row) => [row.userId, row]));
+            });
+          }
+          return batchPromise.then((map) => map.get(userId) ?? null);
+        };
+
+        const results = await Promise.all(
+          uniqueUserIds.map((userId) =>
+            afkCache.getOrLoad(`${guildId}:${userId}`, () => loadBatch(userId)),
+          ),
+        );
+        return results.filter((entry): entry is AfkEntry => entry !== null);
+      },
+      upsertEntry: async (guildId: string, userId: string, reason: string) => {
+        const entry = await prisma.afkEntry.upsert({
           where: { guildId_userId: { guildId, userId } },
           update: { reason, createdAt: new Date() },
           create: { guildId, userId, reason },
-        }),
-      deleteEntry: (guildId: string, userId: string) =>
-        prisma.afkEntry.delete({
-          where: { guildId_userId: { guildId, userId } },
-        }),
-      deleteByUser: (guildId: string, userId: string) =>
-        prisma.afkEntry.deleteMany({ where: { guildId, userId } }),
+        });
+        await afkCache.set(`${guildId}:${userId}`, entry);
+        return entry;
+      },
+      deleteEntry: async (guildId: string, userId: string) => {
+        try {
+          const deleted = await prisma.afkEntry.delete({
+            where: { guildId_userId: { guildId, userId } },
+          });
+          await afkCache.set(`${guildId}:${userId}`, null);
+          return deleted;
+        } catch (error) {
+          if (isPrismaErrorCode(error, "P2025")) {
+            await afkCache.set(`${guildId}:${userId}`, null);
+          }
+          throw error;
+        }
+      },
+      deleteByUser: async (guildId: string, userId: string) => {
+        const result = await prisma.afkEntry.deleteMany({
+          where: { guildId, userId },
+        });
+        await afkCache.set(`${guildId}:${userId}`, null);
+        return result;
+      },
       setRemovalCooldown: async (
         guildId: string,
         userId: string,
@@ -209,9 +280,25 @@ export function createUtilityHelpers(ctx: DbContext) {
         }),
     },
     tempvc: {
-      findChannel: async (channelId: string) =>
-        (await prisma.tempVcChannel.findUnique({ where: { channelId } })) ??
-        null,
+      /**
+       * Looks up a managed temp VC record by channelId using L1 memory cache,
+       * Redis L2 cache (with negative caching for regular channels), and
+       * singleflight request coalescing.
+       */
+      findChannel: (channelId: string): Promise<CachedTempVcRecord | null> =>
+        tempVcCache.getOrLoad(channelId, async () => {
+          const row = await prisma.tempVcChannel.findUnique({
+            where: { channelId },
+          });
+          return row
+            ? {
+                guildId: row.guildId,
+                channelId: row.channelId,
+                ownerId: row.ownerId,
+                expiresAt: row.expiresAt,
+              }
+            : null;
+        }),
       listOwned: (guildId: string, ownerId: string) =>
         prisma.tempVcChannel.findMany({
           where: { guildId, ownerId },
@@ -219,7 +306,13 @@ export function createUtilityHelpers(ctx: DbContext) {
         }),
       create: async (data: Prisma.TempVcChannelUncheckedCreateInput) => {
         try {
-          await prisma.tempVcChannel.create({ data });
+          const row = await prisma.tempVcChannel.create({ data });
+          await tempVcCache.set(row.channelId, {
+            guildId: row.guildId,
+            channelId: row.channelId,
+            ownerId: row.ownerId,
+            expiresAt: row.expiresAt,
+          });
           return true;
         } catch (error) {
           if (isPrismaErrorCode(error, "P2002")) return false;
@@ -228,26 +321,50 @@ export function createUtilityHelpers(ctx: DbContext) {
       },
       update: async (channelId: string, data: Record<string, unknown>) => {
         try {
-          await prisma.tempVcChannel.update({
+          const row = await prisma.tempVcChannel.update({
             where: { channelId },
             data: data as Prisma.TempVcChannelUpdateInput,
           });
+          await tempVcCache.set(channelId, {
+            guildId: row.guildId,
+            channelId: row.channelId,
+            ownerId: row.ownerId,
+            expiresAt: row.expiresAt,
+          });
           return true;
         } catch (error) {
-          if (isPrismaErrorCode(error, "P2025")) return false;
+          if (isPrismaErrorCode(error, "P2025")) {
+            await tempVcCache.set(channelId, null);
+            return false;
+          }
           throw error;
         }
       },
       delete: async (channelId: string) => {
         try {
           await prisma.tempVcChannel.delete({ where: { channelId } });
+          await tempVcCache.set(channelId, null);
         } catch (error) {
-          if (isPrismaErrorCode(error, "P2025")) return;
+          if (isPrismaErrorCode(error, "P2025")) {
+            await tempVcCache.set(channelId, null);
+            return;
+          }
           throw error;
         }
       },
-      deleteByOwner: (guildId: string, ownerId: string) =>
-        prisma.tempVcChannel.deleteMany({ where: { guildId, ownerId } }),
+      deleteByOwner: async (guildId: string, ownerId: string) => {
+        const owned = await prisma.tempVcChannel.findMany({
+          where: { guildId, ownerId },
+          select: { channelId: true },
+        });
+        const result = await prisma.tempVcChannel.deleteMany({
+          where: { guildId, ownerId },
+        });
+        await Promise.all(
+          owned.map((item) => tempVcCache.set(item.channelId, null)),
+        );
+        return result;
+      },
       count: (where: Prisma.TempVcChannelWhereInput) =>
         prisma.tempVcChannel.count({ where }),
       listExpired: () =>
