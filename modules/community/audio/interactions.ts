@@ -227,10 +227,12 @@ async function updateNowPlayingCard(
   );
   if (interaction.isButton()) {
     await interaction.update(card).catch(() => undefined);
+    voicePlayer.setNowPlayingMessage(interaction.message);
     return;
   }
   if (interaction.message?.editable) {
     await interaction.message.edit(card).catch(() => undefined);
+    voicePlayer.setNowPlayingMessage(interaction.message);
     await replySuccess(interaction, "Updated", "Player updated.");
     return;
   }
@@ -353,7 +355,7 @@ export async function handleAudioInteraction(
       break;
     case AudioCustomIds.Skip: {
       const next = queue.skip();
-      if (next) void voicePlayer.playTrack(next);
+      if (next) void voicePlayer.playTrack(next, false);
       else voicePlayer.stop();
       break;
     }
@@ -401,7 +403,7 @@ export async function handleAudioInteraction(
       if (newState && queue.state !== "playing") {
         if (member.voice.channel) await voicePlayer.connect(member.voice.channel);
         const next = queue.currentTrack ?? queue.next();
-        if (next) void voicePlayer.playTrack(next);
+        if (next) void voicePlayer.playTrack(next, false);
         else if (voicePlayer.getLastTrack()) void voicePlayer.handleTrackEnd();
       }
       break;
@@ -426,7 +428,7 @@ export async function handleAudioInteraction(
     case AudioCustomIds.PlayNow: {
       if (queue.tracks.length > 0) {
         const track = queue.skipto(queue.tracks.length);
-        if (track) void voicePlayer.playTrack(track);
+        if (track) void voicePlayer.playTrack(track, false);
       }
       break;
     }
