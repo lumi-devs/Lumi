@@ -3,10 +3,10 @@ import {
   AudioManager,
   AudioQueue,
   type AudioTrack,
-  formatDuration,
-  renderProgressBar,
-  normalizeTitle,
   calculateTitleSimilarity,
+  formatDuration,
+  normalizeTitle,
+  renderProgressBar,
   scaleLogarithmicVolume,
 } from "../src/index.js";
 

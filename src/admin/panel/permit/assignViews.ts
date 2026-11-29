@@ -8,13 +8,13 @@ import {
   makeCard,
   row,
 } from "@lumi/ui";
+import { formatPermitNodeLines } from "../../../core/permitNodes.js";
 import type { AssignFlow, ExplainFlow } from "../../permits/flows.js";
 import {
   polarityIcon,
   targetMention,
   targetTypeLabel,
 } from "../../permits/format.js";
-import { formatPermitNodeLines } from "../../../core/permitNodes.js";
 import { backButton } from "../common.js";
 import type { PermitCardContext } from "./host.js";
 

@@ -1,11 +1,11 @@
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { ModalSubmitInteraction } from "discord.js";
-import type { BotServices } from "../../core/contracts.js";
 import {
   hasAdminAccess,
   permitEnforcementEnabled,
   roleIdsFrom,
 } from "../../core/access.js";
+import type { BotServices } from "../../core/contracts.js";
 import { handleAddonInteraction } from "./addons.js";
 import {
   type MessageModalSubmit,

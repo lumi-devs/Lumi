@@ -1,6 +1,6 @@
+import { ButtonBuilder } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { AdminRegistry } from "../../src/admin/panel/registry.js";
-import { ButtonBuilder } from "discord.js";
 
 describe("AdminRegistry", () => {
   it("returns buttons for registered modules and empty for unknown", () => {

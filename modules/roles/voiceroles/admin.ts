@@ -20,24 +20,6 @@ import {
   TextInputStyle,
 } from "discord.js";
 import {
-  getVoiceRolesConfig,
-  VoiceRolesModuleName,
-} from "./config.js";
-import {
-  deleteVoiceRoleMapping,
-  getVoiceRoleMapping,
-  listVoiceRoleMappings,
-  setVoiceRoleEnabled,
-  upsertVoiceRoleMapping,
-} from "./store.js";
-import type { BotServices } from "../../../src/core/contracts.js";
-import { servicesForModule } from "../../../src/core/modules.js";
-import {
-  botMember,
-  canManageGuildRole,
-  resolveActorMember,
-} from "../../shared/roles.js";
-import {
   backButton,
   cut,
   type HubInteraction,
@@ -58,6 +40,24 @@ import {
   postCard,
   replyOrUpdate,
 } from "../../../src/admin/panel/roles/shared.js";
+import type { BotServices } from "../../../src/core/contracts.js";
+import { servicesForModule } from "../../../src/core/modules.js";
+import {
+  botMember,
+  canManageGuildRole,
+  resolveActorMember,
+} from "../../shared/roles.js";
+import {
+  getVoiceRolesConfig,
+  VoiceRolesModuleName,
+} from "./config.js";
+import {
+  deleteVoiceRoleMapping,
+  getVoiceRoleMapping,
+  listVoiceRoleMappings,
+  setVoiceRoleEnabled,
+  upsertVoiceRoleMapping,
+} from "./store.js";
 
 export { VoiceRolesModuleName } from "./config.js";
 

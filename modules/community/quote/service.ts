@@ -8,7 +8,6 @@ import {
   makeSuccessCard,
   row,
 } from "@lumi/ui";
-import { replyError } from "../../shared/replies.js";
 import type { ButtonInteraction } from "discord.js";
 import {
   AttachmentBuilder,
@@ -20,6 +19,7 @@ import {
   type SendableChannels,
   type User,
 } from "discord.js";
+import { replyError } from "../../shared/replies.js";
 import { getQuoteConfig, type QuoteConfig } from "./config.js";
 import { QuoteAttachmentName, QuoteModuleName } from "./constants.js";
 import {

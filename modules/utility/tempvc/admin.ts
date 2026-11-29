@@ -23,7 +23,6 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
-import type { BotServices } from "../../../src/core/contracts.js";
 import {
   backButton,
   cut,
@@ -37,6 +36,7 @@ import {
   readModuleConfig,
   writeModuleConfig,
 } from "../../../src/admin/panel/moduleSettings.js";
+import type { BotServices } from "../../../src/core/contracts.js";
 import { replyError } from "../../shared/replies.js";
 import { canUseTempVcAdmin } from "./access.js";
 import { getTempVcConfig, saveTempVcConfig, TempVcModuleName } from "./config.js";
@@ -49,13 +49,13 @@ import {
 } from "./panel.js";
 import { showCard } from "./reply.js";
 import type { TempVcInteraction } from "./types.js";
+import { limitLabel } from "./ui.js";
 import {
   adminPanelCard,
   configPanelCard,
   generatorManageCard,
   generatorRemoveCard,
 } from "./ui-admin.js";
-import { limitLabel } from "./ui.js";
 
 async function showAdminPanel(
   interaction: TempVcInteraction,

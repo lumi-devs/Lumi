@@ -5,6 +5,7 @@ import type { Redis } from "ioredis";
 import { Pool } from "pg";
 import { createCacheFacade } from "./cache.js";
 import type { DbContext } from "./context.js";
+import { createAudioHelpers } from "./helpers/audio.js";
 import { createEconomyHelpers } from "./helpers/economy.js";
 import { createLevelingHelpers } from "./helpers/leveling.js";
 import { createModerationHelpers } from "./helpers/moderation.js";
@@ -16,7 +17,7 @@ import { createStatsHelpers } from "./helpers/stats.js";
 import { createTicketsHelpers } from "./helpers/tickets.js";
 import { createUtilityHelpers } from "./helpers/utility.js";
 import { createVerificationHelpers } from "./helpers/verification.js";
-import { createAudioHelpers } from "./helpers/audio.js";
+
 let defaultPool: Pool | null = null;
 let defaultPrisma: PrismaClient | null = null;
 
@@ -100,13 +101,14 @@ export function createDbHelpers(redis?: Redis) {
 
 export type DbHelpers = ReturnType<typeof createDbHelpers>;
 
-export { createCacheFacade, createTieredRecordCache } from "./cache.js";
 export type {
   CacheFacade,
   TieredRecordCache,
   TieredRecordCacheOptions,
 } from "./cache.js";
+export { createCacheFacade, createTieredRecordCache } from "./cache.js";
 export type { DbContext } from "./context.js";
+export type { AudioTrackRecord } from "./helpers/audio.js";
 export type {
   EconomyBalanceSnapshot,
   EconomyBankInput,
@@ -130,5 +132,4 @@ export type {
   ModuleDataQuery,
   ModuleDataSetOptions,
 } from "./helpers/moduleData.js";
-export type { AudioTrackRecord } from "./helpers/audio.js";
 export type { StatsSeriesPoint, StatsSnapshotCounts } from "./helpers/stats.js";

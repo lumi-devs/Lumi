@@ -1,7 +1,7 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { isBotOwner, type Permit, type PermitRepository } from "@lumi/permits";
 import type { CardReply } from "@lumi/ui";
-import { parsePermitId } from "./common.js";
+import { permitNodeCatalog } from "../../core/permitNodes.js";
 import {
   type AssignFlow,
   type CreateFlow,
@@ -12,7 +12,7 @@ import {
   permitFlowKey,
   setPermitFlow,
 } from "../permits/flows.js";
-import { permitNodeCatalog } from "../../core/permitNodes.js";
+import { parsePermitId } from "./common.js";
 import {
   handleAssignAction,
   handleAssignSelect,

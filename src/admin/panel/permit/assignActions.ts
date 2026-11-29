@@ -1,13 +1,13 @@
 import { errorMessage } from "@lumi/foundation";
 import type { PermitTargetType } from "@lumi/permits";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
-import { parsePermitId, replyEphemeralError } from "../common.js";
 import type { AssignFlow } from "../../permits/flows.js";
 import {
   expiryFromValue,
   targetMention,
   targetTypeLabel,
 } from "../../permits/format.js";
+import { parsePermitId, replyEphemeralError } from "../common.js";
 import type { PermitHost } from "./host.js";
 import { missingPermitCard } from "./listViews.js";
 

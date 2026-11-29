@@ -27,7 +27,7 @@ export function renderProgressBar(
   barLength = 15,
 ): string {
   if (totalMs <= 0 || !Number.isFinite(totalMs)) {
-    return "🔘" + "▬".repeat(Math.max(1, barLength - 1)) + " [LIVE]";
+    return `🔘${"▬".repeat(Math.max(1, barLength - 1))} [LIVE]`;
   }
 
   const validLength = Math.max(5, barLength);

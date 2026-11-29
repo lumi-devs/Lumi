@@ -11,8 +11,8 @@ import {
   type MessageActionRowComponentBuilder,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
-import { DefaultPrefix } from "../../core/prefix.js";
 import { formatPermitNodes } from "../../core/permitNodes.js";
+import { DefaultPrefix } from "../../core/prefix.js";
 import { renderAddonPanel } from "./addonViews.js";
 import {
   type HubInteraction,

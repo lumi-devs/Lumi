@@ -7,8 +7,6 @@ import {
   row,
 } from "@lumi/ui";
 import { ButtonStyle } from "discord.js";
-import type { CreateFlow } from "../../permits/flows.js";
-import { polarityIcon } from "../../permits/format.js";
 import {
   formatPermitNodeLines,
   namespaceLabel,
@@ -17,6 +15,8 @@ import {
   permitNamespaces,
   suggestPermitName,
 } from "../../../core/permitNodes.js";
+import type { CreateFlow } from "../../permits/flows.js";
+import { polarityIcon } from "../../permits/format.js";
 import { backButton } from "../common.js";
 import type { PermitCardContext } from "./host.js";
 

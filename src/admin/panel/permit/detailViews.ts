@@ -14,13 +14,13 @@ import {
   row,
 } from "@lumi/ui";
 import { ButtonStyle } from "discord.js";
+import { formatPermitNodeLines } from "../../../core/permitNodes.js";
 import {
   formatTimestamp,
   polarityIcon,
   targetMention,
   targetTypeLabel,
 } from "../../permits/format.js";
-import { formatPermitNodeLines } from "../../../core/permitNodes.js";
 import { backButton, cut } from "../common.js";
 import type { PermitCardContext } from "./host.js";
 
