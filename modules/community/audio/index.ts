@@ -31,38 +31,43 @@ const audioModule: ModuleDefinition = defineModule({
       return [];
     }
 
-    try {
-      if (env.managed) {
-        serverManager = new AudioServerManager({
-          engine: env.engine,
-          host: env.host,
-          port: env.port,
-          password: env.password,
-          nodelinkCluster: env.nodelinkCluster,
-          log: (msg) =>
-            services.observability.logger.info(`[audio:server] ${msg}`),
-        });
-        await serverManager.ensureRunning();
-      }
-      const shoukaku = initLavalink(services.client);
-      shoukaku.once("ready", () => {
-        const runRestore = () =>
-          void restoreAudioSessions(
-            services,
-            (guildId) => getGuildQueue(guildId, services),
-            (guildId) => getVoicePlayer(guildId, services),
-          );
-        if (services.client.isReady()) {
-          runRestore();
-        } else {
-          services.client.once("clientReady", runRestore);
+    const startAudio = async () => {
+      try {
+        if (env.managed) {
+          serverManager = new AudioServerManager({
+            engine: env.engine,
+            host: env.host,
+            port: env.port,
+            password: env.password,
+            nodelinkCluster: env.nodelinkCluster,
+            log: (msg) =>
+              services.observability.logger.info(`[audio:server] ${msg}`),
+          });
+          await serverManager.ensureRunning();
         }
-      });
-    } catch (err) {
-      services.observability.logger.warn(
-        `[audio] ${env.engine} init deferred: ${(err as Error).message}`,
-      );
-    }
+        const shoukaku = initLavalink(services.client);
+        shoukaku.once("ready", () => {
+          const runRestore = () =>
+            void restoreAudioSessions(
+              services,
+              (guildId) => getGuildQueue(guildId, services),
+              (guildId) => getVoicePlayer(guildId, services),
+            );
+          if (services.client.isReady()) {
+            runRestore();
+          } else {
+            services.client.once("clientReady", runRestore);
+          }
+        });
+      } catch (err) {
+        services.observability.logger.warn(
+          `[audio] ${env.engine} init deferred: ${(err as Error).message}`,
+        );
+      }
+    };
+
+    // Start local audio server & Shoukaku in parallel with remaining modules and Discord login
+    void startAudio();
     services.observability.logger.info(
       `[audio] Music module loaded (engine: ${env.engine})`,
     );
