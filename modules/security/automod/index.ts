@@ -95,6 +95,10 @@ interface HeatState {
 
 const EmojiPattern = /<a?:\w+:\d+>|[\u{1f300}-\u{1faff}\u{2600}-\u{27bf}]/gu;
 
+function countMessageMentions(message: Message): number {
+  return countMentions(message.mentions) + (message.mentions.everyone ? 1 : 0);
+}
+
 function applyFilters(
   message: Message,
   config: AutomodConfig,
@@ -102,7 +106,7 @@ function applyFilters(
   const content = message.content;
   const lower = content.toLowerCase();
   const reasons: string[] = [];
-  const mentions = countMentions(message.mentions);
+  const mentions = countMessageMentions(message);
   let heat = config.perMessage + config.perMention * mentions;
 
   for (const term of config.terms) {
@@ -165,6 +169,16 @@ function applyFilters(
   return { reasons, heat };
 }
 
+function computeDecayedHeat(
+  stored: HeatState | null | undefined,
+  decayPerMinute: number,
+  now = Date.now(),
+): number {
+  if (!stored) return 0;
+  const elapsedMinutes = Math.max(0, Math.floor((now - stored.at) / 60_000));
+  return Math.max(0, stored.heat - elapsedMinutes * decayPerMinute);
+}
+
 async function updateHeat(
   services: ModuleServices,
   key: string,
@@ -173,33 +187,63 @@ async function updateHeat(
 ): Promise<number> {
   const stored = await getStoredJson<HeatState>(services, key);
   const now = Date.now();
-  const elapsedMinutes = stored ? Math.floor((now - stored.at) / 60_000) : 0;
-  const decayed = stored
-    ? Math.max(0, stored.heat - elapsedMinutes * decayPerMinute)
-    : 0;
+  const decayed = computeDecayedHeat(stored, decayPerMinute, now);
   const heat = decayed + delta;
   await setStoredJson(services, key, { heat, at: now }, 86_400);
   return heat;
 }
 
-async function heatFor(
+async function processUserHeat(
   services: ModuleServices,
   guildId: string,
   userId: string,
-  delta: number,
+  content: string,
+  filterHeat: number,
+  panicActive: boolean,
   config: AutomodConfig,
 ): Promise<number> {
-  const key = securityKey("automod", "heat", guildId, userId);
+  const heatKey = securityKey("automod", "heat", guildId, userId);
+  const lastKey = securityKey("automod", "last", guildId, userId);
   const lockKey = securityKey("automod", "heat-lock", guildId, userId);
+  const snippet = content.slice(0, 500);
+
   const locked = await tryWithLock(
     services,
     lockKey,
     5_000,
-    () => updateHeat(services, key, delta, config.decayPerMinute),
+    async () => {
+      const previous = (await services.helpers.cache.getString(lastKey)) ?? "";
+      let heat = filterHeat;
+      if (config.perDuplicate > 0 && previous && previous === snippet) {
+        heat += config.perDuplicate;
+      }
+      if (config.perSimilar > 0 && previous) {
+        const score = similarity(previous, content);
+        if (score >= config.similarityThreshold) {
+          heat += config.perSimilar;
+        }
+      }
+      await services.helpers.cache.setString(lastKey, snippet, 600_000);
+
+      if (config.multiplierEnabled && panicActive) {
+        heat = Math.round(heat * config.multiplierBase);
+      }
+
+      return updateHeat(services, heatKey, heat, config.decayPerMinute);
+    },
     2_000,
   );
+
   if (locked.ok) return locked.value;
-  return updateHeat(services, key, delta, config.decayPerMinute);
+
+  services.observability?.logger?.warn?.("automod heat lock unavailable", {
+    guildId,
+    userId,
+    reason: locked.reason,
+  });
+  return config.multiplierEnabled && panicActive
+    ? Math.round(filterHeat * config.multiplierBase)
+    : filterHeat;
 }
 
 async function timeoutMember(
@@ -307,40 +351,27 @@ const onMessageListener: ListenerDefinition = {
       return;
     }
 
-    const lastKey = securityKey("automod", "last", guild.id, member.id);
-    const previous = (await services.helpers.cache.getString(lastKey)) ?? "";
     const { reasons: filterReasons, heat: filterHeat } = applyFilters(
       message,
       config,
     );
 
-    let heat = filterHeat;
-    if (config.perDuplicate > 0 && previous && previous === message.content) {
-      heat += config.perDuplicate;
-    }
-    if (config.perSimilar > 0 && previous) {
-      const score = similarity(previous, message.content);
-      if (score >= config.similarityThreshold) {
-        heat += config.perSimilar;
-      }
-    }
-    await services.helpers.cache.setString(
-      lastKey,
-      message.content.slice(0, 500),
-      600_000,
-    );
-
     const panicActive = Boolean(
       await getStoredJson(services, securityKey("panic", guild.id)),
     );
-    if (config.multiplierEnabled && panicActive) {
-      heat = Math.round(heat * config.multiplierBase);
-    }
 
-    const total = await heatFor(services, guild.id, member.id, heat, config);
+    const total = await processUserHeat(
+      services,
+      guild.id,
+      member.id,
+      message.content,
+      filterHeat,
+      panicActive,
+      config,
+    );
 
-    if (config.lockdownMentionThreshold > 0) {
-      const mentions = countMentions(message.mentions);
+    if (config.lockdownMentionThreshold > 0 && !panicActive) {
+      const mentions = countMessageMentions(message);
       if (mentions > 0) {
         const count = await incrementWindow(
           services,
@@ -398,7 +429,14 @@ const onMessageListener: ListenerDefinition = {
       return;
     }
 
-    if (total < config.warnThreshold || config.warnThreshold === 0) {
+    const shouldQuarantine =
+      config.quarantineThreshold > 0 && total >= config.quarantineThreshold;
+    const shouldTimeout =
+      config.timeoutThreshold > 0 && total >= config.timeoutThreshold;
+    const shouldWarn =
+      config.warnThreshold > 0 && total >= config.warnThreshold;
+
+    if (!shouldQuarantine && !shouldTimeout && !shouldWarn) {
       if (filterReasons.length > 0) {
         await sendSecurityLog(
           services,
@@ -422,7 +460,7 @@ const onMessageListener: ListenerDefinition = {
       total,
       deleted,
     );
-    if (outcome !== "warned" && outcome !== "logged") {
+    if (outcome === "timed out" || outcome === "quarantined") {
       await deleteStored(
         services,
         securityKey("automod", "heat", guild.id, member.id),
@@ -503,11 +541,12 @@ const automodCommand: CommandDefinition = {
       services,
       securityKey("automod", "heat", interaction.guildId, target.id),
     );
+    const currentHeat = computeDecayedHeat(stored, config.decayPerMinute);
     await interaction.reply(
       ephemeralCard(
         makeInfoCard("🤖 Automod", [
           `**Member**\n<@${target.id}>`,
-          `**Heat**\n${stored?.heat ?? 0}`,
+          `**Heat**\n${currentHeat}`,
           `**Warn**\n${config.warnThreshold || "disabled"}`,
           `**Timeout**\n${config.timeoutThreshold || "disabled"}`,
           `**Quarantine**\n${config.quarantineThreshold || "disabled"}`,

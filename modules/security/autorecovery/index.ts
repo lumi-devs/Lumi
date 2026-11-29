@@ -1,3 +1,4 @@
+import { errorMessage } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
@@ -19,6 +20,7 @@ import {
   restoreBackup,
 } from "../../shared/backup-store/index.js";
 import { requireGuildId } from "../../shared/guards.js";
+import { tryWithLock } from "../../shared/lock.js";
 import {
   deleteStored,
   getStoredJson,
@@ -57,24 +59,39 @@ async function recover(
   services: ModuleServices,
   guildId: string,
 ): Promise<{ ok: boolean; message: string }> {
-  const guild = services.client.guilds.cache.get(guildId);
-  if (!guild) return { ok: false, message: "Server unavailable." };
-  const latest = await latestBackup(services, guildId);
-  if (!latest) {
+  const locked = await tryWithLock(
+    services,
+    securityKey("backups", "restore-lock", guildId),
+    60_000,
+    async () => {
+      const guild = services.client.guilds.cache.get(guildId);
+      if (!guild) return { ok: false, message: "Server unavailable." };
+      const latest = await latestBackup(services, guildId);
+      if (!latest) {
+        return {
+          ok: false,
+          message: "No backup is available to restore.",
+        };
+      }
+      const result = await restoreBackup(services, guild, latest.data);
+      const summary = `Restored ${result.rolesCreated + result.rolesUpdated} roles and ${result.channelsCreated + result.channelsUpdated} channels from \`${latest.id}\`.`;
+      if (result.warnings.length === 0) {
+        return { ok: true, message: summary };
+      }
+      return {
+        ok: true,
+        message: `${summary} ${result.warnings.length} warning(s): ${result.warnings.slice(0, 3).join("; ")}`,
+      };
+    },
+    5_000,
+  );
+  if (!locked.ok) {
     return {
       ok: false,
-      message: "No backup is available to restore.",
+      message: "Another restore is already in progress for this server.",
     };
   }
-  const result = await restoreBackup(services, guild, latest.data);
-  const summary = `Restored ${result.rolesCreated + result.rolesUpdated} roles and ${result.channelsCreated + result.channelsUpdated} channels from \`${latest.id}\`.`;
-  if (result.warnings.length === 0) {
-    return { ok: true, message: summary };
-  }
-  return {
-    ok: true,
-    message: `${summary} ${result.warnings.length} warning(s): ${result.warnings.slice(0, 3).join("; ")}`,
-  };
+  return locked.value;
 }
 
 const recoveryTask: TaskDefinition = {
@@ -82,41 +99,50 @@ const recoveryTask: TaskDefinition = {
   cron: "*/1 * * * *",
   async handler(services) {
     for (const guild of services.client.guilds.cache.values()) {
-      if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-      const config = await readModuleConfig(
-        services,
-        guild.id,
-        ModuleName,
-        AutoRecoveryConfigSchema,
-        ModuleName,
-      );
-      if (!config.enabled) continue;
+      try {
+        if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
+        const config = await readModuleConfig(
+          services,
+          guild.id,
+          ModuleName,
+          AutoRecoveryConfigSchema,
+          ModuleName,
+        );
+        if (!config.enabled) continue;
 
-      const flag = await getStoredJson<RecoveryFlag>(
-        services,
-        recoveryKey(guild.id),
-      );
-      if (!flag) continue;
-      if (!allowed(config, flag.reason)) {
+        const flag = await getStoredJson<RecoveryFlag>(
+          services,
+          recoveryKey(guild.id),
+        );
+        if (!flag) continue;
+        if (!allowed(config, flag.reason)) {
+          await deleteStored(services, recoveryKey(guild.id));
+          continue;
+        }
+
+        const result = await recover(services, guild.id);
         await deleteStored(services, recoveryKey(guild.id));
-        continue;
+        await sendSecurityLog(
+          services,
+          guild.id,
+          securityCard(
+            result.ok
+              ? "♻️ Auto Recovery Complete"
+              : "♻️ Auto Recovery Failed",
+            [`**Trigger**\n${flag.reason}`, `**Result**\n${result.message}`],
+          ),
+        );
+        services.observability?.logger?.info?.("auto recovery finished", {
+          guildId: guild.id,
+          reason: flag.reason,
+          ok: result.ok,
+        });
+      } catch (error) {
+        services.observability?.logger?.warn?.(
+          "auto recovery task failed for guild",
+          { guildId: guild.id, error: errorMessage(error) },
+        );
       }
-
-      const result = await recover(services, guild.id);
-      await deleteStored(services, recoveryKey(guild.id));
-      await sendSecurityLog(
-        services,
-        guild.id,
-        securityCard(
-          result.ok ? "♻️ Auto Recovery Complete" : "♻️ Auto Recovery Failed",
-          [`**Trigger**\n${flag.reason}`, `**Result**\n${result.message}`],
-        ),
-      );
-      services.observability?.logger?.info?.("auto recovery finished", {
-        guildId: guild.id,
-        reason: flag.reason,
-        ok: result.ok,
-      });
     }
   },
 };

@@ -21,9 +21,11 @@ import {
   type ButtonInteraction,
   ButtonStyle,
   type GuildMember,
+  MessageFlags,
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { tryWithLock } from "../../shared/lock.js";
 import {
   deleteStored,
   fetchMember,
@@ -60,7 +62,8 @@ const VerificationConfigSchema = z.object({
       .string()
       .trim()
       .refine(isHttpUrl, {
-        message: "webBaseUrl must be an http or https URL",
+        message:
+          "webBaseUrl must be an https URL (or http://localhost / http://127.0.0.1)",
       })
       .nullable()
       .default(null),
@@ -82,6 +85,10 @@ function pendingKey(guildId: string, userId: string): string {
 
 function pendingSetKey(guildId: string): string {
   return securityKey("verification", "pending-set", guildId);
+}
+
+function verificationLockKey(guildId: string, userId: string): string {
+  return securityKey("verification", "lock", guildId, userId);
 }
 
 function isSuspicious(member: GuildMember): boolean {
@@ -146,11 +153,32 @@ function verifyWebCard(
   };
 }
 
+async function deliverWebVerificationCard(
+  services: ModuleServices,
+  member: GuildMember,
+  card: ReturnType<typeof makeInfoCard>,
+): Promise<boolean> {
+  return member
+    .send(cardCreateOptions(card))
+    .then(() => true)
+    .catch((error: unknown) => {
+      services.observability?.logger?.warn?.(
+        "failed to DM web verification link",
+        {
+          guildId: member.guild.id,
+          userId: member.id,
+          error: errorMessage(error),
+        },
+      );
+      return false;
+    });
+}
+
 async function deliverVerificationCard(
   services: ModuleServices,
   member: GuildMember,
   card: ReturnType<typeof makeInfoCard>,
-): Promise<void> {
+): Promise<boolean> {
   const guild = member.guild;
   const security = await getSecurityConfig(services, guild.id);
   if (security.logChannelId) {
@@ -158,11 +186,17 @@ async function deliverVerificationCard(
       .fetch(security.logChannelId)
       .catch(() => null);
     if (channel?.isTextBased() && "send" in channel) {
-      await channel.send(cardCreateOptions(card)).catch(() => undefined);
-      return;
+      const sent = await channel
+        .send(cardCreateOptions(card))
+        .then(() => true)
+        .catch(() => false);
+      if (sent) return true;
     }
   }
-  await member.send(cardCreateOptions(card)).catch(() => undefined);
+  return member
+    .send(cardCreateOptions(card))
+    .then(() => true)
+    .catch(() => false);
 }
 
 async function createWebVerificationUrl(
@@ -182,8 +216,8 @@ async function createWebVerificationUrl(
       expiresAt,
     });
   } catch (error) {
-    services.observability?.logger?.warn?.(
-      "web verification token creation failed, falling back to emoji verification",
+    services.observability?.logger?.error?.(
+      "web verification token creation failed",
       {
         guildId: member.guild.id,
         userId: member.id,
@@ -200,33 +234,51 @@ async function sendVerification(
   services: ModuleServices,
   member: GuildMember,
   config: VerificationConfig,
-): Promise<void> {
+): Promise<boolean> {
   if (config.mode === "web") {
     const baseUrl = resolveWebBaseUrl(config.webBaseUrl);
     if (!baseUrl) {
-      services.observability?.logger?.warn?.(
-        "web verification requested without a valid webBaseUrl, falling back to emoji verification",
-        { guildId: member.guild.id },
+      services.observability?.logger?.error?.(
+        "web verification requested without a valid webBaseUrl",
+        { guildId: member.guild.id, userId: member.id },
       );
-    } else {
-      const verifyUrl = await createWebVerificationUrl(
+      await sendSecurityLog(
         services,
-        member,
-        config,
-        baseUrl,
+        member.guild.id,
+        securityCard("⚠️ Verification Misconfigured", [
+          `**Member**\n<@${member.id}>`,
+          "**Error**\nWeb verification is enabled, but `webBaseUrl` is missing or invalid.",
+        ]),
       );
-      if (verifyUrl) {
-        await deliverVerificationCard(
-          services,
-          member,
-          verifyWebCard(member, verifyUrl, config.timeoutMinutes),
-        );
-        return;
-      }
+      return false;
     }
+
+    const verifyUrl = await createWebVerificationUrl(
+      services,
+      member,
+      config,
+      baseUrl,
+    );
+    if (!verifyUrl) {
+      await sendSecurityLog(
+        services,
+        member.guild.id,
+        securityCard("⚠️ Verification Error", [
+          `**Member**\n<@${member.id}>`,
+          "**Error**\nFailed to create web verification token.",
+        ]),
+      );
+      return false;
+    }
+
+    return deliverWebVerificationCard(
+      services,
+      member,
+      verifyWebCard(member, verifyUrl, config.timeoutMinutes),
+    );
   }
 
-  await deliverVerificationCard(services, member, verifyCard(member));
+  return deliverVerificationCard(services, member, verifyCard(member));
 }
 
 async function addPending(
@@ -344,6 +396,8 @@ const onInteractionListener: ListenerDefinition = {
       return;
     }
 
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
     const config = await readModuleConfig(
       services,
       guildId,
@@ -352,7 +406,7 @@ const onInteractionListener: ListenerDefinition = {
       ModuleName,
     );
     if (!config.enabled) {
-      await interaction.reply(
+      await interaction.editReply(
         ephemeralCard(
           makeErrorCard(
             "Verification Disabled",
@@ -363,69 +417,89 @@ const onInteractionListener: ListenerDefinition = {
       return;
     }
 
-    const pending = await getStoredJson<PendingEntry>(
-      services,
-      pendingKey(guildId, userId),
-    );
-    if (!pending || pending.expiresAt <= Date.now()) {
-      if (pending) await clearPending(services, guildId, userId);
-      await interaction.reply(
-        ephemeralCard(
-          makeInfoCard(
-            "Verification Expired",
-            "This verification prompt has expired. Ask a staff member to restart it.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const guild =
-      interaction.guild ?? services.client.guilds.cache.get(guildId) ?? null;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Missing", "This server is unavailable."),
-        ),
-      );
-      return;
-    }
-    const member = await fetchMember(guild, userId);
-    if (!member) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Member Missing", "You are no longer in this server."),
-        ),
-      );
-      return;
-    }
-
-    const granted = await grantVerified(services, member, config);
-    if (!granted) {
-      await interaction.reply(
+    if (config.mode !== "emoji") {
+      await interaction.editReply(
         ephemeralCard(
           makeErrorCard(
-            "Verification Unavailable",
-            "The verified role is not configured or I cannot assign it.",
+            "Verification Mode Changed",
+            "Button verification is not enabled for this server.",
           ),
         ),
       );
       return;
     }
 
-    await clearPending(services, guildId, userId);
-    services.observability?.logger?.info?.("member verified", {
-      guildId,
-      userId,
-    });
-    await interaction.reply(
-      ephemeralCard(
-        makeSuccessCard(
-          "Verified",
-          "You now have access to the server. Welcome!",
-        ),
-      ),
+    const locked = await tryWithLock(
+      services,
+      verificationLockKey(guildId, userId),
+      10_000,
+      async () => {
+        const pending = await getStoredJson<PendingEntry>(
+          services,
+          pendingKey(guildId, userId),
+        );
+        if (!pending || pending.expiresAt <= Date.now()) {
+          if (pending) await clearPending(services, guildId, userId);
+          return ephemeralCard(
+            makeInfoCard(
+              "Verification Expired",
+              "This verification prompt has expired. Ask a staff member to restart it.",
+            ),
+          );
+        }
+
+        const guild =
+          interaction.guild ?? services.client.guilds.cache.get(guildId) ?? null;
+        if (!guild) {
+          return ephemeralCard(
+            makeErrorCard("Server Missing", "This server is unavailable."),
+          );
+        }
+        const member = await fetchMember(guild, userId);
+        if (!member) {
+          return ephemeralCard(
+            makeErrorCard("Member Missing", "You are no longer in this server."),
+          );
+        }
+
+        const granted = await grantVerified(services, member, config);
+        if (!granted) {
+          return ephemeralCard(
+            makeErrorCard(
+              "Verification Unavailable",
+              "The verified role is not configured or I cannot assign it.",
+            ),
+          );
+        }
+
+        await clearPending(services, guildId, userId);
+        services.observability?.logger?.info?.("member verified", {
+          guildId,
+          userId,
+        });
+        return ephemeralCard(
+          makeSuccessCard(
+            "Verified",
+            "You now have access to the server. Welcome!",
+          ),
+        );
+      },
+      2_000,
     );
+
+    if (!locked.ok) {
+      await interaction.editReply(
+        ephemeralCard(
+          makeWarningCard(
+            "Verification Busy",
+            "Verification is already being processed. Please try again in a moment.",
+          ),
+        ),
+      );
+      return;
+    }
+
+    await interaction.editReply(locked.value);
   },
 };
 
@@ -434,51 +508,76 @@ const verificationSweep: TaskDefinition = {
   cron: "*/1 * * * *",
   async handler(services) {
     for (const guild of services.client.guilds.cache.values()) {
-      if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-      const config = await readModuleConfig(
-        services,
-        guild.id,
-        ModuleName,
-        VerificationConfigSchema,
-        ModuleName,
-      );
-      if (!config.enabled) continue;
-
-      const members = await services.helpers.cache.sMembers(
-        pendingSetKey(guild.id),
-      );
-      for (const userId of members) {
-        const pending = await getStoredJson<PendingEntry>(
-          services,
-          pendingKey(guild.id, userId),
+      try {
+        const members = await services.helpers.cache.sMembers(
+          pendingSetKey(guild.id),
         );
-        if (!pending) {
-          await clearPending(services, guild.id, userId);
-          continue;
-        }
-        if (pending.expiresAt > Date.now()) continue;
+        if (members.length === 0) continue;
 
-        const member = await fetchMember(guild, userId);
-        if (!member) {
-          await clearPending(services, guild.id, userId);
-          continue;
-        }
+        const moduleEnabled = services.modules.isEnabled(guild.id, ModuleName);
+        const config = moduleEnabled
+          ? await readModuleConfig(
+              services,
+              guild.id,
+              ModuleName,
+              VerificationConfigSchema,
+              ModuleName,
+            )
+          : null;
 
-        if (config.kickOnTimeout) {
-          await member.kick("Verification timed out").catch(() => undefined);
-        } else if (config.pendingRoleId) {
-          await member.roles
-            .remove(config.pendingRoleId, "Verification timed out")
-            .catch(() => undefined);
+        for (const userId of members) {
+          await tryWithLock(
+            services,
+            verificationLockKey(guild.id, userId),
+            10_000,
+            async () => {
+              const pending = await getStoredJson<PendingEntry>(
+                services,
+                pendingKey(guild.id, userId),
+              );
+              if (!pending) {
+                await clearPending(services, guild.id, userId);
+                return;
+              }
+              if (pending.expiresAt > Date.now()) return;
+
+              if (!config?.enabled) {
+                await clearPending(services, guild.id, userId);
+                return;
+              }
+
+              const member = await fetchMember(guild, userId);
+              if (!member) {
+                await clearPending(services, guild.id, userId);
+                return;
+              }
+
+              if (config.kickOnTimeout) {
+                await member
+                  .kick("Verification timed out")
+                  .catch(() => undefined);
+              } else if (config.pendingRoleId) {
+                await member.roles
+                  .remove(config.pendingRoleId, "Verification timed out")
+                  .catch(() => undefined);
+              }
+              await clearPending(services, guild.id, userId);
+              await sendSecurityLog(
+                services,
+                guild.id,
+                securityCard("⌛ Verification Expired", [
+                  `**Member**\n<@${userId}>`,
+                  `**Action**\n${config.kickOnTimeout ? "Kicked" : "Pending role removed"}`,
+                ]),
+              );
+            },
+            0,
+          );
         }
-        await clearPending(services, guild.id, userId);
-        await sendSecurityLog(
-          services,
-          guild.id,
-          securityCard("⌛ Verification Expired", [
-            `**Member**\n<@${userId}>`,
-            `**Action**\n${config.kickOnTimeout ? "Kicked" : "Pending role removed"}`,
-          ]),
+      } catch (error) {
+        services.observability?.logger?.warn?.(
+          "verification sweep failed for guild",
+          { guildId: guild.id, error: errorMessage(error) },
         );
       }
     }
@@ -564,14 +663,23 @@ const verificationCommand: CommandDefinition = {
       return;
     }
 
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
     const user = interaction.options.getUser("user", true);
     const guild =
       interaction.guild ??
       services.client.guilds.cache.get(interaction.guildId);
-    if (!guild) return;
+    if (!guild) {
+      await interaction.editReply(
+        ephemeralCard(
+          makeErrorCard("Server Missing", "This server is unavailable."),
+        ),
+      );
+      return;
+    }
     const member = await fetchMember(guild, user.id);
     if (!member) {
-      await interaction.reply(
+      await interaction.editReply(
         ephemeralCard(
           makeErrorCard("Member Missing", "That user is not in this server."),
         ),
@@ -579,13 +687,18 @@ const verificationCommand: CommandDefinition = {
       return;
     }
     await addPending(services, member, config);
-    await sendVerification(services, member, config);
-    await interaction.reply(
+    const sent = await sendVerification(services, member, config);
+    await interaction.editReply(
       ephemeralCard(
-        makeSuccessCard(
-          "Verification Sent",
-          `Sent a verification prompt to <@${member.id}>.`,
-        ),
+        sent
+          ? makeSuccessCard(
+              "Verification Sent",
+              `Sent a verification prompt to <@${member.id}>.`,
+            )
+          : makeErrorCard(
+              "Verification Failed",
+              "Could not send the verification prompt. Check configuration or member DMs.",
+            ),
       ),
     );
   },
@@ -603,14 +716,14 @@ const verificationModule: ModuleDefinition = defineModule({
     async exportUserData(services, guildId, userId) {
       const [tokens, pending] = await Promise.all([
         services.helpers.verification.listTokensForUser(guildId, userId),
-        services.helpers.cache.get<PendingEntry>(pendingKey(guildId, userId)),
+        getStoredJson<PendingEntry>(services, pendingKey(guildId, userId)),
       ]);
       return { tokens, pending };
     },
     async deleteUserData(services, guildId, userId) {
       const [deleted, pending] = await Promise.all([
         services.helpers.verification.deleteTokensForUser(guildId, userId),
-        services.helpers.cache.get<PendingEntry>(pendingKey(guildId, userId)),
+        getStoredJson<PendingEntry>(services, pendingKey(guildId, userId)),
       ]);
       await clearPending(services, guildId, userId);
       return { deleted: deleted + (pending ? 1 : 0) };

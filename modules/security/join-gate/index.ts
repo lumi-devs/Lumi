@@ -69,11 +69,22 @@ function accountAgeHours(member: GuildMember): number {
   return (Date.now() - member.user.createdTimestamp) / 3_600_000;
 }
 
+function memberNames(member: GuildMember): string[] {
+  return member.user.globalName
+    ? [member.user.username, member.user.globalName]
+    : [member.user.username];
+}
+
+function hasAdvertisingName(member: GuildMember): boolean {
+  return memberNames(member).some(
+    (name) => findInvites(name).length > 0 || findLinks(name).length > 0,
+  );
+}
+
 function isSuspicious(member: GuildMember, minAgeHours: number): boolean {
   if (!member.user.avatar) return true;
   if (accountAgeHours(member) < Math.max(minAgeHours, 24)) return true;
-  const username = member.user.username;
-  return findInvites(username).length > 0 || findLinks(username).length > 0;
+  return hasAdvertisingName(member);
 }
 
 function stronger(current: JoinAction, next: JoinAction): JoinAction {
@@ -81,8 +92,9 @@ function stronger(current: JoinAction, next: JoinAction): JoinAction {
 }
 
 function usernameMatches(member: GuildMember, patterns: string[]): boolean {
+  const names = memberNames(member);
   return patterns.some((pattern) =>
-    safeRegexTest(pattern, member.user.username),
+    names.some((name) => safeRegexTest(pattern, name)),
   );
 }
 
@@ -157,11 +169,7 @@ const onMemberAddListener: ListenerDefinition = {
       reasons.push("username pattern");
     }
 
-    if (
-      config.filterAdvertisingEnabled &&
-      (findInvites(member.user.username).length > 0 ||
-        findLinks(member.user.username).length > 0)
-    ) {
+    if (config.filterAdvertisingEnabled && hasAdvertisingName(member)) {
       action = stronger(action, config.filterAdvertisingAction);
       reasons.push("advertising");
     }

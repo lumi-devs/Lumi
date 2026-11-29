@@ -1,3 +1,4 @@
+import { errorMessage } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
@@ -35,10 +36,12 @@ import {
   pruneBackups,
   restoreBackup,
 } from "../../shared/backup-store/index.js";
+import { tryWithLock } from "../../shared/lock.js";
 import {
   hasPermit,
   readModuleConfig,
   securityCard,
+  securityKey,
   sendSecurityLog,
 } from "../../shared/security.js";
 
@@ -77,31 +80,48 @@ const backupTask: TaskDefinition = {
   cron: "*/1 * * * *",
   async handler(services) {
     for (const guild of services.client.guilds.cache.values()) {
-      if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-      const config = await readModuleConfig(
-        services,
-        guild.id,
-        ModuleName,
-        BackupsConfigSchema,
-        ModuleName,
-      );
-      if (!config.enabled) continue;
+      try {
+        if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
+        const config = await readModuleConfig(
+          services,
+          guild.id,
+          ModuleName,
+          BackupsConfigSchema,
+          ModuleName,
+        );
+        if (!config.enabled) continue;
 
-      const latest = await latestBackup(services, guild.id);
-      if (latest && ageHours(latest.createdAt) < config.intervalHours) continue;
+        await tryWithLock(
+          services,
+          securityKey("backups", "backup-lock", guild.id),
+          60_000,
+          async () => {
+            const latest = await latestBackup(services, guild.id);
+            if (latest && ageHours(latest.createdAt) < config.intervalHours) {
+              return;
+            }
 
-      const created = await createBackup(services, guild, "scheduled");
-      if (!created) continue;
-      await pruneBackups(services, guild.id, config.keepCount);
-      await sendSecurityLog(
-        services,
-        guild.id,
-        securityCard("💾 Backup Created", [
-          `**Reason**\nScheduled (${config.intervalHours}h interval)`,
-          `**Backup**\n\`${created.id}\``,
-          `**Contents**\n${statsLine(created)}`,
-        ]),
-      );
+            const created = await createBackup(services, guild, "scheduled");
+            if (!created) return;
+            await pruneBackups(services, guild.id, config.keepCount);
+            await sendSecurityLog(
+              services,
+              guild.id,
+              securityCard("💾 Backup Created", [
+                `**Reason**\nScheduled (${config.intervalHours}h interval)`,
+                `**Backup**\n\`${created.id}\``,
+                `**Contents**\n${statsLine(created)}`,
+              ]),
+            );
+          },
+          0,
+        );
+      } catch (error) {
+        services.observability?.logger?.warn?.(
+          "scheduled backup failed for guild",
+          { guildId: guild.id, error: errorMessage(error) },
+        );
+      }
     }
   },
 };
@@ -302,6 +322,26 @@ const backupCommand: CommandDefinition = {
   },
 };
 
+function formatRestoreSummary(
+  backupId: string,
+  result: Awaited<ReturnType<typeof restoreBackup>>,
+): string[] {
+  const lines = [
+    `**Backup**\n\`${backupId}\``,
+    `**Roles**\n${result.rolesCreated} created · ${result.rolesUpdated} updated`,
+    `**Channels**\n${result.channelsCreated} created · ${result.channelsUpdated} updated`,
+  ];
+  if (result.warnings.length > 0) {
+    lines.push(
+      `**Warnings**\n${fitLines(
+        result.warnings.map((warning) => `-# ${warning}`),
+        1500,
+      )}`,
+    );
+  }
+  return lines;
+}
+
 const restoreButtonListener: ListenerDefinition = {
   event: "interactionCreate",
   async handler(interaction: ButtonInteraction, services: ModuleServices) {
@@ -372,65 +412,90 @@ const restoreButtonListener: ListenerDefinition = {
     }
 
     await interaction.deferUpdate();
-    const backup = await backupById(services, guildId, backupId);
-    if (!backup) {
+    try {
+      const locked = await tryWithLock(
+        services,
+        securityKey("backups", "restore-lock", guildId),
+        60_000,
+        async () => {
+          const backup = await backupById(services, guildId, backupId);
+          if (!backup) {
+            return {
+              kind: "missing" as const,
+            };
+          }
+          const result = await restoreBackup(services, guild, backup.data);
+          return {
+            kind: "restored" as const,
+            backup,
+            result,
+          };
+        },
+        5_000,
+      );
+
+      if (!locked.ok) {
+        await interaction.editReply(
+          ephemeralCard(
+            makeWarningCard(
+              "Restore Busy",
+              "Another restore is already in progress for this server.",
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (locked.value.kind === "missing") {
+        await interaction.editReply(
+          ephemeralCard(
+            makeErrorCard(
+              "Backup Missing",
+              `No backup with ID \`${backupId}\`.`,
+            ),
+          ),
+        );
+        return;
+      }
+
+      const { backup, result } = locked.value;
+      const lines = formatRestoreSummary(backup.id, result);
+
       await interaction.editReply(
         ephemeralCard(
-          makeErrorCard("Backup Missing", `No backup with ID \`${backupId}\`.`),
+          result.aborted
+            ? makeErrorCard("Backup Restore Aborted", lines)
+            : result.warnings.length > 0
+              ? makeWarningCard("Backup Restored with Warnings", lines)
+              : makeSuccessCard("Backup Restored", lines),
         ),
       );
-      return;
-    }
-
-    const result = await restoreBackup(services, guild, backup.data);
-    const lines = [
-      `**Backup**\n\`${backup.id}\``,
-      `**Roles**\n${result.rolesCreated} created · ${result.rolesUpdated} updated`,
-      `**Channels**\n${result.channelsCreated} created · ${result.channelsUpdated} updated`,
-    ];
-    if (result.warnings.length > 0) {
-      lines.push(
-        `**Warnings**\n${fitLines(
-          result.warnings.map((warning) => `-# ${warning}`),
-          1500,
-        )}`,
+      await sendSecurityLog(
+        services,
+        guildId,
+        securityCard(
+          result.aborted
+            ? "💾 Backup Restore Aborted"
+            : result.warnings.length > 0
+              ? "💾 Backup Restored with Warnings"
+              : "💾 Backup Restored",
+          [`**By**\n<@${interaction.user.id}>`, ...lines],
+        ),
       );
+    } catch (error) {
+      services.observability?.logger?.warn?.("backup restore failed", {
+        guildId,
+        backupId,
+        error: errorMessage(error),
+      });
+      await interaction
+        .editReply(
+          ephemeralCard(
+            makeErrorCard("Backup Restore Failed", errorMessage(error)),
+          ),
+        )
+        .catch(() => undefined);
     }
-
-    await interaction.editReply(
-      ephemeralCard(
-        result.aborted
-          ? makeErrorCard("Backup Restore Aborted", lines)
-          : result.warnings.length > 0
-            ? makeWarningCard("Backup Restored with Warnings", lines)
-            : makeSuccessCard("Backup Restored", lines),
-      ),
-    );
-    await sendSecurityLog(
-      services,
-      guildId,
-      securityCard(
-        result.aborted
-          ? "💾 Backup Restore Aborted"
-          : result.warnings.length > 0
-            ? "💾 Backup Restored with Warnings"
-            : "💾 Backup Restored",
-        [
-          `**By**\n<@${interaction.user.id}>`,
-          `**Backup**\n\`${backup.id}\``,
-          `**Roles**\n${result.rolesCreated} created · ${result.rolesUpdated} updated`,
-          `**Channels**\n${result.channelsCreated} created · ${result.channelsUpdated} updated`,
-          ...(result.warnings.length > 0
-            ? [
-                `**Warnings**\n${fitLines(
-                  result.warnings.map((warning) => `-# ${warning}`),
-                  1500,
-                )}`,
-              ]
-            : []),
-        ],
-      ),
-    );
   },
 };
 

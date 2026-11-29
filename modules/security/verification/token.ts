@@ -38,7 +38,11 @@ export function isVerificationTokenUsable(
 export function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
+    if (url.protocol === "https:") return true;
+    if (url.protocol === "http:") {
+      return url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    }
+    return false;
   } catch {
     return false;
   }

@@ -10,12 +10,14 @@ import {
   AuditLogEvent,
   type Guild,
   type GuildAuditLogsEntry,
+  PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
 import { requireGuildId } from "../../shared/guards.js";
 import {
   applyResponse,
+  deleteStored,
   fetchMember,
   hasPermit,
   incrementWindow,
@@ -31,31 +33,53 @@ import { getSecurityConfig } from "../core/config.js";
 
 const ModuleName = "antinuke";
 
+const SecurityResponseSchema = z
+  .enum(["log", "quarantine", "ban"])
+  .default("quarantine");
+
 const AntiNukeConfigSchema = z.object({
   enabled: z.boolean().default(false),
   windowSeconds: z.number().int().min(10).max(600).default(60),
   maxBans: z.number().int().min(1).max(50).default(5),
-  responseBans: z.enum(["log", "quarantine", "ban"]).default("quarantine"),
+  responseBans: SecurityResponseSchema,
   maxKicks: z.number().int().min(1).max(50).default(5),
-  responseKicks: z.enum(["log", "quarantine", "ban"]).default("quarantine"),
+  responseKicks: SecurityResponseSchema,
   maxChannelDeletes: z.number().int().min(1).max(50).default(3),
-  responseChannelDeletes: z
-    .enum(["log", "quarantine", "ban"])
-    .default("quarantine"),
+  responseChannelDeletes: SecurityResponseSchema,
   maxRoleDeletes: z.number().int().min(1).max(50).default(3),
-  responseRoleDeletes: z
-    .enum(["log", "quarantine", "ban"])
-    .default("quarantine"),
+  responseRoleDeletes: SecurityResponseSchema,
   maxWebhookCreates: z.number().int().min(1).max(50).default(3),
-  responseWebhookCreates: z
-    .enum(["log", "quarantine", "ban"])
-    .default("quarantine"),
+  responseWebhookCreates: SecurityResponseSchema,
   maxVanityChanges: z.number().int().min(1).max(10).default(1),
+  responseVanity: SecurityResponseSchema,
   maxPermissionGrants: z.number().int().min(1).max(10).default(1),
+  responsePermissionGrant: SecurityResponseSchema,
   maxQuarantineBypass: z.number().int().min(1).max(10).default(1),
+  responseQuarantineBypass: SecurityResponseSchema,
 });
 
 type AntiNukeConfig = z.infer<typeof AntiNukeConfigSchema>;
+
+const DangerousPermissions =
+  PermissionFlagsBits.Administrator |
+  PermissionFlagsBits.ManageGuild |
+  PermissionFlagsBits.ManageRoles |
+  PermissionFlagsBits.ManageChannels |
+  PermissionFlagsBits.ManageWebhooks |
+  PermissionFlagsBits.BanMembers |
+  PermissionFlagsBits.KickMembers |
+  PermissionFlagsBits.ModerateMembers;
+
+function parsePermissionBits(value: unknown): bigint {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return BigInt(Math.trunc(value));
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    return BigInt(value);
+  }
+  return 0n;
+}
 
 interface Guard {
   action: string;
@@ -65,9 +89,7 @@ interface Guard {
 
 function guardFor(
   entry: GuildAuditLogsEntry,
-  guild: Guild,
   config: AntiNukeConfig,
-  targetMember: Awaited<ReturnType<typeof fetchMember>>,
   securityQuarantineRoleId: string | null,
 ): Guard | null {
   switch (entry.action) {
@@ -106,29 +128,48 @@ function guardFor(
         (change) => change.key === "vanity_url_code",
       );
       return vanity
-        ? { action: "vanity", max: config.maxVanityChanges, response: "log" }
+        ? {
+            action: "vanity",
+            max: config.maxVanityChanges,
+            response: config.responseVanity,
+          }
         : null;
     }
     case AuditLogEvent.RoleUpdate: {
-      if (entry.targetId !== guild.id) return null;
-      const permissions = entry.changes.some(
-        (change) => change.key === "permissions",
-      );
-      return permissions
+      const dangerousGranted = entry.changes.some((change) => {
+        if (change.key !== "permissions") return false;
+        const oldBits = parsePermissionBits(change.old);
+        const newBits = parsePermissionBits(change.new);
+        const added = newBits & ~oldBits;
+        return (added & DangerousPermissions) !== 0n;
+      });
+      return dangerousGranted
         ? {
             action: "permission-grant",
             max: config.maxPermissionGrants,
-            response: "log",
+            response: config.responsePermissionGrant,
           }
         : null;
     }
     case AuditLogEvent.MemberRoleUpdate: {
       if (!securityQuarantineRoleId) return null;
-      if (!targetMember?.roles.cache.has(securityQuarantineRoleId)) return null;
+      const removedQuarantine = entry.changes.some(
+        (change) =>
+          change.key === "$remove" &&
+          Array.isArray(change.new) &&
+          change.new.some(
+            (role) =>
+              typeof role === "object" &&
+              role !== null &&
+              "id" in role &&
+              role.id === securityQuarantineRoleId,
+          ),
+      );
+      if (!removedQuarantine) return null;
       return {
         action: "quarantine-bypass",
         max: config.maxQuarantineBypass,
-        response: "log",
+        response: config.responseQuarantineBypass,
       };
     }
     default:
@@ -160,25 +201,16 @@ const onAuditLogListener: ListenerDefinition = {
 
     const security = await getSecurityConfig(services, guild.id);
     const executor = await fetchMember(guild, executorId);
-    if (!executor) return;
-    if (isTrusted(executor, guild, security)) return;
-    if (
-      await hasPermit(services, guild, executor, "security.antinuke.bypass")
-    ) {
-      return;
+    if (executor) {
+      if (isTrusted(executor, guild, security)) return;
+      if (
+        await hasPermit(services, guild, executor, "security.antinuke.bypass")
+      ) {
+        return;
+      }
     }
 
-    const targetMember =
-      entry.action === AuditLogEvent.MemberRoleUpdate && entry.targetId
-        ? await fetchMember(guild, entry.targetId)
-        : null;
-    const guard = guardFor(
-      entry,
-      guild,
-      config,
-      targetMember,
-      security.quarantineRoleId,
-    );
+    const guard = guardFor(entry, config, security.quarantineRoleId);
     if (!guard) return;
 
     const windowKey = securityKey(
@@ -219,6 +251,9 @@ const onAuditLogListener: ListenerDefinition = {
       guard.response,
       `Anti-nuke: ${guard.action} threshold exceeded`,
     );
+    if (outcome === "failed") {
+      await deleteStored(services, triggeredKey).catch(() => undefined);
+    }
 
     await setStoredJson(
       services,
@@ -277,6 +312,9 @@ const antinukeCommand: CommandDefinition = {
           `**Channel deletes**\n${config.maxChannelDeletes} → ${config.responseChannelDeletes}`,
           `**Role deletes**\n${config.maxRoleDeletes} → ${config.responseRoleDeletes}`,
           `**Webhook creates**\n${config.maxWebhookCreates} → ${config.responseWebhookCreates}`,
+          `**Vanity changes**\n${config.maxVanityChanges} → ${config.responseVanity}`,
+          `**Permission grants**\n${config.maxPermissionGrants} → ${config.responsePermissionGrant}`,
+          `**Quarantine bypass**\n${config.maxQuarantineBypass} → ${config.responseQuarantineBypass}`,
           `**Quarantine role**\n${security.quarantineRoleId ? `<@&${security.quarantineRoleId}>` : "Not configured"}`,
         ]),
       ),

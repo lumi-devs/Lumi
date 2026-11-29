@@ -1,3 +1,4 @@
+import { errorMessage } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
@@ -5,19 +6,16 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
-import {
-  ephemeralCard,
-  makeErrorCard,
-  makeInfoCard,
-  makeSuccessCard,
-} from "@lumi/ui";
+import { ephemeralCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
 import {
   AuditLogEvent,
   type Guild,
   type GuildAuditLogsEntry,
+  PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { requireGuildId } from "../../shared/guards.js";
 import {
   deleteStored,
   fetchMember,
@@ -68,6 +66,10 @@ const ActionNames: Partial<Record<AuditLogEvent, string>> = {
 
 function betrayerKey(guildId: string, userId: string): string {
   return securityKey("betrayal", guildId, userId);
+}
+
+function betrayerTriggeredKey(guildId: string, userId: string): string {
+  return securityKey("betrayal", "triggered", guildId, userId);
 }
 
 function betrayerSetKey(guildId: string): string {
@@ -126,6 +128,13 @@ const onAuditLogListener: ListenerDefinition = {
     const limit = limits(config, action);
     if (minuteCount <= limit.minute && hourCount <= limit.hour) return;
 
+    const acquired = await services.helpers.cache.setNx(
+      betrayerTriggeredKey(guild.id, executorId),
+      "1",
+      3600 * 1000,
+    );
+    if (!acquired) return;
+
     const state: BetrayerState = {
       action,
       minuteCount,
@@ -140,13 +149,50 @@ const onAuditLogListener: ListenerDefinition = {
     );
     await services.helpers.cache.sAdd(betrayerSetKey(guild.id), executorId);
 
-    const revoked = security.trustedRoleIds.filter((roleId) =>
+    const trustedRoles = security.trustedRoleIds.filter((roleId) =>
       member.roles.cache.has(roleId),
     );
-    if (revoked.length > 0) {
-      await member.roles
-        .remove(revoked, "Betrayal guard: immunity revoked")
-        .catch(() => undefined);
+    const canManageRoles =
+      guild.members.me?.permissions.has(PermissionFlagsBits.ManageRoles) ??
+      false;
+    const revocable = canManageRoles
+      ? trustedRoles.filter((roleId) => guild.roles.cache.get(roleId)?.editable)
+      : [];
+    const unrevocable = trustedRoles.filter(
+      (roleId) => !revocable.includes(roleId),
+    );
+
+    let revoked: string[] = [];
+    let failedRevocation: string[] = [...unrevocable];
+    if (revocable.length > 0) {
+      const removed = await member.roles
+        .remove(revocable, "Betrayal guard: immunity revoked")
+        .then(() => true)
+        .catch((error: unknown) => {
+          services.observability?.logger?.warn?.(
+            "betrayal role revocation failed",
+            {
+              guildId: guild.id,
+              userId: executorId,
+              error: errorMessage(error),
+            },
+          );
+          return false;
+        });
+      if (removed) {
+        revoked = revocable;
+      } else {
+        failedRevocation = [...revocable, ...unrevocable];
+      }
+    }
+
+    let revocationSummary = "None";
+    if (revoked.length > 0 && failedRevocation.length === 0) {
+      revocationSummary = revoked.map((id) => `<@&${id}>`).join(", ");
+    } else if (revoked.length > 0 && failedRevocation.length > 0) {
+      revocationSummary = `${revoked.map((id) => `<@&${id}>`).join(", ")} (failed: ${failedRevocation.map((id) => `<@&${id}>`).join(", ")})`;
+    } else if (failedRevocation.length > 0) {
+      revocationSummary = `Failed (${failedRevocation.map((id) => `<@&${id}>`).join(", ")})`;
     }
 
     services.observability?.logger?.warn?.("betrayal detected", {
@@ -164,7 +210,7 @@ const onAuditLogListener: ListenerDefinition = {
         `**Action**\n${action}`,
         `**Velocity**\n${minuteCount}/min · ${hourCount}/hour`,
         `**Limits**\n${limit.minute}/min · ${limit.hour}/hour`,
-        `**Trusted roles revoked**\n${revoked.length > 0 ? revoked.map((id) => `<@&${id}>`).join(", ") : "None"}`,
+        `**Trusted roles revoked**\n${revocationSummary}`,
       ]),
     );
   },
@@ -190,17 +236,14 @@ const betrayalCommand: CommandDefinition = {
     ),
   requiredPermit: "admin.config",
   async execute(interaction, services) {
-    if (!interaction.guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Betrayal guard runs per server."),
-        ),
-      );
-      return;
-    }
+    const guildId = await requireGuildId(
+      interaction,
+      "Betrayal guard runs per server.",
+    );
+    if (!guildId) return;
     const config = await readModuleConfig(
       services,
-      interaction.guildId,
+      guildId,
       ModuleName,
       BetrayalConfigSchema,
       ModuleName,
@@ -209,11 +252,20 @@ const betrayalCommand: CommandDefinition = {
 
     if (sub === "reset") {
       const user = interaction.options.getUser("user", true);
-      await deleteStored(services, betrayerKey(interaction.guildId, user.id));
-      await services.helpers.cache.sRem(
-        betrayerSetKey(interaction.guildId),
-        user.id,
-      );
+      await deleteStored(services, betrayerKey(guildId, user.id));
+      await deleteStored(services, betrayerTriggeredKey(guildId, user.id));
+      for (const action of Object.values(ActionNames)) {
+        if (!action) continue;
+        await deleteStored(
+          services,
+          securityKey("betrayal", "minute", guildId, user.id, action),
+        );
+        await deleteStored(
+          services,
+          securityKey("betrayal", "hour", guildId, user.id, action),
+        );
+      }
+      await services.helpers.cache.sRem(betrayerSetKey(guildId), user.id);
       await interaction.reply(
         ephemeralCard(
           makeSuccessCard(
@@ -225,15 +277,33 @@ const betrayalCommand: CommandDefinition = {
       return;
     }
 
-    const ids: string[] = await services.helpers.cache.sMembers(
-      betrayerSetKey(interaction.guildId),
+    const rawIds: string[] = await services.helpers.cache.sMembers(
+      betrayerSetKey(guildId),
     );
+    const activeIds: string[] = [];
+    const staleIds: string[] = [];
+    for (const id of rawIds) {
+      const state = await getStoredJson<BetrayerState>(
+        services,
+        betrayerKey(guildId, id),
+      );
+      if (state) {
+        activeIds.push(id);
+      } else {
+        staleIds.push(id);
+      }
+    }
+    if (staleIds.length > 0) {
+      await services.helpers.cache
+        .sRem(betrayerSetKey(guildId), staleIds)
+        .catch(() => undefined);
+    }
     await interaction.reply(
       ephemeralCard(
         makeInfoCard("🔍 Betrayal Guard", [
           `**Status**\n${config.enabled ? "Enabled" : "Disabled"}`,
           `**Default limits**\n${config.defaultMinuteLimit}/min · ${config.defaultHourLimit}/hour`,
-          `**Flagged members**\n${ids.length === 0 ? "None" : ids.map((id) => `<@${id}>`).join(", ")}`,
+          `**Flagged members**\n${activeIds.length === 0 ? "None" : activeIds.map((id) => `<@${id}>`).join(", ")}`,
         ]),
       ),
     );
