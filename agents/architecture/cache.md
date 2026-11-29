@@ -72,6 +72,25 @@ adds a Redis lock when `distributed` is true, can wait briefly for a busy lock,
 and releases the Redis lock only if the token still matches. Role-menu
 selection, temporary voice creation/cleanup, and rejoin expiry updates use it.
 
+### `createTieredRecordCache<T>` (`@lumi/db`)
+
+DB helpers that serve high-frequency point lookups (such as `helpers.utility.tempvc.findChannel`)
+can use `createTieredRecordCache<T>(cache, options)` from `packages/db/src/cache.ts`:
+
+```ts
+const tempVcCache = createTieredRecordCache<CachedTempVcRecord>(cache, {
+  prefix: "lumi:tempvc:ch:",
+  positiveTtlMs: 60_000,
+  negativeTtlMs: 30_000,
+  maxEntries: 5_000,
+});
+```
+
+- **L1 + L2**: bounded in-memory LRU `Map` (`maxEntries`, default `5_000`) backed by Redis via `CacheFacade` when `cache.distributed` is true.
+- **Negative caching**: `null` loader results are cached in L1 and stored in Redis as the `__null__` sentinel (`negativeTtlMs`) to avoid repeated DB queries for missing records.
+- **Singleflight**: concurrent `getOrLoad(key, loader)` calls for the same key share one in-flight `Promise`.
+- **Write-through & invalidation**: `set(key, value)` updates L1 and Redis (`positiveTtlMs` for non-null, `negativeTtlMs` for `null`); `invalidate(key)` drops L1 and `DEL`s the Redis key; `clearLocal()` clears L1.
+
 ## Codec
 
 `devalue` (`packages/cache/src/codec.ts`). It preserves `Date`, `BigInt`, `Map`,

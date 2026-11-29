@@ -29,9 +29,11 @@ be installed only once.
 - `updateRepo(name)` — fetches the branch, checks out the new HEAD, validates
   every installed module, applies the update, and rolls back on failure.
 
-Git access uses the system `git` CLI (`execFileSync`) over HTTPS. Private
-repositories authenticate with `GIT_TOKEN` (`GIT_USERNAME` defaults to
-`x-access-token`). Commit signatures are not verified.
+Git access uses `isomorphic-git` (`isomorphic-git/http/node`) over HTTPS with
+SSRF host/IP validation and `origin` URL verification. Private repositories
+authenticate with `GIT_TOKEN` (`GIT_USERNAME` defaults to `x-access-token`),
+and tokens are redacted from errors and logs. Commit signatures are not
+verified.
 
 ## Install flow
 

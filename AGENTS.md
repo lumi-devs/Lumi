@@ -8,7 +8,7 @@ access exist to keep that hot path fast and correct.
 
 ## Read first
 
-1. `agents/00-index.md`
+1. `agents/00-index.md` (internal architecture & contracts) and `docs/README.md` (public developer & operator docs)
 2. The doc for the area you are changing.
 
 The `agents/` directory is the source of truth for how this codebase works. If
@@ -38,9 +38,12 @@ entry.
   switches. Never let an addon import bot internals (`@lumi/db`, `@lumi/redis`,
   `@lumi/cache`, `@lumi/module-runtime`, `@lumi/downloader`). Addons are not sandboxed.
   Addon npm dependencies live in `manifest.json` `requirements` and are installed
-  with `bun install --production --ignore-scripts --no-save`; registry semver
+  with `bun add --production --ignore-scripts --no-save`; registry semver
   ranges only. Addon discovery under `data/addons/` is strictly flat (depth 1
   direct child directories only); directory traversal (`..`) is banned.
+- Commands may declare `botPermissions` and `userPermissions` on
+  `CommandDefinition` for pre-execution enforcement in `dispatch.ts` and
+  `prefix.ts`.
 - The database is Postgres via Prisma with versioned migrations. Do not copy
   Redbot's idempotent-DDL approach.
 - Redis is a single endpoint. No Cluster/Sentinel code paths. Multi-replica

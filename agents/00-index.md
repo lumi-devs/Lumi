@@ -54,6 +54,7 @@ Master navigation index for AI agents and developers working on Lumi v2. Every c
 | [verification-web.md](./domains/verification-web.md) | Web-based member verification: token exchange, captcha verification, and role assignment. |
 | [ui.md](./domains/ui.md) | Standardized `@lumi/ui` card system: embed layout, field limits, button rows, and modal builders. |
 | [audio.md](./domains/audio.md) | Lavalink v4 audio subsystem, Components v2 container UI, lyrics resolver, and DSP filters. |
+| [tempvc.md](./domains/tempvc.md) | Join-to-create temporary voice channels, two-tier caching, exact expiration timers, and Components V2 UI. |
 ---
 
 ## 3. Engineering Conventions (`agents/conventions/`)

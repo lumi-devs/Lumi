@@ -96,8 +96,21 @@ bun run format
 bun run lint
 ```
 
+## Music & Audio
+
+Music & audio is disabled by default (`LUMI_MUSIC_ENABLED=false`). Enable it in `.env`:
+
+- `LUMI_MUSIC_ENABLED=true` — Enables the audio module.
+- `AUDIO_ENGINE=nodelink` — Audio backend (`nodelink` by default, or `lavalink`).
+- `AUTO_START_LOCAL_AUDIO_SERVER=false` — When `true`, Lumi automatically downloads, starts, and stops a local NodeLink or Lavalink process on boot/unload. Leave `false` to connect to external nodes.
+- `LAVALINK_HOST` / `LAVALINK_PORT` / `LAVALINK_PASSWORD` / `LAVALINK_SECURE` — Primary audio node connection settings (defaults: `127.0.0.1`, `2333`, `youshallnotpass`, `false`).
+- `AUDIO_NODES` — Optional comma-separated external nodes (`name@host:port:password:secure`) for multi-node load balancing and failover.
+- `NODELINK_CLUSTER=false` — Enables NodeLink multi-worker clustering when `AUDIO_ENGINE=nodelink`.
+
 ## Documentation
 
+- [docs/README.md](docs/README.md) — Master documentation index (architecture, deployment, module authoring, addon security, permits & RPC, version guarantees).
+- [docs/architecture/overview.md](docs/architecture/overview.md) — System architecture, 3-tier caching, module DAG runtime, and dashboard/RPC boundaries.
+- [docs/architecture/reference-bots-map.md](docs/architecture/reference-bots-map.md) — Architectural map of YAGPDB, CorwinDev/Discord-Bot, and Red-DiscordBot patterns.
 - [SETUP.md](SETUP.md) covers installation and configuration.
-- [AGENTS.md](AGENTS.md) and [agents/00-index.md](agents/00-index.md) document
-  the codebase for contributors and coding agents.
+- [AGENTS.md](AGENTS.md) and [agents/00-index.md](agents/00-index.md) document internal contracts for contributors and coding agents.
