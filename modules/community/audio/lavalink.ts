@@ -90,14 +90,21 @@ export async function applyPlayerFilter(
   player: Player,
   filterName: FilterPresetName,
 ): Promise<void> {
-  const preset = FilterPresets[filterName] ?? FilterPresets.clear;
+  if (filterName === "clear") {
+    await player.clearFilters();
+    return;
+  }
 
+  const preset = FilterPresets[filterName];
+  if (!preset) return;
+
+  await player.clearFilters();
   await player.setFilters({
-    equalizer: preset.equalizer,
-    timescale: preset.timescale ?? null,
-    tremolo: preset.tremolo ?? null,
-    vibrato: preset.vibrato ?? null,
-    rotation: preset.rotation ?? null,
-    karaoke: preset.karaoke ?? null,
+    ...(preset.equalizer ? { equalizer: preset.equalizer } : {}),
+    ...(preset.timescale ? { timescale: preset.timescale } : {}),
+    ...(preset.tremolo ? { tremolo: preset.tremolo } : {}),
+    ...(preset.vibrato ? { vibrato: preset.vibrato } : {}),
+    ...(preset.rotation ? { rotation: preset.rotation } : {}),
+    ...(preset.karaoke ? { karaoke: preset.karaoke } : {}),
   });
 }

@@ -57,7 +57,7 @@ function createProgressBar(
   const full = Math.floor(eighths / 8);
   const rem = eighths % 8;
   const empty = size - full - (rem ? 1 : 0);
-  return `[${"█".repeat(full)}${PARTIALS[rem] ?? ""}${"░".repeat(empty)}]`;
+  return `${"█".repeat(full)}${PARTIALS[rem] ?? ""}${"░".repeat(empty)}`;
 }
 
 function buildNowPlayingControls(

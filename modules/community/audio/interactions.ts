@@ -396,12 +396,20 @@ export async function handleAudioInteraction(
         return true;
       }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      await voicePlayer.setFilter(preset);
-      await replySuccess(
-        interaction,
-        "Audio Profile Applied",
-        `Applied the **${preset}** DSP profile.`,
-      );
+      try {
+        await voicePlayer.setFilter(preset);
+        await replySuccess(
+          interaction,
+          "Audio Profile Applied",
+          `Applied the **${preset}** DSP profile.`,
+        );
+      } catch (err) {
+        await replyError(
+          interaction,
+          "Profile Error",
+          `Failed to apply **${preset}**: ${(err as Error).message}`,
+        );
+      }
       return true;
     }
     case AudioCustomIds.VolumeModal: {
