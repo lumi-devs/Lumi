@@ -1,70 +1,103 @@
 # AGENTS.md
 
-Operating spec for agents working in this repository.
+Machine-oriented operating specification for AI agents working in `lumi-v2`.
 
-Lumi v2 is a Bun-workspace monorepo for a self-hosted Discord bot. The product's
-centrepiece is the **module loader and addon downloader**; caching and database
-access exist to keep that hot path fast and correct.
+## 1. Repository Map & Read Order
 
-## Read first
+- `src/` — Bot entrypoint (`src/index.ts`), DI container (`src/container.ts`), core runtime (`src/core/`), admin panel router (`src/admin/panel/`).
+- `packages/` — Workspace libraries:
+  - `@lumi/foundation`, `@lumi/logger`, `@lumi/observability`
+  - `@lumi/db` (Prisma + `DbHelpers` + `moduleData`), `@lumi/redis`, `@lumi/cache` (`NamespacedCache`)
+  - `@lumi/permits`, `@lumi/scheduler`, `@lumi/cron`, `@lumi/ui` (Components V2)
+  - `@lumi/module-runtime` (DAG loader, manifest schema), `@lumi/module-kit` (module SDK + `testing`), `@lumi/downloader` (addon git/sandbox)
+- `modules/<category>/<module>/` — First-party toggleable modules (`manifest.json`, entry, optional `admin.ts`).
+- `apps/dashboard/` — SvelteKit SSR dashboard (communicates with bot via internal HTTP RPC).
+- `agents/00-index.md` — Canonical internal architecture & domain index.
+- `docs/README.md` — Public operator & module-author docs.
 
-1. `agents/00-index.md` (internal architecture & contracts) and `docs/README.md` (public developer & operator docs)
-2. The doc for the area you are changing.
+**Doc sync rule:** If a change alters a documented contract, update the matching `agents/*.md` doc (and `agents/00-index.md` if adding/removing a subsystem) in the same change.
 
-The `agents/` directory is the source of truth for how this codebase works. If
-your change alters a documented contract, update the matching doc in the same
-change. If you add a new subsystem, add a new `agents/<area>.md` and link it from
-`agents/00-index.md`. If you delete a subsystem, delete its doc and its index
-entry.
+---
 
-## Non-negotiables
+## 2. Hard Invariants (Non-Negotiable)
 
-- Every module is toggleable. There is no privileged "core" module and no
-  `essential`/`disableable` escape hatch. Always-on behaviour lives in
-  `src/` as built-in listeners/commands, not as a module.
-- Modules are discovered from `manifest.json` and loaded from an explicit entry
-  file. No hidden global registries, no side-effect imports.
-- Built-in commands have `module: null` and always run. Module commands only run
-  when that module is enabled for the guild.
-- The `GuildModule` database table is the single source of truth for whether a
-  module is enabled for a guild. Never dual-track or write enablement flags into
-  `Guild.settings[configKey].enabled`.
-- Decoupled module admin panels: when a module provides an interactive admin or
-  configuration panel UI (e.g. `tempvc`, `autorole`, `voiceroles`, `role-menus`),
-  its Components V2 panel builder, action handlers, and modal logic belong inside
-  `modules/<category>/<module>/admin.ts`. `src/admin/panel/` acts as the delegating
-  router and top-level container only.
-- Addons are untrusted. Install with validation, path checks, and atomic
-  switches. Never let an addon import bot internals (`@lumi/db`, `@lumi/redis`,
-  `@lumi/cache`, `@lumi/module-runtime`, `@lumi/downloader`). Addons are not sandboxed.
-  Addon npm dependencies live in `manifest.json` `requirements` and are installed
-  with `bun add --production --ignore-scripts --no-save`; registry semver
-  ranges only. Addon discovery under `data/addons/` is strictly flat (depth 1
-  direct child directories only); directory traversal (`..`) is banned.
-- Commands may declare `botPermissions` and `userPermissions` on
-  `CommandDefinition` for pre-execution enforcement in `dispatch.ts` and
-  `prefix.ts`.
-- The database is Postgres via Prisma with versioned migrations. Do not copy
-  Redbot's idempotent-DDL approach.
-- Redis is a single endpoint. No Cluster/Sentinel code paths. Multi-replica
-  correctness comes from exact-key invalidation over pub/sub.
-- Every cache read has an explicit namespace. Never derive a metrics label from
-  a key segment.
-- UI is the card system in `@lumi/ui`. **Never use Discord embeds.** Do not
-  import `EmbedBuilder`, do not pass `embeds:` to any Discord API call, and do
-  not build ad-hoc message payloads outside `@lumi/ui`. All user-facing output is
-  a Components V2 card (`makeCard`, `makeInfoCard`, `makeSuccessCard`,
-  `makeErrorCard`, `makeWarningCard`) sent with `MessageFlags.IsComponentsV2`;
-  use `ephemeralCard()` for ephemeral replies.
-- No compatibility shims. Change the caller.
+### Architecture & Modules
+- **All modules are toggleable.** No privileged "core" module, no `essential`/`disableable` escape hatch. Always-on behavior belongs in `src/` as built-in commands/listeners (`module: null`).
+- **Single enablement source of truth:** `GuildModule` DB table. Never dual-track or write enablement flags into `Guild.settings[configKey].enabled`.
+- **Explicit discovery:** Modules are discovered from `manifest.json` and loaded from an explicit entry file. No hidden global registries, no side-effect imports.
+- **Decoupled admin panels:** Module interactive admin UIs, action handlers, and modals belong in `modules/<category>/<module>/admin.ts`. `src/admin/panel/` is strictly the delegating router and top-level container.
+- **No compatibility shims or silent fallbacks.** Change callers directly; never keep legacy aliases or fallback paths.
 
-## Verification
+### Security & Moderation
+- **Addons are untrusted.** Install with validation, path checks, and atomic switches.
+  - Banned imports in addons/modules (enforced by Biome `noRestrictedImports` in `modules/**/*.ts`): `@prisma/client`, `@lumi/db`, `@lumi/cache`, `@lumi/redis`, `ioredis`; addons must also never import `@lumi/module-runtime` or `@lumi/downloader`.
+  - Addon npm deps live in `manifest.json` `requirements` and install with `bun add --production --ignore-scripts --no-save` (registry semver ranges only).
+  - Discovery under `data/addons/` is strictly flat (depth 1 direct child directories only); `..` traversal is banned.
+- **Command & component permission gates:**
+  - Declare `botPermissions`, `userPermissions`, `requiredPermit`, `requiresAdmin`, `ownerOnly`, `guildOnly`, `cooldownSeconds`, `concurrency` on `CommandDefinition` for pre-execution enforcement in `src/core/dispatch.ts` and `src/core/prefix.ts`.
+  - Moderation and role mutations must check role hierarchy and bot permissions via `@lumi/module-kit` helpers (`canManageMember`, `canManageRole`, `resolveManageableRole`, `findMissingPermissions`, `hasPermitAccess`).
 
-Run through the nix shell:
+### UI, DB, and Cache
+- **Components V2 only (`@lumi/ui`):** **Never use `EmbedBuilder` or pass `embeds:`** to Discord API calls. All user-facing replies use `makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard`, `makeWarningCard` with `MessageFlags.IsComponentsV2`, or `ephemeralCard()`.
+- **Database:** PostgreSQL via Prisma with versioned migrations only (never idempotent DDL).
+- **Redis & Cache:** Single Redis endpoint (no Cluster/Sentinel). Multi-replica consistency via exact-key pub/sub invalidation. Every cache read requires an explicit namespace; never derive metrics labels from key segments.
+
+---
+
+## 3. Core & `@lumi/module-kit` Contracts
+
+### `services.cache` (`NamespacedCache<unknown>`, `@lumi/cache`)
+- `get<V>(key)`, `has(key)`, `set<V>(key, value, ttlMs)`, `delete(...keys)`, `clear()`
+- `getOrLoad<V>(key, ttlMs, loader, { negativeTtlMs? })` — single-flight coalesced load
+- `getMany<V>(keys)` → `Promise<Map<string, V | null>>`
+- `getManyOrLoad<V>(keys, ttlMs, batchLoader)` → `Promise<Record<string, V | null>>`
+- `setMany<V>(entries, defaultTtlMs?)`
+- `onInvalidate(listener)` → disposer
+- `namespace(name)` → child `NamespacedCache`
+
+### `services.data` (`ScopedDataStore` / `ScopedDataAccessor`, `moduleData`)
+Scopes: `guild(guildId)`, `user(userId)`, `member(guildId, userId)`, `channel(guildId, channelId)`, `role(guildId, roleId)`, `global()`, `custom(namespace, ...ids)`, `defineSchema(scope, defaults)`.
+
+Accessor methods:
+- `get<T>(key, defaultValue?)`, `getOrDefault<T>(key, defaultValue)`
+- `getMany<T>(keys)` → `Promise<Map<string, T | null>>` (batch L1/L2/DB fetch)
+- `set<T>(key, value, { ttlMs? })`, `delete(key)`, `list<T>(prefix?, limit?)`, `clear()`
+- `incr(key, delta?, { ttlMs? })` → `Promise<number>` (atomic increment with optional TTL)
+- `incrBounded(key, delta, { min?, max?, ttlMs? })` → `Promise<{ ok: boolean; value: number }>` (atomic bounded increment; never overshoots)
+- `take<T>(key)` → atomic get-and-delete
+- `takeIf<T>(key, predicate)` → `Promise<T | null>` (atomic claim-and-delete only when `predicate(value)` returns true)
+- `withLock<T>(key, fn, ttlMs?)`
+
+### `@lumi/module-kit` Helpers & Testing
+- **Module/Listener:** `defineModule(def)`, `defineListener(def)`
+- **Guards & Discord:** `isSnowflake`, `requireGuild`, `requireGuildId`, `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember`, `canManageRole`, `resolveManageableRole`, `isDiscordErrorCode`, `findMissingPermissions`, `hasPermitAccess`
+- **Config:** `readTypedConfig(options)`, `invalidateTypedConfig(...)`
+- **Concurrency & Locks:** `mapWithConcurrency`, `withKeyLock`, `tryKeyLock`, `withTryKeyLock`, `withCoalescedKeyLock`, `claimCooldown`
+- **Media:** `safeFetchImage`
+- **Testing (`@lumi/module-kit/testing`):** `createMockModuleServices(overrides?)` provides in-memory `MockModuleDataHelper` (including `getMany`, `incrBounded`, `takeIf`, `incr({ ttlMs })`), mock `NamespacedCache`, and mock `capabilities`, `modlog`, `rpc`, `permits`, `config`, `ui`, `scheduler`, `client`.
+
+### Neutral Core Registries (`src/core/`)
+- `RpcRouteRegistry` (`src/core/rpcRouter.ts`): `register(route, { module, services })`, `removeModule(name)`, `dispatch(req, res, { token, logger })`. Exposed to modules via `services.rpc.registerRoute(route)` and `ModuleDefinition.rpcRoutes`.
+- `ComponentRegistry` (`src/core/modules.ts`): `add(component)` (requires `customIdPrefix` or `customIdPattern`, sorted by specificity), `removeModule(name)`, `find(customId)`. Populated from `ModuleDefinition.components`.
+- `CapabilityRegistry` (`src/core/modules.ts`): `provide(name, api, version?, owner?)`, `get<T>(name)`, `has(name)`, `removeModule(name)`. Scoped to modules as `services.capabilities` (`ModuleCapabilityRegistry`).
+- `ModuleModlogService` (`packages/module-kit/src/types.ts`, `src/core/modules.ts`): `registerCaseType(def)` and `createCase(input)` via `services.modlog`, keeping modules decoupled from any specific modlog implementation.
+
+---
+
+## 4. Verification Commands
+
+Run all checks inside the Nix environment:
 
 ```sh
 nix develop --command bun run typecheck
+nix develop --command bunx biome check src/ packages/
 nix develop --command bun run test
 ```
 
-Database-backed checks need Postgres and Redis; see `agents/testing.md`.
+When touching `apps/dashboard`:
+
+```sh
+nix develop --command bun run dashboard:typecheck
+```
+
+Database-backed tests require PostgreSQL and Redis; see `agents/conventions/testing.md`.

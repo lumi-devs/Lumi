@@ -1,98 +1,103 @@
 # Lumi v2 Setup
 
-Lumi is a single-process Discord bot (gateway + RPC + scheduler) on Bun, PostgreSQL 18+, and Redis 8+.
+Lumi is a single-process Discord bot (gateway + RPC + scheduler) on **Bun 1.4.4+**, **PostgreSQL 18+**, and **Redis 8+**.
 
-## Before you start
+## Prerequisites
 
-- Discord Bot Application → [Developer Portal](https://discord.com/developers/applications)
-  - Copy the bot token
-  - Enable privileged intents: Server Members, Message Content, Presence
-  - OAuth2 → URL Generator → scopes: `bot`, `applications.commands`
-- PostgreSQL 18+ database
-- Redis 8+
+1. **Discord Bot Application** in the [Developer Portal](https://discord.com/developers/applications):
+   - Copy the **Bot Token**
+   - Enable privileged intents: **Server Members**, **Message Content**, **Presence**
+   - OAuth2 → URL Generator → scopes: `bot`, `applications.commands`
+2. **Docker Compose**, or **PostgreSQL 18+** and **Redis 8+**
 
-## Guided setup (recommended)
+---
 
-```bash
-git clone https://github.com/lumi-devs/Lumi.git
-cd Lumi
-nix develop        # or install Bun 1.4.2+ and use bun directly
-bun install
-bun run setup
-```
+## 3-Step Install: Docker (Recommended)
+
+### Prebuilt Image
+
+1. **Create `.env` from the template:**
+   ```bash
+   cp .env.example .env
+   # Required for bot: BOT_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
+   # Required for dashboard: DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET
+   ```
+2. **Pull images:**
+   ```bash
+   docker compose pull
+   ```
+3. **Start the stack** (the `migrate` service runs automatically before `bot` starts):
+   ```bash
+   docker compose up -d bot        # bot + postgres + redis
+   # or: docker compose up -d      # full stack including dashboard
+   docker logs -f lumi-bot
+   ```
+
+Set `LUMI_TAG` in `.env` to a release tag in production (`latest` tracks the newest stable release).
+
+### Build from Source with Docker
+
+1. **Generate `.env` and start Postgres/Redis:**
+   ```bash
+   bun install
+   bun run setup --start-deps
+   ```
+2. **Build and start the bot:**
+   ```bash
+   docker compose up -d --build bot
+   ```
+3. **Follow logs:**
+   ```bash
+   docker logs -f lumi-bot
+   ```
+
+> **Note:** The bot container never runs migrations itself. After pulling a new image, `docker compose up -d` will re-run the `migrate` service automatically, or you can run `docker compose run --rm migrate` manually.
+
+---
+
+## 3-Step Install: Source / Nix
+
+1. **Clone, enter the dev shell, and install dependencies:**
+   ```bash
+   git clone https://github.com/lumi-devs/Lumi.git
+   cd Lumi
+   nix develop        # or install Bun >= 1.4.4 directly
+   bun install
+   ```
+2. **Run guided setup:**
+   ```bash
+   bun run setup
+   ```
+3. **Start the bot:**
+   ```bash
+   bun run dev:bot
+   ```
+
+### What `bun run setup` does
 
 `bun run setup` is idempotent and safe to re-run:
 
-- creates `.env` from scratch or updates only the keys it manages, preserving
-  comments, unknown keys, and existing valid values
-- prompts for `BOT_TOKEN` and `OWNER_IDS`, hiding the token as you type
-- validates required URLs and fills local defaults for `DATABASE_URL`,
-  `REDIS_URL`, `LOG_LEVEL`, `METRICS_PORT`, and `DEFAULT_PREFIX`
-- generates `REDIS_PASSWORD` and `RPC_INTERNAL_TOKEN` when using Docker Compose
-- checks Redis and PostgreSQL connectivity (offers to start local Docker
-  Compose dependencies if they are not running)
-- runs `prisma generate` and `prisma migrate deploy`
-- writes `.env` with mode `0600` and never prints secret values
+- Creates `.env` or updates only managed keys (preserving comments and custom keys), written with mode `0600`
+- Prompts for `BOT_TOKEN` and `OWNER_IDS` (hiding the token)
+- Generates `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and `RPC_INTERNAL_TOKEN` when using Docker Compose
+- Checks PostgreSQL and Redis connectivity (and offers to start Docker Compose dependencies if unreachable)
+- Runs `prisma generate` and `prisma migrate deploy`
 
-Re-run `bun run setup:check` at any time to validate configuration and
-connectivity without writing files. For automation, pass values explicitly:
+Useful flags:
 
 ```bash
+bun run setup:check                # validate config & connectivity without writing files
+bun run setup --no-docker          # use an existing external Postgres & Redis
 bun run setup --yes --token "$BOT_TOKEN" --owners "$OWNER_IDS" \
   --database-url "$DATABASE_URL" --redis-url "$REDIS_URL"
+bun run setup --help               # all options (--skip-migrate, --skip-generate, --skip-checks, --start-deps)
 ```
 
-Run `bun run setup --help` for all options, including `--skip-migrate`,
-`--skip-generate`, `--skip-checks`, `--start-deps`, `--docker`, and
-`--no-docker`.
+---
 
-## Docker (recommended)
+## Platform Guides
 
-### Prebuilt image
-
-```bash
-cp .env.example .env
-# set BOT_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
-docker compose pull
-docker compose --profile migrate run --rm migrate
-docker compose up -d
-docker logs -f lumi-bot
-```
-
-Set `LUMI_TAG` in `.env` to a release tag in production. `latest` follows the
-newest stable release, not the development branch.
-
-### Build from source
-
-```bash
-bun run setup --start-deps   # writes .env, starts Postgres/Redis, applies migrations
-docker compose up -d --build # builds and starts the bot
-docker logs -f lumi-bot
-```
-
-Run `bun run setup` without `--start-deps` to be prompted before Docker Compose
-starts the dependencies.
-
-`.env` must contain `BOT_TOKEN`, `OWNER_IDS`, and the Compose secrets
-(`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `RPC_INTERNAL_TOKEN`). `bun run setup`
-generates the secrets when they are missing. The bot process never migrates
-itself; run the `migrate` service after pulling a new image.
-
-## Nix / local
-
-```bash
-git clone https://github.com/lumi-devs/Lumi.git
-cd Lumi
-nix develop
-bun install
-bun run setup
-bun run dev:bot
-```
-
-For an existing PostgreSQL and Redis, answer "no" to the Docker Compose prompt
-or pass `--no-docker`, then provide their URLs when prompted.
-
-## Ubuntu / Debian
+### Ubuntu / Debian
 
 ```bash
 curl -fsSL https://bun.sh/install | bash
@@ -113,7 +118,8 @@ bun run setup --no-docker
 bun run dev:bot
 ```
 
-Systemd unit example:
+<details>
+<summary>Systemd unit example</summary>
 
 ```ini
 [Unit]
@@ -134,66 +140,92 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-## Arch Linux
+</details>
+
+### Arch Linux
 
 ```bash
 yay -S bun
 sudo pacman -S postgresql redis cairo pango libjpeg-turbo giflib librsvg pixman
 sudo -u postgres initdb -D /var/lib/postgres/data
 sudo systemctl enable --now postgresql redis
-# create lumi user/database in postgres, then clone and run as above
+# Create lumi user/database in postgres, then clone and run `bun install && bun run setup --no-docker`
 ```
 
-## Windows
+### Windows
 
-Use WSL2 + Docker (the Docker steps above). Native Windows Redis is not production-ready; if you must, use Memurai or run Postgres/Redis through WSL2.
+Use **WSL2 + Docker** (follow the Docker steps above). Native Windows Redis is not production-ready.
 
-## Environment variables
+---
 
-`bun run setup` writes these for you. The minimum local configuration is:
+## Environment Variables
+
+Minimum local configuration:
 
 ```env
 BOT_TOKEN=your_bot_token
 OWNER_IDS=123456789012345678
-DATABASE_URL="postgresql://lumi:lumi@localhost:5432/lumi"
+DATABASE_URL="postgresql://lumi:lumi@127.0.0.1:5432/lumi"
 REDIS_URL="redis://localhost:6379/0"
 ```
 
-Docker Compose additionally reads `REDIS_PASSWORD` and `RPC_INTERNAL_TOKEN`
-(generated by setup when missing); keep `REDIS_PASSWORD` in sync with the
-password in `REDIS_URL`. Other optional keys include `CACHE_NAMESPACE`,
-`DEFAULT_PREFIX`, `LOG_LEVEL`, `METRICS_ENABLED`, `METRICS_PORT`, `GIT_TOKEN`,
-`GIT_USERNAME`, and `WEB_BASE_URL`. See `.env.example` for the full list.
+Docker Compose additionally reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD` (keep in sync with `REDIS_URL`), `RPC_INTERNAL_TOKEN`, and `WEB_BASE_URL` (default `http://localhost:4173`). See `.env.example` for all optional keys.
 
-## Web dashboard (optional)
+---
 
-The dashboard is a separate SvelteKit service in `apps/dashboard`. It shares the
-bot's Postgres and Redis instances and needs a Discord OAuth2 application plus
-the bot token.
+## Add-ons & Audio (Optional)
+
+### Add-ons
+
+Manage third-party or local addons under `data/addons/`:
+
+```bash
+bun run addon:create <name>    # scaffold a new addon
+bun run addon:link <path>      # link a local addon into data/addons/
+bun run addon:unlink <name>    # unlink an addon
+bun run addon:validate <path>  # validate manifest.json and static security rules
+```
+
+### Music & Audio
+
+Audio is disabled by default (`LUMI_MUSIC_ENABLED=false`). To enable it, set in `.env`:
+
+```env
+LUMI_MUSIC_ENABLED=true
+AUDIO_ENGINE=nodelink                # "nodelink" (default) or "lavalink"
+AUTO_START_LOCAL_AUDIO_SERVER=true   # auto-downloads and manages a local audio node
+```
+
+For external nodes, set `AUTO_START_LOCAL_AUDIO_SERVER=false` and configure `LAVALINK_HOST` / `LAVALINK_PORT` / `LAVALINK_PASSWORD` / `LAVALINK_SECURE` or `AUDIO_NODES`.
+
+---
+
+## Web Dashboard (Optional)
+
+The SvelteKit dashboard in `apps/dashboard` shares the bot's PostgreSQL and Redis instances and needs a Discord OAuth2 application plus `BOT_TOKEN`.
 
 ```bash
 bun install
 bun run db:generate
 cp apps/dashboard/.env.example apps/dashboard/.env
-# fill in DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET, BOT_TOKEN,
-# DATABASE_URL, and REDIS_URL; add ${WEB_BASE_URL}/auth/callback as a redirect
-# URL in the Discord developer portal
+# Fill in DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET, BOT_TOKEN,
+# DATABASE_URL, and REDIS_URL; add ${WEB_BASE_URL}/auth/callback in Discord Developer Portal.
 
 bun run dashboard:dev      # http://localhost:4173
 bun run dashboard:build    # production build in apps/dashboard/build
 bun run dashboard:typecheck
 ```
 
-The bot must be in each managed server with Manage Roles and a role hierarchy
-above the verified/pending roles if web verification is enabled. See
-[agents/dashboard.md](agents/dashboard.md) for routes, the session model, and the
-verification token contract.
+If web verification is enabled, the bot needs **Manage Roles** and a role above the verified/pending roles. See [agents/architecture/dashboard.md](agents/architecture/dashboard.md) for routes and session details.
+
+---
 
 ## Verify
 
 ```bash
 docker logs lumi-bot | grep "Lumi v2 is ready"
-curl localhost:9090/metrics
+curl -fsS http://localhost:8091/healthz
+curl -fsS http://localhost:9090/metrics | head
 ```
 
-Slash commands should appear in your guild after inviting the bot with the `applications.commands` scope.
+Slash commands appear in your guild after inviting the bot with the `bot` and `applications.commands` scopes.
