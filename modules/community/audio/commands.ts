@@ -18,7 +18,7 @@ import {
 import { AudioModuleName } from "./constants.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import { resolveTrackOnline } from "./search.js";
-import { getShoukakuPlayer } from "./lavalink.js";
+import { getShoukakuPlayer, isLavalinkAvailable } from "./lavalink.js";
 import {
   getGuildConfig,
   getGuildQueue,
@@ -111,6 +111,18 @@ export const playCommand: CommandDefinition = {
     const botVoiceId = interaction.guild?.members.me?.voice.channelId;
     const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
     if (!ctx) return;
+
+    if (!isLavalinkAvailable()) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Audio Server Starting",
+            "The music server is still starting up. Please try again in a few seconds.",
+          ),
+        ),
+      );
+      return;
+    }
 
     await interaction.deferReply().catch(() => undefined);
 
