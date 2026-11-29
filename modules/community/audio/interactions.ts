@@ -1,4 +1,9 @@
-import type { AudioQueue, AudioTrack } from "@lumi/audio";
+import {
+  type AudioQueue,
+  type AudioTrack,
+  FilterPresets,
+  type FilterPresetName,
+} from "@lumi/audio";
 import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
 import {
@@ -32,6 +37,7 @@ import {
   saveGuildConfig,
 } from "./service.js";
 import {
+  createFilterSelectCard,
   createLyricsCard,
   createNowPlayingCard,
   createQueueCard,
@@ -47,6 +53,7 @@ const MORE_ACTION_MAP: Record<string, string> = {
   shuffle: AudioCustomIds.Shuffle,
   save: AudioCustomIds.Save,
   vol_set: AudioCustomIds.VolumeSet,
+  filters: AudioCustomIds.AudioFilters,
   artist: AudioCustomIds.Similar,
   rec: AudioCustomIds.Similar,
 };
@@ -374,6 +381,25 @@ export async function handleAudioInteraction(
         await interaction.showModal(buildVolumeModal(queue.volume));
       }
       return true;
+    case AudioCustomIds.AudioFilters:
+      await replyEphemeral(interaction, createFilterSelectCard());
+      return true;
+    case AudioCustomIds.FilterSelect: {
+      if (!interaction.isStringSelectMenu()) return false;
+      const preset = interaction.values[0] as FilterPresetName | undefined;
+      if (!preset || !(preset in FilterPresets)) {
+        await replyError(interaction, "Invalid Profile", "Unknown audio profile.");
+        return true;
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      await voicePlayer.setFilter(preset);
+      await replySuccess(
+        interaction,
+        "Audio Profile Applied",
+        `Applied the **${preset}** DSP profile.`,
+      );
+      return true;
+    }
     case AudioCustomIds.VolumeModal: {
       if (!interaction.isModalSubmit()) return false;
       const raw = interaction.fields.getTextInputValue("volume_value").trim();

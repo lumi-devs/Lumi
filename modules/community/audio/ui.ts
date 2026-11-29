@@ -139,6 +139,12 @@ function buildMoreActionsRow(author: string) {
           emoji: "🔊",
           description: "Set a custom volume (0-100%)",
         },
+        {
+          label: "Audio Profiles / DSP",
+          value: "filters",
+          emoji: "🎛️",
+          description: "Apply bassboost, nightcore, 8D, or EQ presets",
+        },
       ],
     }),
   );
@@ -359,5 +365,35 @@ export function createLyricsCard(
     ),
   );
 
+  return wrapContainer(container);
+}
+
+export function createFilterSelectCard(): AudioCardPayload {
+  const container = new ContainerBuilder();
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(
+      "## 🎛️ Audio Profiles & DSP\nSelect an audio profile to apply to playback.",
+    ),
+  );
+  container.addActionRowComponents(
+    row(
+      createStringSelectMenu({
+        customId: AudioCustomIds.FilterSelect,
+        placeholder: "Choose an audio profile...",
+        options: [
+          { label: "Clear (Default)", value: "clear", description: "Reset all audio filters" },
+          { label: "Bass Boost", value: "bassboostMedium", description: "Punchy low-end boost" },
+          { label: "Nightcore", value: "nightcore", description: "Faster tempo and higher pitch" },
+          { label: "Vaporwave", value: "vaporwave", description: "Slowed and pitched down" },
+          { label: "8D Audio", value: "eightD", description: "Rotating spatial surround effect" },
+          { label: "Karaoke", value: "karaoke", description: "Reduce center vocals" },
+          { label: "Soft", value: "soft", description: "Warm, mellow highs" },
+          { label: "Treble", value: "treble", description: "Crisp high frequencies" },
+          { label: "Pop", value: "pop", description: "Balanced vocal clarity" },
+          { label: "Rock", value: "rock", description: "Enhanced guitars and drums" },
+        ],
+      }),
+    ),
+  );
   return wrapContainer(container);
 }

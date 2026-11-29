@@ -8,6 +8,8 @@ export const AudioCustomIds = {
   Shuffle: "audio:shuffle",
   VolumeSet: "audio:vol_set",
   VolumeModal: "audio:vol_modal",
+  AudioFilters: "audio:filters",
+  FilterSelect: "audio:filter_select",
   Save: "audio:save",
   PlayNow: "audio:play_now",
   Remove: "audio:remove",
