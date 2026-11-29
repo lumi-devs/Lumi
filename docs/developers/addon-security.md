@@ -56,3 +56,14 @@ Declare external npm dependencies as registry semver ranges in `manifest.json`:
 - **HTTPS-only & SSRF protection**: Rejects embedded URL credentials, `localhost`, loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`), and private RFC1918/ULA ranges, and verifies `.git` `origin` URLs before adopting existing repo directories.
 - **Secret redaction**: `GIT_TOKEN` and `Bearer`/`Basic` authorization headers are scrubbed from error messages and logs.
 - **Commit pinning & rollback**: Addons can be pinned to exact commits, and `updateRepo()` stages, validates, checks conflicts, and rolls back per-module on failure.
+
+---
+
+## 5. First-Class Addon Capabilities (`@lumi/module-kit`)
+
+Because addons cannot import `@lumi/db`, `@lumi/cache`, or `src/*`, the neutral core exposes first-class capabilities through `@lumi/module-kit` and `ModuleServices`:
+
+- **Persistence & Caching**: `services.data` (`ScopedDataStore` with `guild`, `user`, `member`, `channel`, `role`, `global`, `custom`, and `defineSchema`) and `services.cache` (`NamespacedCache`).
+- **Paths & Cross-Module APIs**: `services.paths` (`dataDir`, `bundledDir`, `resolveData`) and `services.capabilities` (`provide`, `get`, `has`, auto-cleaned on unload).
+- **Modlog, RPC & UI Routing**: `services.modlog` (`registerCaseType`, `createCase`), `services.rpc.registerRoute` / declarative `rpcRoutes`, declarative `components` routing, and `onReady` / `onCommandError` lifecycle hooks.
+- **Safe Helpers**: `readTypedConfig`, `hasPermitAccess`, `canManageRole`, `tryWithLock`, and SSRF-hardened `safeFetchImage`. See **[`@lumi/module-kit` API Reference](./module-kit.md)**.

@@ -17,6 +17,8 @@ Lumi v2 is a self-hosted, modular Discord bot platform built on **Bun**, **TypeS
 ## 3. Module & Addon Development
 
 - **[Module Authoring Guide](./developers/module-authoring.md)** — Building first-party modules with `manifest.json`, `defineModule()`, declarative `botPermissions`/`userPermissions` preconditions, listeners, cron tasks, `dataLifecycle` GDPR hooks, Components V2 UI, and decoupled `admin.ts` panels.
+- **[`@lumi/module-kit` & First-Class Add-on APIs](./developers/module-kit.md)** — Complete SDK reference for `ScopedDataStore`, `services.cache`/`paths`/`capabilities`/`modlog`/`rpc`, `rpcRoutes`, `components` routing, `onReady`/`onCommandError`, `readTypedConfig`, `hasPermitAccess`, `canManageRole`, and `safeFetchImage`.
+- **[Security & Moderation Hardening](./developers/security-and-moderation.md)** — ReDoS-safe regex compilation, lock TTL validation, role hierarchy guards, and hardening across `antinuke`, `betrayal`, `panic`, `automod`, `join-gate`, `verification`, `backups`, and `mod`.
 - **[Addon Security & Publishing Guide](./developers/addon-security.md)** — Third-party addon packaging, `manifest.json` compatibility (`minBotVersion`, `maxBotVersion`, `endUserDataStatement`), static AST/import sandbox rules, SSRF & commit pinning, and `bun add` isolation.
 - **[Permits & Internal RPC Reference](./developers/permits-and-rpc.md)** — Numbered permit chains, wildcards, schedules, conditions, `explainPermit`, and the loopback/token-authenticated HTTP RPC contract.
 - **[Version Guarantees & Compatibility](./developers/version-guarantees.md)** — `apiVersion: 2` stability guarantees, semver range enforcement, and breaking-change policy.
