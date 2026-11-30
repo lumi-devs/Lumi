@@ -85,4 +85,4 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 Last session: 2026-11-30T15:35:51.379Z
 Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/LUMI-V2-01-core-architectural-decoupling-inversion-fixes/01-CONTEXT.md
+Resume file: .planning/phases/01-core-architectural-decoupling-inversion-fixes/01-CONTEXT.md

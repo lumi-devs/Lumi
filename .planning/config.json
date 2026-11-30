@@ -49,7 +49,6 @@
   "hooks": {
     "context_warnings": true
   },
-  "project_code": "LUMI-V2",
   "agent_skills": {},
   "claude_md_path": "./AGENTS.md"
 }
