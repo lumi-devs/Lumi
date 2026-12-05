@@ -7,7 +7,6 @@ RUN apk add --no-cache \
     python3 \
     make \
     g++ \
-    vips-dev \
     cairo-dev \
     pango-dev \
     giflib-dev
@@ -17,11 +16,24 @@ RUN bun install --frozen-lockfile --production
 RUN DATABASE_URL=postgresql://placeholder:placeholder@localhost:5432/placeholder bun run db:generate
 RUN bun run build
 
+# Prune build-only / frontend packages not needed at runtime or by prisma migrate
+RUN rm -rf \
+    /app/node_modules/typescript \
+    /app/node_modules/jsdom \
+    /app/node_modules/elkjs \
+    /app/node_modules/react-dom \
+    /app/node_modules/react \
+    /app/node_modules/.bun/typescript* \
+    /app/node_modules/.bun/jsdom* \
+    /app/node_modules/.bun/elkjs* \
+    /app/node_modules/.bun/react-dom* \
+    /app/node_modules/.bun/react@* \
+    && find /app/node_modules -type f \( -name "*.map" -o -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" -o -name "*.md" \) -delete
+
 FROM docker.io/oven/bun:1.4.4-alpine AS runtime
 WORKDIR /app
 
 RUN apk add --no-cache \
-    vips \
     cairo \
     pango \
     giflib \

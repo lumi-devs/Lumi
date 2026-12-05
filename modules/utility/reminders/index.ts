@@ -14,6 +14,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { requireGuildId } from "../../shared/guards.js";
+import { botMember } from "../../shared/roles.js";
 import { cleanupDeliveredReminders } from "./cleanup.js";
 import type { ReminderConfig } from "./config.js";
 import {
@@ -94,7 +95,7 @@ async function validateChannel(
     );
     return false;
   }
-  const me = interaction.guild?.members.me;
+  const me = interaction.guild ? await botMember(interaction.guild) : null;
   const permissions = me ? channel.permissionsFor(me) : null;
   if (
     permissions &&

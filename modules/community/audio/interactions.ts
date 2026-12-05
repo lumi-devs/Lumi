@@ -21,6 +21,7 @@ import {
   PermissionFlagsBits,
   type StringSelectMenuInteraction,
 } from "discord.js";
+import { botMember } from "../../shared/roles.js";
 import { parseBitrateBoostCustomId } from "./bitrate.js";
 import { AudioCustomIds, AudioModuleName } from "./constants.js";
 import { fetchLyrics } from "./lyrics.js";
@@ -296,7 +297,7 @@ async function handleBitrateAction(
     return;
   }
 
-  const me = guild.members.me;
+  const me = await botMember(guild);
   if (!me?.permissionsIn(channel).has(PermissionFlagsBits.ManageChannels)) {
     await replyError(
       interaction,

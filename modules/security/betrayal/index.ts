@@ -16,6 +16,7 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { requireGuildId } from "../../shared/guards.js";
+import { botMember } from "../../shared/roles.js";
 import {
   deleteStored,
   fetchMember,
@@ -152,9 +153,9 @@ const onAuditLogListener: ListenerDefinition = {
     const trustedRoles = security.trustedRoleIds.filter((roleId) =>
       member.roles.cache.has(roleId),
     );
+    const me = await botMember(guild);
     const canManageRoles =
-      guild.members.me?.permissions.has(PermissionFlagsBits.ManageRoles) ??
-      false;
+      me?.permissions.has(PermissionFlagsBits.ManageRoles) ?? false;
     const revocable = canManageRoles
       ? trustedRoles.filter((roleId) => guild.roles.cache.get(roleId)?.editable)
       : [];

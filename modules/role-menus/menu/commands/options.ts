@@ -5,6 +5,7 @@ import {
   PermissionFlagsBits,
 } from "discord.js";
 import {
+  botMember,
   canActorManageGuildRole,
   resolveActorMember,
 } from "../../../shared/roles.js";
@@ -53,7 +54,7 @@ export async function addOption(
     return;
   }
   const guild = interaction.guild;
-  const me = guild?.members.me;
+  const me = guild ? await botMember(guild) : null;
   if (!guild || !me) {
     await interaction.reply(
       ephemeralCard(

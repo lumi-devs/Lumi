@@ -3,6 +3,7 @@ import type { ModuleServices } from "@lumi/module-kit";
 import { type CardReply, cardCreateOptions, makeCard } from "@lumi/ui";
 import type { Guild, GuildMember } from "discord.js";
 import type { z } from "zod";
+import { botMember } from "./roles.js";
 import {
   getSecurityConfig,
   type SecurityConfig,
@@ -194,7 +195,8 @@ async function applyQuarantineRoles(
   quarantineRoleId: string,
   reason: string,
 ): Promise<boolean> {
-  const botHighestPosition = member.guild.members.me?.roles.highest.position;
+  const botHighestPosition = (await botMember(member.guild))?.roles.highest
+    .position;
   const preserved = member.roles.cache
     .filter(
       (role) =>
@@ -233,7 +235,7 @@ export async function applyResponse(
   reason: string,
 ): Promise<string> {
   if (response === "log") return "logged";
-  if (targetId === guild.ownerId || targetId === guild.members.me?.id) {
+  if (targetId === guild.ownerId || targetId === guild.client.user?.id) {
     return "failed";
   }
 

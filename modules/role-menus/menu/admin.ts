@@ -49,6 +49,7 @@ import {
 import type { BotServices } from "../../../src/core/contracts.js";
 import { servicesForModule } from "../../../src/core/modules.js";
 import {
+  botMember,
   canActorManageGuildRole,
   resolveActorMember,
 } from "../../shared/roles.js";
@@ -770,7 +771,7 @@ export async function handleRoleMenusAction(
         const role =
           guild?.roles.cache.get(roleId) ??
           (await guild?.roles.fetch(roleId).catch(() => null));
-        const me = guild?.members.me;
+        const me = guild ? await botMember(guild) : null;
         const actor = guild
           ? await resolveActorMember(
               guild,

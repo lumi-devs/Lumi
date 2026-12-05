@@ -2,6 +2,7 @@ import type { ModuleServices } from "@lumi/module-kit";
 import type { Guild, GuildMember, Role } from "discord.js";
 import { PermissionFlagsBits } from "discord.js";
 import { tryWithLock } from "../../shared/lock.js";
+import { botMember } from "../../shared/roles.js";
 import {
   planForcedRemoval,
   planSelection,
@@ -172,8 +173,11 @@ export async function fetchMember(
   );
 }
 
-function roleIssue(guild: Guild, role: Role): string | null {
-  const me = guild.members.me;
+function roleIssue(
+  guild: Guild,
+  me: GuildMember | null,
+  role: Role,
+): string | null {
   if (!me) return "I cannot inspect my server member.";
   if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
     return "I need the **Manage Roles** permission to update roles.";
@@ -189,11 +193,14 @@ function roleIssue(guild: Guild, role: Role): string | null {
   return null;
 }
 
-function memberIssue(guild: Guild, member: GuildMember): string | null {
+function memberIssue(
+  guild: Guild,
+  me: GuildMember | null,
+  member: GuildMember,
+): string | null {
   if (member.id === guild.ownerId) {
     return "The server owner's roles cannot be managed by a bot.";
   }
-  const me = guild.members.me;
   if (!me) return "I cannot inspect my server member.";
   if (member.roles.highest.position >= me.roles.highest.position) {
     return "That member's highest role is above or equal to mine.";
@@ -270,8 +277,10 @@ async function applyPlan(
     group.tempDurationSeconds && group.tempDurationSeconds > 0,
   );
 
+  const me = await botMember(guild);
+
   if (changed) {
-    const memberProblem = memberIssue(guild, member);
+    const memberProblem = memberIssue(guild, me, member);
     if (memberProblem) return { ok: false, message: memberProblem };
   }
 
@@ -288,7 +297,7 @@ async function applyPlan(
           "One of this menu's roles no longer exists. Ask staff to refresh the menu.",
       };
     }
-    const issue = roleIssue(guild, role);
+    const issue = roleIssue(guild, me, role);
     if (issue) return { ok: false, message: issue };
   }
 

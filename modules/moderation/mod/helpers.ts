@@ -21,6 +21,7 @@ import type {
   User,
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
+import { botMember } from "../../shared/roles.js";
 import type { ModerationConfig } from "./config.js";
 
 export function isTextGuildChannel(
@@ -383,7 +384,8 @@ export async function applyQuarantine(
     return { ok: false, reason: "already_quarantined" };
   }
 
-  const botHighestPosition = guild.members.me?.roles.highest.position ?? 0;
+  const botHighestPosition =
+    (await botMember(guild))?.roles.highest.position ?? 0;
   const oldRoles: string[] = [];
   const preservedRoles: string[] = [];
 

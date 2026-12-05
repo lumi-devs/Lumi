@@ -3,6 +3,7 @@ import type { CommandDefinition } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
+import { botMember } from "../../../shared/roles.js";
 import { getModerationConfig } from "../config.js";
 import {
   applyQuarantine,
@@ -150,7 +151,7 @@ export const unquarantineDef: CommandDefinition = {
         ? meta.oldRoles.filter((id): id is string => typeof id === "string")
         : [];
 
-      const botTop = guild.members.me?.roles.highest.position ?? 0;
+      const botTop = (await botMember(guild))?.roles.highest.position ?? 0;
       const actorTop =
         actor.id === guild.ownerId ? Infinity : actor.roles.highest.position;
       const validRoles = oldRoles

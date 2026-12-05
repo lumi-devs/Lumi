@@ -9,6 +9,7 @@ import {
   PermissionFlagsBits,
   type Role,
 } from "discord.js";
+import { botMember } from "../roles.js";
 import {
   channelFieldChanges,
   findChannel,
@@ -229,7 +230,7 @@ export async function restoreBackup(
   data: GuildBackupData,
 ): Promise<RestoreResult> {
   const warnings: string[] = [];
-  const bot = guild.members.me;
+  const bot = await botMember(guild);
   if (!bot) {
     return {
       rolesCreated: 0,

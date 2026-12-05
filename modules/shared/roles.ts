@@ -251,6 +251,7 @@ export function canManageGuildRole(
 
 export async function botMember(guild: Guild): Promise<GuildMember | null> {
   if (guild.members.me) return guild.members.me;
+  if (typeof guild.members.fetchMe !== "function") return null;
   return guild.members.fetchMe().catch(() => null);
 }
 

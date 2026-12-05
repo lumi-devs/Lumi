@@ -14,7 +14,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
-import { roleIdsOf } from "../../shared/roles.js";
+import { botMember, roleIdsOf } from "../../shared/roles.js";
 import { canChangeNickname } from "./hierarchy.js";
 
 const NickConfigSchema = z.object({
@@ -153,18 +153,6 @@ const nickDef: CommandDefinition = {
     const nextNickname = nickname && nickname.length > 0 ? nickname : null;
 
     if (isSelf) {
-      if (!config.allowSelfNick) {
-        await interaction.reply(
-          ephemeralCard(
-            makeErrorCard(
-              "Self Changes Disabled",
-              "Changing your own nickname is disabled on this server.",
-            ),
-          ),
-        );
-        return;
-      }
-
       const self = await guild.members
         .fetch(interaction.user.id)
         .catch(() => null);
@@ -213,7 +201,7 @@ const nickDef: CommandDefinition = {
       return;
     }
 
-    if (target.id === guild.members.me?.id) {
+    if (target.id === (interaction.client?.user?.id ?? guild.members.me?.id)) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Cannot Change", "I cannot change my own nickname."),
@@ -236,8 +224,20 @@ const nickDef: CommandDefinition = {
       return;
     }
 
-    const me = guild.members.me;
-    if (!me?.permissions.has(PermissionFlagsBits.ManageNicknames)) {
+    const me = await botMember(guild);
+    if (!me) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Cannot Verify",
+            "Could not load my server member record.",
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (!me.permissions.has(PermissionFlagsBits.ManageNicknames)) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
@@ -249,7 +249,14 @@ const nickDef: CommandDefinition = {
       return;
     }
 
-    if (!target.manageable) {
+    const botHighest = me.roles?.highest?.position;
+    const targetManageable =
+      botHighest !== undefined
+        ? target.id !== guild.ownerId &&
+          botHighest > target.roles.highest.position
+        : target.manageable;
+
+    if (!targetManageable) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
