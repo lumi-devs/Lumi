@@ -303,12 +303,42 @@ async function createTempVoiceChannelUnlocked(
   const total = await services.helpers.utility.tempvc.count({ guildId });
   if (total !== null && total >= config.maxChannels) return null;
 
-  const categoryId = config.categoryId ?? undefined;
-  const category = categoryId ? guild.channels.cache.get(categoryId) : null;
+  const generatorChannel = generator
+    ? guild.channels.cache.get(generator.channelId)
+    : null;
+  const configuredCategoryId = config.categoryId ?? undefined;
+  const configuredCategory = configuredCategoryId
+    ? guild.channels.cache.get(configuredCategoryId)
+    : null;
   const categoryParent =
-    category?.type === ChannelType.GuildCategory ? category.id : undefined;
+    configuredCategory?.type === ChannelType.GuildCategory
+      ? configuredCategory.id
+      : (generatorChannel?.parentId ?? undefined);
+
+  let maxGeneratorPosition = -1;
+  if (categoryParent) {
+    for (const item of config.generators) {
+      const ch = guild.channels.cache.get(item.channelId);
+      if (
+        ch?.parentId === categoryParent &&
+        ch.type === ChannelType.GuildVoice &&
+        "position" in ch &&
+        typeof ch.position === "number" &&
+        ch.position > maxGeneratorPosition
+      ) {
+        maxGeneratorPosition = ch.position;
+      }
+    }
+  }
+  const spawnPosition =
+    maxGeneratorPosition >= 0 ? maxGeneratorPosition + 1 : undefined;
+
   const template = generator?.templateName ?? config.templateName;
-  const name = template.replaceAll("{user}", member.displayName).slice(0, 100);
+  let name = template.replaceAll("{user}", member.displayName);
+  if (name.includes("{number}")) {
+    name = name.replaceAll("{number}", String((total ?? 0) + 1));
+  }
+  name = name.slice(0, 100);
 
   let channel: VoiceChannel;
   try {
@@ -316,6 +346,7 @@ async function createTempVoiceChannelUnlocked(
       name,
       type: ChannelType.GuildVoice,
       ...(categoryParent ? { parent: categoryParent } : {}),
+      ...(spawnPosition !== undefined ? { position: spawnPosition } : {}),
       bitrate: config.defaultBitrate,
       userLimit: generator?.userLimit ?? config.defaultUserLimit,
       permissionOverwrites: [
