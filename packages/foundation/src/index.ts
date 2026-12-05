@@ -5,6 +5,8 @@ export * from "./filters.js";
 export * from "./validation.js";
 export * from "./regex.js";
 
+export const DefaultPrefix = process.env.DEFAULT_PREFIX ?? ",";
+
 export interface Logger {
   info: (message: string, meta?: unknown) => void;
   warn: (message: string, meta?: unknown) => void;

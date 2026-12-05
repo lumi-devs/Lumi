@@ -1,4 +1,4 @@
-import { requireGuildId } from "@lumi/foundation";
+import { DefaultPrefix, requireGuildId } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
@@ -122,6 +122,45 @@ const stripPrefix = (name: string, prefix: string): string =>
     ? name.slice(prefix.length)
     : name;
 
+async function resolveGuildPrefix(
+  services: ModuleServices,
+  guildId: string,
+): Promise<string> {
+  const stored = await services.config
+    ?.get?.(guildId, "prefix")
+    .catch(() => null);
+  return typeof stored === "string" && stored.length > 0
+    ? stored
+    : DefaultPrefix;
+}
+
+const isAfkCommandBody = (body: string): boolean =>
+  /^afk(?:\s|$)/i.test(body.trimStart());
+
+async function isAfkPrefixCommand(
+  message: Message,
+  services: ModuleServices,
+): Promise<boolean> {
+  const content = message.content.trimStart();
+  // Fast path: skip prefix lookup unless the message contains an "afk" token.
+  if (!/afk(?:\s|$)/i.test(content)) return false;
+
+  const botId = message.client?.user?.id;
+  if (botId) {
+    const mentionMatch = new RegExp(`^<@!?${botId}>\\s*`).exec(content);
+    if (mentionMatch) {
+      return isAfkCommandBody(content.slice(mentionMatch[0].length));
+    }
+  }
+
+  const guildId = message.guildId;
+  if (!guildId) return false;
+  const prefix = await resolveGuildPrefix(services, guildId);
+  return (
+    content.startsWith(prefix) && isAfkCommandBody(content.slice(prefix.length))
+  );
+}
+
 const afkDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("afk")
@@ -147,16 +186,14 @@ const afkDef: CommandDefinition = {
     const rawReason = interaction.options.getString("reason") ?? "AFK";
     const reason = sanitizeAfkReason(rawReason, config.maxReasonLength);
 
-    await services.helpers.utility.afk.setRemovalCooldown(
-      guildId,
-      interaction.user.id,
-      RemovalCooldownMs,
-    );
-
-    const existing = await services.helpers.utility.afk.findEntry(
-      guildId,
-      interaction.user.id,
-    );
+    const [, existing] = await Promise.all([
+      services.helpers.utility.afk.setRemovalCooldown(
+        guildId,
+        interaction.user.id,
+        RemovalCooldownMs,
+      ),
+      services.helpers.utility.afk.findEntry(guildId, interaction.user.id),
+    ]);
 
     const status = existing
       ? existing.reason === reason
@@ -174,7 +211,7 @@ const afkDef: CommandDefinition = {
 
     const member = interaction.member;
     if (
-      status === "set" &&
+      (status === "set" || status === "updated") &&
       isGuildMember(member) &&
       config.nickPrefixEnabled &&
       !member.displayName.startsWith(config.nickPrefix)
@@ -204,13 +241,16 @@ const onMessageListener: ListenerDefinition = {
   event: "messageCreate",
   async handler(message: Message, services: ModuleServices) {
     if (!message.inGuild() || message.author.bot) return;
+    if (await isAfkPrefixCommand(message, services)) return;
 
     const guildId = message.guildId;
     const config = await getAfkConfig(services, guildId);
 
-    const mentioned = [...message.mentions.users.values()].filter(
-      (user) => !user.bot && user.id !== message.author.id,
-    );
+    const mentioned = config.mentionReply
+      ? [...message.mentions.users.values()].filter(
+          (user) => !user.bot && user.id !== message.author.id,
+        )
+      : [];
     const userIds = [message.author.id, ...mentioned.map((user) => user.id)];
     const entries = await services.helpers.utility.afk.listEntries(
       guildId,
@@ -247,32 +287,34 @@ const onMessageListener: ListenerDefinition = {
       }
 
       const member = message.member;
-      if (
-        isGuildMember(member) &&
-        config.nickPrefixEnabled &&
-        member.displayName.startsWith(config.nickPrefix)
-      ) {
-        await member
-          .setNickname(
-            stripPrefix(member.displayName, config.nickPrefix) || null,
-            "No longer AFK",
-          )
-          .catch((error: unknown) =>
-            services.observability?.logger?.warn?.(
-              "failed to strip AFK nickname",
-              {
-                guildId,
-                userId: message.author.id,
-                error,
-              },
-            ),
-          );
-      }
-
       const duration = formatAfkDuration(
         Date.now() - new Date(authorAfk.createdAt).getTime(),
       );
-      await message.reply(buildAfkRemovalCard(duration)).catch(() => {});
+      const restoreNick =
+        isGuildMember(member) &&
+        config.nickPrefixEnabled &&
+        member.displayName.startsWith(config.nickPrefix)
+          ? member
+              .setNickname(
+                stripPrefix(member.displayName, config.nickPrefix) || null,
+                "No longer AFK",
+              )
+              .catch((error: unknown) =>
+                services.observability?.logger?.warn?.(
+                  "failed to strip AFK nickname",
+                  {
+                    guildId,
+                    userId: message.author.id,
+                    error,
+                  },
+                ),
+              )
+          : Promise.resolve();
+
+      await Promise.all([
+        restoreNick,
+        message.reply(buildAfkRemovalCard(duration)).catch(() => {}),
+      ]);
     }
 
     if (!config.mentionReply) return;
@@ -283,7 +325,7 @@ const onMessageListener: ListenerDefinition = {
 
       const target = message.guild?.members.cache.get(user.id);
       const displayName = stripPrefix(
-        target?.displayName ?? user.username,
+        target?.displayName ?? user.displayName ?? user.username,
         config.nickPrefix,
       );
       const reason = sanitizeAfkReason(afk.reason, config.maxReasonLength);

@@ -34,7 +34,7 @@ docker compose up -d
 docker logs -f lumi-bot
 ```
 
-> **Note:** The bot process never runs `prisma migrate` automatically. Always run the `migrate` profile after pulling a new image.
+> **Note:** The bot process never runs `prisma migrate` automatically. Always run the `migrate` profile after pulling a new image. The `lumi-bot` image bundles `src/index.ts`, keeps `canvas` (native bindings) and Prisma CLI runtime dependencies for `migrate`, and prunes non-runtime frontend/dev packages (`typescript`, `jsdom`, `elkjs`, `react`, `*.d.ts`, `*.map`, `*.md`).
 
 ---
 

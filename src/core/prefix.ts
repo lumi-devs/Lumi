@@ -1,3 +1,4 @@
+import { DefaultPrefix } from "@lumi/foundation";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { commandsExecuted } from "@lumi/observability";
 import { cardMessage, ephemeralCard, makeErrorCard } from "@lumi/ui";
@@ -10,8 +11,6 @@ import { commandErrorCard } from "./errors.js";
 import { type CommandRegistry, servicesForModule } from "./modules.js";
 import { createSyntheticInteraction } from "./syntheticInteraction.js";
 
-export const DefaultPrefix = process.env.DEFAULT_PREFIX ?? ",";
-
 export interface PrefixLogger {
   error(message: string, meta?: unknown): void;
 }
@@ -23,6 +22,7 @@ export interface PrefixContext {
   services: BotServices;
   logger: PrefixLogger;
   errorStore?: ErrorStore;
+  resolvedPrefix?: string;
 }
 
 export async function resolvePrefix(
@@ -53,11 +53,9 @@ export async function handlePrefixMessage(
     }
     if (message.author.bot || !message.guild) return;
 
-    const prefix = await resolvePrefix(
-      context.client,
-      context.services,
-      message,
-    );
+    const prefix =
+      context.resolvedPrefix ??
+      (await resolvePrefix(context.client, context.services, message));
     if (!prefix) return;
 
     const withoutPrefix = message.content.slice(prefix.length).trim();

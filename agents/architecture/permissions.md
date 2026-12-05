@@ -120,3 +120,13 @@ Set `.setDefaultMemberPermissions(...)` for Discord access; prefix dispatch
 enforces the same `default_member_permissions` value as slash commands. Set
 `requiredPermit` on module commands so the permit node catalog and `/permit`
 autocomplete include their nodes.
+
+## Bot Member Permission & Hierarchy Checks
+
+Do not rely on synchronous `guild.members.me` alone for Discord permission or
+role-hierarchy checks (`nick`, `quarantine`, `role-menus`, `backup` restore,
+`betrayal`, `reminders`, `audio` bitrate). In large or uncached guilds
+`guild.members.me` can be `null`, which causes `!me?.permissions.has(...)` to
+falsely report missing permissions. Always resolve the bot member with
+`botMember(guild)` (`modules/shared/roles.ts`) or `resolveBotMember(guild)`
+(`@lumi/module-kit`), which fall back to `guild.members.fetchMe()`.

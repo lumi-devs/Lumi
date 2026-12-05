@@ -101,6 +101,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       logger,
       services,
       errorStore,
+      resolvedPrefix: prefix,
     });
   });
 

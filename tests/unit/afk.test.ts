@@ -1,5 +1,6 @@
 import { MessageFlags } from "discord.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import afkModule from "../../modules/utility/afk/index.ts";
 import {
   buildAfkMentionCard,
   buildAfkRemovalCard,
@@ -80,5 +81,145 @@ describe("afk cards", () => {
     );
     expect(sanitizeAfkReason("   ", 200)).toBe("AFK");
     expect(sanitizeAfkReason("abcdef", 3)).toBe("abc");
+  });
+});
+
+describe("afk messageCreate listener", () => {
+  const listener = afkModule.listeners?.find(
+    (item) => item.event === "messageCreate",
+  ) as { handler: (message: any, services: any) => Promise<void> } | undefined;
+
+  function createMockServices(options?: {
+    prefix?: string;
+    mentionReply?: boolean;
+    entries?: Array<{ userId: string; reason: string; createdAt: Date }>;
+  }) {
+    const deleteEntry = vi.fn(async () => undefined);
+    const listEntries = vi.fn(async () => options?.entries ?? []);
+    const isRemovalCooldown = vi.fn(async () => false);
+    return {
+      deleteEntry,
+      listEntries,
+      services: {
+        config: {
+          get: vi.fn(async (_guildId: string, key: string) =>
+            key === "prefix" ? (options?.prefix ?? ".") : null,
+          ),
+        },
+        moduleConfig: {
+          read: vi.fn(async () => ({
+            mentionReply: options?.mentionReply ?? true,
+          })),
+        },
+        helpers: {
+          utility: {
+            afk: {
+              listEntries,
+              isRemovalCooldown,
+              deleteEntry,
+            },
+          },
+        },
+        observability: { logger: { warn: vi.fn(), info: vi.fn() } },
+      } as any,
+    };
+  }
+
+  function createMockMessage(content: string) {
+    const reply = vi.fn(async () => undefined);
+    const setNickname = vi.fn(async () => undefined);
+    return {
+      reply,
+      setNickname,
+      message: {
+        inGuild: () => true,
+        guildId: "g1",
+        content,
+        author: { id: "u1", bot: false, username: "rebiz" },
+        client: { user: { id: "bot1" } },
+        member: { displayName: "[AFK] rebiz", setNickname },
+        mentions: { users: new Map() },
+        guild: { members: { cache: new Map() } },
+        reply,
+      } as any,
+    };
+  }
+
+  it("ignores prefix .afk updates so it does not send welcome back", async () => {
+    const { services, deleteEntry, listEntries } = createMockServices({
+      prefix: ".",
+      entries: [
+        {
+          userId: "u1",
+          reason: "mewo",
+          createdAt: new Date(Date.now() - 5000),
+        },
+      ],
+    });
+    const { message, reply, setNickname } = createMockMessage(".afk meow2");
+
+    await listener?.handler(message, services);
+
+    expect(listEntries).not.toHaveBeenCalled();
+    expect(deleteEntry).not.toHaveBeenCalled();
+    expect(setNickname).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("ignores mention-prefix afk updates", async () => {
+    const { services, deleteEntry } = createMockServices({
+      prefix: ",",
+      entries: [
+        {
+          userId: "u1",
+          reason: "mewo",
+          createdAt: new Date(Date.now() - 5000),
+        },
+      ],
+    });
+    const { message, reply } = createMockMessage("<@!bot1> afk meow2");
+
+    await listener?.handler(message, services);
+
+    expect(deleteEntry).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("removes AFK and sends welcome back on normal messages", async () => {
+    const { services, deleteEntry } = createMockServices({
+      prefix: ".",
+      entries: [
+        {
+          userId: "u1",
+          reason: "mewo",
+          createdAt: new Date(Date.now() - 5000),
+        },
+      ],
+    });
+    const { message, reply, setNickname } = createMockMessage("hello chat");
+
+    await listener?.handler(message, services);
+
+    expect(deleteEntry).toHaveBeenCalledWith("g1", "u1");
+    expect(setNickname).toHaveBeenCalledWith("rebiz", "No longer AFK");
+    expect(reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips querying mentioned users when mentionReply is disabled", async () => {
+    const { services, listEntries } = createMockServices({
+      prefix: ".",
+      mentionReply: false,
+    });
+    const { message } = createMockMessage("hey <@u2>");
+    message.guildId = "g-mention-off";
+    message.mentions.users.set("u2", {
+      id: "u2",
+      bot: false,
+      username: "grave",
+    });
+
+    await listener?.handler(message, services);
+
+    expect(listEntries).toHaveBeenCalledWith("g-mention-off", ["u1"]);
   });
 });

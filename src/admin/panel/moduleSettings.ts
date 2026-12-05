@@ -21,7 +21,7 @@ import {
   TextInputStyle,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
-import { DefaultPrefix } from "../../core/prefix.js";
+import { DefaultPrefix } from "@lumi/foundation";
 import {
   backButton,
   cut,

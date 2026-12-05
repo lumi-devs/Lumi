@@ -12,7 +12,7 @@ import {
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
 import { formatPermitNodes } from "../../core/permitNodes.js";
-import { DefaultPrefix } from "../../core/prefix.js";
+import { DefaultPrefix } from "@lumi/foundation";
 import { renderAddonPanel } from "./addonViews.js";
 import {
   type HubInteraction,

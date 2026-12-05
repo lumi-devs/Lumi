@@ -18,8 +18,8 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 
 ### Utility
 
-- `afk` — AFK status with mention replies and nickname prefix
-- `nick` — Nickname changes with role hierarchy checks and optional self-service
+- `afk` — AFK status with mention replies and nickname prefix. Its `messageCreate` listener skips prefix and mention-prefix `afk` commands (`<prefix>afk` / `@bot afk`) so updating an AFK reason never races with `Welcome Back!` removal, and only queries mentioned users when `mentionReply` is enabled.
+- `nick` — Nickname changes with role hierarchy checks, `botMember(guild)` (`fetchMe()` fallback), and optional self-service
 - `tempvc` — Join-to-create temporary voice channels with ownership controls. Creation, expiry refresh, and sweep deletion serialize on a per-channel lock so two joins cannot create duplicate channels and a rejoin cannot race an expired-channel delete.
 - `info` — Avatar, banner, whois, serverinfo, and info commands
 - `reminders` — Durable DM-first reminders with snooze, recurring schedules, and retention cleanup
