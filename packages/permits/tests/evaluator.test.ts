@@ -5,6 +5,7 @@ import {
   isBotOwner,
   isGuildOwner,
   PermitResolver,
+  setApplicationOwnerIds,
 } from "../src/evaluator.js";
 
 describe("Permit Evaluator", () => {
@@ -43,6 +44,13 @@ describe("Permit Evaluator", () => {
 
     it("should return false for non-owner when OWNER_IDS not set", () => {
       expect(isBotOwner("999")).toBe(false);
+    });
+
+    it("should recognize Discord application owners registered at runtime", () => {
+      setApplicationOwnerIds(["app-owner-1"]);
+      expect(isBotOwner("app-owner-1")).toBe(true);
+      expect(isBotOwner("999")).toBe(false);
+      setApplicationOwnerIds([]);
     });
   });
 

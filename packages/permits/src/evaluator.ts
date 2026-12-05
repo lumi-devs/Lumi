@@ -12,11 +12,21 @@ import type {
   PermitTierExplanation,
 } from "./types.js";
 
+let applicationOwnerIds: string[] = [];
+
+export function setApplicationOwnerIds(ids: readonly string[]): void {
+  applicationOwnerIds = Array.from(
+    new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
+  );
+}
+
 export function ownerIds(): string[] {
-  return (process.env.OWNER_IDS ?? "")
+  const envIds = (process.env.OWNER_IDS ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
+  if (applicationOwnerIds.length === 0) return envIds;
+  return Array.from(new Set([...envIds, ...applicationOwnerIds]));
 }
 
 export function evaluateNodeMatch(

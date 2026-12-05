@@ -20,6 +20,7 @@ export {
   isGuildOwner,
   ownerIds,
   PermitResolver,
+  setApplicationOwnerIds,
 } from "./evaluator.js";
 export { PermitRepository } from "./repository.js";
 export type {

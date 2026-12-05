@@ -1,6 +1,6 @@
 import type { Logger } from "@lumi/foundation";
 import type { ModuleLoader } from "@lumi/module-runtime";
-import { isBotOwner } from "@lumi/permits";
+import { isBotOwner, setApplicationOwnerIds } from "@lumi/permits";
 import type { DistributedScheduler } from "@lumi/scheduler";
 import type { Client, Guild } from "discord.js";
 import { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
@@ -150,6 +150,17 @@ export function registerClientEvents(options: ClientEventsOptions): void {
   });
 
   client.once("clientReady", async () => {
+    try {
+      const app = await client.application?.fetch();
+      const owner = app?.owner;
+      if (owner) {
+        const ids =
+          "members" in owner ? Array.from(owner.members.keys()) : [owner.id];
+        setApplicationOwnerIds(ids);
+      }
+    } catch (error) {
+      logger.warn("Failed to fetch Discord application owner", { error });
+    }
     const guilds = Array.from(client.guilds.cache.values());
     for (const guild of guilds) {
       try {
