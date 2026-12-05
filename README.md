@@ -31,7 +31,8 @@ Lumi is a self-hosted Discord bot for moderation, server security, tickets, cust
 1. **Create `.env`:**
    ```sh
    cp .env.example .env
-   # Set BOT_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
+   # Set BOT_TOKEN, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
+   # OWNER_IDS is optional: the Discord application owner(s) are auto-detected at startup
    # Also set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET if using the dashboard
    ```
 2. **Pull the prebuilt images:**
@@ -80,11 +81,11 @@ Use `bun run dashboard:build` for production builds. Keep the dashboard and bot 
 
 ## Add-ons
 
-Lumi loads third-party addons from `data/addons/`:
+Lumi loads third-party addons from `data/addons/` (direct child directories only; symlinks are skipped in production):
 
 ```sh
 bun run addon:create <name>   # scaffold a new addon
-bun run addon:link <path>     # link a local addon into data/addons/
+bun run addon:link <path>     # link a local addon into data/addons/ (dev only)
 bun run addon:validate <path> # validate manifest.json and static security rules
 ```
 
@@ -94,7 +95,7 @@ Audio is off by default (`LUMI_MUSIC_ENABLED=false`). To turn it on in `.env`:
 
 - `LUMI_MUSIC_ENABLED=true` — Loads the audio module.
 - `AUDIO_ENGINE=nodelink` — Audio backend (`nodelink` by default, or `lavalink`).
-- `AUTO_START_LOCAL_AUDIO_SERVER=false` — Set to `true` to auto-download, start, and stop a local NodeLink or Lavalink process.
+- `AUTO_START_LOCAL_AUDIO_SERVER=false` — Set to `true` to auto-download, start, and stop a local NodeLink (runs under Node.js 24+) or Lavalink process.
 - `LAVALINK_HOST` / `LAVALINK_PORT` / `LAVALINK_PASSWORD` / `LAVALINK_SECURE` — Primary node settings (defaults: `127.0.0.1`, `2333`, `youshallnotpass`, `false`).
 - `AUDIO_NODES` — Optional comma-separated external nodes (`name@host:port:password:secure`) for load balancing and failover.
 - `NODELINK_CLUSTER=false` — Enables NodeLink multi-worker clustering when `AUDIO_ENGINE=nodelink`.

@@ -52,7 +52,7 @@ modules/utility/tempvc/
   - Rejoining a managed channel cancels the timer (`cancelChannelExpiration`) and clears `expiresAt: null` under `tempvc:channel:<channelId>` lock.
   - `tempvc-sweep` (`*/1 * * * *`) runs `sweepExpiredTempChannels` as a safety net for restarts or missed timers, verifying `channel.members.size === 0` and `expiresAt <= now` under the per-channel lock before deleting.
 - **`maxPerUser > 1` Support (`panel.ts`)**: `createTempVoiceChannelUnlocked` loads `listOwned(guildId, member.id)`, prunes any orphaned DB rows whose Discord channels no longer exist, and only redirects the member to an existing channel when `validOwned.length >= config.maxPerUser`.
-- **Private Category Permission Inheritance (`panel.ts`)**: `guild.channels.create(...)` passes `parent: categoryParent` and only adds an explicit overwrite for `member.id` (without overriding `@everyone`), so Discord inherits the parent category's permission overwrites (preserving private category restrictions).
+- **Private Category Permission Inheritance & Placement (`panel.ts`)**: `guild.channels.create(...)` defaults `parent` to `generatorChannel?.parentId`, places new channels directly after the last generator in that category, supports single-pass `{user}` / `{number}` template replacement, and only adds an explicit overwrite for `member.id` (without overriding `@everyone`), so Discord inherits the parent category's permission overwrites.
 - **Serialized Locks (`panel.ts`)**: Channel creation uses `tryWithLock` on `tempvc:create:<guildId>:<memberId>` (20s TTL), and record updates/deletions use `tempvc:channel:<channelId>`.
 
 ---

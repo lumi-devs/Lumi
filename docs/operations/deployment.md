@@ -16,7 +16,7 @@ This guide covers running Lumi v2 in production with Docker Compose, Nix, or sys
 
 1. Copy `.env.example` to `.env` and configure required secrets:
    - `BOT_TOKEN` — Discord bot token
-   - `OWNER_IDS` — Comma-separated Discord user IDs for bot owners
+   - `OWNER_IDS` — Optional comma-separated Discord user IDs for additional bot owners (the Discord application owner(s) are auto-detected at startup)
    - `POSTGRES_PASSWORD`, `REDIS_PASSWORD`
    - `RPC_INTERNAL_TOKEN` — Shared bearer secret between bot RPC (`:8091`) and dashboard
 2. Pin `LUMI_TAG` to a release tag in `.env` (avoid floating `latest` in production).

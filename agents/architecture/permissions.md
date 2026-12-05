@@ -30,7 +30,7 @@ assigned to roles/channels (users only).
 for one user, channel, and member. Tiers run in this order and the first
 decisive tier wins:
 
-1. **owner** — `OWNER_IDS` or the guild owner. Always allows.
+1. **owner** — `OWNER_IDS`, Discord application owner(s) (auto-detected via `setApplicationOwnerIds`), or the guild owner. Always allows.
 2. **manager** — `Administrator` or `ManageGuild` when `enforcePermits` is off.
 3. **custom:user** — permits assigned to the user.
 4. **custom:channel** — permits assigned to the current channel.

@@ -34,15 +34,16 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 - **Addons are untrusted.** Install with validation, path checks, and atomic switches.
   - Banned imports in addons/modules (enforced by Biome `noRestrictedImports` in `modules/**/*.ts`): `@prisma/client`, `@lumi/db`, `@lumi/cache`, `@lumi/redis`, `ioredis`; addons must also never import `@lumi/module-runtime` or `@lumi/downloader`.
   - Addon npm deps live in `manifest.json` `requirements` and install with `bun add --production --ignore-scripts --no-save` (registry semver ranges only).
-  - Discovery under `data/addons/` is strictly flat (depth 1 direct child directories only); `..` traversal is banned.
+  - Discovery under `data/addons/` is strictly flat (depth 1 direct child directories only; symlinks are skipped); `..` traversal is banned.
 - **Command & component permission gates:**
   - Declare `botPermissions`, `userPermissions`, `requiredPermit`, `requiresAdmin`, `ownerOnly`, `guildOnly`, `cooldownSeconds`, `concurrency` on `CommandDefinition` for pre-execution enforcement in `src/core/dispatch.ts` and `src/core/prefix.ts`.
+  - Bot owners are resolved from `OWNER_IDS` plus the Discord application owner(s) auto-detected via `setApplicationOwnerIds` in `src/core/clientEvents.ts`.
   - Moderation and role mutations must check role hierarchy and bot permissions via `@lumi/module-kit` helpers (`canManageMember`, `canManageRole`, `resolveManageableRole`, `findMissingPermissions`, `hasPermitAccess`).
 
 ### UI, DB, and Cache
 
 - **Components V2 only (`@lumi/ui`):** **Never use `EmbedBuilder` or pass `embeds:`** to Discord API calls. All user-facing replies use `makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard`, `makeWarningCard` with `MessageFlags.IsComponentsV2`, or `ephemeralCard()`.
-- **Database:** PostgreSQL via Prisma with versioned migrations only (never idempotent DDL).
+- **Database:** PostgreSQL via Prisma with versioned migrations only (never idempotent DDL). `module_data.target_id` is `VARCHAR(191)` to support composite target keys.
 - **Redis & Cache:** Single Redis endpoint (no Cluster/Sentinel). Multi-replica consistency via exact-key pub/sub invalidation. Every cache read requires an explicit namespace; never derive metrics labels from key segments.
 
 ---

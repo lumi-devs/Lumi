@@ -9,6 +9,33 @@ import { Connectors, type Node, type Player, Shoukaku } from "shoukaku";
 let shoukakuInstance: Shoukaku | null = null;
 
 const nodeUrlMap = new Map<string, string>();
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearReconnectTimer(name: string): void {
+  const timer = reconnectTimers.get(name);
+  if (timer) {
+    clearTimeout(timer);
+    reconnectTimers.delete(name);
+  }
+}
+
+function scheduleReconnect(name: string, delayMs = 15_000): void {
+  if (!shoukakuInstance || reconnectTimers.has(name)) return;
+  const timer = setTimeout(() => {
+    reconnectTimers.delete(name);
+    if (!shoukakuInstance) return;
+    const node = shoukakuInstance.nodes.get(name);
+    if (!node || node.state === 1 || node.state === 0) return;
+    void node.connect().catch((err: unknown) => {
+      console.warn(
+        `[shoukaku] Node "${name}" reconnect attempt failed:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    });
+  }, delayMs);
+  timer.unref();
+  reconnectTimers.set(name, timer);
+}
 
 export function isLavalinkAvailable(): boolean {
   if (!shoukakuInstance) return false;
@@ -49,6 +76,7 @@ export function initLavalink(
   );
 
   shoukakuInstance.on("ready", (name) => {
+    clearReconnectTimer(name);
     console.log(
       `[shoukaku] Node "${name}" connected at ${nodeUrlMap.get(name) ?? "unknown"}`,
     );
@@ -56,8 +84,9 @@ export function initLavalink(
 
   shoukakuInstance.on("disconnect", (name, count) => {
     console.warn(
-      `[shoukaku] Node "${name}" disconnected. Reconnects left: ${count}`,
+      `[shoukaku] Node "${name}" disconnected. Players moved: ${count}`,
     );
+    scheduleReconnect(name);
   });
 
   shoukakuInstance.on("error", (name, error) => {
@@ -102,6 +131,11 @@ export function getShoukakuPlayer(guildId: string): Player | null {
 }
 
 export function destroyLavalink(): void {
+  for (const timer of reconnectTimers.values()) {
+    clearTimeout(timer);
+  }
+  reconnectTimers.clear();
+  nodeUrlMap.clear();
   if (!shoukakuInstance) return;
   for (const node of shoukakuInstance.nodes.values()) {
     node.disconnect(1000, "Module unloaded");

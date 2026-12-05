@@ -21,7 +21,7 @@ Lumi runs as a single Bun process (gateway + HTTP RPC + scheduler) on **Bun 1.4.
 1. **Create `.env`:**
    ```bash
    cp .env.example .env
-   # Bot: BOT_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
+   # Bot: BOT_TOKEN, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN (OWNER_IDS optional; app owner is auto-detected)
    # Dashboard: DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET
    ```
 2. **Pull the prebuilt images:**
@@ -179,11 +179,11 @@ Docker Compose also reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD` (keep in sync wi
 
 ### Add-ons
 
-Manage addons in `data/addons/`:
+Manage addons in `data/addons/` (in production, copy addon directories into `data/addons/` rather than symlinking, as the loader skips symlinks):
 
 ```bash
 bun run addon:create <name>    # scaffold a new addon
-bun run addon:link <path>      # link a local addon into data/addons/
+bun run addon:link <path>      # link a local addon into data/addons/ (dev only)
 bun run addon:unlink <name>    # unlink an addon
 bun run addon:validate <path>  # validate manifest.json and static security rules
 ```
