@@ -58,8 +58,10 @@
   <a
     class="button secondary"
     class:small={size}
-    href="/guilds/{data.guild.id}/modules/{module.name}">Configure</a
+    href="/guilds/{data.guild.id}/modules/{module.name}"
   >
+    Configure
+  </a>
 {/snippet}
 
 <h2>Modules</h2>
@@ -105,8 +107,10 @@
               class="badge {enabledTotal === group.modules.length &&
               group.modules.length > 0
                 ? 'on'
-                : 'off'}">{enabledTotal}/{group.modules.length} enabled</span
+                : 'off'}"
             >
+              {enabledTotal}/{group.modules.length} enabled
+            </span>
           </h3>
         </div>
       </div>
@@ -131,9 +135,9 @@
                   </div>
                 </td>
                 <td>
-                  <span class="badge {moduleEnabled(module) ? 'on' : 'off'}"
-                    >{moduleEnabled(module) ? "Enabled" : "Disabled"}</span
-                  >
+                  <span class="badge {moduleEnabled(module) ? 'on' : 'off'}">
+                    {moduleEnabled(module) ? "Enabled" : "Disabled"}
+                  </span>
                 </td>
                 <td>
                   <div class="actions">
@@ -171,9 +175,9 @@
             <tr>
               <td><code>{module.name}</code></td>
               <td>
-                <span class="badge {module.enabled ? 'on' : 'off'}"
-                  >{module.enabled ? "enabled" : "disabled"}</span
-                >
+                <span class="badge {module.enabled ? 'on' : 'off'}">
+                  {module.enabled ? "enabled" : "disabled"}
+                </span>
               </td>
               <td>
                 <ConfirmForm

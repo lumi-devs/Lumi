@@ -36,10 +36,13 @@ export class DistributedScheduler {
     try {
       parseCron(job.cron);
     } catch (error) {
-      logger.error(`Scheduler job "${job.name}" has an invalid cron expression`, {
-        cron: job.cron,
-        error,
-      });
+      logger.error(
+        `Scheduler job "${job.name}" has an invalid cron expression`,
+        {
+          cron: job.cron,
+          error,
+        },
+      );
       return;
     }
 

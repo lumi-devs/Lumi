@@ -309,7 +309,9 @@ function createInMemoryNamespacedCache(): NamespacedCache<unknown> {
       if (missing.length > 0) {
         const loaded = await batchLoader(missing);
         const entries =
-          loaded instanceof Map ? [...loaded.entries()] : Object.entries(loaded);
+          loaded instanceof Map
+            ? [...loaded.entries()]
+            : Object.entries(loaded);
         for (const [k, v] of entries) {
           result[k] = v;
           await cache.set(k, v, ttlMs);
@@ -436,11 +438,7 @@ function createInMemoryCacheFacade(): CacheFacade {
       const raw = getStringSync(key);
       const current = raw !== null ? Number(raw) : 0;
       const next = (Number.isFinite(current) ? current : 0) + amount;
-      await facade.setString(
-        key,
-        String(next),
-        ttlMs > 0 ? ttlMs : undefined,
-      );
+      await facade.setString(key, String(next), ttlMs > 0 ? ttlMs : undefined);
       return next;
     },
     async sAdd(key: string, members: string | readonly string[]) {
@@ -506,11 +504,10 @@ function createNoopLogger(): Logger {
   return logger;
 }
 
-export interface MockModuleServicesOverrides
-  extends Omit<
-    Partial<ModuleServices>,
-    "helpers" | "observability" | "modules" | "moduleConfig" | "client"
-  > {
+export interface MockModuleServicesOverrides extends Omit<
+  Partial<ModuleServices>,
+  "helpers" | "observability" | "modules" | "moduleConfig" | "client"
+> {
   helpers?: Partial<DbHelpers> & {
     cache?: Partial<CacheFacade>;
     moduleData?: Partial<MockModuleDataHelper>;

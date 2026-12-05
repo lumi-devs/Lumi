@@ -176,7 +176,10 @@ const serverinfoDef: CommandDefinition = {
     if (!interaction.guild) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Server Only", "This command can only be used in a server."),
+          makeErrorCard(
+            "Server Only",
+            "This command can only be used in a server.",
+          ),
         ),
       );
       return;

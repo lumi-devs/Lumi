@@ -39,7 +39,6 @@ import {
   writeModuleConfig,
 } from "./moduleSettings.js";
 import { adminRegistry } from "./registry.js";
-import "./contributions.js";
 
 function pageNumber(raw: string | undefined): number {
   return Number(raw) || 0;
@@ -61,7 +60,6 @@ export async function toggleModule(
   else await services.moduleManager.enable(guildId, moduleName);
   return wasEnabled;
 }
-
 
 export async function handleModuleAction(
   interaction: ButtonInteraction | AnySelectMenuInteraction,

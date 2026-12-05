@@ -26,13 +26,15 @@ function makeRedisMock(store = new Map<string, string>()) {
         return "OK";
       }),
       del: vi.fn(async (key: string) => (store.delete(key) ? 1 : 0)),
-      eval: vi.fn(async (_script: string, _numKeys: number, key: string, arg: string) => {
-        if (store.get(key) === arg) {
-          store.delete(key);
-          return 1;
-        }
-        return 0;
-      }),
+      eval: vi.fn(
+        async (_script: string, _numKeys: number, key: string, arg: string) => {
+          if (store.get(key) === arg) {
+            store.delete(key);
+            return 1;
+          }
+          return 0;
+        },
+      ),
     } as any,
   };
 }
@@ -113,7 +115,11 @@ function makeVoiceChannel(
   id: string,
   name: string,
   channels: Map<string, any>,
-  options: { userLimit?: number; bitrate?: number; members?: Map<string, any> } = {},
+  options: {
+    userLimit?: number;
+    bitrate?: number;
+    members?: Map<string, any>;
+  } = {},
 ) {
   const channel: any = {
     id,

@@ -121,10 +121,7 @@ describe("ModuleLoader lifecycle", () => {
       fakeServices(),
     );
 
-    expect(loaded.map((m) => m.manifest.name)).toEqual([
-      "base",
-      "missing-dep",
-    ]);
+    expect(loaded.map((m) => m.manifest.name)).toEqual(["base", "missing-dep"]);
   });
 
   it("unloads transitive dependents in reverse topological order", async () => {

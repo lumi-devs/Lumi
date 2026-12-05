@@ -29,7 +29,6 @@ import {
   panelOptions,
 } from "./common.js";
 import { adminRegistry } from "./registry.js";
-import "./contributions.js";
 import { fieldPages } from "./configFields.js";
 import { escalationSummary, renderEscalationEditor } from "./escalation.js";
 

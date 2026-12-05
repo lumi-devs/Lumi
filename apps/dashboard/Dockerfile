@@ -5,7 +5,6 @@ WORKDIR /app
 COPY package.json bunfig.toml bun.lock prisma.config.ts ./
 COPY scripts/sync-prisma.ts ./scripts/
 COPY packages/ ./packages/
-COPY modules/shared/ ./modules/shared/
 COPY apps/dashboard/package.json ./apps/dashboard/
 
 RUN bun install --frozen-lockfile --ignore-scripts
@@ -22,7 +21,6 @@ WORKDIR /app
 COPY package.json bunfig.toml bun.lock prisma.config.ts ./
 COPY scripts/sync-prisma.ts ./scripts/
 COPY packages/ ./packages/
-COPY modules/shared/ ./modules/shared/
 COPY apps/dashboard/package.json ./apps/dashboard/
 
 RUN bun install --frozen-lockfile --production --ignore-scripts

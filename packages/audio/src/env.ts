@@ -57,15 +57,15 @@ function parseAudioNodes(
 
   for (const [idx, entry] of entries.entries()) {
     const atIdx = entry.indexOf("@");
-    const name =
-      atIdx > 0 ? entry.slice(0, atIdx).trim() : `node-${idx + 1}`;
+    const name = atIdx > 0 ? entry.slice(0, atIdx).trim() : `node-${idx + 1}`;
     const rest = atIdx >= 0 ? entry.slice(atIdx + 1) : entry;
     const [rawHost, rawPort, rawPassword, rawSecure] = rest.split(":");
     const host = rawHost?.trim();
     if (!host) continue;
 
     const parsedPort = Number.parseInt(rawPort ?? "2333", 10);
-    const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 2333;
+    const port =
+      Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 2333;
     const key = `${host}:${port}`;
     if (seen.has(key)) continue;
 
@@ -92,7 +92,8 @@ export function resolveAudioEnv(
   const parsedPort = Number.parseInt(env.LAVALINK_PORT ?? "2333", 10);
   const managed = parseBool(env.AUTO_START_LOCAL_AUDIO_SERVER, false);
   const host = env.LAVALINK_HOST?.trim() || "127.0.0.1";
-  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 2333;
+  const port =
+    Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 2333;
   const password = env.LAVALINK_PASSWORD || "youshallnotpass";
   const secure = parseBool(env.LAVALINK_SECURE, false);
 

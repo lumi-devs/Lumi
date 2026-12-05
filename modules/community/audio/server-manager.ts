@@ -19,17 +19,14 @@ const LAVALINK_JAR_URL =
   "https://github.com/lavalink-devs/Lavalink/releases/latest/download/Lavalink.jar";
 const NODELINK_REPO_URL = "https://github.com/PerformanC/NodeLink.git";
 
-function runCommand(
-  cmd: string,
-  args: string[],
-  cwd: string,
-): Promise<void> {
+function runCommand(cmd: string, args: string[], cwd: string): Promise<void> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(cmd, args, { cwd, stdio: "ignore" });
     child.once("error", reject);
     child.once("exit", (code) => {
       if (code === 0) resolvePromise();
-      else reject(new Error(`${cmd} ${args.join(" ")} exited with code ${code}`));
+      else
+        reject(new Error(`${cmd} ${args.join(" ")} exited with code ${code}`));
     });
   });
 }
@@ -129,7 +126,11 @@ export class AudioServerManager {
 
     this.process = spawn(
       "node",
-      ["--dns-result-order=ipv4first", "--experimental-strip-types", "src/index.ts"],
+      [
+        "--dns-result-order=ipv4first",
+        "--experimental-strip-types",
+        "src/index.ts",
+      ],
       { cwd: dir, stdio: "ignore" },
     );
   }

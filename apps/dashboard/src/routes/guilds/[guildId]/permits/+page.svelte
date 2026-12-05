@@ -39,21 +39,23 @@
             <tr>
               <td>{permit.number}</td>
               <td>
-                <a href="/guilds/{data.guild.id}/permits/{permit.id}"
-                  >{permit.name}</a
-                >
+                <a href="/guilds/{data.guild.id}/permits/{permit.id}">
+                  {permit.name}
+                </a>
                 {#if permit.builtin}<span class="badge">built-in</span>{/if}
               </td>
               <td>
-                <span class="badge {permit.polarity === 'Deny' ? 'warn' : 'on'}"
-                  >{permit.polarity}</span
+                <span
+                  class="badge {permit.polarity === 'Deny' ? 'warn' : 'on'}"
                 >
+                  {permit.polarity}
+                </span>
               </td>
               <td><code>{permit.nodes.join(", ")}</code></td>
               <td>{permit.assignments}</td>
-              <td
-                >{permit.expiresAt ? formatDate(permit.expiresAt) : "Never"}</td
-              >
+              <td>
+                {permit.expiresAt ? formatDate(permit.expiresAt) : "Never"}
+              </td>
             </tr>
           {/each}
         </tbody>
@@ -120,9 +122,9 @@
       </div>
     </div>
     <div class="actions" style="margin-top:1rem">
-      <button type="submit" disabled={selectedNodes.length === 0}
-        >Create permit</button
-      >
+      <button type="submit" disabled={selectedNodes.length === 0}>
+        Create permit
+      </button>
     </div>
   </form>
 </div>

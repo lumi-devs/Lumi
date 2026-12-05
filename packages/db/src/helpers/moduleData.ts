@@ -57,9 +57,12 @@ function l1Key(
   return `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:${key.length}:${key}`;
 }
 
-function parseL1Key(
-  memKey: string,
-): { guildId: string; moduleName: string; targetId: string; key: string } | null {
+function parseL1Key(memKey: string): {
+  guildId: string;
+  moduleName: string;
+  targetId: string;
+  key: string;
+} | null {
   const segments: string[] = [];
   let pos = 0;
   for (let i = 0; i < 4; i++) {
@@ -316,7 +319,10 @@ export function createModuleDataHelpers(ctx: DbContext) {
             const val = cached.hit ? (cached.value ?? null) : null;
             const remainingTtlMs =
               cached.expiresAtMs !== undefined
-                ? Math.max(1, Math.min(L1TtlMs, cached.expiresAtMs - Date.now()))
+                ? Math.max(
+                    1,
+                    Math.min(L1TtlMs, cached.expiresAtMs - Date.now()),
+                  )
                 : L1TtlMs;
             if (inflight.get(memKey) === flight.promise) {
               l1Set(memKey, {
@@ -706,7 +712,10 @@ export function createModuleDataHelpers(ctx: DbContext) {
         }
         invalidateL1Key(guildId, moduleName, targetId, key);
         await dropCache(guildId, moduleName, targetId, [key]);
-        if (taken.expiresAt !== null && taken.expiresAt.getTime() <= Date.now()) {
+        if (
+          taken.expiresAt !== null &&
+          taken.expiresAt.getTime() <= Date.now()
+        ) {
           return null;
         }
         return taken.value as T;
@@ -901,7 +910,9 @@ export function createModuleDataHelpers(ctx: DbContext) {
       options?: ModuleDataSetOptions,
     ): Promise<number> {
       if (!Number.isFinite(delta)) {
-        throw new RangeError(`incr delta must be a finite number, got ${delta}`);
+        throw new RangeError(
+          `incr delta must be a finite number, got ${delta}`,
+        );
       }
       if (options?.ttlMs !== undefined && !Number.isFinite(options.ttlMs)) {
         throw new RangeError(

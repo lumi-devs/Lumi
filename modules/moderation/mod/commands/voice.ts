@@ -13,11 +13,7 @@ import {
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import { ModerationModuleName } from "../constants.js";
-import {
-  getCaseLink,
-  getReason,
-  resolveModerationTarget,
-} from "../helpers.js";
+import { getCaseLink, getReason, resolveModerationTarget } from "../helpers.js";
 
 const MaxTimeoutMs = 2_147_483_647;
 const VoiceMuteExpiryKey = "vcmute-expiry";

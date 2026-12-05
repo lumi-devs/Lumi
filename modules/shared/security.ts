@@ -210,10 +210,7 @@ async function applyQuarantineRoles(
     .set(targetRoles, reason)
     .then(async () => {
       await services.helpers.cache
-        .setString(
-          quarantineCacheKey(member.guild.id, member.id),
-          "true",
-        )
+        .setString(quarantineCacheKey(member.guild.id, member.id), "true")
         .catch(() => undefined);
       return true;
     })

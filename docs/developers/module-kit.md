@@ -17,23 +17,23 @@ export type Disposer = () => void | Promise<void>;
 export function defineModule<T extends ModuleDefinition>(def: T): T;
 ```
 
-| Field | Type | Notes |
-| :--- | :--- | :--- |
-| `name`, `displayName`, `emoji`, `description`, `version` | `string` | Required metadata. |
-| `config` | `unknown` | Module config schema/fields. |
-| `commands` | `readonly CommandDefinition[]` | Slash and prefix commands (`src/core/dispatch.ts`, `src/core/prefix.ts`). |
-| `components` | `readonly ComponentHandlerDefinition[]` | Declarative button, select menu, and modal handlers. |
-| `rpcRoutes` | `readonly ModuleRpcRoute[]` | HTTP RPC routes mounted while the module is loaded. |
-| `listeners` | `readonly ListenerDefinition[]` | Discord.js event listeners (`event`, `handler`, `once`). |
-| `tasks` | `readonly TaskDefinition[]` | Distributed cron jobs (`name`, `cron`, `handler`, `timezone`). |
-| `permitNodes` | `readonly string[]` | Custom permit nodes exposed via `GET /api/v1/permits/nodes`. |
-| `dataLifecycle` | `ModuleDataLifecycle` | Optional GDPR `exportUserData` / `deleteUserData` hooks. |
-| `dependencies` | `Readonly<Record<string, string>>` | Module dependency version constraints. |
-| `requirements`, `conflicts` | `readonly string[]` | Required or conflicting module names. |
-| `onLoad(services)` | `(services: ModuleServices) => Promise<Disposer[]>` | Runs on load; returned disposers run in reverse/cleanup order on unload. |
-| `onUnload(services)` | `(services: ModuleServices) => Promise<void>` | Runs on unload after disposers finish. |
-| `onReady(services)` | `(services: ModuleServices) => Promise<void>` | Optional; runs once the Discord client is ready. |
-| `onCommandError(error, interaction, services)` | `(...) => Promise<boolean>` | Optional; return `true` to suppress default error handling. |
+| Field                                                    | Type                                                | Notes                                                                     |
+| :------------------------------------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------ |
+| `name`, `displayName`, `emoji`, `description`, `version` | `string`                                            | Required metadata.                                                        |
+| `config`                                                 | `unknown`                                           | Module config schema/fields.                                              |
+| `commands`                                               | `readonly CommandDefinition[]`                      | Slash and prefix commands (`src/core/dispatch.ts`, `src/core/prefix.ts`). |
+| `components`                                             | `readonly ComponentHandlerDefinition[]`             | Declarative button, select menu, and modal handlers.                      |
+| `rpcRoutes`                                              | `readonly ModuleRpcRoute[]`                         | HTTP RPC routes mounted while the module is loaded.                       |
+| `listeners`                                              | `readonly ListenerDefinition[]`                     | Discord.js event listeners (`event`, `handler`, `once`).                  |
+| `tasks`                                                  | `readonly TaskDefinition[]`                         | Distributed cron jobs (`name`, `cron`, `handler`, `timezone`).            |
+| `permitNodes`                                            | `readonly string[]`                                 | Custom permit nodes exposed via `GET /api/v1/permits/nodes`.              |
+| `dataLifecycle`                                          | `ModuleDataLifecycle`                               | Optional GDPR `exportUserData` / `deleteUserData` hooks.                  |
+| `dependencies`                                           | `Readonly<Record<string, string>>`                  | Module dependency version constraints.                                    |
+| `requirements`, `conflicts`                              | `readonly string[]`                                 | Required or conflicting module names.                                     |
+| `onLoad(services)`                                       | `(services: ModuleServices) => Promise<Disposer[]>` | Runs on load; returned disposers run in reverse/cleanup order on unload.  |
+| `onUnload(services)`                                     | `(services: ModuleServices) => Promise<void>`       | Runs on unload after disposers finish.                                    |
+| `onReady(services)`                                      | `(services: ModuleServices) => Promise<void>`       | Optional; runs once the Discord client is ready.                          |
+| `onCommandError(error, interaction, services)`           | `(...) => Promise<boolean>`                         | Optional; return `true` to suppress default error handling.               |
 
 ---
 
@@ -91,13 +91,13 @@ clear(): Promise<number>
 
 ## 3. `ModuleServices` Extension Points
 
-| Service | Type | Contract |
-| :--- | :--- | :--- |
-| `services.cache` | `NamespacedCache<unknown>` | Module-namespaced L1+L2 cache (`get`, `has`, `getOrLoad`, `getMany`, `getManyOrLoad`, `set`, `setMany`, `delete`, `clear`, `onInvalidate`, `namespace`). |
-| `services.paths` | `ModulePaths` | Module-scoped filesystem paths (`dataDir`, optional `bundledDir`, `resolveData(...parts)`). |
-| `services.capabilities` | `ModuleCapabilityRegistry` | Cross-module registry (`provide<T>(name, api, version?): () => void`, `get<T>(name): T | undefined`, `has(name): boolean`). Provided capabilities are auto-removed on unload. |
-| `services.modlog` | `ModuleModlogService` | `registerCaseType(def)` and `createCase(input): Promise<ModlogCaseRecord | null>`. |
-| `services.rpc` | `ModuleRpcService` | `registerRoute(route): () => void` for imperative HTTP RPC routes (auto-cleaned on unload), alongside declarative `rpcRoutes`. |
+| Service                 | Type                       | Contract                                                                                                                                                 |
+| :---------------------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services.cache`        | `NamespacedCache<unknown>` | Module-namespaced L1+L2 cache (`get`, `has`, `getOrLoad`, `getMany`, `getManyOrLoad`, `set`, `setMany`, `delete`, `clear`, `onInvalidate`, `namespace`). |
+| `services.paths`        | `ModulePaths`              | Module-scoped filesystem paths (`dataDir`, optional `bundledDir`, `resolveData(...parts)`).                                                              |
+| `services.capabilities` | `ModuleCapabilityRegistry` | Cross-module registry (`provide<T>(name, api, version?): () => void`, `get<T>(name): T                                                                   | undefined`, `has(name): boolean`). Provided capabilities are auto-removed on unload. |
+| `services.modlog`       | `ModuleModlogService`      | `registerCaseType(def)` and `createCase(input): Promise<ModlogCaseRecord                                                                                 | null>`.                                                                              |
+| `services.rpc`          | `ModuleRpcService`         | `registerRoute(route): () => void` for imperative HTTP RPC routes (auto-cleaned on unload), alongside declarative `rpcRoutes`.                           |
 
 ---
 
@@ -116,7 +116,7 @@ components: [
       // MessageComponentInteraction | ModalSubmitInteraction
     },
   },
-]
+];
 ```
 
 `ComponentHandlerDefinition` fields: `customIdPrefix`, `customIdPattern`, `guildOnly`, `requiresAdmin`, `ownerOnly`, `requiredPermit`, `botPermissions`, `userPermissions`, `cooldownSeconds`, `handler`.

@@ -6,7 +6,6 @@
   type Menu = (typeof data.menus)[number];
   type Category = (typeof data.categories)[number];
 
-
   function lines(value: unknown): string {
     return Array.isArray(value) ? value.join("\n") : "";
   }
@@ -43,11 +42,12 @@
           <option
             value="multiple"
             selected={(menu?.mode ?? "multiple") === "multiple"}
-            >Multiple</option
           >
-          <option value="single" selected={menu?.mode === "single"}
-            >Single</option
-          >
+            Multiple
+          </option>
+          <option value="single" selected={menu?.mode === "single"}>
+            Single
+          </option>
         </select>
       </div>
       <div class="field">
@@ -62,9 +62,9 @@
         />
       </div>
       <div class="field">
-        <label for="{uid}-temp-duration"
-          >Temp role duration (seconds, optional)</label
-        >
+        <label for="{uid}-temp-duration">
+          Temp role duration (seconds, optional)
+        </label>
         <input
           id="{uid}-temp-duration"
           name="tempDurationSeconds"
@@ -155,8 +155,9 @@
             <option
               value={priority}
               selected={(category?.defaultPriority ?? "normal") === priority}
-              >{priority}</option
             >
+              {priority}
+            </option>
           {/each}
         </select>
       </div>
@@ -208,9 +209,9 @@
         <textarea id="{uid}-required-roles" name="requiredRoleIds"
           >{lines(category?.requiredRoleIds ?? [])}</textarea
         >
-        <span class="hint"
-          >Roles a member needs before opening this category.</span
-        >
+        <span class="hint">
+          Roles a member needs before opening this category.
+        </span>
       </div>
       <div class="field full">
         <label for="{uid}-opening-message">Opening message</label>
@@ -219,9 +220,9 @@
           name="openingMessage"
           maxlength="2000">{category?.openingMessage ?? ""}</textarea
         >
-        <span class="hint"
-          >Shown at the top of every new ticket in this category.</span
-        >
+        <span class="hint">
+          Shown at the top of every new ticket in this category.
+        </span>
       </div>
       <div class="field">
         <label for="{uid}-cooldown">Cooldown (seconds)</label>
@@ -256,9 +257,9 @@
           max="500"
           value={category?.totalLimit ?? 0}
         />
-        <span class="hint"
-          >0 means unlimited open tickets in this category.</span
-        >
+        <span class="hint">
+          0 means unlimited open tickets in this category.
+        </span>
       </div>
       <div class="field">
         <label style="display:flex;gap:0.5rem;align-items:center">
@@ -283,15 +284,15 @@
         <textarea id="{uid}-questions" name="questions"
           >{questionsText(category?.questions ?? [])}</textarea
         >
-        <span class="hint"
-          >One text question per line, or paste a JSON array for menu questions.</span
-        >
+        <span class="hint">
+          One text question per line, or paste a JSON array for menu questions.
+        </span>
       </div>
     </div>
     <div class="actions" style="margin-top:0.8rem">
-      <button type="submit"
-        >{category ? "Save category" : "Create category"}</button
-      >
+      <button type="submit">
+        {category ? "Save category" : "Create category"}
+      </button>
     </div>
   </form>
 {/snippet}
@@ -448,9 +449,9 @@
         <div class="actions" style="justify-content:space-between">
           <div>
             <strong>{category.emoji ?? ""} {category.name}</strong>
-            <span class="badge {category.enabled ? 'on' : 'off'}"
-              >{category.enabled ? "Enabled" : "Disabled"}</span
-            >
+            <span class="badge {category.enabled ? 'on' : 'off'}">
+              {category.enabled ? "Enabled" : "Disabled"}
+            </span>
             <div class="muted">
               {category.description || "No description"} · priority
               {category.defaultPriority}

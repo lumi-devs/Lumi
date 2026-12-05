@@ -54,7 +54,6 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     }
   }
 
-
   async function syncModules(guildId: string): Promise<void> {
     const rows = await prisma.guildModule.findMany({ where: { guildId } });
 

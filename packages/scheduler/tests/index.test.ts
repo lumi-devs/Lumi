@@ -54,7 +54,9 @@ describe("@lumi/scheduler — DistributedScheduler", () => {
   });
 
   it("rejects invalid cron expressions", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
     scheduler.register({
       name: "bad-cron",
       cron: "invalid cron",
@@ -127,7 +129,9 @@ describe("@lumi/scheduler — DistributedScheduler", () => {
 
   it("handles job handler errors gracefully", async () => {
     const handler = vi.fn().mockRejectedValue(new Error("handler failed"));
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
 
     scheduler.register({
       name: "error-job",
@@ -234,7 +238,9 @@ describe("@lumi/scheduler — DistributedScheduler", () => {
   });
 
   it("validates cron on register", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
     scheduler.register({
       name: "bad-job",
       cron: "not a cron",

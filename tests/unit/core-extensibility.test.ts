@@ -133,7 +133,10 @@ function baseBotServices(overrides: Record<string, unknown> = {}): BotServices {
 describe("RpcRouteRegistry & createRpcRouter", () => {
   it("dispatches dynamic module routes with params and removes them on removeModule", async () => {
     const rpcRegistry = new RpcRouteRegistry();
-    const services = servicesForModule(baseBotServices({ rpcRegistry }), "audio");
+    const services = servicesForModule(
+      baseBotServices({ rpcRegistry }),
+      "audio",
+    );
     services.rpc!.registerRoute({
       path: "/api/v1/guilds/:guildId/audio",
       method: "GET",
@@ -143,9 +146,16 @@ describe("RpcRouteRegistry & createRpcRouter", () => {
     });
 
     const router = createRpcRouter({
-      client: { user: { tag: "Lumi" }, guilds: { cache: new Map() }, users: { cache: new Map() }, isReady: () => true } as never,
+      client: {
+        user: { tag: "Lumi" },
+        guilds: { cache: new Map() },
+        users: { cache: new Map() },
+        isReady: () => true,
+      } as never,
       prisma: {} as never,
-      healthMonitor: { runChecks: async () => ({ healthy: true, results: [] }) } as never,
+      healthMonitor: {
+        runChecks: async () => ({ healthy: true, results: [] }),
+      } as never,
       moduleLoader: { listGlobal: () => [], isEnabled: () => true } as never,
       addons: {} as never,
       permits: {} as never,
@@ -157,7 +167,10 @@ describe("RpcRouteRegistry & createRpcRouter", () => {
     });
 
     const unauthOut = makeRes();
-    await router(makeReq("GET", "/api/v1/guilds/123456789012345678/audio"), unauthOut.res);
+    await router(
+      makeReq("GET", "/api/v1/guilds/123456789012345678/audio"),
+      unauthOut.res,
+    );
     expect(unauthOut.status()).toBe(401);
 
     const wrongMethodOut = makeRes();
@@ -210,9 +223,9 @@ describe("servicesForModule", () => {
     expect(modServices.paths?.resolveData("sub", "file.json")).toContain(
       "data/modules/my-mod/sub/file.json",
     );
-    expect(() => modServices.paths?.resolveData("..", "..", "etc", "passwd")).toThrow(
-      /Path traversal/,
-    );
+    expect(() =>
+      modServices.paths?.resolveData("..", "..", "etc", "passwd"),
+    ).toThrow(/Path traversal/);
 
     modServices.capabilities!.provide("my-api", { ping: () => "pong" });
     expect(capabilities.has("my-api")).toBe(true);

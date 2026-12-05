@@ -377,8 +377,7 @@ async function handleMemberPick(
     if (target) {
       const disconnectOk = await runDiscordMutation(
         interaction,
-        () =>
-          target.voice.disconnect("Blocked from the temporary channel"),
+        () => target.voice.disconnect("Blocked from the temporary channel"),
         `Blocked <@${targetId}>, but could not disconnect them.`,
       );
       if (!disconnectOk) return;
@@ -511,7 +510,11 @@ async function handlePanelInteraction(
     const managed = await loadManaged(interaction, services, renameBtnId);
     if (!managed) return;
     if (!(await assertOwnerOrManage(interaction, managed))) return;
-    await openRenameModal(interaction, managed.channel.id, managed.channel.name);
+    await openRenameModal(
+      interaction,
+      managed.channel.id,
+      managed.channel.name,
+    );
     return;
   }
 

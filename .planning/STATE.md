@@ -37,24 +37,26 @@ Progress: [░░░░░░░░░░] 0%
 ## Performance Metrics
 
 **Velocity:**
+
 - Total plans completed: 0
 - Average duration: 0 min
 - Total execution time: 0 hours
 
 **By Phase:**
 
-| Phase | Plans | Total | Avg/Plan |
-|-------|-------|-------|----------|
-| 1. Core Architectural Decoupling | 0/2 | - | - |
-| 2. Cache Overhaul & Resilience | 0/2 | - | - |
-| 3. Command Context Unification | 0/2 | - | - |
-| 4. Dashboard RPC Convergence | 0/2 | - | - |
-| 5. Audio Subsystem Resilience | 0/1 | - | - |
+| Phase                            | Plans | Total | Avg/Plan |
+| -------------------------------- | ----- | ----- | -------- |
+| 1. Core Architectural Decoupling | 0/2   | -     | -        |
+| 2. Cache Overhaul & Resilience   | 0/2   | -     | -        |
+| 3. Command Context Unification   | 0/2   | -     | -        |
+| 4. Dashboard RPC Convergence     | 0/2   | -     | -        |
+| 5. Audio Subsystem Resilience    | 0/1   | -     | -        |
 
 **Recent Trend:**
+
 - Trend: Stable
 
-*Updated after each plan completion*
+_Updated after each plan completion_
 
 ## Accumulated Context
 
@@ -78,8 +80,8 @@ None yet.
 Items acknowledged and deferred at milestone close, most recent first:
 
 | Category | Item | Status | Deferred At | Milestone |
-|----------|------|--------|-------------|-----------|
-| *(none)* | | | | |
+| -------- | ---- | ------ | ----------- | --------- |
+| _(none)_ |      |        |             |           |
 
 ## Session Continuity
 

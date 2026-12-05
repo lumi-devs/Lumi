@@ -106,8 +106,11 @@
     <p class="muted">No settings stored yet.</p>
   {:else}
     <p>
-      {#each data.settingsKeys as key, index (key)}<code>{key}</code
-        >{#if index < data.settingsKeys.length - 1}<span>, </span>{/if}{/each}
+      {#each data.settingsKeys as key, index (key)}<code>
+          {key}
+        </code>{#if index < data.settingsKeys.length - 1}<span>
+            ,
+          </span>{/if}{/each}
     </p>
   {/if}
 </div>

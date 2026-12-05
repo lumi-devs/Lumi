@@ -3,6 +3,7 @@
 ## Executive Summary
 
 Skyra is a sophisticated Discord bot built on **Sapphire Framework** (TypeScript) with a Bun monorepo structure. It demonstrates production-grade patterns for:
+
 - **Worker thread pools** for CPU-intensive tasks (regex filtering, confusables removal)
 - **Per-guild serialization** via `@sapphire/async-queue` for settings writes
 - **Derived cache with automatic invalidation** (`SettingsContext`)
@@ -15,6 +16,7 @@ Skyra is a sophisticated Discord bot built on **Sapphire Framework** (TypeScript
 ## 1. Worker Thread Pool for CPU-Heavy Tasks
 
 ### Files
+
 - `src/lib/moderation/workers/WorkerManager.ts`
 - `src/lib/moderation/workers/WorkerHandler.ts`
 - `src/lib/moderation/workers/worker.mjs`
@@ -27,7 +29,7 @@ Skyra is a sophisticated Discord bot built on **Sapphire Framework** (TypeScript
 export class WorkerManager {
   public readonly workers: WorkerHandler[] = [];
 
-  public constructor(count = envParseInteger('WORKER_COUNT', cpus().length)) {
+  public constructor(count = envParseInteger("WORKER_COUNT", cpus().length)) {
     for (let i = 0; i < count; ++i) {
       this.workers.push(new WorkerHandler());
     }
@@ -39,8 +41,8 @@ export class WorkerManager {
 
   private getIdealWorker() {
     // Least-loaded worker selection
-    return this.workers.reduce((best, worker) => 
-      best.remaining > worker.remaining ? worker : best
+    return this.workers.reduce((best, worker) =>
+      best.remaining > worker.remaining ? worker : best,
     );
   }
 }
@@ -65,21 +67,21 @@ export class WorkerHandler {
   }
 
   private spawn() {
-    this.worker = new Worker(WorkerHandler.filename, { 
-      execArgv: [], 
-      env: SHARE_ENV 
+    this.worker = new Worker(WorkerHandler.filename, {
+      execArgv: [],
+      env: SHARE_ENV,
     });
-    this.worker.on('message', this.handleMessage.bind(this));
+    this.worker.on("message", this.handleMessage.bind(this));
   }
 }
 ```
 
 ```javascript
 // worker.mjs - Runs in separate thread, handles CPU-heavy regex filtering
-import { remove as removeConfusables } from 'confusables';
-import { isMainThread, parentPort } from 'node:worker_threads';
+import { remove as removeConfusables } from "confusables";
+import { isMainThread, parentPort } from "node:worker_threads";
 
-parentPort.on('message', (message) => post(handleMessage(message)));
+parentPort.on("message", (message) => post(handleMessage(message)));
 
 function handleRunRegExp(message) {
   // Remove confusables (homoglyph attacks) then run regex
@@ -89,16 +91,18 @@ function handleRunRegExp(message) {
 ```
 
 ### Key Patterns
-| Pattern | Implementation |
-|---------|----------------|
-| **Pool sizing** | `cpus().length` default, configurable via `WORKER_COUNT` env |
-| **Load balancing** | Least-remaining-tasks selection (`getIdealWorker`) |
-| **Backpressure** | `@sapphire/async-queue` per worker serializes requests |
-| **Heartbeat** | 45s interval `OutgoingType.Heartbeat` detects stale workers |
-| **Auto-restart** | `handleExit` spawns replacement on crash |
-| **CPU work** | Regex filtering + `confusables` homoglyph removal |
+
+| Pattern            | Implementation                                               |
+| ------------------ | ------------------------------------------------------------ |
+| **Pool sizing**    | `cpus().length` default, configurable via `WORKER_COUNT` env |
+| **Load balancing** | Least-remaining-tasks selection (`getIdealWorker`)           |
+| **Backpressure**   | `@sapphire/async-queue` per worker serializes requests       |
+| **Heartbeat**      | 45s interval `OutgoingType.Heartbeat` detects stale workers  |
+| **Auto-restart**   | `handleExit` spawns replacement on crash                     |
+| **CPU work**       | Regex filtering + `confusables` homoglyph removal            |
 
 ### Use Cases in Skyra
+
 - **AutoModeration word filter**: Runs user-defined regex against messages after confusables removal
 - **Image generation** (referenced in eval.ts imports): Could extend for Canvas/Sharp work
 
@@ -107,6 +111,7 @@ function handleRunRegExp(message) {
 ## 2. AsyncQueue for Per-Guild/Per-Channel Serialization
 
 ### Files
+
 - `src/lib/database/settings/functions.ts` (primary)
 - `src/lib/moderation/managers/ModerationManager.ts` (save queue)
 - `src/lib/discord/GuildMemberFetchQueue.ts` (rate-limited fetching)
@@ -115,23 +120,27 @@ function handleRunRegExp(message) {
 
 ```typescript
 // Three-tier locking system
-const cache = new Collection<string, GuildData>();           // Hot cache
-const queue = new Collection<string, Promise<GuildData>>();  // In-flight fetches
-const locks = new Collection<string, AsyncQueue>();          // Per-guild write locks
+const cache = new Collection<string, GuildData>(); // Hot cache
+const queue = new Collection<string, Promise<GuildData>>(); // In-flight fetches
+const locks = new Collection<string, AsyncQueue>(); // Per-guild write locks
 
 export async function writeSettingsTransaction(guild: GuildResolvable) {
   const id = resolveGuildId(guild);
   const queue = locks.ensure(id, () => new AsyncQueue()); // Per-guild lock
-  
+
   await queue.wait(); // Acquire exclusive write lock
-  
-  const settings = cache.get(id) ?? (await unlockOnThrow(processFetch(id), queue));
+
+  const settings =
+    cache.get(id) ?? (await unlockOnThrow(processFetch(id), queue));
   return new Transaction(settings, queue);
 }
 
 export class Transaction {
-  constructor(public readonly settings: ReadonlyGuildData, private readonly queue: AsyncQueue) {}
-  
+  constructor(
+    public readonly settings: ReadonlyGuildData,
+    private readonly queue: AsyncQueue,
+  ) {}
+
   public async submit() {
     // ... write to Prisma ...
     updateSettingsContext(this.settings, this.#changes); // Invalidate derived cache
@@ -146,7 +155,7 @@ export class Transaction {
 export class ModerationManager {
   // Prevents case_id duplication under concurrent moderation actions
   readonly #saveQueue = new AsyncQueue();
-  
+
   public async createEntry(data) {
     await this.#saveQueue.wait();
     try {
@@ -163,39 +172,41 @@ export class ModerationManager {
 ```typescript
 export class GuildMemberFetchQueue {
   private readonly shards = new Map<number, GuildMemberFetchQueueShardEntry>();
-  
+
   public add(shardId: number, guildId: string) {
     // Per-shard queue with 90 queries/minute rate limit
     const entry = this.shards.get(shardId) ?? { pending: [], fetching: 0 };
     entry.pending.push(guildId);
   }
-  
+
   public fetch() {
     for (const entry of this.shards.values()) this.fetchShard(entry);
   }
-  
+
   private async fetchShard(entry) {
     // Processes up to 100 guilds per minute per shard
     const guilds = entry.pending.splice(0, 100);
-    await Promise.all(guilds.map(g => this.fetchGuildMembers(g)));
+    await Promise.all(guilds.map((g) => this.fetchGuildMembers(g)));
   }
 }
 ```
 
 ### Key Patterns
-| Pattern | Implementation |
-|---------|----------------|
-| **Per-guild locks** | `locks.ensure(guildId, () => new AsyncQueue())` |
-| **Lock acquisition** | `await queue.wait()` / `queue.shift()` |
+
+| Pattern                 | Implementation                                                          |
+| ----------------------- | ----------------------------------------------------------------------- |
+| **Per-guild locks**     | `locks.ensure(guildId, () => new AsyncQueue())`                         |
+| **Lock acquisition**    | `await queue.wait()` / `queue.shift()`                                  |
 | **Deadlock prevention** | `using trx = await writeSettingsTransaction(...)` with `Symbol.dispose` |
-| **Fetch deduplication** | `queue` Collection caches in-flight Prisma fetches |
-| **Rate limiting** | Token bucket per shard (90 req/min Discord limit) |
+| **Fetch deduplication** | `queue` Collection caches in-flight Prisma fetches                      |
+| **Rate limiting**       | Token bucket per shard (90 req/min Discord limit)                       |
 
 ---
 
 ## 3. SettingsContext: Derived Cache with Automatic Invalidation
 
 ### Files
+
 - `src/lib/database/settings/context/SettingsContext.ts`
 - `src/lib/database/settings/context/functions.ts`
 - `src/lib/database/settings/functions.ts` (lines 134-136, 183)
@@ -214,34 +225,40 @@ export class SettingsContext {
     // Expensive computations done ONCE at construction
     this.#adders = new AdderManager(settings);
     this.#permissionNodes = new PermissionNodeManager(settings);
-    this.#wordFilterRegExp = isNullishOrEmpty(settings.selfmodFilterRaw) 
-      ? null 
-      : new RegExp(create(settings.selfmodFilterRaw), 'gi');
+    this.#wordFilterRegExp = isNullishOrEmpty(settings.selfmodFilterRaw)
+      ? null
+      : new RegExp(create(settings.selfmodFilterRaw), "gi");
     this.#noMentionSpam = new RateLimitManager(
-      settings.noMentionSpamTimePeriod * 1000, 
-      settings.noMentionSpamMentionsAllowed
+      settings.noMentionSpamTimePeriod * 1000,
+      settings.noMentionSpamMentionsAllowed,
     );
   }
 
   // Incremental updates - only recompute what changed
   public update(settings: ReadonlyGuildData, data: Partial<ReadonlyGuildData>) {
     this.#adders.onPatch(settings);
-    
-    if (!isNullish(data.permissionsRoles) || !isNullish(data.permissionsUsers)) {
+
+    if (
+      !isNullish(data.permissionsRoles) ||
+      !isNullish(data.permissionsUsers)
+    ) {
       this.#permissionNodes.refresh(settings);
     }
-    
-    if (!isNullish(data.noMentionSpamTimePeriod) || !isNullish(data.noMentionSpamMentionsAllowed)) {
+
+    if (
+      !isNullish(data.noMentionSpamTimePeriod) ||
+      !isNullish(data.noMentionSpamMentionsAllowed)
+    ) {
       this.#noMentionSpam = new RateLimitManager(
-        settings.noMentionSpamTimePeriod * 1000, 
-        settings.noMentionSpamMentionsAllowed
+        settings.noMentionSpamTimePeriod * 1000,
+        settings.noMentionSpamMentionsAllowed,
       );
     }
-    
+
     if (!isNullish(data.selfmodFilterRaw)) {
-      this.#wordFilterRegExp = isNullishOrEmpty(settings.selfmodFilterRaw) 
-        ? null 
-        : new RegExp(create(settings.selfmodFilterRaw), 'gi');
+      this.#wordFilterRegExp = isNullishOrEmpty(settings.selfmodFilterRaw)
+        ? null
+        : new RegExp(create(settings.selfmodFilterRaw), "gi");
     }
   }
 }
@@ -251,11 +268,16 @@ export class SettingsContext {
 // functions.ts - Cache management
 const cache = new Collection<Snowflake, SettingsContext>();
 
-export function getSettingsContext(settings: ReadonlyGuildData): SettingsContext {
+export function getSettingsContext(
+  settings: ReadonlyGuildData,
+): SettingsContext {
   return cache.ensure(settings.id, () => new SettingsContext(settings));
 }
 
-export function updateSettingsContext(settings: ReadonlyGuildData, data: Partial<ReadonlyGuildData>): void {
+export function updateSettingsContext(
+  settings: ReadonlyGuildData,
+  data: Partial<ReadonlyGuildData>,
+): void {
   const existing = cache.get(settings.id);
   if (existing) {
     existing.update(settings, data); // Incremental invalidation
@@ -271,25 +293,27 @@ export function deleteSettingsContext(guildId: Snowflake) {
 
 ### Invalidation Trigger Points
 
-| Trigger | File | Line |
-|---------|------|------|
-| Settings write commit | `functions.ts` | 136: `updateSettingsContext(this.settings, this.#changes)` |
-| Settings fetch (cold) | `functions.ts` | 183: `getSettingsContext(value)` |
-| Guild leave/cache clear | `functions.ts` | 35: `deleteSettingsContext(id)` |
+| Trigger                 | File           | Line                                                       |
+| ----------------------- | -------------- | ---------------------------------------------------------- |
+| Settings write commit   | `functions.ts` | 136: `updateSettingsContext(this.settings, this.#changes)` |
+| Settings fetch (cold)   | `functions.ts` | 183: `getSettingsContext(value)`                           |
+| Guild leave/cache clear | `functions.ts` | 35: `deleteSettingsContext(id)`                            |
 
 ### Derived Values Cached
-| Computed Value | Source Fields | Invalidation Condition |
-|----------------|---------------|------------------------|
-| `AdderManager` | permission adders | Any settings change (`onPatch`) |
-| `PermissionNodeManager` | `permissionsRoles`, `permissionsUsers` | Role/user permission changes |
-| `wordFilterRegExp` | `selfmodFilterRaw` | Filter regex changes |
-| `noMentionSpam` (RateLimitManager) | `noMentionSpamTimePeriod`, `noMentionSpamMentionsAllowed` | Mention spam config changes |
+
+| Computed Value                     | Source Fields                                             | Invalidation Condition          |
+| ---------------------------------- | --------------------------------------------------------- | ------------------------------- |
+| `AdderManager`                     | permission adders                                         | Any settings change (`onPatch`) |
+| `PermissionNodeManager`            | `permissionsRoles`, `permissionsUsers`                    | Role/user permission changes    |
+| `wordFilterRegExp`                 | `selfmodFilterRaw`                                        | Filter regex changes            |
+| `noMentionSpam` (RateLimitManager) | `noMentionSpamTimePeriod`, `noMentionSpamMentionsAllowed` | Mention spam config changes     |
 
 ---
 
 ## 4. Piece Lifecycle and Hot-Reload
 
 ### Files
+
 - `src/lib/structures/commands/SkyraCommand.ts`
 - `src/lib/schedule/structures/Task.ts` / `TaskStore.ts`
 - `src/lib/database/settings/structures/SerializerStore.ts`
@@ -305,11 +329,11 @@ Skyra uses **`@sapphire/pieces`** (via `@sapphire/framework`) for all extensible
 export class SkyraClient extends SapphireClient {
   public constructor() {
     super(CLIENT_OPTIONS);
-    
+
     // Custom stores
     container.stores.register(new SerializerStore());
     container.stores.register(new TaskStore());
-    
+
     container.workers = new WorkerManager();
     this.schedules = new ScheduleManager();
     container.schedule = this.schedules;
@@ -319,9 +343,9 @@ export class SkyraClient extends SapphireClient {
 
 ```typescript
 // TaskStore.ts - Extends Sapphire Store<Piece>
-export class TaskStore extends Store<Task, 'tasks'> {
+export class TaskStore extends Store<Task, "tasks"> {
   public constructor() {
-    super(Task, { name: 'tasks' });
+    super(Task, { name: "tasks" });
   }
 }
 
@@ -333,36 +357,49 @@ export abstract class Task extends Piece {
 
 ```typescript
 // SkyraCommand.ts - Command piece with permissions/preconditions
-export abstract class SkyraCommand extends Command<SkyraCommand.Args, SkyraCommand.Options> {
+export abstract class SkyraCommand extends Command<
+  SkyraCommand.Args,
+  SkyraCommand.Options
+> {
   public readonly guarded: boolean;
   public readonly hidden: boolean;
   public readonly permissionLevel: PermissionLevels;
-  
-  public constructor(context: Command.LoaderContext, options: SkyraCommand.Options) {
+
+  public constructor(
+    context: Command.LoaderContext,
+    options: SkyraCommand.Options,
+  ) {
     super(context, { ...SkyraCommandConstructorDefaults, ...options });
     this.guarded = options.guarded ?? SkyraCommandConstructorDefaults.guarded;
     this.hidden = options.hidden ?? SkyraCommandConstructorDefaults.hidden;
-    this.permissionLevel = options.permissionLevel ?? SkyraCommandConstructorDefaults.permissionLevel;
+    this.permissionLevel =
+      options.permissionLevel ??
+      SkyraCommandConstructorDefaults.permissionLevel;
   }
-  
-  public abstract override messageRun(message: Message, args: SkyraCommand.Args, context: MessageCommand.RunContext): Awaitable<unknown>;
+
+  public abstract override messageRun(
+    message: Message,
+    args: SkyraCommand.Args,
+    context: MessageCommand.RunContext,
+  ): Awaitable<unknown>;
 }
 ```
 
 ### Piece Types in Skyra
 
-| Store Name | Base Class | Location | Hot-Reload |
-|------------|------------|----------|------------|
-| `commands` | `SkyraCommand` | `src/commands/**/*.ts` | ✅ Sapphire native |
-| `listeners` | `Listener` | `src/listeners/**/*.ts` | ✅ Sapphire native |
-| `tasks` | `Task` | `src/tasks/*.ts` | ✅ Sapphire native |
-| `serializers` | `Serializer` | `src/serializers/*.ts` | ✅ Via `SerializerStore` |
-| `arguments` | `Argument` | `src/arguments/*.ts` | ✅ Sapphire native |
-| `preconditions` | `Precondition` | `src/preconditions/*.ts` | ✅ Sapphire native |
+| Store Name      | Base Class     | Location                 | Hot-Reload               |
+| --------------- | -------------- | ------------------------ | ------------------------ |
+| `commands`      | `SkyraCommand` | `src/commands/**/*.ts`   | ✅ Sapphire native       |
+| `listeners`     | `Listener`     | `src/listeners/**/*.ts`  | ✅ Sapphire native       |
+| `tasks`         | `Task`         | `src/tasks/*.ts`         | ✅ Sapphire native       |
+| `serializers`   | `Serializer`   | `src/serializers/*.ts`   | ✅ Via `SerializerStore` |
+| `arguments`     | `Argument`     | `src/arguments/*.ts`     | ✅ Sapphire native       |
+| `preconditions` | `Precondition` | `src/preconditions/*.ts` | ✅ Sapphire native       |
 
 ### Hot-Reload Mechanism (Sapphire Framework)
 
 Sapphire's `Store` class provides:
+
 - **`store.load(path)`** - Load single piece
 - **`store.unload(piece)`** - Unload piece
 - **`store.reload(piece)`** - Atomic reload (unload → load)
@@ -379,7 +416,11 @@ Sapphire's `Store` class provides:
 ```typescript
 // pieces.ts - Structured logging for pieces
 export function getLogPrefix(piece: Piece | string) {
-  return bgBlue(piece instanceof Piece ? `[ ${piece.store.name} => ${piece.name} ]` : `[ ${piece} ]`);
+  return bgBlue(
+    piece instanceof Piece
+      ? `[ ${piece.store.name} => ${piece.name} ]`
+      : `[ ${piece} ]`,
+  );
 }
 ```
 
@@ -390,6 +431,7 @@ Output: `[ commands => ban ]`, `[ tasks => poststats ]`
 ## 5. ScheduleManager with Prisma Persistence
 
 ### Files
+
 - `src/lib/schedule/manager/ScheduleManager.ts`
 - `src/lib/schedule/manager/ScheduleEntry.ts`
 - `src/lib/schedule/structures/Task.ts`
@@ -431,13 +473,13 @@ export class ScheduleManager {
   ) {
     // Validate task exists in store
     if (!container.stores.get('tasks').has(taskId)) throw new Error(...);
-    
+
     const [time, cron] = this._resolveTime(timeResolvable);
     const entry = await ScheduleEntry.create({
       taskId, time, recurring: cron?.cron ?? null,
       catchUp: options.catchUp ?? true, data: options.data
     });
-    
+
     this._insert(entry); // Insert sorted by time
     this._checkInterval();
     return entry;
@@ -446,13 +488,13 @@ export class ScheduleManager {
   public async execute() {
     const now = Date.now();
     const execute: Promise<ResponseValue>[] = [];
-    
+
     // Process all due tasks (queue is pre-sorted)
     for (const entry of this.queue) {
       if (entry.time.getTime() > now) break;
       execute.push(entry.run());
     }
-    
+
     if (!execute.length) return;
     await this._handleResponses(await Promise.all(execute));
     this._checkInterval();
@@ -460,7 +502,7 @@ export class ScheduleManager {
 
   private _checkInterval(): void {
     if (!this.queue.length) this._clearInterval();
-    else if (!this.interval) 
+    else if (!this.interval)
       this.interval = setInterval(this.execute.bind(this), 5000).unref();
   }
 }
@@ -478,12 +520,16 @@ export class ScheduleEntry<Type extends TaskId = TaskId> {
   public data!: TaskData[Type];
 
   // Pause/resume for safe rescheduling
-  public pause() { this.#paused = true; }
-  public resume() { this.#paused = false; }
+  public pause() {
+    this.#paused = true;
+  }
+  public resume() {
+    this.#paused = false;
+  }
 
   public async run(): Promise<ResponseValue> {
     const { task } = this;
-    if (!task?.enabled || this.#running || this.#paused) 
+    if (!task?.enabled || this.#running || this.#paused)
       return { entry: this, type: ResponseType.Ignore };
 
     this.#running = true;
@@ -491,7 +537,10 @@ export class ScheduleEntry<Type extends TaskId = TaskId> {
     try {
       response = await task.run({ ...this.data, id: this.id });
     } catch (error) {
-      container.client.emit(Events.TaskError, error, { piece: task, entity: this });
+      container.client.emit(Events.TaskError, error, {
+        piece: task,
+        entity: this,
+      });
     }
     this.#running = false;
 
@@ -504,7 +553,10 @@ export class ScheduleEntry<Type extends TaskId = TaskId> {
   }
 
   public async update(data: UpdateData<Type>) {
-    const entry = await container.prisma.schedule.update({ where: { id: this.id }, data });
+    const entry = await container.prisma.schedule.update({
+      where: { id: this.id },
+      data,
+    });
     this.#patch(entry); // Sync local state
   }
 }
@@ -514,10 +566,10 @@ export class ScheduleEntry<Type extends TaskId = TaskId> {
 
 ```typescript
 export const enum ResponseType {
-  Ignore,    // Task not run (disabled/paused/running) - re-check next interval
-  Delay,     // Reschedule: entry.time + value (ms)
-  Update,    // Reschedule: exact new time (Date)
-  Finished   // Remove from DB and queue
+  Ignore, // Task not run (disabled/paused/running) - re-check next interval
+  Delay, // Reschedule: entry.time + value (ms)
+  Update, // Reschedule: exact new time (Date)
+  Finished, // Remove from DB and queue
 }
 ```
 
@@ -527,8 +579,8 @@ export const enum ResponseType {
 // ScheduleEntry.ts namespace
 export namespace ScheduleEntry {
   export interface TaskData {
-    poststats: null;                    // Posts server count to listing sites
-    syncResourceAnalytics: null;        // Syncs analytics to InfluxDB
+    poststats: null; // Posts server count to listing sites
+    syncResourceAnalytics: null; // Syncs analytics to InfluxDB
     moderationEndAddRole: ModerationTaskData<RoleAdd>;
     moderationEndBan: ModerationTaskData<Ban>;
     moderationEndMute: ModerationTaskData<Mute>;
@@ -563,6 +615,7 @@ private async initPostStatsTask() {
 ## 6. Type-Safe Configuration with Validation
 
 ### Files
+
 - `src/lib/database/settings/configuration.ts`
 - `src/lib/database/settings/schema/SchemaKey.ts`
 - `src/lib/database/settings/schema/SchemaGroup.ts`
@@ -579,36 +632,36 @@ export function getConfiguration() {
   cachedConfiguration ??= makeKeys({
     // Example: Prefix setting
     prefix: {
-      type: 'string',
-      default: process.env.CLIENT_PREFIX ?? '!',
+      type: "string",
+      default: process.env.CLIENT_PREFIX ?? "!",
       minimum: 1,
       maximum: 10,
     },
-    
+
     // Example: Role array with custom serializer
     rolesAdmin: {
-      type: 'role',
+      type: "role",
       array: true,
       default: [],
     },
-    
+
     // Example: Numeric with range validation
     selfmodMessagesMaximum: {
-      type: 'integer',
-      name: 'selfmod.messages.maximum',
+      type: "integer",
+      name: "selfmod.messages.maximum",
       minimum: 1,
       maximum: 20,
       default: 5,
     },
-    
+
     // Example: Dashboard-only setting
     someInternalSetting: {
-      type: 'boolean',
+      type: "boolean",
       default: false,
       dashboardOnly: true, // Hidden from chat commands
     },
   } satisfies Record<SchemaDataKey, ConfigurableKeyOptions>);
-  
+
   return cachedConfiguration;
 }
 ```
@@ -616,7 +669,9 @@ export function getConfiguration() {
 ### SchemaKey - Validation & Parsing
 
 ```typescript
-export class SchemaKey<K extends GuildDataKey = GuildDataKey> implements ISchemaValue {
+export class SchemaKey<
+  K extends GuildDataKey = GuildDataKey,
+> implements ISchemaValue {
   public readonly key: string;
   public readonly description: TypedT<string>;
   public readonly maximum: number | null;
@@ -624,28 +679,36 @@ export class SchemaKey<K extends GuildDataKey = GuildDataKey> implements ISchema
   public readonly inclusive: boolean;
   public readonly name: string;
   public readonly property: K;
-  public readonly type: Serializer.Name;  // Links to serializer
+  public readonly type: Serializer.Name; // Links to serializer
   public readonly array: boolean;
   public readonly default: unknown;
   public readonly dashboardOnly: boolean;
 
-  public async parse(settings: ReadonlyGuildData, args: SkyraArgs): Promise<ReadonlyGuildData[K]> {
+  public async parse(
+    settings: ReadonlyGuildData,
+    args: SkyraArgs,
+  ): Promise<ReadonlyGuildData[K]> {
     const { serializer } = this;
     const context = this.getContext(settings, args.t);
-    
+
     const result = await serializer.parse(args, context);
     return result.match({
       ok: (value) => value,
-      err: (error) => { throw error.message; }
+      err: (error) => {
+        throw error.message;
+      },
     });
   }
 
-  public getContext(settings: ReadonlyGuildData, language: TFunction): Serializer.UpdateContext {
+  public getContext(
+    settings: ReadonlyGuildData,
+    language: TFunction,
+  ): Serializer.UpdateContext {
     return {
       entity: settings,
       guild: resolveGuild(settings.id),
       t: language,
-      entry: this
+      entry: this,
     };
   }
 }
@@ -658,14 +721,14 @@ export class SchemaKey<K extends GuildDataKey = GuildDataKey> implements ISchema
 export class RoleSerializer extends Serializer<Role> {
   public async parse(args, context) {
     const { guild } = context;
-    if (!guild) return this.error('Guild not found');
-    
-    const role = await args.pick('role').catch(() => null);
-    if (!role) return this.error('Invalid role');
-    
+    if (!guild) return this.error("Guild not found");
+
+    const role = await args.pick("role").catch(() => null);
+    if (!role) return this.error("Invalid role");
+
     return this.ok(role);
   }
-  
+
   public stringify(role, context) {
     return `<@&${role.id}>`;
   }
@@ -682,22 +745,22 @@ export class PermissionNodeSerializer extends Serializer<PermissionsNode[]> {
 
 ### Available Serializers (30+)
 
-| Serializer | Type | Use Case |
-|------------|------|----------|
-| `string` | `string` | Prefix, custom text |
-| `integer`/`number` | `number` | Thresholds, limits |
-| `boolean` | `boolean` | Feature toggles |
-| `role`/`uniqueRoleSet` | `Role[]` | Admin/mod roles |
-| `channel`/`categoryOrTextChannel` | `Channel` | Log channels |
-| `user` | `User` | Ignored users |
-| `permissionNode` | `PermissionsNode[]` | Command permissions |
-| `command`/`commandMatch` | `SkyraCommand` | Command refs |
-| `reactionRole` | `ReactionRole[]` | Reaction role config |
-| `stickyRole` | `StickyRole[]` | Persistent roles |
-| `timespan` | `number` (ms) | Durations |
-| `url` | `string` | Webhook URLs |
-| `emoji` | `SerializedEmoji` | Custom emojis |
-| `language` | `string` | Locale codes |
+| Serializer                        | Type                | Use Case             |
+| --------------------------------- | ------------------- | -------------------- |
+| `string`                          | `string`            | Prefix, custom text  |
+| `integer`/`number`                | `number`            | Thresholds, limits   |
+| `boolean`                         | `boolean`           | Feature toggles      |
+| `role`/`uniqueRoleSet`            | `Role[]`            | Admin/mod roles      |
+| `channel`/`categoryOrTextChannel` | `Channel`           | Log channels         |
+| `user`                            | `User`              | Ignored users        |
+| `permissionNode`                  | `PermissionsNode[]` | Command permissions  |
+| `command`/`commandMatch`          | `SkyraCommand`      | Command refs         |
+| `reactionRole`                    | `ReactionRole[]`    | Reaction role config |
+| `stickyRole`                      | `StickyRole[]`      | Persistent roles     |
+| `timespan`                        | `number` (ms)       | Durations            |
+| `url`                             | `string`            | Webhook URLs         |
+| `emoji`                           | `SerializedEmoji`   | Custom emojis        |
+| `language`                        | `string`            | Locale codes         |
 
 ### Validation Flow
 
@@ -740,15 +803,17 @@ export class UserRoute extends Route {
 ## Cross-Cutting Patterns Summary
 
 ### 1. Container-Based Dependency Injection
+
 ```typescript
 // All major services in Sapphire container
-container.prisma        // PrismaClient
-container.schedule      // ScheduleManager
-container.workers       // WorkerManager
-container.stores        // Piece stores (commands, tasks, serializers...)
+container.prisma; // PrismaClient
+container.schedule; // ScheduleManager
+container.workers; // WorkerManager
+container.stores; // Piece stores (commands, tasks, serializers...)
 ```
 
 ### 2. Async Disposable Pattern (Resource Safety)
+
 ```typescript
 // Transaction implements [Symbol.dispose] / Symbol.asyncDispose
 using trx = await writeSettingsTransaction(guild);
@@ -756,23 +821,26 @@ using trx = await writeSettingsTransaction(guild);
 ```
 
 ### 3. Collection-Based Caching
+
 ```typescript
 // Discord.js Collection<Snowflake, T> for all caches
-cache: Collection<string, GuildData>
-locks: Collection<string, AsyncQueue>
-settingsContextCache: Collection<Snowflake, SettingsContext>
+cache: Collection<string, GuildData>;
+locks: Collection<string, AsyncQueue>;
+settingsContextCache: Collection<Snowflake, SettingsContext>;
 ```
 
 ### 4. Structured Logging with Piece Context
+
 ```typescript
-getLogPrefix(piece) // "[ commands => ban ]"
-container.logger.info(getLogPrefix(this), 'Message');
+getLogPrefix(piece); // "[ commands => ban ]"
+container.logger.info(getLogPrefix(this), "Message");
 ```
 
 ### 5. Internationalization-First Design
+
 ```typescript
 // Every user-facing string goes through i18n
-t(LanguageKeys.Commands.Admin.ConfSettingNotSet)
+t(LanguageKeys.Commands.Admin.ConfSettingNotSet);
 // 20+ languages supported with fallback
 ```
 
@@ -780,31 +848,31 @@ t(LanguageKeys.Commands.Admin.ConfSettingNotSet)
 
 ## Recommendations for Lumi v2
 
-| Skyra Pattern | Lumi v2 Adoption |
-|---------------|------------------|
-| Worker thread pool | ✅ Adopt for image gen, ML inference, heavy computation |
-| Per-guild AsyncQueue | ✅ Critical for settings writes, moderation actions |
-| SettingsContext derived cache | ✅ Replace manual cache invalidation |
-| Sapphire Piece system | ✅ Already using - extend for tasks/schedules |
-| Prisma-backed ScheduleManager | ✅ Replace ad-hoc timers |
-| SchemaKey + Serializer validation | ✅ Replace ad-hoc validation in dashboard API |
-| Container DI | ✅ Standardize service registration |
+| Skyra Pattern                     | Lumi v2 Adoption                                        |
+| --------------------------------- | ------------------------------------------------------- |
+| Worker thread pool                | ✅ Adopt for image gen, ML inference, heavy computation |
+| Per-guild AsyncQueue              | ✅ Critical for settings writes, moderation actions     |
+| SettingsContext derived cache     | ✅ Replace manual cache invalidation                    |
+| Sapphire Piece system             | ✅ Already using - extend for tasks/schedules           |
+| Prisma-backed ScheduleManager     | ✅ Replace ad-hoc timers                                |
+| SchemaKey + Serializer validation | ✅ Replace ad-hoc validation in dashboard API           |
+| Container DI                      | ✅ Standardize service registration                     |
 
 ---
 
 ## File Reference Index
 
-| Component | Files |
-|-----------|-------|
-| **Worker Pool** | `src/lib/moderation/workers/WorkerManager.ts`, `WorkerHandler.ts`, `worker.mjs`, `types.ts` |
-| **AsyncQueue (Settings)** | `src/lib/database/settings/functions.ts` |
-| **AsyncQueue (Moderation)** | `src/lib/moderation/managers/ModerationManager.ts` |
-| **Fetch Queue** | `src/lib/discord/GuildMemberFetchQueue.ts` |
-| **SettingsContext** | `src/lib/database/settings/context/SettingsContext.ts`, `functions.ts` |
-| **Pieces (Commands)** | `src/lib/structures/commands/SkyraCommand.ts`, `src/commands/**` |
-| **Pieces (Tasks)** | `src/lib/schedule/structures/Task.ts`, `TaskStore.ts`, `src/tasks/**` |
-| **Pieces (Serializers)** | `src/lib/database/settings/structures/SerializerStore.ts`, `src/serializers/**` |
-| **ScheduleManager** | `src/lib/schedule/manager/ScheduleManager.ts`, `ScheduleEntry.ts` |
-| **Prisma Schedule** | `prisma/schema.prisma` (lines 216-225) |
-| **Configuration Schema** | `src/lib/database/settings/configuration.ts`, `schema/SchemaKey.ts`, `SchemaGroup.ts` |
-| **Client Setup** | `src/lib/SkyraClient.ts` |
+| Component                   | Files                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------- |
+| **Worker Pool**             | `src/lib/moderation/workers/WorkerManager.ts`, `WorkerHandler.ts`, `worker.mjs`, `types.ts` |
+| **AsyncQueue (Settings)**   | `src/lib/database/settings/functions.ts`                                                    |
+| **AsyncQueue (Moderation)** | `src/lib/moderation/managers/ModerationManager.ts`                                          |
+| **Fetch Queue**             | `src/lib/discord/GuildMemberFetchQueue.ts`                                                  |
+| **SettingsContext**         | `src/lib/database/settings/context/SettingsContext.ts`, `functions.ts`                      |
+| **Pieces (Commands)**       | `src/lib/structures/commands/SkyraCommand.ts`, `src/commands/**`                            |
+| **Pieces (Tasks)**          | `src/lib/schedule/structures/Task.ts`, `TaskStore.ts`, `src/tasks/**`                       |
+| **Pieces (Serializers)**    | `src/lib/database/settings/structures/SerializerStore.ts`, `src/serializers/**`             |
+| **ScheduleManager**         | `src/lib/schedule/manager/ScheduleManager.ts`, `ScheduleEntry.ts`                           |
+| **Prisma Schedule**         | `prisma/schema.prisma` (lines 216-225)                                                      |
+| **Configuration Schema**    | `src/lib/database/settings/configuration.ts`, `schema/SchemaKey.ts`, `SchemaGroup.ts`       |
+| **Client Setup**            | `src/lib/SkyraClient.ts`                                                                    |

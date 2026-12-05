@@ -146,7 +146,9 @@ export function controlPanelCard(
           customId: TempVcIds.claim(state.channelId),
           label: "Claim",
           emoji: "👑",
-          style: state.ownerPresent ? ButtonStyle.Secondary : ButtonStyle.Success,
+          style: state.ownerPresent
+            ? ButtonStyle.Secondary
+            : ButtonStyle.Success,
           disabled: state.ownerPresent,
         }),
       ),

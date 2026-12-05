@@ -1,4 +1,8 @@
-import { PermissionFlagsBits, PermissionsBitField, SlashCommandBuilder } from "discord.js";
+import {
+  PermissionFlagsBits,
+  PermissionsBitField,
+  SlashCommandBuilder,
+} from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { handleInteraction } from "../../src/core/dispatch.ts";
 import { CommandRegistry } from "../../src/core/modules.ts";
@@ -36,10 +40,7 @@ function makeDispatchContext(registry: CommandRegistry) {
   };
 }
 
-function makeSlashInteraction(opts: {
-  memberPerms: bigint;
-  appPerms: bigint;
-}) {
+function makeSlashInteraction(opts: { memberPerms: bigint; appPerms: bigint }) {
   return {
     user: { id: "user" },
     guildId: "guild",
@@ -60,10 +61,7 @@ function makeSlashInteraction(opts: {
   };
 }
 
-function makePrefixMessage(opts: {
-  memberPerms: bigint;
-  botPerms: bigint;
-}) {
+function makePrefixMessage(opts: { memberPerms: bigint; botPerms: bigint }) {
   const botField = new PermissionsBitField(opts.botPerms);
   const guild = {
     id: "guild",
@@ -202,7 +200,10 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       client: missingUserMsg.client as never,
       registry,
       moduleLoader: { isActive: () => true },
-      services: { configService: { get: async () => "," }, permits: {} } as never,
+      services: {
+        configService: { get: async () => "," },
+        permits: {},
+      } as never,
       logger: { error: vi.fn() },
     });
     expect(execute).not.toHaveBeenCalled();
@@ -218,7 +219,10 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       client: missingBotMsg.client as never,
       registry,
       moduleLoader: { isActive: () => true },
-      services: { configService: { get: async () => "," }, permits: {} } as never,
+      services: {
+        configService: { get: async () => "," },
+        permits: {},
+      } as never,
       logger: { error: vi.fn() },
     });
     expect(execute).not.toHaveBeenCalled();
@@ -234,7 +238,10 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       client: validMsg.client as never,
       registry,
       moduleLoader: { isActive: () => true },
-      services: { configService: { get: async () => "," }, permits: {} } as never,
+      services: {
+        configService: { get: async () => "," },
+        permits: {},
+      } as never,
       logger: { error: vi.fn() },
     });
     expect(execute).toHaveBeenCalledTimes(1);

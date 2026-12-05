@@ -449,7 +449,9 @@ const onInteractionListener: ListenerDefinition = {
         }
 
         const guild =
-          interaction.guild ?? services.client.guilds.cache.get(guildId) ?? null;
+          interaction.guild ??
+          services.client.guilds.cache.get(guildId) ??
+          null;
         if (!guild) {
           return ephemeralCard(
             makeErrorCard("Server Missing", "This server is unavailable."),
@@ -458,7 +460,10 @@ const onInteractionListener: ListenerDefinition = {
         const member = await fetchMember(guild, userId);
         if (!member) {
           return ephemeralCard(
-            makeErrorCard("Member Missing", "You are no longer in this server."),
+            makeErrorCard(
+              "Member Missing",
+              "You are no longer in this server.",
+            ),
           );
         }
 

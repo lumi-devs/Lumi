@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  compileSafeRegex,
-  RegexMaxLength,
-} from "../../../../../modules/shared/regex.js";
+import { compileSafeRegex, RegexMaxLength } from "@lumi/foundation";
 import type { ConfigField } from "./modules";
 import {
   checkbox,

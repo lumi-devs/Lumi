@@ -3,7 +3,7 @@
 **Target Repository**: `/home/rebiz/opt/workdir/lumi-addons/`  
 **Host Application**: `/home/rebiz/opt/workdir/lumi-v2/`  
 **Date**: November 2026  
-**Auditor**: Antigravity Scout  
+**Auditor**: Antigravity Scout
 
 ---
 
@@ -17,19 +17,19 @@ The codebase adheres to high TypeScript standards (`strict: true`, `noUncheckedI
 
 ## 1. All Addons and Their Purpose
 
-| # | Addon Directory | Category | Version | Primary Purpose & Capabilities |
-|---|---|---|---|---|
-| 1 | `activity-roles` | Roles | `2.0.0` | Assigns/revokes Discord roles dynamically based on member activities (Playing, Streaming, Listening, Watching, Custom, Competing). Includes periodic reconciliation sweeps. |
-| 2 | `booster-roles` | Roles | `2.0.0` | Provides server boosters with self-managed custom roles: custom color (hex), custom name, role sharing with friends, showcase announcements, grace-period cleanup on boost lapse, and admin blacklist. |
-| 3 | `confessions` | Community | `2.1.0` | Anonymous confessions and threaded reply trees. Uses irreversible per-guild salted SHA-256 author hashes for cooldowns and moderator bans. Supports image uploads, DM notifications with opt-out, and report pipelines. |
-| 4 | `dragme` | Voice | `2.0.0` | Pull requests into voice channels. Users request entry into a voice channel; an occupant approves or declines via interactive buttons. Automatically cleans up expired requests. |
-| 5 | `economy-games` | Economy | `2.0.0` | Ledger-backed gambling and economy activities: interactive Blackjack (hit/stand/double), European Roulette, Crime with jail system, Grinds (work, beg, fish, mine), and an Item Shop (`/gameshop`) with inventory and role granting/toggling. |
-| 6 | `multi-lounge` | Voice | `2.0.0` | Auto-scaling temporary voice lounges. Dynamically clones a base channel when all channels in a group meet the busy threshold; deletes empty extra channels while preserving contiguous numbering (`Lounge 1`, `Lounge 2`). |
-| 7 | `promoter` | Roles | `2.0.0` | Auto-roles members who promote the guild via matching strings in custom status or by wearing the native Discord Server Tag. Automatically revokes the role when promotion ceases. |
-| 8 | `rolementions` | Moderation | `2.0.0` | Protects sensitive roles from mention spam. Automatically sets `mentionable: false` for a cooldown duration when a protected role is pinged, then restores it. Tracks daily role mention analytics with 48h TTL. |
-| 9 | `status` | Utility | `2.0.0` | Bot-owner rotating presence manager. Cycles through custom status messages and activities (`Playing`, `Watching`, `Listening`, `Streaming`, `Competing`, `Custom`) with dynamic `{guilds}` and `{users}` placeholders. Resolves multi-tenant bot ownership via active controller guild election. |
-| 10 | `thread-cleaner` | Moderation | `2.0.0` | Background maintenance worker that monitors threads in configured parent channels. Automatically locks or archives threads after a configurable inactivity period, with debounced reset on active conversation. |
-| 11 | `utility` | Utility | `2.0.0` | General server tools: `/steal` (steals custom emojis from messages or URLs with DNS-pinned SSRF protection) and `/translate` (translates text across languages via Google Translate GTX API). |
+| #   | Addon Directory  | Category   | Version | Primary Purpose & Capabilities                                                                                                                                                                                                                                                                   |
+| --- | ---------------- | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `activity-roles` | Roles      | `2.0.0` | Assigns/revokes Discord roles dynamically based on member activities (Playing, Streaming, Listening, Watching, Custom, Competing). Includes periodic reconciliation sweeps.                                                                                                                      |
+| 2   | `booster-roles`  | Roles      | `2.0.0` | Provides server boosters with self-managed custom roles: custom color (hex), custom name, role sharing with friends, showcase announcements, grace-period cleanup on boost lapse, and admin blacklist.                                                                                           |
+| 3   | `confessions`    | Community  | `2.1.0` | Anonymous confessions and threaded reply trees. Uses irreversible per-guild salted SHA-256 author hashes for cooldowns and moderator bans. Supports image uploads, DM notifications with opt-out, and report pipelines.                                                                          |
+| 4   | `dragme`         | Voice      | `2.0.0` | Pull requests into voice channels. Users request entry into a voice channel; an occupant approves or declines via interactive buttons. Automatically cleans up expired requests.                                                                                                                 |
+| 5   | `economy-games`  | Economy    | `2.0.0` | Ledger-backed gambling and economy activities: interactive Blackjack (hit/stand/double), European Roulette, Crime with jail system, Grinds (work, beg, fish, mine), and an Item Shop (`/gameshop`) with inventory and role granting/toggling.                                                    |
+| 6   | `multi-lounge`   | Voice      | `2.0.0` | Auto-scaling temporary voice lounges. Dynamically clones a base channel when all channels in a group meet the busy threshold; deletes empty extra channels while preserving contiguous numbering (`Lounge 1`, `Lounge 2`).                                                                       |
+| 7   | `promoter`       | Roles      | `2.0.0` | Auto-roles members who promote the guild via matching strings in custom status or by wearing the native Discord Server Tag. Automatically revokes the role when promotion ceases.                                                                                                                |
+| 8   | `rolementions`   | Moderation | `2.0.0` | Protects sensitive roles from mention spam. Automatically sets `mentionable: false` for a cooldown duration when a protected role is pinged, then restores it. Tracks daily role mention analytics with 48h TTL.                                                                                 |
+| 9   | `status`         | Utility    | `2.0.0` | Bot-owner rotating presence manager. Cycles through custom status messages and activities (`Playing`, `Watching`, `Listening`, `Streaming`, `Competing`, `Custom`) with dynamic `{guilds}` and `{users}` placeholders. Resolves multi-tenant bot ownership via active controller guild election. |
+| 10  | `thread-cleaner` | Moderation | `2.0.0` | Background maintenance worker that monitors threads in configured parent channels. Automatically locks or archives threads after a configurable inactivity period, with debounced reset on active conversation.                                                                                  |
+| 11  | `utility`        | Utility    | `2.0.0` | General server tools: `/steal` (steals custom emojis from messages or URLs with DNS-pinned SSRF protection) and `/translate` (translates text across languages via Google Translate GTX API).                                                                                                    |
 
 ---
 
@@ -41,28 +41,29 @@ Addons plug into Lumi v2 through contracts exported by `@lumi/module-kit`. Each 
 
 ```typescript
 export interface ModuleDefinition {
-  name: string;                                     // Must match manifest.name & directory name
+  name: string; // Must match manifest.name & directory name
   displayName: string;
   emoji: string;
-  description: string;                              // Max 200 chars
-  version: string;                                  // Semver x.y.z
-  config: unknown;                                  // Zod schema for guild configuration
-  dataLifecycle?: ModuleDataLifecycle;              // GDPR export/deletion handlers
-  commands: readonly CommandDefinition[];           // Slash command builders & handlers
-  listeners: readonly ListenerDefinition[];         // Discord.js event subscriptions
-  tasks: readonly TaskDefinition[];                 // Scheduled cron jobs
-  permitNodes?: readonly string[];                  // Registered Lumi permission nodes
+  description: string; // Max 200 chars
+  version: string; // Semver x.y.z
+  config: unknown; // Zod schema for guild configuration
+  dataLifecycle?: ModuleDataLifecycle; // GDPR export/deletion handlers
+  commands: readonly CommandDefinition[]; // Slash command builders & handlers
+  listeners: readonly ListenerDefinition[]; // Discord.js event subscriptions
+  tasks: readonly TaskDefinition[]; // Scheduled cron jobs
+  permitNodes?: readonly string[]; // Registered Lumi permission nodes
   onLoad: (services: ModuleServices) => Promise<Disposer[]>;
   onUnload: (services: ModuleServices) => Promise<void>;
-  dependencies?: Readonly<Record<string, string>>;  // Versioned dependencies on other modules
-  requirements?: readonly string[];                 // External npm package requirements
-  conflicts?: readonly string[];                    // Mutually exclusive module names
+  dependencies?: Readonly<Record<string, string>>; // Versioned dependencies on other modules
+  requirements?: readonly string[]; // External npm package requirements
+  conflicts?: readonly string[]; // Mutually exclusive module names
 }
 ```
 
 ### 2.2 Injected `ModuleServices`
 
 When loaded, each addon receives a `ModuleServices` object containing all runtime host capabilities:
+
 - `services.client`: Discord.js `Client` instance.
 - `services.discord`: Constants including `PermissionFlagsBits`.
 - `services.modules`: `ModuleRegistryAccess` (`isEnabled(guildId, moduleName)`).
@@ -141,58 +142,68 @@ Across all 11 addons, standard conventions have been established:
 ## 4. Quality Assessment Per Addon
 
 ### 4.1 `activity-roles`
+
 - **Strengths**: Comprehensive presence activity matching (`Playing`, `Streaming`, `Listening`, `Watching`, `Custom`, `Competing`). Clean in-memory per-member serialization queue (`reconcileQueue`) avoiding rapid presence race conditions.
-- **Weaknesses**: 
+- **Weaknesses**:
   - Rules are stored in `moduleData` instead of config (`configKey` exists, but `configFields` is empty).
   - Sweep task calls `guild.members.fetch({ withPresences: true })` every 10 minutes. In large guilds (10k+ members), this can cause severe gateway and memory pressure.
   - Requires Discord Privileged Gateway Intent (`PresenceUpdate`).
 
 ### 4.2 `booster-roles`
+
 - **Strengths**: Highest code quality in the repository. Implements full role lifecycle (naming validation, hex color normalization, sharing quotas, moderation blacklists, showcase channels, and grace periods). Robust unit tests (`roles.test.ts`).
 - **Weaknesses**:
   - Overly complex permit resolution: duplicates permit checks inside command handlers rather than relying on framework-level command dispatch.
   - Role positioning logic (`anchorRoleId`) can fail if bot role hierarchy is altered by server admins without updating bot configuration.
 
 ### 4.3 `confessions`
+
 - **Strengths**: Outstanding privacy engineering. Employs irreversible per-guild salted SHA-256 hashes (`hashAuthor(salt, userId)`). Mod actions (bans/cooldowns) operate strictly on hashes, ensuring admins cannot deanonymize users. SSRF-safe image upload pipeline downloading Discord attachments and verifying binary image MIME types.
 - **Weaknesses**:
   - If a moderator manually deletes a confession message or thread in Discord, no event listener cleans up the DB references, leading to orphaned index records.
 
 ### 4.4 `dragme`
+
 - **Strengths**: Clean, atomic claim mechanism: uses `moduleData.take` (atomic get-and-delete) to ensure two occupants cannot both click "Accept" or "Decline" on the same request.
 - **Weaknesses**:
   - **Zero unit tests** (`dragme/tests/` is missing).
   - Sweep runs every minute (`* * * * *`) calling `moduleData.list({ key: PendingKey })` across all guilds. If pending requests scale, scanning key indexes every minute introduces unnecessary load.
 
 ### 4.5 `economy-games`
+
 - **Strengths**: Rich functionality running on Lumi's transactional economy ledger. Full blackjack logic (soft/hard ace calculations, dealer rules, double downs, natural payouts), European roulette math, multi-tier crime with jail sentences, and item shop.
 - **Weaknesses**:
   - Code organization: `economy-games/data.ts` is a monolithic 1,161-line file containing game math, shop parsing, stock transactions, cooldowns, and jail persistence.
   - Shop configuration: `shopItems` is stored as an escaped JSON string in config rather than structured fields, creating friction for dashboard management and error-prone JSON parsing.
 
 ### 4.6 `multi-lounge`
+
 - **Strengths**: Elegant contiguous numbering (`nextFreeNumber`) and occupancy threshold calculations. Voice channel creation copies bitrate, permissions, and category overwrites accurately.
 - **Weaknesses**:
   - Discord API rate limits: Discord strictly rate-limits voice channel creation/deletion (approx. 50 channel modifications per 10 minutes). Rapid user bounces could trip rate limits despite the creation cooldown.
 
 ### 4.7 `promoter`
+
 - **Strengths**: Supports modern Discord Server Tags (`primaryGuild`) in addition to custom status text. Clean statistical counters and convergence pipeline.
 - **Weaknesses**:
   - The `wearsServerTag` logic depends on Discord's experimental `UserPrimaryGuild` feature, which can be inconsistent or absent across discord.js gateway payloads.
   - Lacks debouncing if a user rapidly updates their custom status back and forth.
 
 ### 4.8 `rolementions`
+
 - **Strengths**: Very effective raid/spam mitigation. Switches `mentionable: false` on ping and restores it after a timeout. Detailed daily analytics with 48h TTL.
 - **Weaknesses**:
   - **Zero unit tests** (`rolementions/tests/` is missing).
-  - `messageCreate` runs on *every single message* in the server. While it filters non-mentions immediately, on high-velocity servers it performs config lookups on every ping.
+  - `messageCreate` runs on _every single message_ in the server. While it filters non-mentions immediately, on high-velocity servers it performs config lookups on every ping.
 
 ### 4.9 `status`
+
 - **Strengths**: Clever solution to a fundamental platform constraint: Discord bot presence is global, but Lumi modules are per-guild. Solves this via `pickController()`, electing the guild with the most recently updated rotation.
 - **Weaknesses**:
   - Bot owner commands `/status` are scoped to guilds rather than global CLI or central admin panel, meaning an owner must be in a guild with the status module enabled to change bot status.
 
 ### 4.10 `thread-cleaner`
+
 - **Strengths**: Fully automated background moderation. Debounces inactivity extension via 60-second Redis `setNx` locks on active thread messages.
 - **Weaknesses**:
   - **Zero unit tests** (`thread-cleaner/tests/` is missing).
@@ -200,6 +211,7 @@ Across all 11 addons, standard conventions have been established:
   - Sweep fetches channels with `{ force: true }`, which could trigger Discord REST throttling if many threads expire concurrently.
 
 ### 4.11 `utility`
+
 - **Strengths**:
   - `/steal` has enterprise-grade SSRF security: explicit private IPv4/IPv6 blocklists, DNS resolution pinning (`requestPinned`), payload size capping (256 KB), timeout (10s), and redirect limits.
   - `/translate` provides clean mapping of 40+ natural language names to ISO language codes.
@@ -305,6 +317,7 @@ The lifecycle of an addon from discovery to execution is orchestrated across thr
 ```
 
 ### 7.1 Discovery (`ModuleLoader.discover`)
+
 1. `ModuleLoader` in `packages/module-runtime/src/loader.ts` is configured with two root search paths:
    - `modules/` (bundled modules; can be nested in category folders up to 4 levels deep).
    - `data/addons/` (downloaded or linked addons; **must be strictly flat** direct children).
@@ -320,11 +333,13 @@ The lifecycle of an addon from discovery to execution is orchestrated across thr
 4. Validates that `definition.name === manifest.name`.
 
 ### 7.2 Dependency Resolution & Topological Sort
+
 1. `ModuleLoader.sortModules()` evaluates `manifest.dependencies`.
 2. Computes an in-degree dependency graph and topological sort using Kahn's algorithm.
 3. Detects dependency cycles, conflicts (`manifest.conflicts`), and missing/unsatisfied semver dependencies, rejecting unresolvable modules before initialization.
 
 ### 7.3 Lifecycle Mounting (`loadAll`)
+
 1. Instantiates a scoped `ModuleServices` for the module:
    - Attaches `services.moduleName = name`.
    - Injects `services.data = createScopedDataStore(helpers.moduleData, name)`.
@@ -338,7 +353,9 @@ The lifecycle of an addon from discovery to execution is orchestrated across thr
    - `permitNodes`: Ingested into the permissions tree.
 
 ### 7.4 Installation & Downloader Integration (`@lumi/downloader`)
+
 For dynamic production installs:
+
 1. An admin adds a git repository via `/lumi` or the Web Dashboard.
 2. `@lumi/downloader` clones/fetches the repo into `data/repos/<repoName>`.
 3. When `/lumi addon install <name>` is triggered:
@@ -354,6 +371,7 @@ For dynamic production installs:
 ## 8. Summary for Lumi v2 Clean Rewrite
 
 When designing the clean rewrite of Lumi v2 and its addon ecosystem:
+
 1. **Unify Configuration**: Generate Zod schemas directly from `manifest.json` or vice-versa to eliminate dual-source drift.
 2. **Standardize Permits**: Enforce permits declaratively on `CommandDefinition.requiredPermit` at the host level; eliminate manual `explainPermit` boilerplate inside commands.
 3. **Decouple Game & Domain Logic**: Isolate Discord interaction cards from core game mechanics and business logic so all algorithms can be 100% unit tested without Discord mocks.

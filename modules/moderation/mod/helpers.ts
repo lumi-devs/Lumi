@@ -113,10 +113,9 @@ export async function resolveActor(
 }
 
 export function getReason(interaction: ChatInputCommandInteraction): string {
-  return (interaction.options.getString("reason") ?? "No reason provided").slice(
-    0,
-    512,
-  );
+  return (
+    interaction.options.getString("reason") ?? "No reason provided"
+  ).slice(0, 512);
 }
 
 export function getCaseLink(interaction: ChatInputCommandInteraction): {
@@ -201,10 +200,7 @@ export async function canRunModPermit(
 }
 
 export type BotHierarchyCheck =
-  | "manageable"
-  | "kickable"
-  | "bannable"
-  | "moderatable";
+  "manageable" | "kickable" | "bannable" | "moderatable";
 
 export interface ValidateMemberOptions {
   guild: Guild;
@@ -303,8 +299,7 @@ export interface ResolveTargetOptions {
 }
 
 export type ResolveTargetResult =
-  | { ok: true; actor: GuildMember; member: GuildMember | null }
-  | { ok: false };
+  { ok: true; actor: GuildMember; member: GuildMember | null } | { ok: false };
 
 /** Resolves actor and validates a single moderation target, replying with an error card on failure. */
 export async function resolveModerationTarget(

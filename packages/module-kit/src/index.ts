@@ -4,7 +4,13 @@ export type {
   EconomyOperationResult,
 } from "@lumi/db";
 
-import type { ChatInputCommandInteraction } from "discord.js";
+import type {
+  ChatInputCommandInteraction,
+  ButtonBuilder,
+  ButtonInteraction,
+  AnySelectMenuInteraction,
+  ModalSubmitInteraction,
+} from "discord.js";
 import type {
   CommandDefinition,
   ComponentHandlerDefinition,
@@ -42,7 +48,31 @@ export interface ModuleDefinition {
   dependencies?: Readonly<Record<string, string>>;
   requirements?: readonly string[];
   conflicts?: readonly string[];
+  admin?: ModuleAdminDefinition;
 }
+
+export interface ModuleAdminDefinition {
+  getButtons?: (services: ModuleServices) => ButtonBuilder[];
+  handleAction?: (
+    interaction: ButtonInteraction | AnySelectMenuInteraction,
+    services: ModuleServices,
+    params: ModuleActionParams,
+  ) => Promise<boolean>;
+  handleModal?: (
+    interaction: ModalSubmitInteraction,
+    services: ModuleServices,
+    guildId: string,
+    parts: string[],
+  ) => Promise<boolean>;
+}
+
+export type ModuleActionParams = {
+  readonly guildId: string;
+  readonly action: string;
+  readonly target: string;
+  readonly extra: string;
+  readonly extra2: string;
+};
 
 export type Disposer = () => void | Promise<void>;
 

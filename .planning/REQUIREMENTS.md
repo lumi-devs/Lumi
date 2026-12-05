@@ -29,32 +29,34 @@
 
 ## Out of Scope
 
-| Feature | Reason |
-|---------|--------|
-| Legacy Discord Embeds | Banned per design specification; Components V2 only. |
-| Global mutable state singletons | Violates multi-process sharding consistency. |
-| Idempotent raw DDL migrations | Versioned Prisma migrations only. |
+| Feature                         | Reason                                               |
+| ------------------------------- | ---------------------------------------------------- |
+| Legacy Discord Embeds           | Banned per design specification; Components V2 only. |
+| Global mutable state singletons | Violates multi-process sharding consistency.         |
+| Idempotent raw DDL migrations   | Versioned Prisma migrations only.                    |
 
 ## Traceability
 
-| Requirement | Phase | Status |
-|-------------|-------|--------|
-| ARCH-01 | Phase 1 | Pending |
-| ARCH-02 | Phase 1 | Pending |
-| ARCH-04 | Phase 1 | Pending |
-| CACHE-01 | Phase 2 | Pending |
-| CACHE-02 | Phase 2 | Pending |
-| ARCH-03 | Phase 3 | Pending |
-| DASH-01 | Phase 4 | Pending |
-| DASH-02 | Phase 4 | Pending |
-| AUDIO-01 | Phase 5 | Pending |
-| AUDIO-02 | Phase 5 | Pending |
+| Requirement | Phase   | Status  |
+| ----------- | ------- | ------- |
+| ARCH-01     | Phase 1 | Pending |
+| ARCH-02     | Phase 1 | Pending |
+| ARCH-04     | Phase 1 | Pending |
+| CACHE-01    | Phase 2 | Pending |
+| CACHE-02    | Phase 2 | Pending |
+| ARCH-03     | Phase 3 | Pending |
+| DASH-01     | Phase 4 | Pending |
+| DASH-02     | Phase 4 | Pending |
+| AUDIO-01    | Phase 5 | Pending |
+| AUDIO-02    | Phase 5 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 10 total
 - Mapped to phases: 10
 - Unmapped: 0 ✓
 
 ---
-*Requirements defined: 2026-11-30*
-*Last updated: 2026-11-30 after initial definition*
+
+_Requirements defined: 2026-11-30_
+_Last updated: 2026-11-30 after initial definition_

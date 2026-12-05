@@ -46,7 +46,8 @@ const GuildSnowflakeRegex = /^\d{17,20}$/;
 function validateGuild(
   guildId: string | undefined,
   services: ModuleServices,
-): { ok: true; guildId: string } | { ok: false; status: number; error: string } {
+):
+  { ok: true; guildId: string } | { ok: false; status: number; error: string } {
   if (!guildId || !GuildSnowflakeRegex.test(guildId)) {
     return { ok: false, status: 400, error: "Invalid guild ID" };
   }

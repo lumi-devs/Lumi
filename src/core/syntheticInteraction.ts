@@ -227,7 +227,9 @@ export function createSyntheticInteraction(
     },
     editReply: async (payload: unknown) => {
       if (replyMessage) {
-        await replyMessage.edit(toMessagePayload(payload)).catch(() => undefined);
+        await replyMessage
+          .edit(toMessagePayload(payload))
+          .catch(() => undefined);
         return replyMessage as never;
       }
       replyMessage = await message

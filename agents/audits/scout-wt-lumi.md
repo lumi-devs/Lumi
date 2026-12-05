@@ -2,6 +2,7 @@
 
 **Date**: 2026-11-25  
 **Target Repositories / Worktrees**:
+
 - **Baseline / Worktree**: `/home/rebiz/opt/workdir/wt-lumi` (Branch `wt/fixes`, Commit `03b17b78b12cbc712abd672e271db572cc6b23bd` — 2026-11-13)
 - **Active v2 Core**: `/home/rebiz/opt/workdir/lumi-v2` (Branch `v2/develop`, Commit `898c7a7aa25141718f686fe321826b5bbedb5933` — 2026-11-24)
 
@@ -28,25 +29,25 @@ A comprehensive diff and architectural comparison between `/home/rebiz/opt/workd
 
 ## 2. Directory & Package Inventory Matrix
 
-| Area / Subsystem | `wt-lumi` (`wt/fixes`) | `lumi-v2` (`v2/develop`) | Status & Action |
-| :--- | :--- | :--- | :--- |
-| **`modules/custom-commands/`** | **Present** (Complete AST engine, 12 files) | **Missing** (Deleted in git reset) | **CRITICAL RESCUE**: Port to `lumi-v2` |
-| **`packages/cron/`** (`@lumi/cron`) | **Missing** | **Present** (Extracted monorepo package) | Keep `lumi-v2` architecture |
-| **`packages/db` Prisma Schema** | Includes `CustomCommand*` models | Missing `CustomCommand*` models | **RESCUE**: Restore models in schema |
-| **`packages/db` Helpers** | Has `src/helpers/customCommands.ts` | Missing `customCommands.ts` | **RESCUE**: Restore DB helpers |
-| **`src/admin/panel/tempvc.ts`** | Present (635 lines) | **Deleted** (Decoupled to module) | Keep `lumi-v2` (Cleanup tech debt) |
-| **`src/admin/panel/roles/*`** | Present (Autorole, Menus, Voiceroles) | **Deleted** (Decoupled to modules) | Keep `lumi-v2` (Cleanup tech debt) |
-| **`scripts/` Addon Tooling** | Missing | `create-addon`, `link-addon`, `validate-addon` | Keep `lumi-v2` |
-| **`scripts/sync-prisma.ts`** | Missing | Present (Syncs types to workspaces) | Keep `lumi-v2` |
-| **`scripts/seed.ts`** | Missing | Present (Local DB seeder) | Keep `lumi-v2` |
-| **`src/core/prefix.ts`** | 408 lines (No blacklist check) | 476 lines (Blacklist + ErrorStore) | Keep `lumi-v2` |
-| **`src/core/guildSync.ts`** | 124 lines (Config-field feature parsing) | 57 lines (Pure `GuildModule` lookup) | Keep `lumi-v2` |
-| **`src/core/moduleConfig.ts`** | 82 lines (Legacy version migrations) | 23 lines (Clean config service) | Keep `lumi-v2` |
-| **`src/core/ownerCommands.ts`**| 440 lines | 497 lines (Added module hot-reload) | Keep `lumi-v2` |
-| **`src/core/rpcRoutes.ts`** | 458 lines | 685 lines (Addon RPC + Cache Busting) | Keep `lumi-v2` |
-| **`apps/dashboard/`** | SvelteKit 3.1.1, no Dockerfile | SvelteKit 3.4.0 + Dockerfile | Keep `lumi-v2` |
-| **`data/addons/`** | Physical folder `confessions` | Symlinked addon via `link-addon` | Keep `lumi-v2` |
-| **`agents/` Markdown** | Has `custom-commands.md` | Has `cron.md`, missing `custom-commands.md`| Merge documentation |
+| Area / Subsystem                    | `wt-lumi` (`wt/fixes`)                      | `lumi-v2` (`v2/develop`)                       | Status & Action                        |
+| :---------------------------------- | :------------------------------------------ | :--------------------------------------------- | :------------------------------------- |
+| **`modules/custom-commands/`**      | **Present** (Complete AST engine, 12 files) | **Missing** (Deleted in git reset)             | **CRITICAL RESCUE**: Port to `lumi-v2` |
+| **`packages/cron/`** (`@lumi/cron`) | **Missing**                                 | **Present** (Extracted monorepo package)       | Keep `lumi-v2` architecture            |
+| **`packages/db` Prisma Schema**     | Includes `CustomCommand*` models            | Missing `CustomCommand*` models                | **RESCUE**: Restore models in schema   |
+| **`packages/db` Helpers**           | Has `src/helpers/customCommands.ts`         | Missing `customCommands.ts`                    | **RESCUE**: Restore DB helpers         |
+| **`src/admin/panel/tempvc.ts`**     | Present (635 lines)                         | **Deleted** (Decoupled to module)              | Keep `lumi-v2` (Cleanup tech debt)     |
+| **`src/admin/panel/roles/*`**       | Present (Autorole, Menus, Voiceroles)       | **Deleted** (Decoupled to modules)             | Keep `lumi-v2` (Cleanup tech debt)     |
+| **`scripts/` Addon Tooling**        | Missing                                     | `create-addon`, `link-addon`, `validate-addon` | Keep `lumi-v2`                         |
+| **`scripts/sync-prisma.ts`**        | Missing                                     | Present (Syncs types to workspaces)            | Keep `lumi-v2`                         |
+| **`scripts/seed.ts`**               | Missing                                     | Present (Local DB seeder)                      | Keep `lumi-v2`                         |
+| **`src/core/prefix.ts`**            | 408 lines (No blacklist check)              | 476 lines (Blacklist + ErrorStore)             | Keep `lumi-v2`                         |
+| **`src/core/guildSync.ts`**         | 124 lines (Config-field feature parsing)    | 57 lines (Pure `GuildModule` lookup)           | Keep `lumi-v2`                         |
+| **`src/core/moduleConfig.ts`**      | 82 lines (Legacy version migrations)        | 23 lines (Clean config service)                | Keep `lumi-v2`                         |
+| **`src/core/ownerCommands.ts`**     | 440 lines                                   | 497 lines (Added module hot-reload)            | Keep `lumi-v2`                         |
+| **`src/core/rpcRoutes.ts`**         | 458 lines                                   | 685 lines (Addon RPC + Cache Busting)          | Keep `lumi-v2`                         |
+| **`apps/dashboard/`**               | SvelteKit 3.1.1, no Dockerfile              | SvelteKit 3.4.0 + Dockerfile                   | Keep `lumi-v2`                         |
+| **`data/addons/`**                  | Physical folder `confessions`               | Symlinked addon via `link-addon`               | Keep `lumi-v2`                         |
+| **`agents/` Markdown**              | Has `custom-commands.md`                    | Has `cron.md`, missing `custom-commands.md`    | Merge documentation                    |
 
 ---
 
@@ -55,6 +56,7 @@ A comprehensive diff and architectural comparison between `/home/rebiz/opt/workd
 ### 3.1 The Custom Commands Engine (`modules/custom-commands/core/`)
 
 #### Missing in `lumi-v2`, Full Implementation in `wt-lumi`:
+
 - **Path**: `/home/rebiz/opt/workdir/wt-lumi/modules/custom-commands/core/`
 - **Architecture**: Guild-scoped, code-free custom command runtime. Interprets templated cards via a secure recursive descent AST without `eval`, `Function`, or Node VM execution.
 
@@ -89,6 +91,7 @@ modules/custom-commands/core/
 ```
 
 #### Database Models Required in `packages/db/prisma/schema.prisma`:
+
 ```prisma
 model CustomCommandGroup {
   id          String          @id @default(cuid())
@@ -189,6 +192,7 @@ src/admin/panel/roles/autorole.ts (188)  ──> modules/roles/autorole/admin.ts
 src/admin/panel/roles/roleMenus.ts (516) ──> modules/role-menus/menu/admin.ts
 src/admin/panel/roles/voiceroles.ts (230)──> modules/roles/voiceroles/admin.ts
 ```
+
 **Outcome**: 1,569 lines of redundant, high-coupling code were eliminated in `lumi-v2`, with interactions dynamically routed via `HubPanel` directly to module-registered admin views.
 
 ---
@@ -206,6 +210,7 @@ src/admin/panel/roles/voiceroles.ts (230)──> modules/roles/voiceroles/admin.
 ### 3.5 Addon Tooling & Developer Experience
 
 `lumi-v2` introduced CLI workflows inspired by Redbot for managing independent modules and community addons:
+
 1. `bun run addon:create <name>` (`scripts/create-addon.ts`): Scaffolds an addon skeleton containing `manifest.json`, command definitions, event listeners, and documentation.
 2. `bun run addon:link <path>` (`scripts/link-addon.ts`): Symlinks local external addons into `data/addons/` for rapid development without copying.
 3. `bun run addon:validate <dir>` (`scripts/validate-addon.ts`): Enforces architectural guardrails: verifies imports are restricted to `@lumi/foundation`, `@lumi/module-kit`, and `@lumi/ui`, disallows internal bot imports, and validates card structures.
@@ -217,6 +222,7 @@ src/admin/panel/roles/voiceroles.ts (230)──> modules/roles/voiceroles/admin.
 ### 3.6 Security & Dispatch Hardening
 
 In `wt-lumi`, message prefix commands bypassed blacklist validation. In `lumi-v2`:
+
 - `src/core/prefix.ts` performs concurrent blacklist lookups (`isUserBlacklisted` and `isGuildBlacklisted`) using cache-first helpers before executing prefix commands.
 - Autocomplete interactions in `src/core/dispatch.ts` verify caller permissions (`hasAdminAccess` / `hasPermitAccess`) before returning sensitive parameter lists.
 - Exceptions thrown in prefix command execution are tracked in `ErrorStore`, generating a unique trace ID returned to the user in a styled `@lumi/ui` error card.
@@ -238,22 +244,22 @@ In `wt-lumi`, message prefix commands bypassed blacklist validation. In `lumi-v2
 
 ## 4. Key File Comparison & Anchors
 
-| Subsystem | File Path (`lumi-v2` unless specified) | Lines | Key Responsibility / Changes |
-| :--- | :--- | :--- | :--- |
-| **Custom Commands** | `wt-lumi/modules/custom-commands/core/template/evaluator.ts` | 420 | AST evaluator with execution budget, depth limit, and KV hooks |
-| **Custom Commands** | `wt-lumi/modules/custom-commands/core/template/parser.ts` | 315 | Recursive descent parser generating template AST |
-| **Custom Commands** | `wt-lumi/packages/db/src/helpers/customCommands.ts` | 240 | Safe Prisma helper methods for custom command CRUD & KV operations |
-| **Cron System** | `packages/cron/src/cron.ts` | 185 | 5-field cron parser and schedule calculator |
-| **Cron System** | `packages/cron/src/scheduler.ts` | 160 | Distributed task runner with Redis key locking |
-| **Core Dispatch** | `src/core/dispatch.ts` | 517 | Global interaction routing, autocomplete authorization, error tracing |
-| **Core Prefix** | `src/core/prefix.ts` | 476 | Prefix routing, blacklist enforcement, and trace error card generation |
-| **Module Config** | `src/core/moduleConfig.ts` | 23 | Streamlined config service bindings (purged 59 lines of legacy migration shims) |
-| **Guild Sync** | `src/core/guildSync.ts` | 57 | Authoritative `GuildModule` status synchronization |
-| **Owner Commands** | `src/core/ownerCommands.ts` | 497 | Added `/owner reload module:<name>` with autocomplete |
-| **RPC Routes** | `src/core/rpcRoutes.ts` | 685 | Expanded RPC endpoints for remote addon management & cache invalidation |
-| **DevEx Tools** | `scripts/create-addon.ts` | 172 | Scaffolds Redbot-style cog/addon packages |
-| **DevEx Tools** | `scripts/validate-addon.ts` | 183 | Addon AST and manifest validator enforcing security sandbox rules |
-| **Addon Storage** | `packages/module-kit/src/data.ts` | 134 | `scopedDataStore` implementation for addon persistence |
+| Subsystem           | File Path (`lumi-v2` unless specified)                       | Lines | Key Responsibility / Changes                                                    |
+| :------------------ | :----------------------------------------------------------- | :---- | :------------------------------------------------------------------------------ |
+| **Custom Commands** | `wt-lumi/modules/custom-commands/core/template/evaluator.ts` | 420   | AST evaluator with execution budget, depth limit, and KV hooks                  |
+| **Custom Commands** | `wt-lumi/modules/custom-commands/core/template/parser.ts`    | 315   | Recursive descent parser generating template AST                                |
+| **Custom Commands** | `wt-lumi/packages/db/src/helpers/customCommands.ts`          | 240   | Safe Prisma helper methods for custom command CRUD & KV operations              |
+| **Cron System**     | `packages/cron/src/cron.ts`                                  | 185   | 5-field cron parser and schedule calculator                                     |
+| **Cron System**     | `packages/cron/src/scheduler.ts`                             | 160   | Distributed task runner with Redis key locking                                  |
+| **Core Dispatch**   | `src/core/dispatch.ts`                                       | 517   | Global interaction routing, autocomplete authorization, error tracing           |
+| **Core Prefix**     | `src/core/prefix.ts`                                         | 476   | Prefix routing, blacklist enforcement, and trace error card generation          |
+| **Module Config**   | `src/core/moduleConfig.ts`                                   | 23    | Streamlined config service bindings (purged 59 lines of legacy migration shims) |
+| **Guild Sync**      | `src/core/guildSync.ts`                                      | 57    | Authoritative `GuildModule` status synchronization                              |
+| **Owner Commands**  | `src/core/ownerCommands.ts`                                  | 497   | Added `/owner reload module:<name>` with autocomplete                           |
+| **RPC Routes**      | `src/core/rpcRoutes.ts`                                      | 685   | Expanded RPC endpoints for remote addon management & cache invalidation         |
+| **DevEx Tools**     | `scripts/create-addon.ts`                                    | 172   | Scaffolds Redbot-style cog/addon packages                                       |
+| **DevEx Tools**     | `scripts/validate-addon.ts`                                  | 183   | Addon AST and manifest validator enforcing security sandbox rules               |
+| **Addon Storage**   | `packages/module-kit/src/data.ts`                            | 134   | `scopedDataStore` implementation for addon persistence                          |
 
 ---
 

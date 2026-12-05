@@ -55,7 +55,9 @@ export function initLavalink(
   });
 
   shoukakuInstance.on("disconnect", (name, count) => {
-    console.warn(`[shoukaku] Node "${name}" disconnected. Reconnects left: ${count}`);
+    console.warn(
+      `[shoukaku] Node "${name}" disconnected. Reconnects left: ${count}`,
+    );
   });
 
   shoukakuInstance.on("error", (name, error) => {

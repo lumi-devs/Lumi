@@ -5,7 +5,9 @@ import { CommandRegistry } from "../../src/core/modules.ts";
 describe("CommandSync", () => {
   it("clears global application commands on syncAll to prevent duplicates in slash list", async () => {
     const mockGlobalSet = vi.fn().mockResolvedValue([]);
-    const mockGlobalFetch = vi.fn().mockResolvedValue(new Map([["1", { name: "play" }]]));
+    const mockGlobalFetch = vi
+      .fn()
+      .mockResolvedValue(new Map([["1", { name: "play" }]]));
 
     const mockClient = {
       guilds: {

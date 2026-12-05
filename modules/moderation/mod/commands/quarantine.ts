@@ -94,11 +94,7 @@ export const quarantineDef: CommandDefinition = {
         ),
       );
     } catch (e) {
-      await replyError(
-        interaction,
-        "Quarantine failed",
-        errorMessage(e),
-      );
+      await replyError(interaction, "Quarantine failed", errorMessage(e));
     }
   },
 };
@@ -159,11 +155,10 @@ export const unquarantineDef: CommandDefinition = {
         actor.id === guild.ownerId ? Infinity : actor.roles.highest.position;
       const validRoles = oldRoles
         .map((id) => guild.roles.cache.get(id))
-        .filter(
-          (r): r is NonNullable<typeof r> =>
-            Boolean(
-              r && !r.managed && r.position < botTop && r.position < actorTop,
-            ),
+        .filter((r): r is NonNullable<typeof r> =>
+          Boolean(
+            r && !r.managed && r.position < botTop && r.position < actorTop,
+          ),
         )
         .map((r) => r.id);
 

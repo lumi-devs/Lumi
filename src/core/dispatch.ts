@@ -80,8 +80,8 @@ async function handleAutocomplete(
         guildId: interaction.guildId,
         userId: interaction.user.id,
         roleIds: interaction.guildId
-      ? roleIdsFrom(interaction.member, interaction.guildId)
-      : [],
+          ? roleIdsFrom(interaction.member, interaction.guildId)
+          : [],
         guildOwnerId: interaction.guild?.ownerId,
         memberPermissions: interaction.memberPermissions,
         enforcePermits: await permitEnforcementEnabled(
@@ -241,8 +241,12 @@ async function deliverErrorCard(
   interaction: {
     deferred: boolean;
     replied: boolean;
-    editReply: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
-    followUp: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
+    editReply: (
+      options: ReturnType<typeof commandErrorCard>,
+    ) => Promise<unknown>;
+    followUp: (
+      options: ReturnType<typeof commandErrorCard>,
+    ) => Promise<unknown>;
     reply: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
   },
   error: unknown,
@@ -302,10 +306,13 @@ async function handleComponent(
   const registeredComponent = context.components?.match(interaction.customId);
   if (registeredComponent) {
     let memberPermissions:
-      | PermissionsBitField
-      | Readonly<PermissionsBitField>
-      | null = interaction.memberPermissions ?? null;
-    if (!memberPermissions && interaction.member && "permissions" in interaction.member) {
+      PermissionsBitField | Readonly<PermissionsBitField> | null =
+      interaction.memberPermissions ?? null;
+    if (
+      !memberPermissions &&
+      interaction.member &&
+      "permissions" in interaction.member
+    ) {
       const rawPerms = interaction.member.permissions;
       if (typeof rawPerms === "string") {
         try {

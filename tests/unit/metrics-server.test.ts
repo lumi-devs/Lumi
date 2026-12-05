@@ -2,10 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startMetricsServer } from "../../packages/observability/src/server.ts";
 
 describe("startMetricsServer", () => {
-  const originalBun = (globalThis as { Bun?: unknown }).Bun;
-
   afterEach(() => {
-    (globalThis as { Bun?: unknown }).Bun = originalBun;
+    vi.unstubAllGlobals();
   });
 
   function setup(options?: {
@@ -15,14 +13,14 @@ describe("startMetricsServer", () => {
   }) {
     let fetchHandler!: (request: Request) => Promise<Response>;
     const stop = vi.fn();
-    (globalThis as { Bun?: unknown }).Bun = {
+    vi.stubGlobal("Bun", {
       serve: vi.fn(
         (config: { fetch: (request: Request) => Promise<Response> }) => {
           fetchHandler = config.fetch;
           return { stop };
         },
       ),
-    };
+    });
 
     const server = startMetricsServer(
       9090,

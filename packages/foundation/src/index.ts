@@ -3,6 +3,7 @@ import { pino } from "pino";
 export * from "./errors.js";
 export * from "./filters.js";
 export * from "./validation.js";
+export * from "./regex.js";
 
 export interface Logger {
   info: (message: string, meta?: unknown) => void;

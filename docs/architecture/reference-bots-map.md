@@ -6,16 +6,16 @@ Lumi v2's architecture synthesizes battle-tested patterns from three full refere
 
 ## 1. Repository Comparison Matrix
 
-| Dimension | YAGPDB (`refs/yagpdb`) | CorwinDev/Discord-Bot (`refs/Discord-Bot`) | Red-DiscordBot (`refs/Red-DiscordBot`) | Lumi v2 (`lumi-v2`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Language / Runtime** | Go | Node.js (CommonJS, `discord.js` v14) | Python (`discord.py`) | TypeScript / Bun monorepo (`discord.js` v14) |
-| **Database** | PostgreSQL (`sqlboiler`) | MongoDB (Mongoose) | JSON files or PostgreSQL (`BaseDriver`) | PostgreSQL 18+ (Prisma ORM, versioned migrations) |
-| **Caching** | `ccache` L1 + `rcache` + `cacheset` singleflight + Redis pub/sub | `ts-cache-mongoose` (in-memory 60s LRU) | `WeakValueDictionary` + `Config` caches | L1 LRU + L2 Redis + singleflight + circuit breaker + pub/sub |
-| **Module / Plugin Model** | Go `Plugin` interfaces compiled into binary | Dynamic file loaders mutating `client` | `CogManager` + `load_extension` with rollback | Topological DAG `ModuleLoader` + `manifest.json` + `loadOne` |
-| **Third-Party Extensions** | None (monolithic plugins) | None | Git-backed `Downloader` + `info.json` + commit pinning | `isomorphic-git` `AddonManager` + AST/import validator + commit pinning |
-| **Web & RPC** | Embedded `goji.io` web CP + internal REST API | Webhook alerts only | `aiohttp` JSON-RPC (`127.0.0.1`, `COG__METHOD`) | SvelteKit SSR dashboard + Bearer/loopback HTTP RPC |
-| **Permissions** | Role/channel command overrides | `checkPerms` / `checkBotPerms` bitfield checks | `PrivilegeLevel` + `Requires` + `IssueDiagnoser` | Numbered `Permit` chains + `explainPermit` + declarative preconditions |
-| **Health & Shutdown** | `/metrics`, `AcceptingRequests` drain flag, shard tracker | Shard lifecycle webhook alerts | Graceful cog unload + RPC cleanup | `/healthz`, `/readyz` + drain flag, `/metrics`, shard telemetry |
+| Dimension                  | YAGPDB (`refs/yagpdb`)                                           | CorwinDev/Discord-Bot (`refs/Discord-Bot`)     | Red-DiscordBot (`refs/Red-DiscordBot`)                 | Lumi v2 (`lumi-v2`)                                                     |
+| :------------------------- | :--------------------------------------------------------------- | :--------------------------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------- |
+| **Language / Runtime**     | Go                                                               | Node.js (CommonJS, `discord.js` v14)           | Python (`discord.py`)                                  | TypeScript / Bun monorepo (`discord.js` v14)                            |
+| **Database**               | PostgreSQL (`sqlboiler`)                                         | MongoDB (Mongoose)                             | JSON files or PostgreSQL (`BaseDriver`)                | PostgreSQL 18+ (Prisma ORM, versioned migrations)                       |
+| **Caching**                | `ccache` L1 + `rcache` + `cacheset` singleflight + Redis pub/sub | `ts-cache-mongoose` (in-memory 60s LRU)        | `WeakValueDictionary` + `Config` caches                | L1 LRU + L2 Redis + singleflight + circuit breaker + pub/sub            |
+| **Module / Plugin Model**  | Go `Plugin` interfaces compiled into binary                      | Dynamic file loaders mutating `client`         | `CogManager` + `load_extension` with rollback          | Topological DAG `ModuleLoader` + `manifest.json` + `loadOne`            |
+| **Third-Party Extensions** | None (monolithic plugins)                                        | None                                           | Git-backed `Downloader` + `info.json` + commit pinning | `isomorphic-git` `AddonManager` + AST/import validator + commit pinning |
+| **Web & RPC**              | Embedded `goji.io` web CP + internal REST API                    | Webhook alerts only                            | `aiohttp` JSON-RPC (`127.0.0.1`, `COG__METHOD`)        | SvelteKit SSR dashboard + Bearer/loopback HTTP RPC                      |
+| **Permissions**            | Role/channel command overrides                                   | `checkPerms` / `checkBotPerms` bitfield checks | `PrivilegeLevel` + `Requires` + `IssueDiagnoser`       | Numbered `Permit` chains + `explainPermit` + declarative preconditions  |
+| **Health & Shutdown**      | `/metrics`, `AcceptingRequests` drain flag, shard tracker        | Shard lifecycle webhook alerts                 | Graceful cog unload + RPC cleanup                      | `/healthz`, `/readyz` + drain flag, `/metrics`, shard telemetry         |
 
 ---
 
@@ -49,6 +49,7 @@ refs/yagpdb/
 ```
 
 **Patterns adopted in Lumi v2:**
+
 - **Separate `/readyz` + `/healthz` + drain flag**: `packages/observability/src/server.ts` and `src/index.ts` separate process liveness from readiness and flip a drain flag at the start of shutdown.
 - **Batched startup cache warming + pub/sub sync**: `src/core/guildSync.ts` batch-loads `GuildModule` rows in a single query on `clientReady`, and `InvalidationBus` broadcasts `"config"` and `"modules"` evictions across replicas.
 - **Origin / `Sec-Fetch-Site` defense-in-depth**: `apps/dashboard/src/hooks.server.ts` enforces cross-origin checks on mutating HTTP requests alongside `_csrf` form tokens.
@@ -79,6 +80,7 @@ refs/Discord-Bot/
 ```
 
 **Patterns adopted in Lumi v2:**
+
 - **Declarative `botPermissions` / `userPermissions` preconditions**: Commands can declare required Discord `PermissionResolvable[]` flags checked before execution in `src/core/dispatch.ts` and `src/core/prefix.ts`, surfacing exact missing permission names.
 - **Shard & gateway lifecycle telemetry**: `src/core/clientEvents.ts` monitors `shardError`, `shardDisconnect`, `shardReconnecting`, and `shardResume` events with structured logging and `ErrorStore` capture.
 
@@ -106,6 +108,7 @@ refs/Red-DiscordBot/
 ```
 
 **Patterns adopted in Lumi v2:**
+
 - **Atomic module reload rollback**: `ModuleLoader.reload()` snapshots `(manifest, definition, disposers)` before unloading and restores the previous working module if `onLoad()` throws.
 - **Manifest version gating & EUD statements**: `ModuleManifestSchema` supports `minBotVersion`, `maxBotVersion`, and `endUserDataStatement` alongside `apiVersion: 2`.
 - **Untrusted addon quarantine & commit pinning**: `packages/downloader/` validates imports via static scanning, blocks vendored `package.json` and dangerous builtins, installs dependencies with `--ignore-scripts --no-save`, and pins commits.

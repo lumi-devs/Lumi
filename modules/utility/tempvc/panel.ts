@@ -65,7 +65,10 @@ export function scheduleChannelExpiration(
   expiresAtMs: number,
 ): void {
   cancelChannelExpiration(channelId);
-  const delay = Math.min(Math.max(0, expiresAtMs - Date.now()), MaxTimerDelayMs);
+  const delay = Math.min(
+    Math.max(0, expiresAtMs - Date.now()),
+    MaxTimerDelayMs,
+  );
   const timer = setTimeout(() => {
     channelExpirationTimers.delete(channelId);
     void deleteExpiredTempVoiceChannel(

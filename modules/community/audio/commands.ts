@@ -160,7 +160,9 @@ export const playCommand: CommandDefinition = {
     const sent =
       interaction.deferred || interaction.replied
         ? await interaction.editReply(replyCard)
-        : await interaction.reply(replyCard).then(() => interaction.fetchReply());
+        : await interaction
+            .reply(replyCard)
+            .then(() => interaction.fetchReply());
     if (wasIdle && sent) {
       voicePlayer.setNowPlayingMessage(sent);
     }
@@ -259,7 +261,9 @@ export const skipCommand: CommandDefinition = {
     const voicePlayer = getVoicePlayer(ctx.guildId, services);
     if (skipped) {
       void voicePlayer.playTrack(skipped);
-      await interaction.reply(createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()));
+      await interaction.reply(
+        createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()),
+      );
     } else {
       voicePlayer.stop();
       await interaction.reply(
@@ -325,7 +329,9 @@ export const nowPlayingCommand: CommandDefinition = {
     }
 
     const voicePlayer = getVoicePlayer(guildId, services);
-    await interaction.reply(createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()));
+    await interaction.reply(
+      createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()),
+    );
   },
 };
 
@@ -728,12 +734,18 @@ export const filterCommand: CommandDefinition = {
     const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
     if (!ctx) return;
 
-    const preset = interaction.options.getString("preset", true) as FilterPresetName;
+    const preset = interaction.options.getString(
+      "preset",
+      true,
+    ) as FilterPresetName;
     const voicePlayer = getVoicePlayer(ctx.guildId, services);
     await voicePlayer.setFilter(preset);
 
     await interaction.reply(
-      makeSuccessCard("Audio Filter Applied", `Applied audio filter: \`${preset}\``),
+      makeSuccessCard(
+        "Audio Filter Applied",
+        `Applied audio filter: \`${preset}\``,
+      ),
     );
   },
 };
@@ -776,7 +788,6 @@ export const autoplayCommand: CommandDefinition = {
   },
 };
 
-
 export const saveCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("save")
@@ -789,7 +800,9 @@ export const saveCommand: CommandDefinition = {
     const queue = getGuildQueue(guildId, services);
     if (!queue?.currentTrack) {
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Not Playing", "No song is currently playing to save.")),
+        ephemeralCard(
+          makeErrorCard("Not Playing", "No song is currently playing to save."),
+        ),
       );
       return;
     }
@@ -811,21 +824,39 @@ export const savedCommand: CommandDefinition = {
     .setName("saved")
     .setDescription("View or play your saved favorite tracks")
     .addBooleanOption((opt) =>
-      opt.setName("play").setDescription("Instantly enqueue all your saved tracks").setRequired(false),
+      opt
+        .setName("play")
+        .setDescription("Instantly enqueue all your saved tracks")
+        .setRequired(false),
     ),
   aliases: ["favorites", "likes"],
   async execute(interaction, services) {
     if (!services.helpers.audio) {
-      await interaction.reply(ephemeralCard(makeErrorCard("Unavailable", "Saved tracks database not initialized.")));
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Unavailable",
+            "Saved tracks database not initialized.",
+          ),
+        ),
+      );
       return;
     }
 
     const shouldPlay = interaction.options.getBoolean("play") ?? false;
-    const saved = await services.helpers.audio.getSavedTracks(interaction.user.id, 25);
+    const saved = await services.helpers.audio.getSavedTracks(
+      interaction.user.id,
+      25,
+    );
 
     if (saved.length === 0) {
       await interaction.reply(
-        ephemeralCard(makeInfoCard("Saved Tracks", "You have no saved tracks yet.\nUse `/save` while a song is playing!")),
+        ephemeralCard(
+          makeInfoCard(
+            "Saved Tracks",
+            "You have no saved tracks yet.\nUse `/save` while a song is playing!",
+          ),
+        ),
       );
       return;
     }
@@ -862,13 +893,19 @@ export const savedCommand: CommandDefinition = {
       }
 
       await interaction.reply(
-        makeSuccessCard("Queueing Favorites", `Enqueued **${saved.length} tracks** from your saved library!`),
+        makeSuccessCard(
+          "Queueing Favorites",
+          `Enqueued **${saved.length} tracks** from your saved library!`,
+        ),
       );
       return;
     }
 
     const items = saved.map(
-      (t: { title: string; uri: string; author: string; durationMs: number }, i: number) =>
+      (
+        t: { title: string; uri: string; author: string; durationMs: number },
+        i: number,
+      ) =>
         `\`${i + 1}.\` **[${t.title}](${t.uri})** by \`${t.author}\` (\`${formatDuration(t.durationMs)}\`)`,
     );
 
@@ -889,13 +926,21 @@ export const historyCommand: CommandDefinition = {
     if (!guildId) return;
 
     if (!services.helpers.audio) {
-      await interaction.reply(ephemeralCard(makeErrorCard("Unavailable", "History database not initialized.")));
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Unavailable", "History database not initialized."),
+        ),
+      );
       return;
     }
 
     const history = await services.helpers.audio.getHistory(guildId, 15);
     if (history.length === 0) {
-      await interaction.reply(ephemeralCard(makeInfoCard("Audio History", "No tracks have been played yet.")));
+      await interaction.reply(
+        ephemeralCard(
+          makeInfoCard("Audio History", "No tracks have been played yet."),
+        ),
+      );
       return;
     }
 
@@ -904,15 +949,15 @@ export const historyCommand: CommandDefinition = {
         `\`${i + 1}.\` **[${h.title}](${h.uri})** by \`${h.author}\` • <t:${Math.floor(h.playedAt.getTime() / 1000)}:R>`,
     );
 
-    await interaction.reply(
-      makeListCard("📜 Recently Played Tracks", items),
-    );
+    await interaction.reply(makeListCard("📜 Recently Played Tracks", items));
   },
 };
 export const lyricsCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("lyrics")
-    .setDescription("View lyrics for the currently playing song or search query")
+    .setDescription(
+      "View lyrics for the currently playing song or search query",
+    )
     .addStringOption((opt) =>
       opt
         .setName("query")
@@ -954,16 +999,20 @@ export const lyricsCommand: CommandDefinition = {
     if (!res?.lyrics) {
       await interaction.editReply(
         ephemeralCard(
-          makeEmptyCard("Lyrics Not Found", `Could not find lyrics for "${title}".`),
+          makeEmptyCard(
+            "Lyrics Not Found",
+            `Could not find lyrics for "${title}".`,
+          ),
         ),
       );
       return;
     }
 
-    await interaction.editReply(createLyricsCard(res.title, res.artist, res.lyrics));
+    await interaction.editReply(
+      createLyricsCard(res.title, res.artist, res.lyrics),
+    );
   },
 };
-
 
 export const audioCommands = [
   playCommand,

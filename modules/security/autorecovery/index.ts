@@ -126,9 +126,7 @@ const recoveryTask: TaskDefinition = {
           services,
           guild.id,
           securityCard(
-            result.ok
-              ? "♻️ Auto Recovery Complete"
-              : "♻️ Auto Recovery Failed",
+            result.ok ? "♻️ Auto Recovery Complete" : "♻️ Auto Recovery Failed",
             [`**Trigger**\n${flag.reason}`, `**Result**\n${result.message}`],
           ),
         );

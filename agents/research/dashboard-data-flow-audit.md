@@ -11,6 +11,7 @@ This audit documents the Lumi v2 Discord bot dashboard data flow, covering authe
 ### File: `lumi-v2/apps/dashboard/src/lib/server/rpc.ts`
 
 **Bearer Token Implementation (lines 63-65):**
+
 ```typescript
 if (config.rpcInternalToken) {
   headers.set("authorization", `Bearer ${config.rpcInternalToken}`);
@@ -18,18 +19,21 @@ if (config.rpcInternalToken) {
 ```
 
 **Configuration Source (`lumi-v2/apps/dashboard/src/lib/server/env.ts:80-81`):**
+
 ```typescript
 rpcUrl: Trim(process.env.RPC_URL),
 rpcInternalToken: Trim(process.env.RPC_INTERNAL_TOKEN),
 ```
 
 **Loopback Guard:** Not explicitly implemented in the dashboard RPC client. The bot's RPC handler (`lumi-v2/src/core/rpcRoutes.ts:133-136`) validates the bearer token:
+
 ```typescript
 if (!isAuthorized(req, token)) {
   finish(401, { error: "unauthorized" });
   return;
 }
 ```
+
 Where `isAuthorized` checks the `authorization` header against the shared `RPC_INTERNAL_TOKEN`.
 
 **RPC Timeout:** 5 seconds default (`rpc.ts:53`), extended to 15s for addon operations.
@@ -45,27 +49,30 @@ Where `isAuthorized` checks the `authorization` header against the shared `RPC_I
 3. **Token Storage:** Access/refresh tokens + expiry stored in session record (`session.ts:9-19`)
 
 ### Session Record Schema (`lumi-v2/apps/dashboard/src/lib/server/session.ts:9-19`):
+
 ```typescript
 const SessionSchema = z.object({
   userId: z.string().min(1),
   username: z.string().min(1),
   displayName: z.string().nullable(),
   avatar: z.string().nullable(),
-  accessToken: z.string().min(1),      // Discord OAuth access token
+  accessToken: z.string().min(1), // Discord OAuth access token
   refreshToken: z.string().nullable(), // Discord OAuth refresh token
-  tokenExpiresAt: z.number(),         // Unix timestamp
-  csrfToken: z.string().min(16),      // Per-session CSRF token
+  tokenExpiresAt: z.number(), // Unix timestamp
+  csrfToken: z.string().min(16), // Per-session CSRF token
   createdAt: z.number(),
 });
 ```
 
 ### Session Lifecycle:
+
 - **Creation:** `createSession()` → stores HMAC-signed ID in Redis (`session.ts:65-81`)
 - **Validation:** `readSession()` verifies HMAC + Redis lookup + TTL (`session.ts:83-117`)
 - **Refresh:** `validAccessToken()` auto-refreshes expired Discord tokens (`auth.ts:32-67`)
 - **Cookie:** `lumi_dashboard_session` = `{id}.{hmac(id)}` with `HttpOnly`, `Secure`, `SameSite=Lax`
 
 ### Hooks Integration (`hooks.server.ts:6-23`):
+
 ```typescript
 const cookie = event.cookies.get(SessionCookie);
 if (cookie) {
@@ -89,21 +96,22 @@ Fetches module catalog via RPC (`fetchModules()`) with 60s TTL cache. Transforms
 
 `fieldSchema()` maps each `ConfigField.type` to Zod:
 
-| Field Type | Zod Schema |
-|------------|------------|
-| `number` | `z.coerce.number().finite().int()` (configurable min/max) |
-| `channel` / `role` | Snowflake regex `/^\d{16,22}$/` |
-| `multi-channel` / `multi-role` | `z.array(Snowflake).max(100)` |
-| `multi-string` | `z.array(z.string().min(1).max(200)).max(100)` |
-| `json` | `z.string().max(50000).transform(JSON.parse)` |
-| `escalation` | Complex transform validating warning-count → action mapping |
-| `select` | `z.enum(choices)` or `z.string().max(200)` |
-| `boolean` | `z.boolean()` |
-| `string` (default) | `z.string().max(2000)` |
+| Field Type                     | Zod Schema                                                  |
+| ------------------------------ | ----------------------------------------------------------- |
+| `number`                       | `z.coerce.number().finite().int()` (configurable min/max)   |
+| `channel` / `role`             | Snowflake regex `/^\d{16,22}$/`                             |
+| `multi-channel` / `multi-role` | `z.array(Snowflake).max(100)`                               |
+| `multi-string`                 | `z.array(z.string().min(1).max(200)).max(100)`              |
+| `json`                         | `z.string().max(50000).transform(JSON.parse)`               |
+| `escalation`                   | Complex transform validating warning-count → action mapping |
+| `select`                       | `z.enum(choices)` or `z.string().max(200)`                  |
+| `boolean`                      | `z.boolean()`                                               |
+| `string` (default)             | `z.string().max(2000)`                                      |
 
 ### Form Parsing: `parseConfigForm()` (`moduleConfig.ts:185-266`)
 
 Handles FormData → validated config:
+
 - Boolean: checkbox presence
 - Multi-fields: newline/comma split → array validation
 - JSON/escalation: parse + transform validation
@@ -112,6 +120,7 @@ Handles FormData → validated config:
 ### UI Generation: `lumi-v2/apps/dashboard/src/lib/components/ConfigFieldInput.svelte`
 
 Dynamic component rendering based on `field.type`:
+
 - Boolean → checkbox
 - Select → `<select>` with choices
 - JSON/multi → `<textarea>`
@@ -126,6 +135,7 @@ Dynamic component rendering based on `field.type`:
 ### Write Path (Dashboard → Prisma)
 
 **Module Config Save** (`guilds/[guildId]/modules/[module]/+page.server.ts:170-228`):
+
 ```typescript
 // 1. Parse & validate form
 const parsed = parseConfigForm(fields, data);
@@ -148,15 +158,26 @@ await recordAudit({ guildId, userId, action: "dashboard.module.config", ... });
 ```
 
 **Settings Persistence** (`lumi-v2/apps/dashboard/src/lib/server/settings.ts:39-67`):
+
 ```typescript
 async function mutateSettings(guildId, mutate) {
   for (let attempt = 0; attempt < 4; attempt++) {
-    await prisma.$transaction(async (tx) => {
-      const guild = await tx.guild.findUnique({ where: { id: guildId }, select: { settings: true } });
-      const settings = asSettings(guild?.settings);
-      mutate(settings);
-      await tx.guild.upsert({ where: { id: guildId }, update: { settings: value }, create: { id: guildId, settings: value } });
-    }, { isolationLevel: "Serializable" });
+    await prisma.$transaction(
+      async (tx) => {
+        const guild = await tx.guild.findUnique({
+          where: { id: guildId },
+          select: { settings: true },
+        });
+        const settings = asSettings(guild?.settings);
+        mutate(settings);
+        await tx.guild.upsert({
+          where: { id: guildId },
+          update: { settings: value },
+          create: { id: guildId, settings: value },
+        });
+      },
+      { isolationLevel: "Serializable" },
+    );
     return;
   }
 }
@@ -165,16 +186,19 @@ async function mutateSettings(guildId, mutate) {
 ### Invalidation Pub/Sub (Dashboard → Bot)
 
 **Dashboard publishes** when config changes:
+
 - Module catalog cache invalidated via `invalidateModuleCatalog()` (`modules.ts:70-73`)
 - Uses `@lumi/cache` with `InvalidationBus` from `@lumi/redis`
 
 **Invalidation Bus Implementation** (`lumi-v2/packages/redis/src/invalidation.ts`):
+
 - Channel: `"lumi:invalidation"`
 - Message format: `{ namespace: string, keys: string[], timestamp: number }`
 - Subscriber + publisher Redis connections
 - Local listener registry per namespace
 
 **Dashboard Cache Setup** (`lumi-v2/apps/dashboard/src/lib/server/dashboardCache.ts:107-138`):
+
 ```typescript
 const invalidation = getInvalidationBus();
 const userGuildsCache = createCache({ redis, invalidation, ... }).namespace("userGuilds");
@@ -184,12 +208,14 @@ const moduleCatalogCache = createCache({ redis, invalidation, ... }).namespace("
 **Bot Receives Invalidation** — **CRITICAL GAP**: Bot's `ConfigService` (`lumi-v2/src/admin/services/ConfigService.ts`) has a cache (`NamespacedCache<GuildSettings>`) but **no invalidation subscription is wired up**. The cache uses `getOrLoad()` with 60s TTL but never subscribes to `"lumi:invalidation"` channel.
 
 **Bot Module State RPC Handler** (`lumi-v2/src/core/rpcRoutes.ts:204-208`) **DOES** publish invalidation:
+
 ```typescript
 await moduleLoader.setEnabled(moduleName, guildId, enabled);
 if (invalidation) {
   await invalidation.invalidate("modules", [guildId]);
 }
 ```
+
 But this only fires when dashboard calls `setModuleStateViaRpc()` for module enable/disable, NOT for config value changes.
 
 ---
@@ -232,6 +258,7 @@ export const load: PageServerLoad = async (event) => {
 5. **Bot's `ConfigService.read()`** only refreshes on cache miss after TTL expiry
 
 ### User Experience Impact:
+
 - Config changes require manual page reload to see updates from other tabs
 - Module enable/disable via RPC shows warning if bot doesn't respond immediately
 - No live indicators for bot connectivity status (only checked on page load)
@@ -249,6 +276,7 @@ export const load: PageServerLoad = async (event) => {
 5. **CSRF token is per-session, not per-form** — same token valid across tabs
 
 ### Race Condition Scenario:
+
 1. User opens module config in Tab A and Tab B
 2. Tab A loads config v1, Tab B loads config v1
 3. Tab A saves changes → Prisma writes v2
@@ -261,19 +289,19 @@ export const load: PageServerLoad = async (event) => {
 
 ## Summary of Findings
 
-| Area | Status | Notes |
-|------|--------|-------|
-| RPC Bearer Auth | ✅ Implemented | Shared `RPC_INTERNAL_TOKEN` |
-| Loopback Guard | ⚠️ Partial | Bot validates token; dashboard doesn't verify loopback |
-| Discord OAuth + JWT | ✅ Implemented | PKCE, token refresh, HMAC sessions |
-| Zod Schemas per Module | ✅ Implemented | Dynamic via `fieldSchema()` |
-| Form Generation | ✅ Implemented | `ConfigFieldInput.svelte` |
-| Prisma Writes | ✅ Implemented | Serializable transactions |
-| Invalidation Pub/Sub | ⚠️ One-way | Dashboard→Bot for module enable; **missing for config changes** |
-| Bot Cache Invalidation | ❌ Missing | `ConfigService` never subscribes to invalidation channel |
-| Guild List Source | ✅ Discord API | User's manageable guilds via OAuth |
-| Real-Time Updates | ❌ None | Polling via cache TTL only |
-| Concurrent Edit Protection | ❌ None | Last-write-wins, no versioning |
+| Area                       | Status         | Notes                                                           |
+| -------------------------- | -------------- | --------------------------------------------------------------- |
+| RPC Bearer Auth            | ✅ Implemented | Shared `RPC_INTERNAL_TOKEN`                                     |
+| Loopback Guard             | ⚠️ Partial     | Bot validates token; dashboard doesn't verify loopback          |
+| Discord OAuth + JWT        | ✅ Implemented | PKCE, token refresh, HMAC sessions                              |
+| Zod Schemas per Module     | ✅ Implemented | Dynamic via `fieldSchema()`                                     |
+| Form Generation            | ✅ Implemented | `ConfigFieldInput.svelte`                                       |
+| Prisma Writes              | ✅ Implemented | Serializable transactions                                       |
+| Invalidation Pub/Sub       | ⚠️ One-way     | Dashboard→Bot for module enable; **missing for config changes** |
+| Bot Cache Invalidation     | ❌ Missing     | `ConfigService` never subscribes to invalidation channel        |
+| Guild List Source          | ✅ Discord API | User's manageable guilds via OAuth                              |
+| Real-Time Updates          | ❌ None        | Polling via cache TTL only                                      |
+| Concurrent Edit Protection | ❌ None        | Last-write-wins, no versioning                                  |
 
 ---
 

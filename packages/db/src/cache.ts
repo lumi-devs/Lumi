@@ -111,7 +111,9 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
     if (!redis) return 0;
     const values = typeof members === "string" ? [members] : [...members];
     if (values.length === 0) return 0;
-    return op === "sadd" ? redis.sadd(key, ...values) : redis.srem(key, ...values);
+    return op === "sadd"
+      ? redis.sadd(key, ...values)
+      : redis.srem(key, ...values);
   }
 
   const facade: CacheFacade = {

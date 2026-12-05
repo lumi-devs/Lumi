@@ -419,13 +419,7 @@ const onVoiceStateListener: ListenerDefinition = {
 
     const was = isAudible(oldState);
     const is = isAudible(newState);
-    const elapsed = voiceAudibleTransition(
-      guildId,
-      member.id,
-      was,
-      is,
-      nowMs,
-    );
+    const elapsed = voiceAudibleTransition(guildId, member.id, was, is, nowMs);
     if (elapsed === null) return;
     const minutes = Math.floor(elapsed / 60000);
     if (minutes < 1) return;

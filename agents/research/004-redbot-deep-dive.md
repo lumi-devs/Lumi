@@ -32,15 +32,15 @@ class ConfigMeta(type):
 
 ### 1.2 Scope Categories (Isolation Model)
 
-| Category | Constant | Primary Keys | Use Case |
-|----------|----------|--------------|----------|
-| Global | `GLOBAL` | 0 | Bot-wide settings |
-| Guild | `GUILD` | 1 (guild_id) | Per-server settings |
-| Channel | `CHANNEL`/`TEXTCHANNEL` | 1 (channel_id) | Per-channel settings |
-| Role | `ROLE` | 1 (role_id) | Per-role settings |
-| User | `USER` | 1 (user_id) | Cross-guild user data |
-| Member | `MEMBER` | 2 (guild_id, user_id) | Guild-specific user data |
-| Custom | `CUSTOM_GROUPS` | N (configurable) | Arbitrary composite keys |
+| Category | Constant                | Primary Keys          | Use Case                 |
+| -------- | ----------------------- | --------------------- | ------------------------ |
+| Global   | `GLOBAL`                | 0                     | Bot-wide settings        |
+| Guild    | `GUILD`                 | 1 (guild_id)          | Per-server settings      |
+| Channel  | `CHANNEL`/`TEXTCHANNEL` | 1 (channel_id)        | Per-channel settings     |
+| Role     | `ROLE`                  | 1 (role_id)           | Per-role settings        |
+| User     | `USER`                  | 1 (user_id)           | Cross-guild user data    |
+| Member   | `MEMBER`                | 2 (guild_id, user_id) | Guild-specific user data |
+| Custom   | `CUSTOM_GROUPS`         | N (configurable)      | Arbitrary composite keys |
 
 ```python
 # ConfigCategory enum (core/_drivers/base.py)
@@ -107,20 +107,20 @@ class BaseDriver(abc.ABC):
     def __init__(self, cog_name: str, identifier: str, **kwargs):
         self.cog_name = cog_name
         self.unique_cog_identifier = identifier
-    
+
     @abc.abstractmethod
     async def get(self, identifier_data: IdentifierData) -> Any: ...
-    
+
     @abc.abstractmethod
     async def set(self, identifier_data: IdentifierData, value=None): ...
-    
+
     @abc.abstractmethod
     async def clear(self, identifier_data: IdentifierData): ...
-    
+
     # Atomic operations
     async def inc(self, identifier_data, value, default): ...
     async def toggle(self, identifier_data, default): ...
-    
+
     # Migration/bulk
     @classmethod
     @abc.abstractmethod
@@ -143,6 +143,7 @@ class BaseDriver(abc.ABC):
 ```
 
 #### IdentifierData Structure
+
 ```python
 @dataclass
 class IdentifierData:
@@ -153,7 +154,7 @@ class IdentifierData:
     identifiers: Tuple[str, ...]  # nested path
     primary_key_len: int
     is_custom: bool
-    
+
     def get_child(self, *nested_path) -> "IdentifierData": ...
 ```
 
@@ -209,19 +210,19 @@ CREATE TABLE red_config.red_config (
 ```python
 class PostgresDriver(BaseDriver):
     _pool: Optional[asyncpg.Pool] = None
-    
+
     @classmethod
     async def initialize(cls, **storage_details):
         cls._pool = await asyncpg.create_pool(...)
         # Run DDL
-    
+
     async def get(self, identifier_data):
         row = await self._pool.fetchrow(
             "SELECT data FROM red_config.red_config WHERE ...",
             *encode_identifier_data(identifier_data)
         )
         return json.loads(row["data"]) if row else KeyError
-    
+
     async def set(self, identifier_data, value):
         await self._pool.execute(
             "INSERT ... ON CONFLICT ... UPDATE SET data = $1",
@@ -247,11 +248,11 @@ class PostgresDriver(BaseDriver):
 ```python
 class CogManager:
     CORE_PATH = Path(redbot.cogs.__path__[0]).resolve()
-    
+
     def __init__(self):
         self.config = Config.get_conf(self, 2938473984732, True)
         # Registers paths, install_path
-    
+
     async def paths(self) -> List[Path]:
         """Priority order: install_path > temp_paths > user_paths > core_path"""
         return deduplicate_iterables(
@@ -260,7 +261,7 @@ class CogManager:
             await self.user_defined_paths(),
             [self.CORE_PATH],
         )
-    
+
     async def find_cog(self, name: str) -> Optional[ModuleSpec]:
         """Search order: 3rd party paths first, then core cogs"""
         try:
@@ -273,18 +274,18 @@ class CogManager:
 
 ```python
 class Red(commands.GroupMixin, RPCMixin, dpy_commands.AutoShardedBot):
-    
+
     async def load_extension(self, spec: ModuleSpec):
         """Bypasses discord.py's _load_from_module_spec"""
         name = spec.name.split(".")[-1]
         if name in self.extensions:
             raise errors.PackageAlreadyLoaded(spec)
-        
+
         lib = spec.loader.load_module()
         if not hasattr(lib, "setup"):
             del lib
             raise discord.ClientException(f"extension {name} has no setup()")
-        
+
         try:
             await lib.setup(self)              # Cog registration happens here
             await self.tree.red_check_enabled()
@@ -294,26 +295,26 @@ class Red(commands.GroupMixin, RPCMixin, dpy_commands.AutoShardedBot):
             raise
         else:
             self._BotBase__extensions[name] = lib
-    
+
     async def remove_cog(self, cogname, *, guild=MISSING, guilds=MISSING):
         cog = self.get_cog(cogname)
         if cog is None:
             return
-        
+
         # Clean up permissions hooks
         for cls in inspect.getmro(cog.__class__):
             hook = getattr(cog, f"_{cls.__name__}__permissions_hook", None)
             if hook:
                 self.remove_permissions_hook(hook)
-        
+
         await super().remove_cog(cogname, guild=guild, guilds=guilds)
         self.dispatch("cog_remove", cog)
         cog.requires.reset()
-        
+
         # Clean up RPC handlers
         for meth in self.rpc_handlers.pop(cogname.upper(), ()):
             self.unregister_rpc_handler(meth)
-        
+
         return cog
 ```
 
@@ -323,7 +324,7 @@ class Red(commands.GroupMixin, RPCMixin, dpy_commands.AutoShardedBot):
 class CoreLogic:
     def __init__(self, bot: "Red"):
         self.bot = bot
-    
+
     @staticmethod
     def _cleanup_and_refresh_modules(module_name: str):
         """Force re-execution of module and submodules for hot reload"""
@@ -331,13 +332,13 @@ class CoreLogic:
         for m in itertools.accumulate(module_name.split("."), "{}.{}".format):
             if m in sys.modules:
                 importlib._bootstrap._exec(sys.modules[m].__spec__, sys.modules[m])
-        
+
         # Reload child modules
-        children = {name: lib for name, lib in sys.modules.items() 
+        children = {name: lib for name, lib in sys.modules.items()
                    if name == module_name or name.startswith(f"{module_name}.")}
         for lib in children.values():
             importlib._bootstrap._exec(lib.__spec__, lib)
-    
+
     async def _unload(self, pkg_names: Iterable[str]):
         for name in pkg_names:
             if name in bot.extensions:
@@ -347,11 +348,11 @@ class CoreLogic:
             else:
                 notloaded.append(name)
         return {"unloaded_packages": unloaded, "notloaded_packages": notloaded}
-    
+
     async def _reload(self, pkg_names: Sequence[str]):
         await self._unload(pkg_names)
         return await self._load(pkg_names)
-    
+
     async def _load(self, pkg_names: Iterable[str]):
         # Find specs via CogManager
         # Import module (with error handling)
@@ -376,7 +377,7 @@ class MyCog(commands.Cog):
         # Register defaults
         self.config.register_global(setting=True)
         self.config.register_guild(setting=False)
-    
+
     def cog_unload(self):
         """Optional cleanup - called during unload"""
         # Cancel tasks, close connections, etc.
@@ -385,6 +386,7 @@ class MyCog(commands.Cog):
 ### 2.5 Dependency Resolution
 
 **No explicit dependency system** - cogs load independently. Order matters only for:
+
 - Permissions cog must load before other cogs for rule enforcement
 - Shared libraries via `redbot.core.utils.chat_formatting` etc.
 
@@ -403,6 +405,7 @@ for name, lib in sys.modules.items():
 ### 3.1 Core Permission Model (`core/commands/requires.py`)
 
 #### Privilege Levels
+
 ```python
 class PrivilegeLevel(enum.IntEnum):
     NONE = 0
@@ -410,13 +413,14 @@ class PrivilegeLevel(enum.IntEnum):
     ADMIN = 2
     GUILD_OWNER = 3
     BOT_OWNER = 4
-    
+
     @classmethod
     async def from_ctx(cls, ctx) -> "PrivilegeLevel":
         # Check bot owner -> guild owner -> admin role -> mod role
 ```
 
 #### Permission States
+
 ```python
 class PermState(enum.Enum):
     NORMAL = "normal"              # Use default checks
@@ -429,6 +433,7 @@ class PermState(enum.Enum):
 ```
 
 #### State Transitions
+
 ```python
 # PermStateTransitions defines valid state changes
 # Key insight: Rules can "transition" from NORMAL to PASSIVE_ALLOW
@@ -440,6 +445,7 @@ def transition_permstate_to(prev: PermState, next_state: PermState) -> Transitio
 ```
 
 #### Requires Class (Per-Command/Cog)
+
 ```python
 class Requires:
     def __init__(self, cog_name=None, command_name=None,
@@ -451,19 +457,19 @@ class Requires:
         self.user_perms = user_perms or discord.Permissions.none()
         self.bot_perms = bot_perms or discord.Permissions.none()
         self.checks = checks or []
-        
+
         # Rule storage: guild_id -> {model_id: PermState}
         self._guild_rules: Dict[int, _RulesDict] = {}
         self._global_rules: _RulesDict = _RulesDict()
         self.ready_event = asyncio.Event()
-    
+
     def get_rule(self, model: Union[int, str, PermissionModel], guild_id: int) -> PermState:
         if guild_id:
             rules = ChainMap(self._global_rules, self._guild_rules.get(guild_id, _RulesDict()))
         else:
             rules = self._global_rules
         return rules.get(model, PermState.NORMAL)
-    
+
     def set_rule(self, model_id: Union[str, int], rule: PermState, guild_id: int):
         if guild_id:
             rules = self._guild_rules.setdefault(guild_id, _RulesDict())
@@ -473,26 +479,26 @@ class Requires:
             rules.pop(model_id, None)
         else:
             rules[model_id] = rule
-    
+
     async def verify(self, ctx: Context) -> bool:
         if not self.ready_event.is_set():
             await self.ready_event.wait()
-        
+
         await self._verify_bot(ctx)
-        
+
         # Bot owner bypasses all user permission checks
         if await ctx.bot.is_owner(ctx.author):
             return True
-        
+
         # Bot-owner-only commands cannot be overridden
         if self.privilege_level is PrivilegeLevel.BOT_OWNER:
             return False
-        
+
         # Permissions hooks (from permissions cog)
         hook_result = await ctx.bot.verify_permissions_hooks(ctx)
         if hook_result is not None:
             return hook_result
-        
+
         return await self._transition_state(ctx)
 ```
 
@@ -505,12 +511,12 @@ def _get_rule_from_ctx(self, ctx: Context) -> PermState:
         rule = self._global_rules.get(ctx.author.id)
         if rule: return rule
         return self.get_rule(self.DEFAULT, self.GLOBAL)
-    
+
     # Build model chain: user -> channels -> roles -> guild
     rules_chain = [self._global_rules]
     if guild_rules := self._guild_rules.get(ctx.guild.id):
         rules_chain.append(guild_rules)
-    
+
     channels = []
     if ctx.author.voice:
         channels.append(ctx.author.voice.channel)
@@ -520,17 +526,17 @@ def _get_rule_from_ctx(self, ctx: Context) -> PermState:
         channels.append(ctx.channel)
     if ctx.channel.category:
         channels.append(ctx.channel.category)
-    
+
     author_roles = reversed(ctx.author.roles[1:])  # exclude @everyone, highest first
     model_chain = [ctx.author, *channels, *author_roles, ctx.guild]
-    
+
     # Check each rules dict for each model
     for rules in rules_chain:
         for model in model_chain:
             if rule := rules.get(model.id):
                 return rule
         model_chain.pop()  # Don't check guild in guild rules
-    
+
     # Fallback to defaults
     default = self.get_rule(self.DEFAULT, ctx.guild.id)
     if default is PermState.NORMAL:
@@ -574,27 +580,27 @@ def _get_rule_from_ctx(self, ctx: Context) -> PermState:
 ```python
 class Permissions(commands.Cog):
     """Customise permissions for commands and cogs."""
-    
-    # Config schema: 
+
+    # Config schema:
     # "COG" -> cog_name -> guild_id -> model_id -> bool
     # "COMMAND" -> command_name -> guild_id -> model_id -> bool
-    
+
     @commands.group()
     async def permissions(self, ctx): ...
-    
+
     @permissions.command()
     async def add(self, ctx, allow_or_deny: Literal["allow", "deny"],
                   cog_or_command: CogOrCommand, *who_or_what: Greedy[Union[Member, Role, TextChannel]]):
         # Adds rule to config
-    
+
     @permissions.command()
     async def remove(self, ctx, cog_or_command: CogOrCommand, *who_or_what: ...):
         # Removes rule
-    
+
     @permissions.command()
     async def default(self, ctx, cog_or_command: CogOrCommand, allow_or_deny: Literal["allow", "deny"]):
         # Sets default rule (NORMAL -> ACTIVE_ALLOW/ACTIVE_DENY)
-    
+
     def __permissions_hook(self, ctx) -> Optional[bool]:
         """Hook registered with bot.add_permissions_hook()"""
         # Called during Requires.verify() before normal checks
@@ -626,7 +632,7 @@ class ReactionPredicate(Callable[[Reaction, User], bool]):
     YES_OR_NO_EMOJIS = ("✅", "❌")
     ALPHABET_EMOJIS = ("🇦", "🇧", ...)
     NUMBER_EMOJIS = ("0️⃣", "1️⃣", ...)
-    
+
     @classmethod
     def same_context(cls, message=None, user=None): ...
     @classmethod
@@ -644,16 +650,16 @@ class ReactionPredicate(Callable[[Reaction, User], bool]):
 ```python
 class RedRpc(JsonRpc):
     """aiohttp-json-rpc server with method discovery"""
-    
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.add_methods(("", self.get_method_info))
-    
+
     def add_method(self, method, name="", prefix=""):
         # Auto-generates name: "ClassName__methodName" or "methodName"
         meth_name = get_name(method, prefix)
         self.methods[meth_name] = JsonRpcMethod(method)
-    
+
     def remove_method(self, method): ...
     def remove_methods(self, prefix: str): ...
 
@@ -664,7 +670,7 @@ class RPC:
         self.bot = bot
         self._rpc = RedRpc()
         self._rpc.add_methods(("red", self._red_methods()))
-    
+
     async def handle(self, request):
         return await self._rpc.handle_request(request)
 
@@ -674,14 +680,14 @@ class RPCMixin:
     def __init__(self, **kwargs):
         self.rpc_handlers: Dict[str, List[Callable]] = defaultdict(list)
         self._rpc: Optional[RPC] = None
-    
+
     def register_rpc_handler(self, func):
         """Decorator: @bot.register_rpc_handler"""
         name = get_name(func).upper()
         self.rpc_handlers[name].append(func)
         if self._rpc:
             self._rpc._rpc.add_method(func, name)
-    
+
     def unregister_rpc_handler(self, func): ...
 ```
 
@@ -699,7 +705,7 @@ class CoreLogic:
         bot.register_rpc_handler(self._prefixes)
         bot.register_rpc_handler(self._version_info)
         bot.register_rpc_handler(self._invite_url)
-    
+
     async def _load(self, pkg_names: List[str]): ...
     async def _unload(self, pkg_names: List[str]): ...
     async def _reload(self, pkg_names: List[str]): ...
@@ -734,13 +740,13 @@ async def rpc_reload(self, request):
 
 High-performance in-memory caches for frequently accessed config:
 
-| Cache | Purpose | Backend |
-|-------|---------|---------|
-| `PrefixManager` | Command prefixes per guild | Config + memory dict |
-| `I18nManager` | Locale/regional format per guild | Config + memory dict |
-| `IgnoreManager` | Ignored channels/users per guild | Config + memory set |
-| `WhitelistBlacklistManager` | Command whitelist/blacklist | Config + memory dict |
-| `DisabledCogCache` | Disabled cogs per guild | Config + memory set |
+| Cache                       | Purpose                          | Backend              |
+| --------------------------- | -------------------------------- | -------------------- |
+| `PrefixManager`             | Command prefixes per guild       | Config + memory dict |
+| `I18nManager`               | Locale/regional format per guild | Config + memory dict |
+| `IgnoreManager`             | Ignored channels/users per guild | Config + memory set  |
+| `WhitelistBlacklistManager` | Command whitelist/blacklist      | Config + memory dict |
+| `DisabledCogCache`          | Disabled cogs per guild          | Config + memory set  |
 
 ```python
 class PrefixManager:
@@ -748,13 +754,13 @@ class PrefixManager:
         self._config = config
         self._cached: Dict[Optional[int], List[str]] = {}
         # Preload from CLI flags
-    
+
     async def get_prefixes(self, guild: Optional[Guild] = None) -> List[str]:
         gid = guild.id if guild else None
         if gid not in self._cached:
             self._cached[gid] = await self._config.guild_from_id(gid).prefix() if gid else await self._config.prefix()
         return self._cached[gid]
-    
+
     async def set_prefixes(self, guild, prefixes):
         gid = guild.id if guild else None
         self._cached[gid] = prefixes
@@ -766,17 +772,19 @@ class PrefixManager:
 ## 6. Key Architectural Patterns Summary
 
 ### 6.1 Configuration Flow
+
 ```
-Cog.setup(bot) 
-  → Config.get_conf(cog, ID) 
+Cog.setup(bot)
+  → Config.get_conf(cog, ID)
     → ConfigMeta.__call__ (singleton check)
       → Config.__init__(driver=get_driver())
-        → driver = get_driver(cog_name, identifier) 
+        → driver = get_driver(cog_name, identifier)
           → BackendType from data_manager.storage_type()
             → JsonDriver / PostgresDriver
 ```
 
 ### 6.2 Command Execution Flow
+
 ```
 Message received
   → bot.process_commands()
@@ -793,6 +801,7 @@ Message received
 ```
 
 ### 6.3 Hot Reload Flow
+
 ```
 [p]reload cogname
   → CoreLogic._reload([cogname])
@@ -812,18 +821,18 @@ Message received
 
 ## 7. Files Reference
 
-| Area | Key Files |
-|------|-----------|
-| Config API | `core/config.py`, `core/_config.py` |
-| Drivers | `core/_drivers/base.py`, `json.py`, `postgres/postgres.py`, `_mongo.py`, `__init__.py` |
-| Cog Management | `core/_cog_manager.py`, `core/bot.py` (load_extension, remove_cog, add_cog) |
-| Load/Unload/Reload | `core/core_commands.py` (CoreLogic._load, _unload, _reload) |
-| Permissions Core | `core/commands/requires.py` |
-| Permissions Cog | `cogs/permissions/permissions.py`, `converters.py` |
-| Predicates | `core/utils/predicates.py` |
-| RPC | `core/_rpc.py`, `core/core_commands.py` (rpc_* methods) |
-| Settings Caches | `core/_settings_caches.py` |
-| Data Manager | `core/data_manager.py` (paths, storage_type) |
+| Area               | Key Files                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| Config API         | `core/config.py`, `core/_config.py`                                                    |
+| Drivers            | `core/_drivers/base.py`, `json.py`, `postgres/postgres.py`, `_mongo.py`, `__init__.py` |
+| Cog Management     | `core/_cog_manager.py`, `core/bot.py` (load_extension, remove_cog, add_cog)            |
+| Load/Unload/Reload | `core/core_commands.py` (CoreLogic._load, _unload, _reload)                            |
+| Permissions Core   | `core/commands/requires.py`                                                            |
+| Permissions Cog    | `cogs/permissions/permissions.py`, `converters.py`                                     |
+| Predicates         | `core/utils/predicates.py`                                                             |
+| RPC                | `core/_rpc.py`, `core/core_commands.py` (rpc_* methods)                                |
+| Settings Caches    | `core/_settings_caches.py`                                                             |
+| Data Manager       | `core/data_manager.py` (paths, storage_type)                                           |
 
 ---
 

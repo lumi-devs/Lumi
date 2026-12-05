@@ -574,13 +574,17 @@ describe("Module Kit Helpers", () => {
 
     let active = 0;
     let maxActive = 0;
-    const out = await mapWithConcurrency([10, 20, 30, 40, 50], 2, async (v, i) => {
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      await new Promise((r) => setTimeout(r, 5));
-      active -= 1;
-      return `${i}:${v * 2}`;
-    });
+    const out = await mapWithConcurrency(
+      [10, 20, 30, 40, 50],
+      2,
+      async (v, i) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 5));
+        active -= 1;
+        return `${i}:${v * 2}`;
+      },
+    );
     expect(maxActive).toBeLessThanOrEqual(2);
     expect(out).toEqual(["0:20", "1:40", "2:60", "3:80", "4:100"]);
     expect(await mapWithConcurrency([], 3, async () => 1)).toEqual([]);

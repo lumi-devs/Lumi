@@ -98,7 +98,9 @@ export function createDataLifecycleService(
       const failures: UserDataFailure[] = [];
       const targets = loader
         .listAll()
-        .filter((module) => Boolean(module.definition.dataLifecycle?.exportUserData));
+        .filter((module) =>
+          Boolean(module.definition.dataLifecycle?.exportUserData),
+        );
 
       await mapWithConcurrency(targets, concurrency, async (module) => {
         const name = module.manifest.name;
@@ -133,7 +135,9 @@ export function createDataLifecycleService(
       let anonymised = 0;
       const targets = loader
         .listAll()
-        .filter((module) => Boolean(module.definition.dataLifecycle?.deleteUserData));
+        .filter((module) =>
+          Boolean(module.definition.dataLifecycle?.deleteUserData),
+        );
 
       await mapWithConcurrency(targets, concurrency, async (module) => {
         const name = module.manifest.name;

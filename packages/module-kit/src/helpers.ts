@@ -21,8 +21,8 @@ const MaxRedirects = 3;
 /**
  * Returns `true` if `value` is a valid Discord snowflake ID (17–20 digits).
  */
-export function isSnowflake(value: string): boolean {
-  return SnowflakePattern.test(value);
+export function isSnowflake(value: unknown): value is string {
+  return typeof value === "string" && SnowflakePattern.test(value);
 }
 
 /**
@@ -272,7 +272,10 @@ export function canManageRole(
   if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
     return { ok: false, reason: "Bot lacks the Manage Roles permission." };
   }
-  if (me.id !== guild.ownerId && me.roles.highest.comparePositionTo(role) <= 0) {
+  if (
+    me.id !== guild.ownerId &&
+    me.roles.highest.comparePositionTo(role) <= 0
+  ) {
     return {
       ok: false,
       reason: "Target role is higher than or equal to the bot's highest role.",
@@ -289,8 +292,7 @@ export async function resolveManageableRole(
   guild: Guild,
   roleId: string,
 ): Promise<
-  | { ok: true; role: Role }
-  | { ok: false; role: Role | null; reason: string }
+  { ok: true; role: Role } | { ok: false; role: Role | null; reason: string }
 > {
   const role =
     guild.roles.cache.get(roleId) ??
@@ -385,7 +387,10 @@ export function defineListener<E extends keyof ClientEvents>(
 
 function isBlockedIpv4(ip: string): boolean {
   const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+  if (
+    parts.length !== 4 ||
+    parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+  ) {
     return true;
   }
   const [a, b, c] = parts as [number, number, number, number];
@@ -593,7 +598,11 @@ function pinnedRequest(
   family: 4 | 6,
   timeoutMs: number,
   maxBytes: number,
-): Promise<{ status: number; headers: http.IncomingHttpHeaders; buffer: Buffer }> {
+): Promise<{
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  buffer: Buffer;
+}> {
   return new Promise((resolve, reject) => {
     const transport = parsed.protocol === "https:" ? https : http;
     const req = transport.request(
@@ -699,7 +708,8 @@ export async function safeFetchImage(
     }
 
     const rawContentType = response.headers["content-type"] ?? "";
-    const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
+    const contentType =
+      rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
     if (!contentType.startsWith("image/")) {
       throw new Error(
         `Unexpected content-type "${contentType || "unknown"}"; expected image/*.`,

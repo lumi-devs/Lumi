@@ -1,4 +1,8 @@
-import { type AudioTrack, calculateTitleSimilarity, normalizeTitle } from "@lumi/audio";
+import {
+  type AudioTrack,
+  calculateTitleSimilarity,
+  normalizeTitle,
+} from "@lumi/audio";
 import type { Track } from "shoukaku";
 import { DefaultAlbumArtwork } from "./constants.js";
 import { getShoukakuNode, isLavalinkAvailable } from "./lavalink.js";
@@ -19,9 +23,14 @@ interface JioSaavnSongPayload {
   readonly id?: string;
   readonly name?: string;
   readonly duration?: number | string;
-  readonly artists?: { readonly primary?: readonly { readonly name?: string }[] };
+  readonly artists?: {
+    readonly primary?: readonly { readonly name?: string }[];
+  };
   readonly image?: readonly { readonly url?: string }[];
-  readonly downloadUrl?: readonly { readonly quality?: string; readonly url?: string }[];
+  readonly downloadUrl?: readonly {
+    readonly quality?: string;
+    readonly url?: string;
+  }[];
 }
 
 async function resolveJioSaavnTrack(
@@ -56,8 +65,10 @@ async function resolveJioSaavnTrack(
     if (!stream) return null;
 
     const author =
-      song.artists?.primary?.map((a) => a.name).filter(Boolean).join(", ") ||
-      "JioSaavn Artist";
+      song.artists?.primary
+        ?.map((a) => a.name)
+        .filter(Boolean)
+        .join(", ") || "JioSaavn Artist";
     const durationSec =
       typeof song.duration === "number"
         ? song.duration
@@ -239,7 +250,9 @@ export async function getMusicRecommendations(
       for (const t of tracks) {
         if (!isValidRecommendation(t, rootTitle, seen)) continue;
         seen.add(normalizeTitle(t.info.title));
-        recommended.push(`${t.info.title} ${t.info.author || cleanAuthor}`.trim());
+        recommended.push(
+          `${t.info.title} ${t.info.author || cleanAuthor}`.trim(),
+        );
         if (recommended.length >= 5) break;
       }
     } catch {

@@ -52,10 +52,7 @@ import {
   canActorManageGuildRole,
   resolveActorMember,
 } from "../../shared/roles.js";
-import {
-  getRoleMenusConfig,
-  MaxTempDurationSeconds,
-} from "./config.js";
+import { getRoleMenusConfig, MaxTempDurationSeconds } from "./config.js";
 import {
   deleteRoleMenuMessage,
   postRoleMenu,
@@ -69,10 +66,7 @@ import {
   invalidateGroupCache,
   invalidateMenuMessageCache,
 } from "./service.js";
-import {
-  groupMode,
-  type RoleMenuStyle,
-} from "./ui.js";
+import { groupMode, type RoleMenuStyle } from "./ui.js";
 
 function groupSummary(group: {
   readonly name: string;

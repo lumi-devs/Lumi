@@ -203,8 +203,10 @@
           <button
             type="button"
             aria-label="Remove {node}"
-            onclick={() => remove(node)}>×</button
+            onclick={() => remove(node)}
           >
+            ×
+          </button>
         </span>
       {/each}
     </div>

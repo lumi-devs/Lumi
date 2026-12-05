@@ -74,8 +74,7 @@ export async function tryKeyLock(
 }
 
 export type TryKeyLockResult<T> =
-  | { acquired: true; result: T }
-  | { acquired: false };
+  { acquired: true; result: T } | { acquired: false };
 
 /**
  * Attempts a non-blocking key lock and runs `fn` if acquired, guaranteeing lock
@@ -147,8 +146,7 @@ export function withCoalescedKeyLock<I, R>(
   ttlMs?: number,
 ): Promise<R> {
   const existing = CoalescedFlights.get(key) as
-    | CoalescedFlight<I, R>
-    | undefined;
+    CoalescedFlight<I, R> | undefined;
   if (existing) {
     if (existing.pending) {
       existing.pending.input = input;
@@ -283,8 +281,7 @@ export async function claimCooldown(
           return { ok: true, remainingMs: 0, expiresAt: retryExpiresAt };
         }
         const retryRaw = await cache.getString(key).catch(() => null);
-        const retryParsed =
-          retryRaw !== null ? Number(retryRaw) : Number.NaN;
+        const retryParsed = retryRaw !== null ? Number(retryRaw) : Number.NaN;
         if (Number.isFinite(retryParsed) && retryParsed > retryNow) {
           return {
             ok: false,

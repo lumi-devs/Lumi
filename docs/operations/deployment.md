@@ -42,11 +42,11 @@ docker logs -f lumi-bot
 
 `packages/observability` exposes three HTTP endpoints on `METRICS_PORT` (default `9090`):
 
-| Endpoint | Purpose | Success (`200`) | Failure (`503`) |
-| :--- | :--- | :--- | :--- |
-| `GET /healthz` | Process liveness probe | `{ "ok": true, "draining": ... }` | Process unhealthy |
-| `GET /readyz` | Traffic/gateway readiness probe | `{ "ok": true }` (Discord ready & not draining) | `{ "ok": false, "draining": ... }` |
-| `GET /metrics` | Prometheus text metrics | `prom-client` metrics (`lumi_cache_*`, `lumi_commands_executed_total`, `lumi_http_requests_total`, etc.) | — |
+| Endpoint       | Purpose                         | Success (`200`)                                                                                          | Failure (`503`)                    |
+| :------------- | :------------------------------ | :------------------------------------------------------------------------------------------------------- | :--------------------------------- |
+| `GET /healthz` | Process liveness probe          | `{ "ok": true, "draining": ... }`                                                                        | Process unhealthy                  |
+| `GET /readyz`  | Traffic/gateway readiness probe | `{ "ok": true }` (Discord ready & not draining)                                                          | `{ "ok": false, "draining": ... }` |
+| `GET /metrics` | Prometheus text metrics         | `prom-client` metrics (`lumi_cache_*`, `lumi_commands_executed_total`, `lumi_http_requests_total`, etc.) | —                                  |
 
 Configure container/orchestrator liveness probes against `/healthz` and readiness probes against `/readyz`. During `SIGINT`/`SIGTERM`, Lumi flips `draining = true` immediately so `/readyz` returns `503` while in-flight scheduler jobs and module unloads complete.
 

@@ -34,7 +34,11 @@ const valid = isValidCron("0 9 * * 1-5"); // true
 const isDue = matchesCron("0 12 * * Mon-Fri", new Date(), "America/New_York");
 
 // 4. Calculate next occurrence (with optional timezone and lookahead cap)
-const nextDate = nextCronOccurrence("0 9 * * *", new Date(), "America/New_York");
+const nextDate = nextCronOccurrence(
+  "0 9 * * *",
+  new Date(),
+  "America/New_York",
+);
 
 // 5. Extract zoned time components for custom schedule calculations
 const parts = zonedTimeParts(new Date(), "Europe/London");

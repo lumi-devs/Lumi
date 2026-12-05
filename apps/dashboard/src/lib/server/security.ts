@@ -21,11 +21,7 @@ import {
   setGuildSetting,
   updateGuildSetting,
 } from "./settings.js";
-import {
-  type DomainResult,
-  IdSchema,
-  OptionalIdSchema,
-} from "./validation.js";
+import { type DomainResult, IdSchema, OptionalIdSchema } from "./validation.js";
 
 const NullableIdLoad = z.string().nullable().default(null);
 
@@ -498,7 +494,8 @@ export async function createVerificationToken(
     return {
       ok: false,
       status: 400,
-      error: "Set and save a verified role before creating a verification link.",
+      error:
+        "Set and save a verified role before creating a verification link.",
     };
   }
 

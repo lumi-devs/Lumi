@@ -141,15 +141,15 @@
       <div class="field">
         <label for="v-mode">Mode</label>
         <select id="v-mode" name="mode">
-          <option value="emoji" selected={data.verification.mode === "emoji"}
-            >Emoji captcha</option
-          >
-          <option value="web" selected={data.verification.mode === "web"}
-            >Web link</option
-          >
-          <option value="none" selected={data.verification.mode === "none"}
-            >Automatic</option
-          >
+          <option value="emoji" selected={data.verification.mode === "emoji"}>
+            Emoji captcha
+          </option>
+          <option value="web" selected={data.verification.mode === "web"}>
+            Web link
+          </option>
+          <option value="none" selected={data.verification.mode === "none"}>
+            Automatic
+          </option>
         </select>
       </div>
       <div class="field">
@@ -157,13 +157,16 @@
         <select id="v-target" name="target">
           <option
             value="everyone"
-            selected={data.verification.target === "everyone"}>Everyone</option
+            selected={data.verification.target === "everyone"}
           >
+            Everyone
+          </option>
           <option
             value="suspicious"
             selected={data.verification.target === "suspicious"}
-            >Suspicious members</option
           >
+            Suspicious members
+          </option>
         </select>
       </div>
       <div class="field">
@@ -174,8 +177,9 @@
             <option
               value={role.id}
               selected={data.verification.verifiedRoleId === role.id}
-              >{role.name}</option
             >
+              {role.name}
+            </option>
           {/each}
         </select>
       </div>
@@ -187,8 +191,9 @@
             <option
               value={role.id}
               selected={data.verification.pendingRoleId === role.id}
-              >{role.name}</option
             >
+              {role.name}
+            </option>
           {/each}
         </select>
       </div>
@@ -335,8 +340,9 @@
             <option
               value={role.id}
               selected={data.security.quarantineRoleId === role.id}
-              >{role.name}</option
             >
+              {role.name}
+            </option>
           {/each}
         </select>
       </div>
@@ -539,10 +545,12 @@
         <div class="field">
           <strong>Roles</strong>
           <p class="hint">
-            {preview.diff.roles.filter((c: BackupChange) => c.action === "create")
-              .length} create ·
-            {preview.diff.roles.filter((c: BackupChange) => c.action === "update")
-              .length} update ·
+            {preview.diff.roles.filter(
+              (c: BackupChange) => c.action === "create",
+            ).length} create ·
+            {preview.diff.roles.filter(
+              (c: BackupChange) => c.action === "update",
+            ).length} update ·
             {preview.diff.unchangedRoles} unchanged
           </p>
           {#if preview.diff.roles.length === 0}
@@ -551,9 +559,9 @@
             <ul>
               {#each preview.diff.roles as change (change.id)}
                 <li>
-                  <strong
-                    >{change.action === "create" ? "Create" : "Update"}</strong
-                  >
+                  <strong>
+                    {change.action === "create" ? "Create" : "Update"}
+                  </strong>
                   {change.name}
                   {#if change.fields.length > 0}
                     <span class="hint">({change.fields.join(", ")})</span>
@@ -566,10 +574,12 @@
         <div class="field">
           <strong>Channels</strong>
           <p class="hint">
-            {preview.diff.channels.filter((c: BackupChange) => c.action === "create")
-              .length} create ·
-            {preview.diff.channels.filter((c: BackupChange) => c.action === "update")
-              .length} update ·
+            {preview.diff.channels.filter(
+              (c: BackupChange) => c.action === "create",
+            ).length} create ·
+            {preview.diff.channels.filter(
+              (c: BackupChange) => c.action === "update",
+            ).length} update ·
             {preview.diff.unchangedChannels} unchanged
           </p>
           {#if preview.diff.channels.length === 0}
@@ -578,9 +588,9 @@
             <ul>
               {#each preview.diff.channels as change (change.id)}
                 <li>
-                  <strong
-                    >{change.action === "create" ? "Create" : "Update"}</strong
-                  >
+                  <strong>
+                    {change.action === "create" ? "Create" : "Update"}
+                  </strong>
                   {change.name}
                   {#if change.fields.length > 0}
                     <span class="hint">({change.fields.join(", ")})</span>

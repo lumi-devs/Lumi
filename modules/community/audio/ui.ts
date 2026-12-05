@@ -60,10 +60,7 @@ function createProgressBar(
   return `${"█".repeat(full)}${PARTIALS[rem] ?? ""}${"░".repeat(empty)}`;
 }
 
-function buildNowPlayingControls(
-  stats: AudioQueueStats,
-  isAutoplay: boolean,
-) {
+function buildNowPlayingControls(stats: AudioQueueStats, isAutoplay: boolean) {
   const isPaused = stats.state === "paused";
 
   return row(
@@ -381,16 +378,48 @@ export function createFilterSelectCard(): AudioCardPayload {
         customId: AudioCustomIds.FilterSelect,
         placeholder: "Choose an audio profile...",
         options: [
-          { label: "Clear (Default)", value: "clear", description: "Reset all audio filters" },
-          { label: "Bass Boost", value: "bassboostMedium", description: "Punchy low-end boost" },
-          { label: "Nightcore", value: "nightcore", description: "Faster tempo and higher pitch" },
-          { label: "Vaporwave", value: "vaporwave", description: "Slowed and pitched down" },
-          { label: "8D Audio", value: "eightD", description: "Rotating spatial surround effect" },
-          { label: "Karaoke", value: "karaoke", description: "Reduce center vocals" },
+          {
+            label: "Clear (Default)",
+            value: "clear",
+            description: "Reset all audio filters",
+          },
+          {
+            label: "Bass Boost",
+            value: "bassboostMedium",
+            description: "Punchy low-end boost",
+          },
+          {
+            label: "Nightcore",
+            value: "nightcore",
+            description: "Faster tempo and higher pitch",
+          },
+          {
+            label: "Vaporwave",
+            value: "vaporwave",
+            description: "Slowed and pitched down",
+          },
+          {
+            label: "8D Audio",
+            value: "eightD",
+            description: "Rotating spatial surround effect",
+          },
+          {
+            label: "Karaoke",
+            value: "karaoke",
+            description: "Reduce center vocals",
+          },
           { label: "Soft", value: "soft", description: "Warm, mellow highs" },
-          { label: "Treble", value: "treble", description: "Crisp high frequencies" },
+          {
+            label: "Treble",
+            value: "treble",
+            description: "Crisp high frequencies",
+          },
           { label: "Pop", value: "pop", description: "Balanced vocal clarity" },
-          { label: "Rock", value: "rock", description: "Enhanced guitars and drums" },
+          {
+            label: "Rock",
+            value: "rock",
+            description: "Enhanced guitars and drums",
+          },
         ],
       }),
     ),

@@ -38,7 +38,8 @@
       "@lumi/module-kit/testing": ["./packages/module-kit/src/testing.ts"],
       "@lumi/module-runtime": ["./packages/module-runtime/src"],
       "@lumi/downloader": ["./packages/downloader/src"],
-      "@lumi/audio": ["./packages/audio/src"]
+      "@lumi/audio": ["./packages/audio/src"],
+      "@lumi/clustering": ["./packages/clustering/src"]
     }
   },
   "exclude": ["node_modules", "dist", "build", "apps/dashboard"]

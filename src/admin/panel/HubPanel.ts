@@ -22,7 +22,6 @@ import {
 import { prefixModal } from "./moduleSettings.js";
 import { PermitPanel } from "./PermitPanel.js";
 import { adminRegistry } from "./registry.js";
-import "./contributions.js";
 
 export async function handleHubInteraction(
   interaction: PanelInteraction,
@@ -200,7 +199,6 @@ async function handleHubModal(
     }
     return;
   }
-
 
   if (action === "modinput") {
     const [, , moduleName, fieldKey, pageIndex] = parts;

@@ -24,8 +24,10 @@ export async function handleVoiceStateChange(
   const guildId = newState.guild?.id ?? oldState.guild?.id;
   if (!guildId || !isModuleEnabled(services, guildId)) return;
 
-  const { config, generatorsByChannelId } =
-    await getTempVcConfigWithGenerators(services, guildId);
+  const { config, generatorsByChannelId } = await getTempVcConfigWithGenerators(
+    services,
+    guildId,
+  );
 
   const generator = newState.channelId
     ? generatorsByChannelId.get(newState.channelId)

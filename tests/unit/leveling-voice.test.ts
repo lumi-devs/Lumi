@@ -154,8 +154,8 @@ describe("flushSoloChannelSession", () => {
     expect(
       flushSoloChannelSession(guildId, oldState, newState, "bob", 61_000),
     ).toBeNull();
-    expect(
-      voiceAudibleTransition(guildId, "alice", true, false, 121_000),
-    ).toBe(120_000);
+    expect(voiceAudibleTransition(guildId, "alice", true, false, 121_000)).toBe(
+      120_000,
+    );
   });
 });

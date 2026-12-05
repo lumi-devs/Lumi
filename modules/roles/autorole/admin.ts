@@ -41,10 +41,7 @@ import {
   getAutoroleConfig,
   saveAutoroleConfig,
 } from "./config.js";
-import {
-  evaluateAutoroleCandidate,
-  selectRolesToAssign,
-} from "./logic.js";
+import { evaluateAutoroleCandidate, selectRolesToAssign } from "./logic.js";
 import {
   cancelPendingAutoroles,
   countPendingAutoroles,
@@ -309,9 +306,7 @@ export async function handleAutoroleAction(
         servicesForModule(services),
         guildId,
       );
-      await interaction.showModal(
-        autoroleAgeModal(config, pageNumber(target)),
-      );
+      await interaction.showModal(autoroleAgeModal(config, pageNumber(target)));
       return true;
     }
     case "arrequired":

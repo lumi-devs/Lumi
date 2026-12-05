@@ -68,7 +68,10 @@ export default defineModule({
       botPermissions: [PermissionFlagsBits.ManageMessages],
       userPermissions: [PermissionFlagsBits.ManageGuild],
       async execute(interaction, ctx) {
-        const card = makeSuccessCard({ title: "Done", description: "Action completed." });
+        const card = makeSuccessCard({
+          title: "Done",
+          description: "Action completed.",
+        });
         await interaction.reply(ephemeralCard(card));
       },
     },

@@ -8,6 +8,7 @@
 ## Executive Summary
 
 YAGPDB (Yet Another General Purpose Discord Bot) is a mature, production-grade Go Discord bot with a sophisticated multi-process architecture. It employs a **plugin-based modular design** with clear separation between:
+
 - **Bot workers** (shard managers handling Discord events)
 - **Web frontend** (control panel/dashboard)
 - **Background workers** (scheduled tasks, feed processing)
@@ -23,11 +24,11 @@ Communication between processes uses **Redis as the central coordination layer**
 
 YAGPDB implements a **three-tier caching system**:
 
-| Layer | Technology | Purpose | TTL | Invalidation |
-|-------|------------|---------|-----|--------------|
-| **L1 (In-Memory)** | `github.com/karlseguin/ccache` | Hot data, feature flags, guild configs | 1 min (configurable) | Pub/sub eviction |
-| **L2 (Redis)** | `radix/v3` pool + raw Redis commands | Shared cache, rate limits, sessions | Variable (key-specific) | Explicit TTL + pub/sub |
-| **L3 (Structured Cache)** | `common/cacheset` (custom) | Complex objects with fetchers | 1 hour default | Pub/sub (`evict_cache_set`) + GC loop |
+| Layer                     | Technology                           | Purpose                                | TTL                     | Invalidation                          |
+| ------------------------- | ------------------------------------ | -------------------------------------- | ----------------------- | ------------------------------------- |
+| **L1 (In-Memory)**        | `github.com/karlseguin/ccache`       | Hot data, feature flags, guild configs | 1 min (configurable)    | Pub/sub eviction                      |
+| **L2 (Redis)**            | `radix/v3` pool + raw Redis commands | Shared cache, rate limits, sessions    | Variable (key-specific) | Explicit TTL + pub/sub                |
+| **L3 (Structured Cache)** | `common/cacheset` (custom)           | Complex objects with fetchers          | 1 hour default          | Pub/sub (`evict_cache_set`) + GC loop |
 
 ### 1.2 Core Cache Implementation (`common/cache.go`)
 
@@ -46,6 +47,7 @@ func GetCacheDataJson(key string, dest any) error
 ```
 
 **Key characteristics**:
+
 - **L1 cache (`ccache`)**: TODO comment notes "Also use a local application cache to save redis roundtrips" — currently only used for feature flags
 - **Redis keys prefixed** with `cache_`
 - **JSON helpers** for typed serialization
@@ -72,6 +74,7 @@ type Slot struct {
 ```
 
 **Features**:
+
 - **Single-flight fetching**: `sync.Cond` prevents thundering herd
 - **Per-slot TTL** (manager-wide default 1 hour)
 - **Background GC loop** runs every minute, cycling through slots
@@ -79,6 +82,7 @@ type Slot struct {
 - **Prometheus metrics**: `cache_hits_total`, `cache_misses_total`
 
 **Usage pattern** (from `mqueue/bot.go`):
+
 ```go
 var webhookCache = common.CacheSet.RegisterSlot("mqueue_webhook", nil, int64(0))
 ```
@@ -98,6 +102,7 @@ var caches = initCaches()  // 10 flagCache instances
 ```
 
 **Invalidation via dual pub/sub events**:
+
 ```go
 const evictCachePubSubEvent = "feature_flags_updated"
 const evictCachePubSubEvent2 = "feature_flags_updated_2"
@@ -117,20 +122,23 @@ func UpdateGuildFlags(guildID int64) error {
 **Central Redis pub/sub channel**: `"events"`
 
 **Message format**: `target,eventName,jsonData`
+
 - `target`: guildID (int64), `-1` = all nodes, `0` = shard 0
 - `eventName`: string identifier
 - `jsonData`: optional payload
 
 **Built-in cache invalidation events** (`common/pubsub/buildin_events.go`):
-| Event | Target | Purpose |
-|-------|--------|---------|
-| `evict_core_config_cache` | guildID | Evict `CoreServerConfigCache` entry |
-| `evict_cache_set` | -1 (all) | Evict specific `CacheSet` slot entry |
-| `feature_flags_updated` | guildID | Invalidate feature flag cache shard |
-| `feature_flags_updated_2` | -1 | Broadcast structured eviction |
-| `global_ratelimit` | -1 | Pause all Discord requests on host |
+
+| Event                     | Target   | Purpose                              |
+| ------------------------- | -------- | ------------------------------------ |
+| `evict_core_config_cache` | guildID  | Evict `CoreServerConfigCache` entry  |
+| `evict_cache_set`         | -1 (all) | Evict specific `CacheSet` slot entry |
+| `feature_flags_updated`   | guildID  | Invalidate feature flag cache shard  |
+| `feature_flags_updated_2` | -1       | Broadcast structured eviction        |
+| `global_ratelimit`        | -1       | Pause all Discord requests on host   |
 
 **Subscription loop** (`common/pubsub/pubsub.go:104-145`):
+
 - Uses `radix.PersistentPubSub` for auto-reconnect
 - 100-message channel buffer
 - Filter function `FilterFunc(guildID) bool` for shard-aware routing
@@ -160,6 +168,7 @@ func PluginLoaded(sysName string) bool
 ```
 
 **Plugin Categories** (ordered):
+
 1. `PluginCategoryCore` (Order: 0)
 2. `PluginCategoryModeration` (Order: 10)
 3. `PluginCategoryMisc` (Order: 20)
@@ -186,6 +195,7 @@ type ShardMigrationHandler interface { GuildMigrated(guild *dstate.GuildSet, toT
 ```
 
 **Execution order** (`bot/bot.go:200-230`):
+
 ```go
 // 1. BotInit - all plugins
 for _, plugin := range common.Plugins {
@@ -225,6 +235,7 @@ func RegisterPlugin() {
 ```
 
 **Registration flow** (`cmd/yagpdb/main.go` → `bot.Run()` → `setup()`):
+
 1. `common.CoreInit()` — Redis, DB, config
 2. Plugin `RegisterPlugin()` calls (import-side effects)
 3. `common.Init()` — starts `CacheSet.GCLoop`, Discord session
@@ -257,17 +268,20 @@ for _, p := range common.Plugins {
 ### 3.1 SQLBoiler (Primary ORM)
 
 **Configuration** (per-plugin `sqlboiler.toml`):
+
 ```toml
 # Example: bot/schema.go
 //go:generate sqlboiler --no-hooks psql
 ```
 
 **Models** generated in `*/models/` directories:
+
 - `boil_queries.go`, `boil_table_names.go`, `boil_types.go`
 - `boil_view_names.go`, `psql_upsert.go`
 - Table-specific: `youtube_announcements.go`, `ticket_configs.go`, etc.
 
 **Usage pattern**:
+
 ```go
 // Direct model queries
 models.JoinedGuilds(qm.Where("id = ?", guildID)).UpdateAll(ctx, common.PQ, models.M{
@@ -278,6 +292,7 @@ models.JoinedGuilds(qm.Where("id = ?", guildID)).UpdateAll(ctx, common.PQ, model
 ### 3.2 Redis (radix/v3)
 
 **Pool configuration** (`common/common.go:229-265`):
+
 ```go
 opts := []radix.PoolOpt{
     radix.PoolOnEmptyWait(),      // Block when pool exhausted
@@ -288,6 +303,7 @@ RedisPool, err = radix.NewPool("tcp", RedisAddr, maxConns, opts...)
 ```
 
 **Patterns**:
+
 - **Direct commands**: `RedisPool.Do(radix.Cmd(&result, "GET", key))`
 - **Pipelines**: `RedisPool.Do(radix.Pipeline(actions...))`
 - **Pub/sub**: `radix.PersistentPubSub` for event bus
@@ -330,6 +346,7 @@ func connectDB(host, user, pass, dbName string, maxConns int) error {
 ### 4.2 Service Discovery (`common/service.go`)
 
 **ServiceTracker** (runs in each process):
+
 - Registers itself in Redis sorted set `yag_services` (score = timestamp)
 - Updates every 5 seconds with serialized `ServiceHost`:
   ```go
@@ -350,6 +367,7 @@ func connectDB(host, user, pass, dbName string, maxConns int) error {
 - TTL: 30 seconds (auto-expires dead processes)
 
 **ServicePoller** (client-side):
+
 - Caches service list for 5 seconds
 - `GetGuildAddress(guildID)` — finds bot worker owning guild's shard
 - `GetShardAddress(shardID)` — direct shard lookup
@@ -383,6 +401,7 @@ func GetMembers(guildID int64, members ...int64) ([]*discordgo.Member, error) {
 ```
 
 **Client utilities** (`common/internalapi/clientutil.go`):
+
 ```go
 func GetWithGuild(guildID int64, url string, dest any) error
 func GetWithShard(shard int, url string, dest any) error
@@ -392,17 +411,17 @@ func PostWithGuild(guildID int64, url string, bodyData any, dest any) error
 
 ### 4.5 BotREST Server Endpoints (`bot/botrest/server.go`)
 
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/:guild/guild` | Full `GuildSet` state |
-| GET | `/:guild/botmember` | Bot's own member object |
-| GET | `/:guild/members?users=` | Batch member fetch |
-| GET | `/:guild/membercolors?users=` | Member color map |
-| GET | `/:guild/onlinecount` | Online member count |
-| GET | `/:guild/channelperms/:channel` | Permission calculation |
-| GET | `/node_status` | Shard status, uptime |
-| GET | `/shard_sessions` | Discord session info |
-| POST | `/shard/:shard/reconnect` | Trigger shard reconnect |
+| Method | Path                            | Purpose                 |
+| ------ | ------------------------------- | ----------------------- |
+| GET    | `/:guild/guild`                 | Full `GuildSet` state   |
+| GET    | `/:guild/botmember`             | Bot's own member object |
+| GET    | `/:guild/members?users=`        | Batch member fetch      |
+| GET    | `/:guild/membercolors?users=`   | Member color map        |
+| GET    | `/:guild/onlinecount`           | Online member count     |
+| GET    | `/:guild/channelperms/:channel` | Permission calculation  |
+| GET    | `/node_status`                  | Shard status, uptime    |
+| GET    | `/shard_sessions`               | Discord session info    |
+| POST   | `/shard/:shard/reconnect`       | Trigger shard reconnect |
 
 **Clustered mode**: Routes to correct node via orchestrator (see `getNodeStatusesClustered()`)
 
@@ -441,6 +460,7 @@ func fetchCached(key string, ttl time.Duration, fetcher func() (any, error)) (an
 ```
 
 **Components**:
+
 - **RedisBackend**: Storage interface using Redis sorted sets (score = timestamp)
 - **MqueueServer**: Worker per process, processes items for local shards
 - **RedisPushServer**: Subscribes to Redis pub/sub, pushes to `MqueueServer.PushWork`
@@ -475,21 +495,22 @@ func fetchCached(key string, ttl time.Duration, fetcher func() (any, error)) (an
 
 ## 7. Key Architectural Decisions & Trade-offs
 
-| Decision | Rationale | Trade-off |
-|----------|-----------|-----------|
-| **Redis as single source of truth** | Simplifies horizontal scaling, single coordination point | Redis becomes critical infrastructure; latency on every cache miss |
-| **Per-process in-memory caches (ccache, flagCache, cacheset)** | Avoids Redis roundtrips for hot data | Cache inconsistency window (mitigated by pub/sub invalidation) |
-| **HTTP internal API (not gRPC)** | Simplicity, debuggability, Go standard library | Higher overhead vs binary protocol; no codegen |
-| **Service discovery via Redis sorted sets** | No external dependency (Consul/etcd), leverages existing Redis | Polling-based (5s cache), not push-based |
-| **Plugin interfaces (not DI container)** | Explicit, compile-time checked, zero magic | Manual wiring, boilerplate for each hook |
-| **SQLBoiler (codegen ORM)** | Type-safe, fast, no reflection at runtime | Requires regeneration on schema changes |
-| **radix/v3 for Redis** | Pooling, pub/sub, pipelines, maintained | Less common than go-redis; smaller community |
+| Decision                                                       | Rationale                                                      | Trade-off                                                          |
+| -------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Redis as single source of truth**                            | Simplifies horizontal scaling, single coordination point       | Redis becomes critical infrastructure; latency on every cache miss |
+| **Per-process in-memory caches (ccache, flagCache, cacheset)** | Avoids Redis roundtrips for hot data                           | Cache inconsistency window (mitigated by pub/sub invalidation)     |
+| **HTTP internal API (not gRPC)**                               | Simplicity, debuggability, Go standard library                 | Higher overhead vs binary protocol; no codegen                     |
+| **Service discovery via Redis sorted sets**                    | No external dependency (Consul/etcd), leverages existing Redis | Polling-based (5s cache), not push-based                           |
+| **Plugin interfaces (not DI container)**                       | Explicit, compile-time checked, zero magic                     | Manual wiring, boilerplate for each hook                           |
+| **SQLBoiler (codegen ORM)**                                    | Type-safe, fast, no reflection at runtime                      | Requires regeneration on schema changes                            |
+| **radix/v3 for Redis**                                         | Pooling, pub/sub, pipelines, maintained                        | Less common than go-redis; smaller community                       |
 
 ---
 
 ## 8. File Reference Map
 
 ### Caching
+
 - `common/cache.go` — Basic Redis + ccache
 - `common/cacheset/cacheset.go` — Structured cache with fetchers
 - `common/featureflags/featureflags.go` — Sharded feature flag cache
@@ -497,12 +518,14 @@ func fetchCached(key string, ttl time.Duration, fetcher func() (any, error)) (an
 - `common/pubsub/buildin_events.go` — Cache invalidation events
 
 ### Plugin System
+
 - `common/plugins.go` — Core plugin registry
 - `bot/plugin.go` — Lifecycle interfaces
 - `bot/bot.go:200-230` — Lifecycle execution
 - `common/internalapi/server.go` — Internal API plugin type
 
 ### Service Discovery & IPC
+
 - `common/service.go` — ServiceTracker + ServicePoller
 - `common/internalapi/server.go` — HTTP server
 - `common/internalapi/clientutil.go` — Client helpers
@@ -510,17 +533,20 @@ func fetchCached(key string, ttl time.Duration, fetcher func() (any, error)) (an
 - `bot/botrest/client.go` — Web → bot client
 
 ### Database
+
 - `common/common.go:267-283` — Postgres connection
 - `*/sqlboiler.toml` — ORM config per plugin
 - `*/models/` — Generated models
 
 ### Message Queue
+
 - `common/mqueue/mqueue.go` — Core types
 - `common/mqueue/bot.go` — Plugin integration
 - `common/mqueue/worker.go` — MqueueServer
 - `common/mqueue/redisbackend.go` — Redis storage + RedisPushServer
 
 ### State & Sharding
+
 - `lib/dstate/interface.go` — StateTracker, GuildSet
 - `bot/readytracker.go` — Shard readiness
 - `lib/dshardorchestrator/` — Cluster orchestration
@@ -542,4 +568,4 @@ Based on YAGPDB patterns:
 
 ---
 
-*Report generated from direct code inspection of YAGPDB v2 repository.*
+_Report generated from direct code inspection of YAGPDB v2 repository._

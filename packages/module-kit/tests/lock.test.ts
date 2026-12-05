@@ -101,7 +101,12 @@ describe("withTryKeyLock", () => {
       released = true;
     });
 
-    const ok = await withTryKeyLock(distributed, "try-ok", 1_000, async () => 42);
+    const ok = await withTryKeyLock(
+      distributed,
+      "try-ok",
+      1_000,
+      async () => 42,
+    );
     expect(ok).toEqual({ acquired: true, result: 42 });
     expect(released).toBe(true);
 
@@ -116,9 +121,14 @@ describe("withTryKeyLock", () => {
 
   it("returns { acquired: false } when lock is already held", async () => {
     const distributed = services(true, async () => null);
-    const res = await withTryKeyLock(distributed, "try-busy", 1_000, async () => {
-      throw new Error("should not run");
-    });
+    const res = await withTryKeyLock(
+      distributed,
+      "try-busy",
+      1_000,
+      async () => {
+        throw new Error("should not run");
+      },
+    );
     expect(res).toEqual({ acquired: false });
   });
 });

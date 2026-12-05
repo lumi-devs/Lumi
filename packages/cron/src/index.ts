@@ -51,13 +51,11 @@ function replaceNames(
   names: Readonly<Record<string, number>>,
 ): string {
   if (!/[A-Za-z]/.test(field)) return field;
-  return field
-    .toUpperCase()
-    .replace(/[A-Z]{3}/g, (token) => {
-      const key = token[0]! + token.slice(1).toLowerCase();
-      const value = names[key];
-      return value === undefined ? token : String(value);
-    });
+  return field.toUpperCase().replace(/[A-Z]{3}/g, (token) => {
+    const key = token[0]! + token.slice(1).toLowerCase();
+    const value = names[key];
+    return value === undefined ? token : String(value);
+  });
 }
 
 function parseCronField(
@@ -102,11 +100,7 @@ function parseCronField(
       end = stepPart === undefined ? start : max;
     }
 
-    if (
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start > end
-    ) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start > end) {
       return [];
     }
 
@@ -190,10 +184,7 @@ function formatterFor(timezone: string): Intl.DateTimeFormat {
   return formatter;
 }
 
-export function zonedTimeParts(
-  date: Date,
-  timezone?: string,
-): ZonedTimeParts {
+export function zonedTimeParts(date: Date, timezone?: string): ZonedTimeParts {
   if (!timezone) {
     return {
       minute: date.getUTCMinutes(),
@@ -295,4 +286,3 @@ export function nextCronOccurrence(
   }
   return null;
 }
-

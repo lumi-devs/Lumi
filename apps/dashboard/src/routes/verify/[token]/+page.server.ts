@@ -120,9 +120,7 @@ export const load: PageServerLoad = async (event) => {
     : null;
   const state: PageState = verifiedRole ? "ready" : "misconfigured";
   const captcha =
-    state === "ready"
-      ? await issueCaptcha(hashVerificationToken(token))
-      : null;
+    state === "ready" ? await issueCaptcha(hashVerificationToken(token)) : null;
 
   return {
     state,

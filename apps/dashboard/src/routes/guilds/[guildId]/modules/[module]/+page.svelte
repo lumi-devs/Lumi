@@ -29,9 +29,9 @@
     </p>
   </div>
   <div class="actions">
-    <span class="badge {data.module.enabled ? 'on' : 'off'}"
-      >{data.module.enabled ? "Enabled" : "Disabled"}</span
-    >
+    <span class="badge {data.module.enabled ? 'on' : 'off'}">
+      {data.module.enabled ? "Enabled" : "Disabled"}
+    </span>
     <form method="POST" action="?/toggle">
       <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
       <input
@@ -39,9 +39,9 @@
         name="enabled"
         value={data.module.enabled ? "false" : "true"}
       />
-      <button class="small {data.module.enabled ? 'danger' : ''}" type="submit"
-        >{data.module.enabled ? "Disable" : "Enable"}</button
-      >
+      <button class="small {data.module.enabled ? 'danger' : ''}" type="submit">
+        {data.module.enabled ? "Disable" : "Enable"}
+      </button>
     </form>
   </div>
 </div>
@@ -91,11 +91,11 @@
                   {#if generator.name}
                     <strong>#{generator.name}</strong>
                   {:else}
-                    <strong
-                      >{data.tempvc.channelsError
+                    <strong>
+                      {data.tempvc.channelsError
                         ? "Channel unavailable"
-                        : "Unknown channel"}</strong
-                    >
+                        : "Unknown channel"}
+                    </strong>
                   {/if}
                   <div class="muted"><code>{generator.channelId}</code></div>
                 </td>
@@ -147,9 +147,9 @@
               maxlength="100"
               placeholder="Use the server default"
             />
-            <span class="hint"
-              >Use <code>{"{user}"}</code> for the member name.</span
-            >
+            <span class="hint">
+              Use <code>{"{user}"}</code> for the member name.
+            </span>
           </div>
           <div class="field">
             <label for="generator-limit">User limit (optional)</label>

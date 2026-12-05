@@ -71,9 +71,11 @@
       </p>
       {#if data.roles.verified}
         <p class="hint">
-          On success you receive <strong>{data.roles.verified}</strong
-          >{#if data.roles.pending}, and <strong>{data.roles.pending}</strong> is
-            removed{/if}.
+          On success you receive <strong>
+            {data.roles.verified}
+          </strong>{#if data.roles.pending}, and <strong>
+              {data.roles.pending}
+            </strong> is removed{/if}.
         </p>
       {/if}
 
@@ -85,9 +87,9 @@
         <input type="hidden" name="nonce" value={data.captcha.nonce} />
         <div class="field">
           <label for="captcha-answer">What is {data.captcha.question}?</label>
-          <span class="captcha" aria-hidden="true"
-            >{data.captcha.question} = ?</span
-          >
+          <span class="captcha" aria-hidden="true">
+            {data.captcha.question} = ?
+          </span>
           <input
             id="captcha-answer"
             name="answer"

@@ -30,7 +30,12 @@ function buildAudioRouter(audioManager: AudioManager, token?: string) {
     moduleLoader: { listGlobal: () => [], isEnabled: () => true } as never,
     addons: {} as never,
     permits: {} as never,
-    logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+    logger: {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
     token,
     getSyncGuildCommands: () => undefined,
     configCache: { delete: async () => {} },

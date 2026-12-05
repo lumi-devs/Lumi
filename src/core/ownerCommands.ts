@@ -219,7 +219,9 @@ export function createOwnerCommands(
         .addSubcommand((command) =>
           command
             .setName("reload")
-            .setDescription("Hot-reload an add-on or module from disk without restarting")
+            .setDescription(
+              "Hot-reload an add-on or module from disk without restarting",
+            )
             .addStringOption((option) => {
               const examples = options.listModules?.().slice(0, 2) ?? [];
               const desc =
@@ -468,7 +470,9 @@ export function createOwnerCommands(
           }
           case "reload": {
             if (!options.reloadModule) {
-              await fail("Module reloader is not available in this runtime context.");
+              await fail(
+                "Module reloader is not available in this runtime context.",
+              );
               return;
             }
             const name = interaction.options

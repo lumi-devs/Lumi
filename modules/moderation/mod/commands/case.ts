@@ -57,8 +57,12 @@ export const caseDef: CommandDefinition = {
         interaction.client.users.fetch(modCase.moderatorId).catch(() => null),
         interaction.client.users.fetch(modCase.targetId).catch(() => null),
       ]);
-      const createdAt = Math.floor(new Date(modCase.createdAt).getTime() / 1000);
-      const updatedAt = Math.floor(new Date(modCase.updatedAt).getTime() / 1000);
+      const createdAt = Math.floor(
+        new Date(modCase.createdAt).getTime() / 1000,
+      );
+      const updatedAt = Math.floor(
+        new Date(modCase.updatedAt).getTime() / 1000,
+      );
       const caseType = modCase.type || "CASE";
       let messageLine: string | null = null;
       if (modCase.messageId && modCase.channelId) {

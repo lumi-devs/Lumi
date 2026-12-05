@@ -27,7 +27,10 @@ export async function readJsonBody(
     return await Promise.race([
       readAll(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Body read timeout")), timeoutMs);
+        timer = setTimeout(
+          () => reject(new Error("Body read timeout")),
+          timeoutMs,
+        );
         timer.unref();
       }),
     ]);

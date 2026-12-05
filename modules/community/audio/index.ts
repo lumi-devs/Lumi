@@ -7,7 +7,11 @@ import {
 import { audioCommands } from "./commands.js";
 import { AudioConfigSchema } from "./config.js";
 import { AudioModuleName } from "./constants.js";
-import { connectAudioNodes, destroyLavalink, initLavalink } from "./lavalink.js";
+import {
+  connectAudioNodes,
+  destroyLavalink,
+  initLavalink,
+} from "./lavalink.js";
 import { audioInteractionListener, voiceStateListener } from "./listeners.js";
 import { restoreAudioSessions } from "./player.js";
 import { createAudioRpcRoutes } from "./rpc.js";

@@ -17,6 +17,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
+import type { ClusterRegistry } from "@lumi/clustering";
 import type { Redis } from "ioredis";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -25,6 +26,7 @@ interface AboutServices {
   prisma: PrismaClient;
   redis: Redis;
   moduleLoader?: Pick<ModuleLoader, "listGlobal">;
+  clusterRegistry?: ClusterRegistry;
 }
 
 const formatCount = (value: number): string =>
@@ -97,15 +99,33 @@ export function createAboutCommand(services: AboutServices) {
       ),
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
       const client = services.client;
-      const guilds = Array.from(client.guilds.cache.values());
-      const members = guilds.reduce(
+      const localGuilds = Array.from(client.guilds.cache.values());
+      const localMembers = localGuilds.reduce(
         (sum, guild) => sum + (guild.memberCount ?? 0),
         0,
       );
-      const channels = guilds.reduce(
+      const localChannels = localGuilds.reduce(
         (sum, guild) => sum + guild.channels.cache.size,
         0,
       );
+
+      let totalServerCount = localGuilds.length;
+      let totalMemberCount = localMembers;
+      let clusterInfo = "";
+
+      if (services.clusterRegistry) {
+        try {
+          const aggregated =
+            await services.clusterRegistry.getAggregatedMetrics();
+          if (aggregated.totalClusters > 1) {
+            totalServerCount = aggregated.totalGuilds;
+            totalMemberCount = aggregated.totalMembers;
+            clusterInfo = ` across \`${aggregated.totalClusters}\` clusters (\`${aggregated.totalShards}\` shards)`;
+          }
+        } catch {
+          // Fallback to local metrics
+        }
+      }
       const memory = process.memoryUsage();
       const cpu = process.cpuUsage();
       const cpuPercent = Math.min(
@@ -146,7 +166,7 @@ export function createAboutCommand(services: AboutServices) {
         `${statusBadge} · ${tagline}`,
         [
           "**Instance**",
-          `• **Servers:** \`${formatCount(guilds.length)}\` · **Members:** \`${formatCount(members)}\` · **Channels:** \`${formatCount(channels)}\``,
+          `• **Servers:** \`${formatCount(totalServerCount)}\`${clusterInfo} · **Members:** \`${formatCount(totalMemberCount)}\` · **Channels:** \`${formatCount(localChannels)}\``,
           `• **Bot Uptime:** <t:${bootTime}:R> · **Host Uptime:** <t:${hostBootTime}:R>`,
         ].join("\n"),
         [

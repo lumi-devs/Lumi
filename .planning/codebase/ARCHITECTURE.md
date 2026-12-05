@@ -2,7 +2,9 @@
 last_mapped_commit: 4d34c808ec87eb592f64d289fabefa15995b0c56
 last_mapped_at: 2026-11-30
 ---
+
 <!-- refreshed: 2026-11-30 -->
+
 # Architecture
 
 **Analysis Date:** 2026-11-30
@@ -55,26 +57,27 @@ last_mapped_at: 2026-11-30
 
 ## Component Responsibilities
 
-| Component | Responsibility | File |
-|-----------|----------------|------|
-| Bot Entry & Composition Root | Bootstraps Redis, DB, Discord client, loads modules, mounts services | `src/index.ts` |
-| Gateway Listener | Handles Discord WebSocket events, dispatches to event router | `src/core/gateway.ts` |
-| Command Dispatcher | Pre-execution permission checks, cooldowns, execution of slash/prefix commands | `src/core/dispatch.ts` |
-| RPC Router | Internal HTTP API for dashboard (health, permit nodes, module toggles) | `src/core/rpcRouter.ts` |
-| Module Runtime | Discovers, topologically sorts DAG dependencies, loads and unloads modules | `packages/module-runtime/src/loader.ts` |
-| Module Kit | Public SDK providing `defineModule`, `defineListener`, guards, and scoped data accessors | `packages/module-kit/src/index.ts` |
-| Admin Panel Router | Interactive in-Discord control panel router for `/lumi` | `src/admin/panel/registry.ts` |
-| Two-Tier Cache | L1 in-memory LRU + L2 Redis cache with pub/sub invalidation and single-flight | `packages/cache/src/cache.ts` |
-| Permit Evaluator | Granular wildcard and schedule-based RBAC node evaluator | `packages/permits/src/evaluator.ts` |
-| Database Helpers | Scoped generic module data accessors, transactional operations, and Prisma repositories | `packages/db/src/helpers/moduleData.ts` |
-| Downloader | Clones, validates, pins, and updates external third-party addons | `packages/downloader/src/manager.ts` |
-| Web Dashboard | SvelteKit server for guild management, module toggling, and verification | `apps/dashboard/src/hooks.server.ts` |
+| Component                    | Responsibility                                                                           | File                                    |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------- |
+| Bot Entry & Composition Root | Bootstraps Redis, DB, Discord client, loads modules, mounts services                     | `src/index.ts`                          |
+| Gateway Listener             | Handles Discord WebSocket events, dispatches to event router                             | `src/core/gateway.ts`                   |
+| Command Dispatcher           | Pre-execution permission checks, cooldowns, execution of slash/prefix commands           | `src/core/dispatch.ts`                  |
+| RPC Router                   | Internal HTTP API for dashboard (health, permit nodes, module toggles)                   | `src/core/rpcRouter.ts`                 |
+| Module Runtime               | Discovers, topologically sorts DAG dependencies, loads and unloads modules               | `packages/module-runtime/src/loader.ts` |
+| Module Kit                   | Public SDK providing `defineModule`, `defineListener`, guards, and scoped data accessors | `packages/module-kit/src/index.ts`      |
+| Admin Panel Router           | Interactive in-Discord control panel router for `/lumi`                                  | `src/admin/panel/registry.ts`           |
+| Two-Tier Cache               | L1 in-memory LRU + L2 Redis cache with pub/sub invalidation and single-flight            | `packages/cache/src/cache.ts`           |
+| Permit Evaluator             | Granular wildcard and schedule-based RBAC node evaluator                                 | `packages/permits/src/evaluator.ts`     |
+| Database Helpers             | Scoped generic module data accessors, transactional operations, and Prisma repositories  | `packages/db/src/helpers/moduleData.ts` |
+| Downloader                   | Clones, validates, pins, and updates external third-party addons                         | `packages/downloader/src/manager.ts`    |
+| Web Dashboard                | SvelteKit server for guild management, module toggling, and verification                 | `apps/dashboard/src/hooks.server.ts`    |
 
 ## Pattern Overview
 
 **Overall:** Modular Monolith with Inversion of Control (IoC), Dependency Injection via explicit service containers, and Event-Driven Asynchronous Dispatch.
 
 **Key Characteristics:**
+
 - **Explicit DAG Module Loading:** All first-party features and third-party addons are treated as toggleable modules with explicit JSON manifests declaring dependencies, requirements, and permissions.
 - **Components V2 Only UI:** All user-facing Discord messages strictly use Discord Components V2 cards (`@lumi/ui`); traditional Discord embeds (`EmbedBuilder`) are banned.
 - **Decoupled Architecture:** Modules never directly import `@prisma/client`, `@lumi/db`, or `@lumi/redis`. Access is strictly injected via `ModuleServices` (`services.helpers`, `services.cache`, `services.data`).
@@ -83,6 +86,7 @@ last_mapped_at: 2026-11-30
 ## Layers
 
 **Presentation Layer (Discord & Web):**
+
 - Purpose: Interaction handling, slash commands, autocomplete, UI component interactions (buttons, selects, modals), and web HTTP pages.
 - Location: `src/admin/panel/`, `modules/**/commands/`, `modules/**/admin.ts`, `apps/dashboard/src/routes/`
 - Contains: Command definitions, interaction listeners, Svelte components, route handlers.
@@ -90,6 +94,7 @@ last_mapped_at: 2026-11-30
 - Used by: End users, server administrators.
 
 **Application & Dispatch Layer:**
+
 - Purpose: Orchestrating command lifecycle, permission evaluation, module state management, and RPC synchronization.
 - Location: `src/core/dispatch.ts`, `src/core/ModuleManager.ts`, `src/core/rpcRouter.ts`
 - Contains: Dispatch pipeline, rate limiters, synthetic interaction adapters, guild sync logic.
@@ -97,6 +102,7 @@ last_mapped_at: 2026-11-30
 - Used by: Gateway listeners, Discord interactions, Dashboard RPC requests.
 
 **Domain Module Layer:**
+
 - Purpose: Encapsulates specific feature logic (Moderation, Economy, Leveling, Tickets, TempVC, Roles, Logging, Security).
 - Location: `modules/<category>/<module>/`
 - Contains: `manifest.json`, entry files, event listeners, business services.
@@ -104,6 +110,7 @@ last_mapped_at: 2026-11-30
 - Used by: Application dispatch layer.
 
 **Infrastructure & Persistence Layer:**
+
 - Purpose: Database persistence, Redis caching, pub/sub messaging, audio streaming, external git downloader.
 - Location: `packages/db`, `packages/cache`, `packages/redis`, `packages/downloader`, `packages/scheduler`
 - Contains: Prisma models, cache codecs, Redlock mechanisms, scheduler workers.
@@ -135,6 +142,7 @@ last_mapped_at: 2026-11-30
 7. Bot returns updated module state JSON to dashboard.
 
 **State Management:**
+
 - Short-lived state: In-memory L1 LRU cache (capped at 5s TTL) with Redis L2 fallback.
 - Durable configuration: PostgreSQL database managed via Prisma ORM.
 - Module-specific data: Isolated using `ScopedDataStore` keyed by `(guildId, moduleName, targetId, key)` in `module_data` table.
@@ -142,21 +150,25 @@ last_mapped_at: 2026-11-30
 ## Key Abstractions
 
 **`defineModule`:**
+
 - Purpose: Standard factory for first-party and third-party modules defining metadata, permissions, commands, listeners, tasks, and admin UI.
 - Examples: `modules/moderation/mod/src/index.ts`, `modules/utility/afk/src/index.ts`
 - Pattern: Declarative Module Definition with lifecycle hooks (`onLoad`, `onUnload`).
 
 **`ScopedDataStore` & `ScopedDataAccessor`:**
+
 - Purpose: Safe, multi-tenant state persistence partitioning data across `guild`, `user`, `member`, `channel`, `role`, and `global` scopes.
 - Examples: `packages/module-kit/src/data.ts`, `packages/db/src/helpers/moduleData.ts`
 - Pattern: Scoped Repository / Unit of Work.
 
 **`NamespacedCache`:**
+
 - Purpose: Multi-tier caching abstraction with single-flight request coalescing, negative caching, and pub/sub cache coherence.
 - Examples: `packages/cache/src/cache.ts`
 - Pattern: Cache-Aside with Single-Flight Promise Coalescing.
 
 **`Components V2 Card System`:**
+
 - Purpose: Unified user-facing message presentation ensuring brand consistency across all bot output without legacy embeds.
 - Examples: `packages/ui/src/cards.ts`
 - Pattern: Fluent Builder / Factory Method.
@@ -164,16 +176,19 @@ last_mapped_at: 2026-11-30
 ## Entry Points
 
 **Bot Core Application:**
+
 - Location: `src/index.ts`
 - Triggers: Process startup (`bun src/index.ts` or Docker container boot)
 - Responsibilities: Wires DI container, connects PostgreSQL and Redis, initializes module host, starts RPC server and metrics exporter, logs into Discord Gateway.
 
 **Multi-Process Sharding Cluster:**
+
 - Location: `src/cluster.ts`
 - Triggers: Fleet execution (`bun src/cluster.ts`)
 - Responsibilities: Orchestrates multi-process Discord sharding manager.
 
 **Web Dashboard Application:**
+
 - Location: `apps/dashboard/src/hooks.server.ts`
 - Triggers: HTTP requests to web dashboard server (`bun apps/dashboard/build/index.js` or Vite dev)
 - Responsibilities: Handles OAuth2 authentication, session validation, route authorization, and proxying RPC calls to bot core.
@@ -188,16 +203,19 @@ last_mapped_at: 2026-11-30
 ## Anti-Patterns
 
 ### Direct Database Access from Modules
+
 **What happens:** Module files attempting to import `@prisma/client` or `@lumi/db`.
 **Why it's wrong:** Breaks module isolation, bypasses scoped multi-tenancy guarantees, and violates third-party addon security rules.
 **Do this instead:** Use `services.data` (`ScopedDataStore`) or domain-specific helpers provided via `services.helpers` (`packages/module-kit/src/types.ts`).
 
 ### Uncoordinated In-Memory State
+
 **What happens:** Storing guild settings or user state in process-local JavaScript `Map` or `Set`.
 **Why it's wrong:** Causes desynchronization across multi-process cluster workers or restarts; prevents cache invalidation bus from maintaining consistency.
 **Do this instead:** Use `services.cache` or `services.data` with proper TTL and Redis pub/sub invalidation.
 
 ### Legacy Discord Embeds
+
 **What happens:** Creating responses with `new EmbedBuilder()` or passing `embeds: [...]`.
 **Why it's wrong:** Violates Lumi v2 design system and breaks consistency across mobile and desktop clients.
 **Do this instead:** Use `makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard` from `@lumi/ui` with `MessageFlags.IsComponentsV2`.
@@ -207,6 +225,7 @@ last_mapped_at: 2026-11-30
 **Strategy:** Fail-fast at boundaries, friendly user-facing cards for expected domain errors, structured contextual logging for unexpected exceptions.
 
 **Patterns:**
+
 - Expected user-facing errors: Thrown as standard `Error` and formatted using `makeErrorCard(err.message)` or `commandErrorCard(err)`.
 - Discord REST errors: Normalized via `src/core/errors.ts` into clear human-readable messages.
 - Unexpected errors: Caught by outer dispatch handler, logged with full error object and metadata, and rendered as generic internal error cards to users.
@@ -219,4 +238,4 @@ last_mapped_at: 2026-11-30
 
 ---
 
-*Architecture analysis: 2026-11-30*
+_Architecture analysis: 2026-11-30_

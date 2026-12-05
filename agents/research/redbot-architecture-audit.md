@@ -1,4 +1,5 @@
 # Red-DiscordBot Architecture Audit
+
 ## Deep Technical Analysis for Lumi v2 Overhaul
 
 **Repository**: `.lumi-agents/research/repos/redbot`
@@ -19,6 +20,7 @@ This document provides concrete patterns, code references, and actionable recomm
 ### 1.1 Architecture Overview
 
 **Files**:
+
 - `redbot/core/config.py` - Main Config API (1546 lines)
 - `redbot/core/_drivers/base.py` - Abstract BaseDriver (396 lines)
 - `redbot/core/_drivers/json.py` - JSON file backend (263 lines)
@@ -91,6 +93,7 @@ class BaseDriver(abc.ABC):
 ```
 
 **IdentifierData** (`base.py:58-162`) encodes scope hierarchy:
+
 ```python
 IdentifierData(
     cog_name: str,
@@ -108,6 +111,7 @@ IdentifierData(
 **File**: `_drivers/json.py`
 
 Key features:
+
 - **In-memory shared datastore** with weakref finalizers (`_shared_datastore`, `_driver_counts`)
 - **Atomic writes** via temp file + `os.fsync()` + `replace()` (`_save_json()` at line 224)
 - **Per-cog locking** via `asyncio.Lock` in `_locks` dict
@@ -118,6 +122,7 @@ Key features:
 **File**: `_drivers/postgres/postgres.py`
 
 Key features:
+
 - **Connection pooling** via `asyncpg.Pool` (class-level `_pool`)
 - **Schema management** via `ddl.sql` / `drop_ddl.sql`
 - **Identifier encoding** to SQL parameters (`encode_identifier_data()`)
@@ -162,6 +167,7 @@ def get_lock(self) -> asyncio.Lock:
 ```
 
 **Critical pattern** (docstring at line 143-164):
+
 ```python
 # CORRECT - keep reference
 lock = config.foo.get_lock()
@@ -212,6 +218,7 @@ _finalizers.append(weakref.finalize(self, finalize_driver, self.cog_name))
 **File**: `redbot/core/_cog_manager.py`
 
 **CogManager** (`line 36-331`) handles:
+
 - Multi-path cog discovery (install path > temp paths > user paths > core path)
 - `find_cog(name)` → tries external then core cogs
 - `available_modules()` → lists all loadable modules
@@ -349,6 +356,7 @@ PermStateTransitions: TransitionDict = {
 ```
 
 **TransitionResult** = `Tuple[Optional[bool], Union[PermState, Dict[bool, PermState]]]`
+
 - `bool` = should invoke command? `None` = run default checks
 - Next state can be dynamic (dict mapping check result → state)
 
@@ -381,6 +389,7 @@ def _get_rule_from_ctx(self, ctx) -> PermState:
 ```
 
 **Priority Order** (per docs at line 221-228):
+
 1. User-specific rules
 2. Voice/stage channel rules
 3. Channel/thread/parent category rules
@@ -498,6 +507,7 @@ def storage_details() -> Dict[str, str]:
 ### 6.1 Bot Event Dispatch
 
 **File**: `bot.py` - Key dispatches:
+
 - `cog_add` / `cog_remove` (lines 1814, 2084)
 - `command_add` (lines 2107-2112)
 - `red_api_tokens_update` (lines 1662, 1684, 1706)
@@ -579,56 +589,56 @@ async def _yaml_set_acl(self, source, guild_id, update):
 
 ### 7.1 Config Abstraction Pattern
 
-| Red Pattern | Lumi v2 Application |
-|-------------|---------------------|
+| Red Pattern                          | Lumi v2 Application                                 |
+| ------------------------------------ | --------------------------------------------------- |
 | `Config.get_conf(cog, id)` singleton | Replace `Config` class with driver-agnostic version |
-| 7 scopes (global→custom) | Adopt for guild/channel/user/role/member parity |
-| `register_*` + `force_registration` | Add schema validation + typo protection |
-| Weakref cache + lock cache | Implement for Lumi's config objects |
+| 7 scopes (global→custom)             | Adopt for guild/channel/user/role/member parity     |
+| `register_*` + `force_registration`  | Add schema validation + typo protection             |
+| Weakref cache + lock cache           | Implement for Lumi's config objects                 |
 
 ### 7.2 Driver Abstraction
 
-| Red Pattern | Lumi v2 Application |
-|-------------|---------------------|
-| `BaseDriver` ABC with get/set/clear | Define `ConfigDriver` protocol |
+| Red Pattern                           | Lumi v2 Application                    |
+| ------------------------------------- | -------------------------------------- |
+| `BaseDriver` ABC with get/set/clear   | Define `ConfigDriver` protocol         |
 | JSON (atomic fsync) + Postgres (pool) | Support SQLite/Postgres/Redis backends |
-| `migrate_to()` for backend switching | Implement config migration tooling |
-| `IdentifierData` for scope encoding | Adopt for consistent key structure |
+| `migrate_to()` for backend switching  | Implement config migration tooling     |
+| `IdentifierData` for scope encoding   | Adopt for consistent key structure     |
 
 ### 7.3 Cog Lifecycle
 
-| Red Pattern | Lumi v2 Application |
-|-------------|---------------------|
-| `load_extension(spec)` → `lib.setup(bot)` | Standardize addon `setup(bot)` async init |
-| `cog_add`/`cog_remove` events | Emit for dashboard sync, permissions |
-| `OrderedDict` + `move_to_end` for load order | Add dependency graph for addons |
-| `remove_cog` cleans hooks/RPC | Ensure Lumi addon teardown does same |
+| Red Pattern                                  | Lumi v2 Application                       |
+| -------------------------------------------- | ----------------------------------------- |
+| `load_extension(spec)` → `lib.setup(bot)`    | Standardize addon `setup(bot)` async init |
+| `cog_add`/`cog_remove` events                | Emit for dashboard sync, permissions      |
+| `OrderedDict` + `move_to_end` for load order | Add dependency graph for addons           |
+| `remove_cog` cleans hooks/RPC                | Ensure Lumi addon teardown does same      |
 
 ### 7.4 Permissions State Machine
 
-| Red Pattern | Lumi v2 Application |
-|-------------|---------------------|
-| 7 `PermState` values | Replace bool allow/deny with state machine |
-| Transition table (`PermStateTransitions`) | Formalize priority resolution |
-| Model chain (user→channel→roles→guild) | Adopt for Discord hierarchy |
-| `ready_event` for async rule load | Block command invocation until rules ready |
+| Red Pattern                               | Lumi v2 Application                        |
+| ----------------------------------------- | ------------------------------------------ |
+| 7 `PermState` values                      | Replace bool allow/deny with state machine |
+| Transition table (`PermStateTransitions`) | Formalize priority resolution              |
+| Model chain (user→channel→roles→guild)    | Adopt for Discord hierarchy                |
+| `ready_event` for async rule load         | Block command invocation until rules ready |
 
 ### 7.5 Data Path Management
 
-| Red Pattern | Lumi v2 Application |
-|-------------|---------------------|
-| `platformdirs` for cross-platform paths | Replace hardcoded paths |
-| Instance isolation via config.json | Support multi-tenant Lumi |
+| Red Pattern                               | Lumi v2 Application              |
+| ----------------------------------------- | -------------------------------- |
+| `platformdirs` for cross-platform paths   | Replace hardcoded paths          |
+| Instance isolation via config.json        | Support multi-tenant Lumi        |
 | `cog_data_path()` / `bundled_data_path()` | Standardize addon data locations |
-| `storage_details()` for driver config | Centralize DB connection config |
+| `storage_details()` for driver config     | Centralize DB connection config  |
 
 ### 7.6 Event Propagation
 
-| Red Pattern | Lumi v2 Application |
-|-------------|---------------------|
-| `bot.dispatch("cog_add", cog)` | Emit for dashboard real-time updates |
-| Listener → load config → `ready_event.set()` | Pattern for async initialization |
-| Config context manager (`async with config.all()`) | Atomic bulk updates |
+| Red Pattern                                        | Lumi v2 Application                  |
+| -------------------------------------------------- | ------------------------------------ |
+| `bot.dispatch("cog_add", cog)`                     | Emit for dashboard real-time updates |
+| Listener → load config → `ready_event.set()`       | Pattern for async initialization     |
+| Config context manager (`async with config.all()`) | Atomic bulk updates                  |
 
 ---
 
@@ -784,30 +794,35 @@ class PathManager:
 ## 9. Recommendations for Lumi v2
 
 ### Priority 1: Config System Overhaul
+
 1. **Implement driver abstraction** - Replace direct JSON/file access with `ConfigDriver` protocol
 2. **Add 7 scopes** - Global, Guild, Channel, User, Role, Member, Custom
 3. **Weakref singleton cache** - Prevent duplicate Config instances, auto-cleanup
 4. **Per-key locking** - WeakValueDictionary for lock cache (critical for correctness)
 
 ### Priority 2: Permission State Machine
+
 1. **Replace bool allow/deny** with 7-state `PermState` enum
 2. **Implement transition table** for deterministic priority resolution
 3. **Model chain evaluation** (user → channel → roles → guild)
 4. **Ready event pattern** - Block commands until rules loaded
 
 ### Priority 3: Addon Lifecycle
+
 1. **Standardize `async def setup(bot)`** for addon initialization
 2. **Emit `addon_load`/`addon_unload` events** for dashboard/permissions sync
 3. **Dependency graph** for load ordering (replace manual `move_to_end`)
 4. **Cleanup hooks/RPC handlers** on unload
 
 ### Priority 4: Data Path Management
+
 1. **Use `platformdirs`** for cross-platform config/data paths
 2. **Instance isolation** via instance-named config files
 3. **Addon data paths** under `<data>/addons/<name>/`
 4. **Bundled assets** via `importlib.resources` read-only access
 
 ### Priority 5: Event-Driven Architecture
+
 1. **Central event bus** on bot for `addon_add`, `config_change`, `permission_change`
 2. **Config context managers** for atomic bulk updates
 3. **Dashboard RPC** subscribes to config change events for real-time UI
@@ -816,32 +831,33 @@ class PathManager:
 
 ## 10. File Reference Index
 
-| Component | Red File | Lines | Purpose |
-|-----------|----------|-------|---------|
-| Config API | `redbot/core/config.py` | 1-1546 | Main entry point, 7 scopes, singleton |
-| Config Meta | `config.py` | 37-64 | Weakref singleton via metaclass |
-| Value/Group | `config.py` | 120-595 | Composite pattern, context managers |
-| Scope Access | `config.py` | 949-1170 | `guild()`, `channel()`, `member()`, `custom()` |
-| Lock Cache | `config.py` | 141-172, 1523 | Weakref lock cache pattern |
-| BaseDriver | `_drivers/base.py` | 165-253 | Abstract driver interface |
-| JSON Driver | `_drivers/json.py` | 44-263 | Atomic fsync, shared datastore, finalizers |
-| Postgres Driver | `_drivers/postgres/postgres.py` | 38-228 | Connection pool, schema, migration |
-| Data Manager | `data_manager.py` | 39-284 | Platform paths, instance isolation |
-| Cog Manager | `_cog_manager.py` | 36-331 | Multi-path discovery, invalidation |
-| Bot Load | `bot.py` | 1772-1791 | `load_extension` with setup() |
-| Cog Events | `bot.py` | 1793-1821, 2047-2086 | add/remove with dispatch |
-| Startup Order | `bot.py` | 1313-1346 | OrderedDict + permissions first |
-| Perm States | `commands/requires.py` | 146-202 | 7-state enum |
-| Transitions | `commands/requires.py` | 219-255 | Transition table |
-| Rule Priority | `commands/requires.py` | 572-613 | Model chain resolution |
-| Verify Flow | `commands/requires.py` | 468-570 | Hook → transition → defaults |
-| Perm Cog | `cogs/permissions/permissions.py` | 538-683 | Event listeners, rule sync, YAML |
+| Component       | Red File                          | Lines                | Purpose                                        |
+| --------------- | --------------------------------- | -------------------- | ---------------------------------------------- |
+| Config API      | `redbot/core/config.py`           | 1-1546               | Main entry point, 7 scopes, singleton          |
+| Config Meta     | `config.py`                       | 37-64                | Weakref singleton via metaclass                |
+| Value/Group     | `config.py`                       | 120-595              | Composite pattern, context managers            |
+| Scope Access    | `config.py`                       | 949-1170             | `guild()`, `channel()`, `member()`, `custom()` |
+| Lock Cache      | `config.py`                       | 141-172, 1523        | Weakref lock cache pattern                     |
+| BaseDriver      | `_drivers/base.py`                | 165-253              | Abstract driver interface                      |
+| JSON Driver     | `_drivers/json.py`                | 44-263               | Atomic fsync, shared datastore, finalizers     |
+| Postgres Driver | `_drivers/postgres/postgres.py`   | 38-228               | Connection pool, schema, migration             |
+| Data Manager    | `data_manager.py`                 | 39-284               | Platform paths, instance isolation             |
+| Cog Manager     | `_cog_manager.py`                 | 36-331               | Multi-path discovery, invalidation             |
+| Bot Load        | `bot.py`                          | 1772-1791            | `load_extension` with setup()                  |
+| Cog Events      | `bot.py`                          | 1793-1821, 2047-2086 | add/remove with dispatch                       |
+| Startup Order   | `bot.py`                          | 1313-1346            | OrderedDict + permissions first                |
+| Perm States     | `commands/requires.py`            | 146-202              | 7-state enum                                   |
+| Transitions     | `commands/requires.py`            | 219-255              | Transition table                               |
+| Rule Priority   | `commands/requires.py`            | 572-613              | Model chain resolution                         |
+| Verify Flow     | `commands/requires.py`            | 468-570              | Hook → transition → defaults                   |
+| Perm Cog        | `cogs/permissions/permissions.py` | 538-683              | Event listeners, rule sync, YAML               |
 
 ---
 
 ## Conclusion
 
 Red-DiscordBot's architecture demonstrates **battle-tested patterns** for:
+
 - **Multi-backend configuration** with scope hierarchy
 - **Memory-safe caching** via weakrefs + finalizers
 - **Deterministic permissions** via state machine + priority chain

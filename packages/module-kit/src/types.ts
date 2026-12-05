@@ -179,8 +179,7 @@ export interface CommandDefinition<S = ModuleServices> {
 }
 
 export type ComponentInteraction =
-  | MessageComponentInteraction
-  | ModalSubmitInteraction;
+  MessageComponentInteraction | ModalSubmitInteraction;
 
 export interface ComponentHandlerDefinition<S = ModuleServices> {
   customIdPrefix?: string;

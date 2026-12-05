@@ -22,7 +22,6 @@ import {
 } from "./common.js";
 import { moduleStates, renderModules } from "./moduleList.js";
 
-
 function currentPrefix(settings: Record<string, unknown>): string {
   return typeof settings.prefix === "string" && settings.prefix.length > 0
     ? settings.prefix

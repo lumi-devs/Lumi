@@ -1,7 +1,4 @@
-import {
-  formatDurationMinutes,
-  parseDuration,
-} from "../../shared/duration.js";
+import { formatDurationMinutes, parseDuration } from "../../shared/duration.js";
 import {
   DefaultLookback,
   type Lookback,

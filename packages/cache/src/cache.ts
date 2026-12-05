@@ -306,7 +306,10 @@ class CacheCore<T> {
     });
   }
 
-  private resolvePttlValue(pttl: unknown, fallbackTtlMs: number): number | null {
+  private resolvePttlValue(
+    pttl: unknown,
+    fallbackTtlMs: number,
+  ): number | null {
     if (typeof pttl !== "number" || pttl === -1) return fallbackTtlMs;
     if (pttl <= 0) return null;
     return Math.min(pttl, this.l1MaxTtlMs);
@@ -346,7 +349,9 @@ class CacheCore<T> {
           return raw.map((entry, i) => {
             const fallback = fallbackTtlMsList[i]!;
             if (Array.isArray(entry)) {
-              return entry[0] ? fallback : this.resolvePttlValue(entry[1], fallback);
+              return entry[0]
+                ? fallback
+                : this.resolvePttlValue(entry[1], fallback);
             }
             return this.resolvePttlValue(entry, fallback);
           });
@@ -854,7 +859,11 @@ class CacheCore<T> {
     }
   }
 
-  async delete(prefix: string, label: string, ...keys: string[]): Promise<void> {
+  async delete(
+    prefix: string,
+    label: string,
+    ...keys: string[]
+  ): Promise<void> {
     const fullKeys = keys.map((key) => `${prefix}${key}`);
     for (const fullKey of fullKeys) this.discardKey(fullKey);
 
@@ -960,9 +969,11 @@ class NamespacedCacheView<T> implements NamespacedCache<T> {
   }
 
   get<V = T>(key: string): Promise<V | null> {
-    return this.core.get(this.namespacePrefix, this.label, key) as Promise<
-      V | null
-    >;
+    return this.core.get(
+      this.namespacePrefix,
+      this.label,
+      key,
+    ) as Promise<V | null>;
   }
 
   has(key: string): Promise<boolean> {

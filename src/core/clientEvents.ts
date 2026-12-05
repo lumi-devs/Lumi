@@ -27,7 +27,10 @@ export interface ClientEventsOptions {
   readonly commandSync: CommandSync;
   readonly guildSync: GuildSync;
   readonly scheduler: DistributedScheduler;
-  readonly trackModuleTask?: (moduleName: string, promise: Promise<unknown>) => void;
+  readonly trackModuleTask?: (
+    moduleName: string,
+    promise: Promise<unknown>,
+  ) => void;
   readonly onReady?: () => Promise<void>;
   readonly createPermitPanel: (
     guildId: string,

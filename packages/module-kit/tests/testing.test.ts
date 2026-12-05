@@ -94,8 +94,11 @@ describe("createMockModuleServices", () => {
     expect(services.client.isReady()).toBe(true);
     services.observability.logger.info("test log");
 
-    const lockRes = await withTryKeyLock(services, "test-lock", 1_000, async () =>
-      claimCooldown(services, "test-cd", 1_000),
+    const lockRes = await withTryKeyLock(
+      services,
+      "test-lock",
+      1_000,
+      async () => claimCooldown(services, "test-cd", 1_000),
     );
     expect(lockRes.acquired).toBe(true);
     if (lockRes.acquired) {

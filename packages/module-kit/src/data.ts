@@ -18,10 +18,7 @@ export interface ScopedDataAccessor {
     options: { min?: number; max?: number; ttlMs?: number },
   ): Promise<{ ok: boolean; value: number }>;
   take<T>(key: string): Promise<T | null>;
-  takeIf<T>(
-    key: string,
-    predicate: (value: T) => boolean,
-  ): Promise<T | null>;
+  takeIf<T>(key: string, predicate: (value: T) => boolean): Promise<T | null>;
   list<T>(
     prefix?: string,
     limit?: number,
@@ -217,10 +214,7 @@ export function createScopedDataStore(
   const services = isModuleServices(options) ? options : options?.services;
   const customLock = isModuleServices(options) ? undefined : options?.lock;
 
-  const accessor = (
-    guildId: string,
-    targetId: string,
-  ): ScopedDataAccessor => {
+  const accessor = (guildId: string, targetId: string): ScopedDataAccessor => {
     const self: ScopedDataAccessor = {
       async get<T>(key: string, defaultValue?: T): Promise<T | null> {
         const val = await helper.get<T>(guildId, moduleName, targetId, key);
@@ -346,23 +340,23 @@ export function createScopedDataStore(
         return helper.deleteTarget(guildId, moduleName, targetId);
       },
 
-    async withLock<T>(
-      key: string,
-      fn: () => Promise<T>,
-      ttlMs?: number,
-    ): Promise<T> {
-      const lockKey = `module-data-lock:${encodeSegments([moduleName, guildId, targetId, key])}`;
-      if (customLock) {
-        return customLock(lockKey, fn, ttlMs);
-      }
-      return withKeyLock(
-        services as ModuleServices,
-        lockKey,
-        fn,
-        ttlMs !== undefined ? { lockTtlMs: ttlMs } : undefined,
-      );
-    },
-  };
+      async withLock<T>(
+        key: string,
+        fn: () => Promise<T>,
+        ttlMs?: number,
+      ): Promise<T> {
+        const lockKey = `module-data-lock:${encodeSegments([moduleName, guildId, targetId, key])}`;
+        if (customLock) {
+          return customLock(lockKey, fn, ttlMs);
+        }
+        return withKeyLock(
+          services as ModuleServices,
+          lockKey,
+          fn,
+          ttlMs !== undefined ? { lockTtlMs: ttlMs } : undefined,
+        );
+      },
+    };
     return self;
   };
 

@@ -2,10 +2,7 @@ import { fail } from "@sveltejs/kit";
 import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
-import {
-  moduleCatalog,
-  setGuildModuleEnabled,
-} from "#lib/server/modules.js";
+import { moduleCatalog, setGuildModuleEnabled } from "#lib/server/modules.js";
 import { getPrisma } from "#lib/server/prisma.js";
 import { checkbox, formString, parseInput } from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";

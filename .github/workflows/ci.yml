@@ -213,7 +213,6 @@ jobs:
 
       - name: Build and push
         uses: docker/build-push-action@v5
-        continue-on-error: true
         with:
           context: .
           file: Dockerfile
@@ -262,7 +261,6 @@ jobs:
 
       - name: Build and push
         uses: docker/build-push-action@v5
-        continue-on-error: true
         with:
           context: .
           file: apps/dashboard/Dockerfile

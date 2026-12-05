@@ -39,7 +39,11 @@ import {
 import type { BotServices } from "../../../src/core/contracts.js";
 import { replyError } from "../../shared/replies.js";
 import { canUseTempVcAdmin } from "./access.js";
-import { getTempVcConfig, saveTempVcConfig, TempVcModuleName } from "./config.js";
+import {
+  getTempVcConfig,
+  saveTempVcConfig,
+  TempVcModuleName,
+} from "./config.js";
 import { stripPrefix, TempVcIds, TempVcPrefixes } from "./ids.js";
 import { showTextModal } from "./modals.js";
 import {

@@ -10,12 +10,12 @@ Lumi v2 implements a **two-tier cache** (L1 in-process LRU + L2 Redis) with a **
 
 **File:** `packages/cache/src/cache.ts`
 
-| Parameter | Default | Location |
-|-----------|---------|----------|
-| `l1MaxSize` | 10,000 entries | L99 |
-| `l1MaxTtlMs` | 5,000 ms (5s) | L100 |
+| Parameter       | Default                   | Location |
+| --------------- | ------------------------- | -------- |
+| `l1MaxSize`     | 10,000 entries            | L99      |
+| `l1MaxTtlMs`    | 5,000 ms (5s)             | L100     |
 | Eviction Policy | LRU (Map iteration order) | L198–202 |
-| TTL Enforcement | Lazy (on read) | L178–188 |
+| TTL Enforcement | Lazy (on read)            | L178–188 |
 
 ### Implementation Details
 
@@ -60,9 +60,15 @@ private setL1(fullKey: string, value: T | null, ttlMs: number): void {
 ```typescript
 function createCodec<T>(): Codec<T> {
   return {
-    encode(value: T): string { return devalue.stringify(value); },
-    decode(value: string): T { return devalue.parse(value) as T; },
-    encodeNull(): string { return devalue.stringify(null); },
+    encode(value: T): string {
+      return devalue.stringify(value);
+    },
+    decode(value: string): T {
+      return devalue.parse(value) as T;
+    },
+    encodeNull(): string {
+      return devalue.stringify(null);
+    },
   };
 }
 ```
@@ -72,14 +78,15 @@ function createCodec<T>(): Codec<T> {
 
 ### Negative Caching (L98–99, L236–273)
 
-| Parameter | Default | Location |
-|-----------|---------|----------|
-| `defaultNegativeTtlMs` | 15,000 ms (15s) | L99 |
-| Stored as | `codec.encodeNull()` in Redis | L300–301 |
+| Parameter              | Default                       | Location |
+| ---------------------- | ----------------------------- | -------- |
+| `defaultNegativeTtlMs` | 15,000 ms (15s)               | L99      |
+| Stored as              | `codec.encodeNull()` in Redis | L300–301 |
 
 ```typescript
 // getOrLoad writes null to Redis on miss (L300–303)
-const encoded = value === null ? this.codec.encodeNull() : this.codec.encode(value);
+const encoded =
+  value === null ? this.codec.encodeNull() : this.codec.encode(value);
 const writeTtlMs = value === null ? negativeTtlMs : ttlMs;
 await this.redis.set(fullKey, encoded, "PX", writeTtlMs);
 ```
@@ -142,7 +149,7 @@ private readonly localListeners = new Map<
 ```typescript
 async invalidate(namespace: string, keys: string[]): Promise<void> {
   const message: InvalidationMessage = { namespace, keys, timestamp: Date.now() };
-  
+
   this.handleInvalidation(message);  // Local-first
   await this.publisher.publish(this.channel, JSON.stringify(message));
 }
@@ -177,7 +184,7 @@ private setupInvalidationHandlers(): void {
 
   void this.invalidation.onResync().then(() => {
     this.l1.clear();                              // Full L1 flush
-    for (const fullKey of this.flights.keys()) 
+    for (const fullKey of this.flights.keys())
       this.markDiscarded(fullKey);                // Increment generation for all flights
   });
 }
@@ -200,8 +207,14 @@ await setGuildSetting(guildId, module.configKey, parsed.values);
 **File:** `apps/dashboard/src/lib/server/settings.ts` (L69–77)
 
 ```typescript
-export async function setGuildSetting(guildId: string, key: string, value: unknown) {
-  await mutateSettings(guildId, (settings) => { settings[key] = value; });
+export async function setGuildSetting(
+  guildId: string,
+  key: string,
+  value: unknown,
+) {
+  await mutateSettings(guildId, (settings) => {
+    settings[key] = value;
+  });
 }
 ```
 
@@ -235,12 +248,12 @@ private async mutate(guildId: string, mutate: ...) {
 
 ### Sync Gap
 
-| Step | Actor | Cache Effect |
-|------|-------|--------------|
-| 1 | Dashboard | Writes to Postgres |
-| 2 | Dashboard | Calls `setModuleStateViaRpc()` → bot |
-| 3 | Bot RPC | Calls `ConfigService.mutate()` → `cache.delete()` |
-| 4 | Bot | Publishes invalidation to Redis |
+| Step | Actor     | Cache Effect                                      |
+| ---- | --------- | ------------------------------------------------- |
+| 1    | Dashboard | Writes to Postgres                                |
+| 2    | Dashboard | Calls `setModuleStateViaRpc()` → bot              |
+| 3    | Bot RPC   | Calls `ConfigService.mutate()` → `cache.delete()` |
+| 4    | Bot       | Publishes invalidation to Redis                   |
 
 **Problem**: If RPC call fails (bot down, network), **dashboard write succeeds but bot cache stays stale**. Architecture.md (L190) claims "Bot's PermitRepository invalidates cache via Redis pub/sub" — but **module config relies on RPC, not Pub/Sub**.
 
@@ -259,6 +272,7 @@ private async mutate(guildId: string, mutate: ...) {
 ### Architecture Claim vs Reality
 
 `agents/architecture.md` (L189–191):
+
 > "6. Bot's `PermitRepository` invalidates cache via Redis pub/sub; next check sees new permit"
 
 **This is not implemented.** The `PermitRepository` has zero cache invalidation logic.
@@ -266,6 +280,7 @@ private async mutate(guildId: string, mutate: ...) {
 ### Required Fix
 
 Permit evaluation is **hot path** (every command). Needs:
+
 1. L1/L2 cache for `getPermitChain` results (keyed by `guildId:userId:chainHash`)
 2. Invalidation on: permit create/update/delete/move, assignment create/delete
 3. Pub/Sub invalidation via `InvalidationBus` (namespace: `permits:{guildId}`)
@@ -283,9 +298,14 @@ Permit evaluation is **hot path** (every command). Needs:
 - If Redis is slow/unavailable: bot blocks on every cache miss
 
 **Needed:**
+
 ```typescript
 // Circuit breaker state
-enum CircuitState { Closed, Open, HalfOpen }
+enum CircuitState {
+  Closed,
+  Open,
+  HalfOpen,
+}
 // On Redis error: increment failures → open after threshold
 // Half-open: allow probe requests → close on success
 ```
@@ -299,23 +319,25 @@ enum CircuitState { Closed, Open, HalfOpen }
 ### 6.3 No Negative Cache Telemetry
 
 **Metrics exist** (`packages/observability/src/metrics.ts` L27–32, L181–182):
+
 ```typescript
 cacheNegativeHits = Counter("lumi_cache_negative_hits_total", ...)
 prometheusCacheMetrics.recordNegativeHit = (ns) => cacheNegativeHits.inc({ cache: ns })
 ```
 
 **But no alerts/dashboards** for:
+
 - Negative hit ratio > threshold (indicates missing data / bad TTL)
 - Negative cache pollution (too many null entries)
 - Negative TTL too short/long
 
 ### 6.4 L1 TTL Too Aggressive
 
-| Cache | `defaultTtlMs` | `l1MaxTtlMs` | Effective L1 TTL |
-|-------|----------------|--------------|------------------|
-| Bot config | 60,000 | 5,000 | **5s** |
-| Dashboard userGuilds | 45,000 | 30,000 | 30s |
-| Dashboard moduleCatalog | 60,000 | 30,000 | 30s |
+| Cache                   | `defaultTtlMs` | `l1MaxTtlMs` | Effective L1 TTL |
+| ----------------------- | -------------- | ------------ | ---------------- |
+| Bot config              | 60,000         | 5,000        | **5s**           |
+| Dashboard userGuilds    | 45,000         | 30,000       | 30s              |
+| Dashboard moduleCatalog | 60,000         | 30,000       | 30s              |
 
 **Bot config L1 effectively 5s** despite 60s Redis TTL. This defeats L1 purpose for config.
 
@@ -343,76 +365,76 @@ prometheusCacheMetrics.recordNegativeHit = (ns) => cacheNegativeHits.inc({ cache
 
 ### Priority 1: Critical Fixes
 
-| Issue | Fix | Files |
-|-------|-----|-------|
-| Permit cache missing | Add `PermitCache` wrapper around `PermitRepository` with invalidation on CRUD | `packages/permits/src/repository.ts`, new `cache.ts` |
-| Dashboard→bot sync gap | Add Pub/Sub invalidation from dashboard writes (or use Prisma CDC) | `apps/dashboard/src/lib/server/settings.ts`, `src/admin/services/ConfigService.ts` |
-| Circuit breaker | Wrap Redis client with breaker; degrade to DB-only on open | `packages/cache/src/cache.ts`, `packages/redis/src/invalidation.ts` |
+| Issue                  | Fix                                                                           | Files                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Permit cache missing   | Add `PermitCache` wrapper around `PermitRepository` with invalidation on CRUD | `packages/permits/src/repository.ts`, new `cache.ts`                               |
+| Dashboard→bot sync gap | Add Pub/Sub invalidation from dashboard writes (or use Prisma CDC)            | `apps/dashboard/src/lib/server/settings.ts`, `src/admin/services/ConfigService.ts` |
+| Circuit breaker        | Wrap Redis client with breaker; degrade to DB-only on open                    | `packages/cache/src/cache.ts`, `packages/redis/src/invalidation.ts`                |
 
 ### Priority 2: Reliability
 
-| Issue | Fix |
-|-------|-----|
-| L1 TTL cap | Make `l1MaxTtlMs` configurable per-namespace; default to `defaultTtlMs` |
-| Cache warming | Add `Cache.warm(keys, loader)`; call on startup for guild configs, module catalog |
-| Distributed single-flight | Redis `SET NX` + Lua for cross-instance coalescing |
-| Invalidation reliability | Add Redis Streams or acknowledgment protocol |
+| Issue                     | Fix                                                                               |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| L1 TTL cap                | Make `l1MaxTtlMs` configurable per-namespace; default to `defaultTtlMs`           |
+| Cache warming             | Add `Cache.warm(keys, loader)`; call on startup for guild configs, module catalog |
+| Distributed single-flight | Redis `SET NX` + Lua for cross-instance coalescing                                |
+| Invalidation reliability  | Add Redis Streams or acknowledgment protocol                                      |
 
 ### Priority 3: Observability
 
-| Issue | Fix |
-|-------|-----|
+| Issue                 | Fix                                                                                                              |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Negative cache alerts | Add Prometheus rules: `lumi_cache_negative_hits_total / (lumi_cache_hits_total + lumi_cache_misses_total) > 0.3` |
-| Cardinality control | Hash namespace labels, or use fixed bucket labels |
-| Fill duration p99 | Alert on `histogram_quantile(0.99, lumi_cache_fill_duration_seconds) > 1s` |
+| Cardinality control   | Hash namespace labels, or use fixed bucket labels                                                                |
+| Fill duration p99     | Alert on `histogram_quantile(0.99, lumi_cache_fill_duration_seconds) > 1s`                                       |
 
 ### Priority 4: Architecture
 
-| Issue | Fix |
-|-------|-----|
+| Issue                      | Fix                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------- |
 | Permit evaluation hot path | Cache `getPermitChain` result with 10–30s TTL; invalidate on permit/assignment changes |
-| Config version migrations | Cache migrated config (current code re-migrates on every cache miss) |
-| Module enable/disable | Invalidate `config:{guildId}` + `modules:{guildId}` on toggle |
+| Config version migrations  | Cache migrated config (current code re-migrates on every cache miss)                   |
+| Module enable/disable      | Invalidate `config:{guildId}` + `modules:{guildId}` on toggle                          |
 
 ---
 
 ## 8. File Reference Map
 
-| Concern | Files |
-|---------|-------|
-| L1 LRU implementation | `packages/cache/src/cache.ts` (L58–61, L178–208) |
-| L2 Redis codec | `packages/cache/src/codec.ts`, `packages/cache/src/cache.ts` (L102, L226, L300) |
-| Negative caching | `packages/cache/src/cache.ts` (L99, L236–273, L300–303) |
-| Single-flight | `packages/cache/src/cache.ts` (L63–66, L236–273, L295–313) |
-| InvalidationBus | `packages/redis/src/invalidation.ts` |
-| Resync logic | `packages/redis/src/invalidation.ts` (L42–46, L65–69), `packages/cache/src/cache.ts` (L116–131) |
-| Module config cache | `src/admin/services/ConfigService.ts`, `src/core/services.ts` (L43–50) |
-| Dashboard writes | `apps/dashboard/src/lib/server/settings.ts`, `apps/dashboard/src/routes/guilds/[guildId]/modules/[module]/+page.server.ts` |
-| Permit repository | `packages/permits/src/repository.ts` |
-| Metrics | `packages/observability/src/metrics.ts` (L13–68, L167–191) |
-| Dashboard cache config | `apps/dashboard/src/lib/server/dashboardCache.ts` (L112–130) |
-| Bot cache config | `src/core/services.ts` (L43–50) |
+| Concern                | Files                                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| L1 LRU implementation  | `packages/cache/src/cache.ts` (L58–61, L178–208)                                                                           |
+| L2 Redis codec         | `packages/cache/src/codec.ts`, `packages/cache/src/cache.ts` (L102, L226, L300)                                            |
+| Negative caching       | `packages/cache/src/cache.ts` (L99, L236–273, L300–303)                                                                    |
+| Single-flight          | `packages/cache/src/cache.ts` (L63–66, L236–273, L295–313)                                                                 |
+| InvalidationBus        | `packages/redis/src/invalidation.ts`                                                                                       |
+| Resync logic           | `packages/redis/src/invalidation.ts` (L42–46, L65–69), `packages/cache/src/cache.ts` (L116–131)                            |
+| Module config cache    | `src/admin/services/ConfigService.ts`, `src/core/services.ts` (L43–50)                                                     |
+| Dashboard writes       | `apps/dashboard/src/lib/server/settings.ts`, `apps/dashboard/src/routes/guilds/[guildId]/modules/[module]/+page.server.ts` |
+| Permit repository      | `packages/permits/src/repository.ts`                                                                                       |
+| Metrics                | `packages/observability/src/metrics.ts` (L13–68, L167–191)                                                                 |
+| Dashboard cache config | `apps/dashboard/src/lib/server/dashboardCache.ts` (L112–130)                                                               |
+| Bot cache config       | `src/core/services.ts` (L43–50)                                                                                            |
 
 ---
 
 ## 9. Benchmark Comparison
 
-| Feature | Lumi v2 | YAGPDB | Skyra | Red-DiscordBot |
-|---------|---------|--------|-------|----------------|
-| L1 Cache | LRU Map (5s TTL cap) | Redis-only | In-memory (TTL) | In-memory (TTL) |
-| L2 Cache | Redis + devalue | Redis | Redis | Redis / RedisCluster |
-| Negative Cache | Yes (15s TTL) | No | No | No |
-| Single-Flight | Per-process (generation) | No | No | No |
-| Invalidation | Pub/Sub (Redis) | Redis Pub/Sub | Redis Pub/Sub | IPC / Redis Pub/Sub |
-| Resync on Reconnect | Full L1 flush | N/A | Full flush | Full flush |
-| Circuit Breaker | **Missing** | **Missing** | **Missing** | **Missing** |
-| Cache Warming | **Missing** | No | No | No |
-| Permit/Perm Cache | **Missing** | Cached | Cached | Cached |
-| Distributed Lock | **Missing** | Redis Lock | No | Redis Lock |
+| Feature             | Lumi v2                  | YAGPDB        | Skyra           | Red-DiscordBot       |
+| ------------------- | ------------------------ | ------------- | --------------- | -------------------- |
+| L1 Cache            | LRU Map (5s TTL cap)     | Redis-only    | In-memory (TTL) | In-memory (TTL)      |
+| L2 Cache            | Redis + devalue          | Redis         | Redis           | Redis / RedisCluster |
+| Negative Cache      | Yes (15s TTL)            | No            | No              | No                   |
+| Single-Flight       | Per-process (generation) | No            | No              | No                   |
+| Invalidation        | Pub/Sub (Redis)          | Redis Pub/Sub | Redis Pub/Sub   | IPC / Redis Pub/Sub  |
+| Resync on Reconnect | Full L1 flush            | N/A           | Full flush      | Full flush           |
+| Circuit Breaker     | **Missing**              | **Missing**   | **Missing**     | **Missing**          |
+| Cache Warming       | **Missing**              | No            | No              | No                   |
+| Permit/Perm Cache   | **Missing**              | Cached        | Cached          | Cached               |
+| Distributed Lock    | **Missing**              | Redis Lock    | No              | Redis Lock           |
 
 **Lumi v2 leads on**: Negative caching, single-flight, generation-based invalidation.
 **Lumi v2 lags on**: Circuit breaker, cache warming, permit caching, distributed coordination.
 
 ---
 
-*Generated by LumiCacheAudit agent — research only, no code changes.*
+_Generated by LumiCacheAudit agent — research only, no code changes._

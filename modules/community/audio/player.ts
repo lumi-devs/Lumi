@@ -36,7 +36,11 @@ interface SessionDataServices {
   data?: {
     global(): {
       get<T>(key: string): Promise<T | null>;
-      set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>;
+      set<T>(
+        key: string,
+        value: T,
+        options?: { ttlMs?: number },
+      ): Promise<void>;
     };
   };
 }
@@ -108,7 +112,10 @@ export class GuildVoicePlayer {
     return shoukaku;
   }
 
-  private async ensurePlayer(channelId: string, shardId: number): Promise<Player> {
+  private async ensurePlayer(
+    channelId: string,
+    shardId: number,
+  ): Promise<Player> {
     const shoukaku = this.requireShoukaku();
     const existing = getShoukakuPlayer(this.guildId);
     if (!existing) {
@@ -484,7 +491,8 @@ export async function restoreAudioSessions(
   const dataStore = services.data?.global();
   if (!dataStore) return;
 
-  const sessions = await dataStore.get<Record<string, PersistedAudioSession>>(SessionKey);
+  const sessions =
+    await dataStore.get<Record<string, PersistedAudioSession>>(SessionKey);
   if (!sessions) return;
 
   const now = Date.now();
@@ -524,5 +532,7 @@ export async function restoreAudioSessions(
     }
   }
 
-  await dataStore.set(SessionKey, remaining, { ttlMs: SessionTtlMs }).catch(() => undefined);
+  await dataStore
+    .set(SessionKey, remaining, { ttlMs: SessionTtlMs })
+    .catch(() => undefined);
 }

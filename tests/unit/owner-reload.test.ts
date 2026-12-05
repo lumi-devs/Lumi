@@ -49,7 +49,9 @@ describe("Owner Commands — Reload & Autocomplete", () => {
     };
 
     await ownerCmd.autocomplete!(interaction as any, {} as any);
-    expect(respond).toHaveBeenCalledWith([{ name: "confessions", value: "confessions" }]);
+    expect(respond).toHaveBeenCalledWith([
+      { name: "confessions", value: "confessions" },
+    ]);
   });
 
   it("executes reload subcommand successfully", async () => {

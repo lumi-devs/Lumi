@@ -14,6 +14,7 @@ import {
   type ModuleModlogService,
   type ModulePaths,
   type ModuleServices,
+  type ModuleAdminDefinition,
 } from "@lumi/module-kit";
 import type { LoadedModule, ModuleLoader } from "@lumi/module-runtime";
 import type { InvalidationBus } from "@lumi/redis";
@@ -27,22 +28,18 @@ import type { RpcRouteRegistry } from "./rpcRouter.js";
 
 export type BuiltinCommandDefinition = CommandDefinition<BotServices>;
 
-export interface RegisteredModuleCommand
-  extends CommandDefinition<ModuleServices> {
+export interface RegisteredModuleCommand extends CommandDefinition<ModuleServices> {
   module: string;
 }
 
-export interface RegisteredBuiltinCommand
-  extends CommandDefinition<BotServices> {
+export interface RegisteredBuiltinCommand extends CommandDefinition<BotServices> {
   module: null;
 }
 
 export type RegisteredCommand =
-  | RegisteredModuleCommand
-  | RegisteredBuiltinCommand;
+  RegisteredModuleCommand | RegisteredBuiltinCommand;
 
-export interface RegisteredComponent
-  extends ComponentHandlerDefinition<ModuleServices> {
+export interface RegisteredComponent extends ComponentHandlerDefinition<ModuleServices> {
   module: string;
 }
 
@@ -153,10 +150,7 @@ export class ComponentRegistry {
 
   match(customId: string): RegisteredComponent | undefined {
     for (const entry of this.entries) {
-      if (
-        entry.customIdPrefix &&
-        customId.startsWith(entry.customIdPrefix)
-      ) {
+      if (entry.customIdPrefix && customId.startsWith(entry.customIdPrefix)) {
         return entry;
       }
       if (entry.customIdPattern?.test(customId)) {
@@ -362,7 +356,11 @@ function createModuleModlog(
         services,
         input.guildId,
       );
-      if (channelId && services.client?.channels?.fetch && services.ui?.makeCard) {
+      if (
+        channelId &&
+        services.client?.channels?.fetch &&
+        services.ui?.makeCard
+      ) {
         const channel = await services.client.channels
           .fetch(channelId)
           .catch(() => null);
@@ -375,11 +373,7 @@ function createModuleModlog(
             `**Moderator:** <@${created.moderatorId}> (\`${created.moderatorId}\`)`,
             ...(created.reason ? [`**Reason:** ${created.reason}`] : []),
           ];
-          const card = services.ui.makeCard(
-            typeDef?.color,
-            title,
-            lines,
-          );
+          const card = services.ui.makeCard(typeDef?.color, title, lines);
           await channel
             .send(services.ui.cardCreateOptions(card))
             .catch(() => undefined);
@@ -410,7 +404,10 @@ export function servicesForModule(
       : services.observability?.logger;
 
   const observability = services.observability
-    ? { ...services.observability, logger: logger ?? services.observability.logger }
+    ? {
+        ...services.observability,
+        logger: logger ?? services.observability.logger,
+      }
     : services.observability;
 
   const cache =
@@ -523,6 +520,10 @@ export interface ModuleHostOptions {
   rpcRegistry?: RpcRouteRegistry;
   services: BotServices;
   logger: ModuleHostLogger;
+  onAdminContribution?: (
+    moduleName: string,
+    admin: ModuleAdminDefinition,
+  ) => void;
   syncCommands: () => Promise<void>;
   invalidation?: Pick<InvalidationBus, "subscribe">;
   drainTimeoutMs?: number;
@@ -541,7 +542,8 @@ function guildIdFrom(args: unknown[]): string | null {
     };
     if (typeof value.guildId === "string") return value.guildId;
     if (typeof value.guild?.id === "string") return value.guild.id;
-    if (typeof value.message?.guildId === "string") return value.message.guildId;
+    if (typeof value.message?.guildId === "string")
+      return value.message.guildId;
     if (typeof value.message?.guild?.id === "string")
       return value.message.guild.id;
     if (
@@ -602,10 +604,11 @@ export class ModuleHost implements AddonRuntime {
           void this.options.loader
             .setEnabled(moduleName, guildId, flag === "1")
             .catch((error) => {
-              this.options.logger.error(
-                "Failed to apply module invalidation",
-                { guildId, moduleName, error },
-              );
+              this.options.logger.error("Failed to apply module invalidation", {
+                guildId,
+                moduleName,
+                error,
+              });
             });
         }
       },
@@ -669,9 +672,7 @@ export class ModuleHost implements AddonRuntime {
 
   async notifyReady(): Promise<void> {
     await Promise.allSettled(
-      this.options.loader
-        .listAll()
-        .map((module) => this.invokeOnReady(module)),
+      this.options.loader.listAll().map((module) => this.invokeOnReady(module)),
     );
   }
 
@@ -688,6 +689,12 @@ export class ModuleHost implements AddonRuntime {
     );
     for (const module of loaded) {
       await this.attach(module);
+      if (this.options.onAdminContribution && module.definition.admin) {
+        this.options.onAdminContribution(
+          module.manifest.name,
+          module.definition.admin,
+        );
+      }
     }
     await this.options.syncCommands();
     return loaded;

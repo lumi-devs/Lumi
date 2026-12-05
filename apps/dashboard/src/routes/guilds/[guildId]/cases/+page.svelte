@@ -231,13 +231,14 @@
     <span>{data.total} total</span>
     <span class="actions">
       {#if data.page > 1}
-        <a class="button secondary small" href={pageHref(data.page - 1)}
-          >Previous</a
-        >
+        <a class="button secondary small" href={pageHref(data.page - 1)}>
+          Previous
+        </a>
       {/if}
       {#if data.page < data.totalPages}
-        <a class="button secondary small" href={pageHref(data.page + 1)}>Next</a
-        >
+        <a class="button secondary small" href={pageHref(data.page + 1)}>
+          Next
+        </a>
       {/if}
     </span>
   </div>

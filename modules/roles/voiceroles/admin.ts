@@ -47,10 +47,7 @@ import {
   canManageGuildRole,
   resolveActorMember,
 } from "../../shared/roles.js";
-import {
-  getVoiceRolesConfig,
-  VoiceRolesModuleName,
-} from "./config.js";
+import { getVoiceRolesConfig, VoiceRolesModuleName } from "./config.js";
 import {
   deleteVoiceRoleMapping,
   getVoiceRoleMapping,
@@ -546,12 +543,7 @@ export async function handleVoiceRolesAction(
     case "vrremove": {
       if (!isSnowflake(target)) return true;
       await showPanel(interaction, () =>
-        renderVoiceRoleRemove(
-          interaction,
-          services,
-          target,
-          pageNumber(extra),
-        ),
+        renderVoiceRoleRemove(interaction, services, target, pageNumber(extra)),
       );
       return true;
     }

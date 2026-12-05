@@ -49,7 +49,8 @@ export async function getGuildConfig(
       typeof dbConfig.maxQueueLength === "number"
         ? dbConfig.maxQueueLength
         : DefaultAudioConfig.maxQueueLength,
-    djRoleId: typeof dbConfig.djRoleId === "string" ? dbConfig.djRoleId : undefined,
+    djRoleId:
+      typeof dbConfig.djRoleId === "string" ? dbConfig.djRoleId : undefined,
     autoDisconnectDelaySec:
       typeof dbConfig.autoDisconnectDelaySec === "number"
         ? dbConfig.autoDisconnectDelaySec
@@ -59,9 +60,12 @@ export async function getGuildConfig(
     )
       ? dbConfig.defaultLoopMode
       : "off") as "off" | "track" | "queue",
-    autoplay: typeof dbConfig.autoplay === "boolean" ? dbConfig.autoplay : false,
+    autoplay:
+      typeof dbConfig.autoplay === "boolean" ? dbConfig.autoplay : false,
     activeFilter:
-      typeof dbConfig.activeFilter === "string" ? dbConfig.activeFilter : "none",
+      typeof dbConfig.activeFilter === "string"
+        ? dbConfig.activeFilter
+        : "none",
   };
 }
 
@@ -100,7 +104,9 @@ export function getVoicePlayer(
   guildId: string,
   services?: ModuleServices,
 ): GuildVoicePlayer {
-  const player = getGuildVoicePlayer(guildId, () => getGuildQueue(guildId, services));
+  const player = getGuildVoicePlayer(guildId, () =>
+    getGuildQueue(guildId, services),
+  );
   if (services) {
     player.setServicesGetter(() => services);
   }

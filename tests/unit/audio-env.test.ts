@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { isMusicEnabled, resolveAudioEnv } from "../../packages/audio/src/env.js";
+import {
+  isMusicEnabled,
+  resolveAudioEnv,
+} from "../../packages/audio/src/env.js";
 
 describe("audio environment configuration", () => {
   it("defaults LUMI_MUSIC_ENABLED to false and AUDIO_ENGINE to nodelink", () => {

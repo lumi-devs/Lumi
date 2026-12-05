@@ -7,7 +7,7 @@ High-performance, distributed audio streaming engine built on Lavalink v4 and Di
 ## 1. Subsystem Architecture
 
 ```
-[Discord Client] 
+[Discord Client]
        │ (Slash / Prefix: ,p)
        ▼
 [Lumi v2 Bot Process]
@@ -40,11 +40,13 @@ High-performance, distributed audio streaming engine built on Lavalink v4 and Di
 ## 2. Key Components & Responsibilities
 
 ### A. GuildVoicePlayer (`modules/community/audio/player.ts`)
+
 - Decoupled from `@discordjs/voice`: zero in-process audio transcoding, zero FFmpeg subprocesses, and zero silence frame transmission on idle.
 - Directly controls Lavalink `Player` instance per guild.
 - Supports play, pause, resume, volume scaling (0–200%), DSP audio filters (bassboost, nightcore, 8D, vaporwave), stop, destroy, autoplay recommendation stream, and 24/7 channel locking.
 
 ### B. Discord Components v2 UI (`modules/community/audio/ui.ts`)
+
 - Returns `CardReply` (`{ flags: MessageFlags.IsComponentsV2, components: [ContainerBuilder], allowedMentions: { parse: [] } }`).
 - **No legacy embeds**: uses `ContainerBuilder` with `SectionBuilder`, `ThumbnailBuilder`, `TextDisplayBuilder`, and embedded `ActionRowBuilder` components.
 - Interactive controls directly inside the container card:
@@ -53,10 +55,12 @@ High-performance, distributed audio streaming engine built on Lavalink v4 and Di
   - Row 3: Similar Recommendations Select Menu
 
 ### C. Clean Lyrics Engine (`modules/community/audio/lyrics.ts`)
+
 - Resolves synced and plain lyrics via LRCLIB and Lavalink without custom transliteration hacks or artificial shims.
 - Formats lyrics inside a Discord Components v2 container (`createLyricsCard`).
 
 ### D. Lavalink Server & YouTube Streaming
+
 - Runs in Podman container `lumi-lavalink` on port 2333.
 - Plugin: `dev.lavalink.youtube:youtube-plugin:1.18.2`.
 - Direct HTTP streams, radio streams, and authenticated YouTube streams play with native Opus encoding and DAVE encryption.

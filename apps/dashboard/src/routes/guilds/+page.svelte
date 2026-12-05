@@ -43,15 +43,15 @@
             height="56"
           />
         {:else}
-          <span class="guild-icon" aria-hidden="true"
-            >{guild.name.slice(0, 2).toUpperCase()}</span
-          >
+          <span class="guild-icon" aria-hidden="true">
+            {guild.name.slice(0, 2).toUpperCase()}
+          </span>
         {/if}
         <span>
           <strong style="display:block">{guild.name}</strong>
-          <span class="muted"
-            >{guild.owner ? "Owner" : "Manage Server"} · {guild.id}</span
-          >
+          <span class="muted">
+            {guild.owner ? "Owner" : "Manage Server"} · {guild.id}
+          </span>
         </span>
       </a>
     {/each}

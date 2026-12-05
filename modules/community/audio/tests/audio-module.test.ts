@@ -16,7 +16,11 @@ import { DefaultAudioConfig } from "../config.js";
 import { isLavalinkAvailable } from "../lavalink.js";
 import { fetchLyrics } from "../lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "../permissions.js";
-import { getAutoplayTrack, resolveTrack, resolveTrackOnline } from "../search.js";
+import {
+  getAutoplayTrack,
+  resolveTrack,
+  resolveTrackOnline,
+} from "../search.js";
 import { getVoicePlayer } from "../service.js";
 import {
   createLyricsCard,
@@ -74,9 +78,9 @@ describe("Audio Permissions", () => {
       permissions: { has: () => true },
       roles: { cache: new Map() },
     };
-    expect(
-      canControlAudio(adminMember as never, DefaultAudioConfig),
-    ).toBe(true);
+    expect(canControlAudio(adminMember as never, DefaultAudioConfig)).toBe(
+      true,
+    );
 
     const regularMember = {
       permissions: { has: () => false },
@@ -182,7 +186,10 @@ describe("Audio Commands", () => {
 
   it("resolves online track queries gracefully with fallback", async () => {
     const requester = { id: "123", tag: "User#0001" };
-    const track = await resolveTrackOnline("Nonexistent Offline Sample", requester);
+    const track = await resolveTrackOnline(
+      "Nonexistent Offline Sample",
+      requester,
+    );
     expect(track).toBeDefined();
     expect(track.title).toBeDefined();
     expect(track.requesterId).toBe("123");
@@ -218,7 +225,11 @@ describe("Audio Commands", () => {
     expect(added.flags).toBe(32768);
     expect(added.components[0]?.toJSON().type).toBe(17);
 
-    const lyricsCard = createLyricsCard("Jeena Jeena", "Sachin-Jigar", "Dehleez pe mere dil ki...");
+    const lyricsCard = createLyricsCard(
+      "Jeena Jeena",
+      "Sachin-Jigar",
+      "Dehleez pe mere dil ki...",
+    );
     expect(lyricsCard.flags).toBe(32768);
     expect(lyricsCard.components[0]?.toJSON().type).toBe(17);
   });

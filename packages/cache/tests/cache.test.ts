@@ -181,7 +181,10 @@ describe("Cache", () => {
   it("should coalesce missing keys in getManyOrLoad and write loaded values", async () => {
     const ns = cache.namespace("profiles");
     await ns.set("p1", { name: "Cached" }, 30_000);
-    mockRedis.mget.mockResolvedValueOnce([devalue.stringify({ name: "FromL2" }), null]);
+    mockRedis.mget.mockResolvedValueOnce([
+      devalue.stringify({ name: "FromL2" }),
+      null,
+    ]);
 
     const batchLoader = vi.fn(async (missingKeys: readonly string[]) => {
       expect(missingKeys).toEqual(["p3"]);

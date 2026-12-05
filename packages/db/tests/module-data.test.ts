@@ -48,7 +48,10 @@ function createMockContext() {
         }) => {
           dbReads += 1;
           const k = args.where.guildId_moduleName_targetId_key;
-          return dbRows.get(keyFor(k.guildId, k.moduleName, k.targetId, k.key)) ?? null;
+          return (
+            dbRows.get(keyFor(k.guildId, k.moduleName, k.targetId, k.key)) ??
+            null
+          );
         },
         upsert: async (args: {
           where: {
@@ -162,10 +165,7 @@ function createMockContext() {
           ];
           const k = keyFor(guildId, moduleName, targetId, key);
           const row = dbRows.get(k);
-          if (
-            !row ||
-            JSON.stringify(row.value) !== expectedJson
-          ) {
+          if (!row || JSON.stringify(row.value) !== expectedJson) {
             return [];
           }
           dbRows.delete(k);
@@ -175,29 +175,20 @@ function createMockContext() {
           sql.includes("INSERT INTO module_data") &&
           sql.includes("::bigint")
         ) {
-          const [
-            _id,
-            guildId,
-            moduleName,
-            targetId,
-            key,
-            step,
-            expiresAt,
-          ] = values as [
-            string,
-            string,
-            string,
-            string,
-            string,
-            number,
-            Date | null,
-          ];
+          const [_id, guildId, moduleName, targetId, key, step, expiresAt] =
+            values as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+              Date | null,
+            ];
           const k = keyFor(guildId, moduleName, targetId, key);
           const existing = dbRows.get(k);
           const base =
-            !existing || isExpired(existing)
-              ? 0
-              : Number(existing.value ?? 0);
+            !existing || isExpired(existing) ? 0 : Number(existing.value ?? 0);
           const nextVal = base + step;
           const nextExpiresAt =
             expiresAt !== null
@@ -212,31 +203,22 @@ function createMockContext() {
           sql.includes("INSERT INTO module_data") &&
           sql.includes("::numeric")
         ) {
-          const [
-            _id,
-            guildId,
-            moduleName,
-            targetId,
-            key,
-            delta,
-            expiresAt,
-          ] = values as [
-            string,
-            string,
-            string,
-            string,
-            string,
-            number,
-            Date | null,
-          ];
+          const [_id, guildId, moduleName, targetId, key, delta, expiresAt] =
+            values as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+              Date | null,
+            ];
           const minBound = values[11] as number | null;
           const maxBound = values[15] as number | null;
           const k = keyFor(guildId, moduleName, targetId, key);
           const existing = dbRows.get(k);
           const base =
-            !existing || isExpired(existing)
-              ? 0
-              : Number(existing.value ?? 0);
+            !existing || isExpired(existing) ? 0 : Number(existing.value ?? 0);
           const nextVal = base + delta;
           if (
             (minBound !== null && nextVal < minBound) ||
@@ -253,10 +235,7 @@ function createMockContext() {
           dbRows.set(k, { value: nextVal, expiresAt: nextExpiresAt });
           return [{ value: nextVal }];
         }
-        if (
-          sql.includes("UPDATE module_data") &&
-          sql.includes("::numeric")
-        ) {
+        if (sql.includes("UPDATE module_data") && sql.includes("::numeric")) {
           const delta = values[0] as number;
           const expiresAt = values[3] as Date | null;
           const guildId = values[4] as string;
@@ -296,7 +275,9 @@ function createMockContext() {
         const raw = l2Cache.get(key);
         return raw ? (JSON.parse(raw) as T) : null;
       },
-      getMany: async <T>(keys: readonly string[]): Promise<Map<string, T | null>> => {
+      getMany: async <T>(
+        keys: readonly string[],
+      ): Promise<Map<string, T | null>> => {
         l2GetManyCalls += 1;
         const result = new Map<string, T | null>();
         for (const key of keys) {
@@ -429,7 +410,9 @@ describe("moduleData L1 + singleflight + deleteForGuildUser", () => {
       expiresAt: null,
     });
 
-    let releaseDb!: (row: { value: unknown; expiresAt: Date | null } | null) => void;
+    let releaseDb!: (
+      row: { value: unknown; expiresAt: Date | null } | null,
+    ) => void;
     const origFindUnique = mock.ctx.prisma.moduleData.findUnique;
     (mock.ctx.prisma.moduleData as any).findUnique = async () =>
       new Promise((res) => {
@@ -472,7 +455,9 @@ describe("moduleData L1 + singleflight + deleteForGuildUser", () => {
     await helper.set("g1", "mod", "u1", "k1", "v1");
     // Construct a guildId containing ":3:mod:2:u1:" to ensure invalidateL1User doesn't false-match
     const trickyGuild = "x:3:mod:2:u1:y";
-    let releaseTricky!: (row: { value: unknown; expiresAt: Date | null } | null) => void;
+    let releaseTricky!: (
+      row: { value: unknown; expiresAt: Date | null } | null,
+    ) => void;
     const origFindUnique = mock.ctx.prisma.moduleData.findUnique;
     (mock.ctx.prisma.moduleData as any).findUnique = async () =>
       new Promise((res) => {
@@ -577,13 +562,10 @@ describe("moduleData L1 + singleflight + deleteForGuildUser", () => {
     });
 
     // Mismatched object does not delete
-    const missed = await helper.takeIf<{ requestId: string; channelId: string }>(
-      "g1",
-      "dragme",
-      "u1",
-      "req",
-      { requestId: "wrong" },
-    );
+    const missed = await helper.takeIf<{
+      requestId: string;
+      channelId: string;
+    }>("g1", "dragme", "u1", "req", { requestId: "wrong" });
     expect(missed).toBeNull();
     expect(await helper.get("g1", "dragme", "u1", "req")).toEqual({
       requestId: "r-1",
@@ -591,13 +573,10 @@ describe("moduleData L1 + singleflight + deleteForGuildUser", () => {
     });
 
     // Matching object claims atomically and invalidates L1/L2
-    const claimed = await helper.takeIf<{ requestId: string; channelId: string }>(
-      "g1",
-      "dragme",
-      "u1",
-      "req",
-      { requestId: "r-1" },
-    );
+    const claimed = await helper.takeIf<{
+      requestId: string;
+      channelId: string;
+    }>("g1", "dragme", "u1", "req", { requestId: "r-1" });
     expect(claimed).toEqual({ requestId: "r-1", channelId: "c-1" });
     expect(await helper.get("g1", "dragme", "u1", "req")).toBeNull();
 
@@ -632,9 +611,9 @@ describe("moduleData L1 + singleflight + deleteForGuildUser", () => {
     expect(
       await helper.incrBounded("g1", "shop", "item1", "stock", -1, { min: 0 }),
     ).toEqual({ ok: false, value: 0 });
-    expect(
-      mock.dbRows.has(mock.keyFor("g1", "shop", "item1", "stock")),
-    ).toBe(false);
+    expect(mock.dbRows.has(mock.keyFor("g1", "shop", "item1", "stock"))).toBe(
+      false,
+    );
 
     // Increment within max=5
     expect(

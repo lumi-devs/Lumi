@@ -64,7 +64,6 @@ const LevelingDefaults: LevelingConfig = {
   whitelistedRoles: [],
 };
 
-
 function asRewards(value: unknown): LevelReward[] {
   if (!Array.isArray(value)) return [];
   const rewards: LevelReward[] = [];
@@ -237,11 +236,10 @@ export async function getLevelingConfig(
         ? stored.announceEnabled
         : LevelingDefaults.announceEnabled,
     announceChannel: isSnowflake(announceChannel) ? announceChannel : null,
-    announceMessage: (
-      typeof stored.announceMessage === "string" &&
-      stored.announceMessage.length > 0
-        ? stored.announceMessage
-        : LevelingDefaults.announceMessage
+    announceMessage: (typeof stored.announceMessage === "string" &&
+    stored.announceMessage.length > 0
+      ? stored.announceMessage
+      : LevelingDefaults.announceMessage
     ).slice(0, 500),
     minMessageLength: Math.floor(
       clamp(

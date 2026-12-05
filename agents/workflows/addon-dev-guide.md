@@ -97,7 +97,9 @@ Lumi v2 provides a first-class partitioned key-value store directly on `services
 ```ts
 // Guild scope: partitioned per guild
 await services.data?.guild(guildId).set("welcomeMessage", "Hello!");
-const msg = await services.data?.guild(guildId).get<string>("welcomeMessage", "Default");
+const msg = await services.data
+  ?.guild(guildId)
+  .get<string>("welcomeMessage", "Default");
 
 // User scope: global user profile
 await services.data?.user(userId).set("reputation", 42);
@@ -117,13 +119,17 @@ await services.data?.guild(guildId).delete("welcomeMessage");
 Lumi provides 1-command CLI tools to make building and testing add-ons faster and safer than Redbot:
 
 ### 1. Scaffolding a New Add-on
+
 Generate a full production-ready, typed add-on directory with compliant `manifest.json`, `index.ts` (with `defineModule`, slash commands, event listeners), and unit tests:
+
 ```bash
 bun run addon:create my-addon --category Community
 ```
 
 ### 2. Local Symlink Linking & Unlinking
+
 Link external/local add-on development checkouts directly into `data/addons/` without copying files or committing early:
+
 ```bash
 bun run addon:link /path/to/my-addon
 # Automatically resolves manifest.requirements with bun add --no-save
@@ -132,17 +138,22 @@ bun run addon:unlink my-addon
 ```
 
 ### 3. Static Add-on Linter & Security Validator
+
 Validate manifests, check entry default exports, enforce relative imports and package boundaries without running the bot:
+
 ```bash
 bun run addon:validate data/addons/my-addon
 bun run addon:validate --all
 ```
 
 ### 4. Discord Live Hot-Reloading
+
 Reload any add-on or bundled module instantly in Discord without restarting the process or dropping gateway connections:
+
 ```
 /owner reload module:<name>
 ```
+
 Supports autocomplete on all currently loaded modules and add-ons.
 
 ## Local development

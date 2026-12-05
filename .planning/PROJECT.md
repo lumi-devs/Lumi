@@ -51,12 +51,13 @@ Detailed technical debt, known bugs, security considerations, and fragile areas 
 
 ## Key Decisions
 
-| Decision | Rationale | Outcome |
-|----------|-----------|---------|
-| All modules toggleable | No privileged core module; pure modularity | ✓ Good |
-| Components V2 only | Unified brand and UI consistency across Discord clients | ✓ Good |
-| Invalidation Bus over Pub/Sub | Exact-key invalidation allows multi-replica scale | ✓ Good |
-| Comprehensive Milestone 1 | Address core decoupling, cache, shims, dashboard RPC, and audio together | — Pending |
+| Decision                      | Rationale                                                                | Outcome   |
+| ----------------------------- | ------------------------------------------------------------------------ | --------- |
+| All modules toggleable        | No privileged core module; pure modularity                               | ✓ Good    |
+| Components V2 only            | Unified brand and UI consistency across Discord clients                  | ✓ Good    |
+| Invalidation Bus over Pub/Sub | Exact-key invalidation allows multi-replica scale                        | ✓ Good    |
+| Comprehensive Milestone 1     | Address core decoupling, cache, shims, dashboard RPC, and audio together | — Pending |
 
 ---
-*Last updated: 2026-11-30 after codebase mapping and brownfield onboarding*
+
+_Last updated: 2026-11-30 after codebase mapping and brownfield onboarding_

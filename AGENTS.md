@@ -22,6 +22,7 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 ## 2. Hard Invariants (Non-Negotiable)
 
 ### Architecture & Modules
+
 - **All modules are toggleable.** No privileged "core" module, no `essential`/`disableable` escape hatch. Always-on behavior belongs in `src/` as built-in commands/listeners (`module: null`).
 - **Single enablement source of truth:** `GuildModule` DB table. Never dual-track or write enablement flags into `Guild.settings[configKey].enabled`.
 - **Explicit discovery:** Modules are discovered from `manifest.json` and loaded from an explicit entry file. No hidden global registries, no side-effect imports.
@@ -29,6 +30,7 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 - **No compatibility shims or silent fallbacks.** Change callers directly; never keep legacy aliases or fallback paths.
 
 ### Security & Moderation
+
 - **Addons are untrusted.** Install with validation, path checks, and atomic switches.
   - Banned imports in addons/modules (enforced by Biome `noRestrictedImports` in `modules/**/*.ts`): `@prisma/client`, `@lumi/db`, `@lumi/cache`, `@lumi/redis`, `ioredis`; addons must also never import `@lumi/module-runtime` or `@lumi/downloader`.
   - Addon npm deps live in `manifest.json` `requirements` and install with `bun add --production --ignore-scripts --no-save` (registry semver ranges only).
@@ -38,6 +40,7 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
   - Moderation and role mutations must check role hierarchy and bot permissions via `@lumi/module-kit` helpers (`canManageMember`, `canManageRole`, `resolveManageableRole`, `findMissingPermissions`, `hasPermitAccess`).
 
 ### UI, DB, and Cache
+
 - **Components V2 only (`@lumi/ui`):** **Never use `EmbedBuilder` or pass `embeds:`** to Discord API calls. All user-facing replies use `makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard`, `makeWarningCard` with `MessageFlags.IsComponentsV2`, or `ephemeralCard()`.
 - **Database:** PostgreSQL via Prisma with versioned migrations only (never idempotent DDL).
 - **Redis & Cache:** Single Redis endpoint (no Cluster/Sentinel). Multi-replica consistency via exact-key pub/sub invalidation. Every cache read requires an explicit namespace; never derive metrics labels from key segments.
@@ -47,6 +50,7 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 ## 3. Core & `@lumi/module-kit` Contracts
 
 ### `services.cache` (`NamespacedCache<unknown>`, `@lumi/cache`)
+
 - `get<V>(key)`, `has(key)`, `set<V>(key, value, ttlMs)`, `delete(...keys)`, `clear()`
 - `getOrLoad<V>(key, ttlMs, loader, { negativeTtlMs? })` — single-flight coalesced load
 - `getMany<V>(keys)` → `Promise<Map<string, V | null>>`
@@ -56,9 +60,11 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 - `namespace(name)` → child `NamespacedCache`
 
 ### `services.data` (`ScopedDataStore` / `ScopedDataAccessor`, `moduleData`)
+
 Scopes: `guild(guildId)`, `user(userId)`, `member(guildId, userId)`, `channel(guildId, channelId)`, `role(guildId, roleId)`, `global()`, `custom(namespace, ...ids)`, `defineSchema(scope, defaults)`.
 
 Accessor methods:
+
 - `get<T>(key, defaultValue?)`, `getOrDefault<T>(key, defaultValue)`
 - `getMany<T>(keys)` → `Promise<Map<string, T | null>>` (batch L1/L2/DB fetch)
 - `set<T>(key, value, { ttlMs? })`, `delete(key)`, `list<T>(prefix?, limit?)`, `clear()`
@@ -69,6 +75,7 @@ Accessor methods:
 - `withLock<T>(key, fn, ttlMs?)`
 
 ### `@lumi/module-kit` Helpers & Testing
+
 - **Module/Listener:** `defineModule(def)`, `defineListener(def)`
 - **Guards & Discord:** `isSnowflake`, `requireGuild`, `requireGuildId`, `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember`, `canManageRole`, `resolveManageableRole`, `isDiscordErrorCode`, `findMissingPermissions`, `hasPermitAccess`
 - **Config:** `readTypedConfig(options)`, `invalidateTypedConfig(...)`
@@ -77,6 +84,7 @@ Accessor methods:
 - **Testing (`@lumi/module-kit/testing`):** `createMockModuleServices(overrides?)` provides in-memory `MockModuleDataHelper` (including `getMany`, `incrBounded`, `takeIf`, `incr({ ttlMs })`), mock `NamespacedCache`, and mock `capabilities`, `modlog`, `rpc`, `permits`, `config`, `ui`, `scheduler`, `client`.
 
 ### Neutral Core Registries (`src/core/`)
+
 - `RpcRouteRegistry` (`src/core/rpcRouter.ts`): `register(route, { module, services })`, `removeModule(name)`, `dispatch(req, res, { token, logger })`. Exposed to modules via `services.rpc.registerRoute(route)` and `ModuleDefinition.rpcRoutes`.
 - `ComponentRegistry` (`src/core/modules.ts`): `add(component)` (requires `customIdPrefix` or `customIdPattern`, sorted by specificity), `removeModule(name)`, `find(customId)`. Populated from `ModuleDefinition.components`.
 - `CapabilityRegistry` (`src/core/modules.ts`): `provide(name, api, version?, owner?)`, `get<T>(name)`, `has(name)`, `removeModule(name)`. Scoped to modules as `services.capabilities` (`ModuleCapabilityRegistry`).

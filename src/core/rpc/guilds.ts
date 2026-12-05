@@ -15,11 +15,14 @@ import {
   resolveGuild,
 } from "./shared.js";
 
+import type { ClusterIpc, ClusterRegistry } from "@lumi/clustering";
+
 export interface StatusRouteOptions {
   client: Client;
   healthMonitor: HealthMonitor;
   moduleLoader: Pick<ModuleLoader, "listGlobal">;
   token: string | undefined;
+  clusterRegistry?: ClusterRegistry;
 }
 
 export interface PermitNodesRouteOptions {
@@ -31,19 +34,25 @@ export interface PermitNodesRouteOptions {
 export interface GuildRouteOptions {
   client: Client;
   token: string | undefined;
+  clusterIpc?: ClusterIpc;
+  totalShards?: number;
+  shardsPerCluster?: number;
 }
-
 export interface ModuleRouteOptions {
   moduleLoader: Pick<ModuleLoader, "listGlobal" | "setEnabled" | "isEnabled">;
   prisma?: PrismaClient;
   syncCommands?: (guildId: string) => Promise<void>;
-  invalidation?: { invalidate(namespace: string, keys: string[]): Promise<void> };
+  invalidation?: {
+    invalidate(namespace: string, keys: string[]): Promise<void>;
+  };
   token: string | undefined;
 }
 
 export interface ConfigRouteOptions {
   configCache: { delete(...keys: string[]): Promise<void> };
-  invalidation?: { invalidate(namespace: string, keys: string[]): Promise<void> };
+  invalidation?: {
+    invalidate(namespace: string, keys: string[]): Promise<void>;
+  };
   token: string | undefined;
 }
 
@@ -234,17 +243,41 @@ export function createGuildHandler(
 
       const guildId = match[1]!;
       const guild = resolveGuild(guildId, client);
-      if (!guild) {
-        finish(404, { error: "guild_not_found" });
+      if (guild) {
+        finish(200, {
+          id: guild.id,
+          name: guild.name,
+          icon: guild.icon,
+          memberCount: guild.memberCount,
+        });
         return;
       }
 
-      finish(200, {
-        id: guild.id,
-        name: guild.name,
-        icon: guild.icon,
-        memberCount: guild.memberCount,
-      });
+      if (options.clusterIpc && options.totalShards) {
+        try {
+          const remoteGuild = await options.clusterIpc.requestGuild<{
+            id: string;
+            name: string;
+            icon: string | null;
+            memberCount: number;
+          }>(
+            guildId,
+            options.totalShards,
+            options.shardsPerCluster ?? 25,
+            "GET_GUILD_INFO",
+            { guildId },
+            2500,
+          );
+          if (remoteGuild) {
+            finish(200, remoteGuild);
+            return;
+          }
+        } catch {
+          // remote query failed or timed out
+        }
+      }
+
+      finish(404, { error: "guild_not_found" });
       return;
     }
 
@@ -289,10 +322,28 @@ export function createStatusHandler(
         finish(401, { error: "unauthorized" });
         return;
       }
+      let totalGuilds = client.guilds.cache.size;
+      let totalUsers = client.users.cache.size;
+      let clusterCount = 1;
+
+      if (options.clusterRegistry) {
+        try {
+          const metrics = await options.clusterRegistry.getAggregatedMetrics();
+          if (metrics.totalClusters > 1) {
+            totalGuilds = metrics.totalGuilds;
+            totalUsers = metrics.totalMembers;
+            clusterCount = metrics.totalClusters;
+          }
+        } catch {
+          // Fallback to local count
+        }
+      }
+
       finish(200, {
         bot: client.user?.tag ?? null,
-        guilds: client.guilds.cache.size,
-        users: client.users.cache.size,
+        guilds: totalGuilds,
+        users: totalUsers,
+        clusters: clusterCount,
         modules: moduleLoader.listGlobal(),
       });
       return;

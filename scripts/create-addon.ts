@@ -43,10 +43,14 @@ Examples:
   let targetDir = path.resolve("data/addons", rawName);
 
   for (const arg of args.slice(1)) {
-    if (arg.startsWith("--display=")) displayName = arg.slice("--display=".length);
-    else if (arg.startsWith("--desc=")) description = arg.slice("--desc=".length);
-    else if (arg.startsWith("--category=")) category = arg.slice("--category=".length);
-    else if (arg.startsWith("--dir=")) targetDir = path.resolve(arg.slice("--dir=".length));
+    if (arg.startsWith("--display="))
+      displayName = arg.slice("--display=".length);
+    else if (arg.startsWith("--desc="))
+      description = arg.slice("--desc=".length);
+    else if (arg.startsWith("--category="))
+      category = arg.slice("--category=".length);
+    else if (arg.startsWith("--dir="))
+      targetDir = path.resolve(arg.slice("--dir=".length));
   }
 
   return { name: rawName, displayName, description, category, targetDir };
@@ -56,7 +60,9 @@ function main(): void {
   const { name, displayName, description, category, targetDir } = parseArgs();
 
   if (fs.existsSync(targetDir)) {
-    console.error(`Error: Destination directory "${targetDir}" already exists.`);
+    console.error(
+      `Error: Destination directory "${targetDir}" already exists.`,
+    );
     process.exit(1);
   }
 
@@ -155,7 +161,10 @@ describe("${name} add-on", () => {
   });
 });
 `;
-  fs.writeFileSync(path.join(targetDir, "tests", `${name}.test.ts`), testSource);
+  fs.writeFileSync(
+    path.join(targetDir, "tests", `${name}.test.ts`),
+    testSource,
+  );
 
   console.log(`
 🎉 Successfully scaffolded add-on "${displayName}" in:

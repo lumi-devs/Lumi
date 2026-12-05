@@ -4,11 +4,7 @@ import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
-import {
-  getCaseLink,
-  getReason,
-  resolveModerationTarget,
-} from "../helpers.js";
+import { getCaseLink, getReason, resolveModerationTarget } from "../helpers.js";
 
 export const timeoutDef: CommandDefinition = {
   data: new SlashCommandBuilder()

@@ -49,9 +49,9 @@
                   value={data.csrfToken ?? ""}
                 />
                 <input type="hidden" name="name" value={repo.name} />
-                <button class="secondary small" type="submit"
-                  >Update from remote</button
-                >
+                <button class="secondary small" type="submit">
+                  Update from remote
+                </button>
               </form>
               <ConfirmForm
                 action="?/removeRepo"
@@ -69,10 +69,9 @@
             <div class="table-wrap" style="margin-top:0.6rem">
               <table>
                 <thead>
-                  <tr
-                    ><th>Candidate</th><th>Version</th><th>State</th><th
-                    ></th></tr
-                  >
+                  <tr>
+                    <th>Candidate</th><th>Version</th><th>State</th><th></th>
+                  </tr>
                 </thead>
                 <tbody>
                   {#each repo.candidates as candidate (candidate.name)}
@@ -83,11 +82,11 @@
                       </td>
                       <td>{candidate.version}</td>
                       <td>
-                        <span class="badge {candidate.installed ? 'on' : 'off'}"
-                          >{candidate.installed
-                            ? "Installed"
-                            : "Available"}</span
+                        <span
+                          class="badge {candidate.installed ? 'on' : 'off'}"
                         >
+                          {candidate.installed ? "Installed" : "Available"}
+                        </span>
                       </td>
                       <td>
                         {#if !candidate.installed}
@@ -132,9 +131,9 @@
                     type="text"
                     required
                   />
-                  <span class="hint"
-                    >Read from the repository's manifest by the bot.</span
-                  >
+                  <span class="hint">
+                    Read from the repository's manifest by the bot.
+                  </span>
                 </div>
               </div>
               <div class="actions" style="margin-top:0.8rem">
@@ -205,8 +204,9 @@
                     <a
                       class="button secondary small"
                       href="/guilds/{data.guild.id}/modules/{module.name}"
-                      >Configure</a
                     >
+                      Configure
+                    </a>
                     <form method="POST" action="?/pin">
                       <input
                         type="hidden"
@@ -219,9 +219,9 @@
                         name="pinned"
                         value={module.pinned ? "false" : "true"}
                       />
-                      <button class="secondary small" type="submit"
-                        >{module.pinned ? "Unpin" : "Pin"}</button
-                      >
+                      <button class="secondary small" type="submit">
+                        {module.pinned ? "Unpin" : "Pin"}
+                      </button>
                     </form>
                     <ConfirmForm
                       action="?/uninstall"

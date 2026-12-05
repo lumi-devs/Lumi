@@ -53,8 +53,10 @@ export class ConfigService {
 
   private async read(guildId: string): Promise<GuildSettings> {
     if (!this.options.cache) return this.load(guildId);
-    const settings = await this.options.cache.getOrLoad(guildId, ConfigTtlMs, () =>
-      this.load(guildId),
+    const settings = await this.options.cache.getOrLoad(
+      guildId,
+      ConfigTtlMs,
+      () => this.load(guildId),
     );
 
     return settings ? structuredClone(settings) : {};

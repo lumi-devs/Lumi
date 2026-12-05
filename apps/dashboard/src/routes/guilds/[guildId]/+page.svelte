@@ -17,11 +17,9 @@
 
 <div class="grid" style="margin-bottom:1rem">
   <div class="stat">
-    <strong
-      >{data.modules
-        ? `${data.modules.enabled}/${data.modules.available}`
-        : "—"}</strong
-    >
+    <strong>
+      {data.modules ? `${data.modules.enabled}/${data.modules.available}` : "—"}
+    </strong>
     <span>Modules enabled</span>
   </div>
   <div class="stat">
@@ -34,11 +32,11 @@
   </div>
   <div class="stat">
     <strong>{data.memberCount ?? "—"}</strong>
-    <span
-      >Members{data.snapshotAt
+    <span>
+      Members{data.snapshotAt
         ? ` · ${formatDate(data.snapshotAt)}`
-        : " · no snapshot yet"}</span
-    >
+        : " · no snapshot yet"}
+    </span>
   </div>
 </div>
 
@@ -46,15 +44,15 @@
   <h2>Quick actions</h2>
   <div class="actions">
     <a class="button" href="/guilds/{data.guild.id}/modules">Modules</a>
-    <a class="button secondary" href="/guilds/{data.guild.id}/permits"
-      >Permits</a
-    >
-    <a class="button secondary" href="/guilds/{data.guild.id}/security"
-      >Security</a
-    >
-    <a class="button secondary" href="/guilds/{data.guild.id}/features"
-      >Features</a
-    >
+    <a class="button secondary" href="/guilds/{data.guild.id}/permits">
+      Permits
+    </a>
+    <a class="button secondary" href="/guilds/{data.guild.id}/security">
+      Security
+    </a>
+    <a class="button secondary" href="/guilds/{data.guild.id}/features">
+      Features
+    </a>
   </div>
 </div>
 
@@ -77,8 +75,10 @@
                   <a
                     href="https://discord.com/users/{entry.userId}"
                     target="_blank"
-                    rel="noreferrer">{entry.userName}</a
+                    rel="noreferrer"
                   >
+                    {entry.userName}
+                  </a>
                 {:else}
                   <code title="Discord user ID">{entry.userId}</code>
                 {/if}
@@ -106,7 +106,7 @@
   {:else}
     <p class="muted">No security backups stored yet.</p>
   {/if}
-  <a class="button secondary" href="/guilds/{data.guild.id}/security"
-    >Security controls</a
-  >
+  <a class="button secondary" href="/guilds/{data.guild.id}/security">
+    Security controls
+  </a>
 </div>

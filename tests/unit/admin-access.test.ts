@@ -72,7 +72,9 @@ describe("hasAdminAccess", () => {
         roleIds: ["role"],
         guildOwnerId: "owner",
         permitNode: "admin.*",
-        memberPermissions: expect.objectContaining({ has: expect.any(Function) }),
+        memberPermissions: expect.objectContaining({
+          has: expect.any(Function),
+        }),
       },
       { tag: "client" },
     );

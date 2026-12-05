@@ -95,7 +95,8 @@ export async function fetchLyrics(
     if (cleanedArtist) {
       const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanedTitle)}&artist_name=${encodeURIComponent(cleanedArtist)}`;
       const res = await fetch(url, {
-        headers: { "User-Agent": "Lumi-Music-Bot/2.0" }, signal: AbortSignal.timeout(5_000),
+        headers: { "User-Agent": "Lumi-Music-Bot/2.0" },
+        signal: AbortSignal.timeout(5_000),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -118,7 +119,8 @@ export async function fetchLyrics(
     // 2. Search fallback
     const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanedTitle} ${cleanedArtist}`.trim())}`;
     const searchRes = await fetch(searchUrl, {
-      headers: { "User-Agent": "Lumi-Music-Bot/2.0" }, signal: AbortSignal.timeout(5_000),
+      headers: { "User-Agent": "Lumi-Music-Bot/2.0" },
+      signal: AbortSignal.timeout(5_000),
     });
     if (searchRes.ok) {
       const items = (await searchRes.json()) as Array<{
@@ -144,4 +146,3 @@ export async function fetchLyrics(
 
   return null;
 }
-

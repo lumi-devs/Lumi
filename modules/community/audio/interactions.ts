@@ -44,9 +44,7 @@ import {
 } from "./ui.js";
 
 type AudioComponentInteraction =
-  | ButtonInteraction
-  | StringSelectMenuInteraction
-  | ModalSubmitInteraction;
+  ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
 const MORE_ACTION_MAP: Record<string, string> = {
   loop: AudioCustomIds.Loop,
@@ -85,7 +83,10 @@ function replyError(
   title: string,
   description: string,
 ): Promise<void> {
-  return replyEphemeral(interaction, ephemeralCard(makeErrorCard(title, description)));
+  return replyEphemeral(
+    interaction,
+    ephemeralCard(makeErrorCard(title, description)),
+  );
 }
 
 function replyEmpty(
@@ -93,7 +94,10 @@ function replyEmpty(
   title: string,
   description: string,
 ): Promise<void> {
-  return replyEphemeral(interaction, ephemeralCard(makeEmptyCard(title, description)));
+  return replyEphemeral(
+    interaction,
+    ephemeralCard(makeEmptyCard(title, description)),
+  );
 }
 
 function replySuccess(
@@ -101,7 +105,10 @@ function replySuccess(
   title: string,
   description: string,
 ): Promise<void> {
-  return replyEphemeral(interaction, ephemeralCard(makeSuccessCard(title, description)));
+  return replyEphemeral(
+    interaction,
+    ephemeralCard(makeSuccessCard(title, description)),
+  );
 }
 
 function isLyricsInteraction(interaction: AudioComponentInteraction): boolean {
@@ -135,7 +142,11 @@ async function handleLyricsAction(
     extractTrackFromCard(interaction);
 
   if (!track) {
-    await replyEmpty(interaction, "No Track", "No track found for this player card.");
+    await replyEmpty(
+      interaction,
+      "No Track",
+      "No track found for this player card.",
+    );
     return;
   }
 
@@ -263,7 +274,9 @@ function buildVolumeModal(currentVolume: number): ModalBuilder {
   return new ModalBuilder()
     .setCustomId(AudioCustomIds.VolumeModal)
     .setTitle("Audio Volume Settings")
-    .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
+    .addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(input),
+    );
 }
 
 export async function handleAudioInteraction(
@@ -392,7 +405,11 @@ export async function handleAudioInteraction(
       if (!interaction.isStringSelectMenu()) return false;
       const preset = interaction.values[0] as FilterPresetName | undefined;
       if (!preset || !(preset in FilterPresets)) {
-        await replyError(interaction, "Invalid Profile", "Unknown audio profile.");
+        await replyError(
+          interaction,
+          "Invalid Profile",
+          "Unknown audio profile.",
+        );
         return true;
       }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -416,7 +433,12 @@ export async function handleAudioInteraction(
       if (!interaction.isModalSubmit()) return false;
       const raw = interaction.fields.getTextInputValue("volume_value").trim();
       const parsed = Number.parseInt(raw, 10);
-      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100 || String(parsed) !== raw) {
+      if (
+        !Number.isFinite(parsed) ||
+        parsed < 0 ||
+        parsed > 100 ||
+        String(parsed) !== raw
+      ) {
         await replyError(
           interaction,
           "Invalid Volume",
@@ -428,10 +450,19 @@ export async function handleAudioInteraction(
       voicePlayer.setVolume(applied);
       if (interaction.message?.editable) {
         await interaction.message
-          .edit(createNowPlayingCard(queue.getStats(), voicePlayer.isAutoplayEnabled()))
+          .edit(
+            createNowPlayingCard(
+              queue.getStats(),
+              voicePlayer.isAutoplayEnabled(),
+            ),
+          )
           .catch(() => undefined);
       }
-      await replySuccess(interaction, "Volume Updated", `Volume set to **${applied}%**.`);
+      await replySuccess(
+        interaction,
+        "Volume Updated",
+        `Volume set to **${applied}%**.`,
+      );
       return true;
     }
     case AudioCustomIds.Autoplay: {
@@ -439,7 +470,8 @@ export async function handleAudioInteraction(
       voicePlayer.setAutoplay(newState);
       void saveGuildConfig(guildId, services, { autoplay: newState });
       if (newState && queue.state !== "playing") {
-        if (member.voice.channel) await voicePlayer.connect(member.voice.channel);
+        if (member.voice.channel)
+          await voicePlayer.connect(member.voice.channel);
         const next = queue.currentTrack ?? queue.next();
         if (next) void voicePlayer.playTrack(next, false);
         else if (voicePlayer.getLastTrack()) void voicePlayer.handleTrackEnd();
@@ -450,7 +482,11 @@ export async function handleAudioInteraction(
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const current = queue.currentTrack;
       if (!current) {
-        await replyEmpty(interaction, "No Track", "Nothing is currently playing.");
+        await replyEmpty(
+          interaction,
+          "No Track",
+          "Nothing is currently playing.",
+        );
         return true;
       }
       if (services.helpers.audio) {

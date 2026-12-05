@@ -5,7 +5,7 @@ import { recordAudit } from "./audit.js";
 import { verifyGuildTargets } from "./guildTargets.js";
 import { getPrisma } from "./prisma.js";
 import { isPrismaCode } from "./prismaErrors.js";
-import { fetchPermitNodes } from "./rpc.js";
+import { fetchPermitNodes, invalidateGuildConfig } from "./rpc.js";
 import { ensureGuild } from "./settings.js";
 import { type DomainResult, IdSchema, splitList } from "./validation.js";
 
@@ -256,6 +256,7 @@ export async function saveRoleMenu(
     targetId: input.name,
     targetType: "role_menu",
   });
+  await invalidateGuildConfig(guildId);
   return {
     ok: true,
     success: existing ? "Role menu updated." : "Role menu created.",
@@ -280,6 +281,7 @@ export async function deleteRoleMenu(
     targetId: id,
     targetType: "role_menu",
   });
+  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Role menu deleted." };
 }
 
@@ -333,6 +335,7 @@ export async function addRoleMenuOption(
     targetType: "role_menu_option",
     changes: { menu: group.name },
   });
+  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Role menu option added." };
 }
 
@@ -356,6 +359,7 @@ export async function deleteRoleMenuOption(
     targetId: option.id,
     targetType: "role_menu_option",
   });
+  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Role menu option removed." };
 }
 
@@ -441,6 +445,7 @@ export async function saveTicketCategory(
     targetId: input.name,
     targetType: "ticket_category",
   });
+  await invalidateGuildConfig(guildId);
   return {
     ok: true,
     success: existing ? "Ticket category updated." : "Ticket category created.",
@@ -465,6 +470,7 @@ export async function deleteTicketCategory(
     targetId: id,
     targetType: "ticket_category",
   });
+  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Ticket category deleted." };
 }
 
@@ -521,6 +527,7 @@ export async function createTicketPanel(
     targetId: panel.id,
     targetType: "ticket_panel",
   });
+  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Ticket panel record created." };
 }
 
@@ -542,5 +549,6 @@ export async function deleteTicketPanel(
     targetId: id,
     targetType: "ticket_panel",
   });
+  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Ticket panel deleted." };
 }

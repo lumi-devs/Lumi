@@ -199,16 +199,22 @@ describe("AudioManager", () => {
 
 describe("Audio DSP Native Engine", () => {
   it("normalizes song titles removing metadata brackets in C", () => {
-    expect(normalizeTitle("Sailor Song (Official Music Video) [Remix]")).toBe("sailorsong");
-    expect(normalizeTitle("Husn (Acoustic Version) {Live at Delhi}")).toBe("husn");
+    expect(normalizeTitle("Sailor Song (Official Music Video) [Remix]")).toBe(
+      "sailorsong",
+    );
+    expect(normalizeTitle("Husn (Acoustic Version) {Live at Delhi}")).toBe(
+      "husn",
+    );
     expect(normalizeTitle("Blinding Lights")).toBe("blindinglights");
     expect(normalizeTitle("")).toBe("");
   });
 
   it("calculates title similarity accurately in C", () => {
     expect(calculateTitleSimilarity("sailorsong", "sailorsong")).toBe(1.0);
-    expect(calculateTitleSimilarity("sailorsong", "sailorsongremix")).toBeGreaterThanOrEqual(0.85);
-    expect(calculateTitleSimilarity("husn", "maula")).toBeLessThan(0.40);
+    expect(
+      calculateTitleSimilarity("sailorsong", "sailorsongremix"),
+    ).toBeGreaterThanOrEqual(0.85);
+    expect(calculateTitleSimilarity("husn", "maula")).toBeLessThan(0.4);
     expect(calculateTitleSimilarity("", "test")).toBe(0.0);
   });
 
@@ -216,6 +222,8 @@ describe("Audio DSP Native Engine", () => {
     expect(scaleLogarithmicVolume(0)).toBe(0);
     expect(scaleLogarithmicVolume(100)).toBe(100);
     expect(scaleLogarithmicVolume(50)).toBeLessThan(50); // Logarithmic curve is concave
-    expect(scaleLogarithmicVolume(75)).toBeGreaterThan(scaleLogarithmicVolume(50));
+    expect(scaleLogarithmicVolume(75)).toBeGreaterThan(
+      scaleLogarithmicVolume(50),
+    );
   });
 });

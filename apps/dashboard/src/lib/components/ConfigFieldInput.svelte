@@ -51,9 +51,9 @@
         aria-required={field.required ?? false}
       >
         {#each field.choices as choice (choice)}
-          <option value={choice} selected={String(value ?? "") === choice}
-            >{choice}</option
-          >
+          <option value={choice} selected={String(value ?? "") === choice}>
+            {choice}
+          </option>
         {/each}
       </select>
     {:else if field.type === "json"}

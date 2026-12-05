@@ -12,7 +12,9 @@ describe("@lumi/cron — parseCron", () => {
     const parsed = parseCron("0 4 * * *");
     expect(parsed.minute).toEqual([0]);
     expect(parsed.hour).toEqual([4]);
-    expect(parsed.dayOfMonth).toEqual(Array.from({ length: 31 }, (_, i) => i + 1));
+    expect(parsed.dayOfMonth).toEqual(
+      Array.from({ length: 31 }, (_, i) => i + 1),
+    );
     expect(parsed.month).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
     expect(parsed.dayOfWeek).toEqual([0, 1, 2, 3, 4, 5, 6]);
     expect(parsed.dayOfMonthWildcard).toBe(true);
@@ -57,7 +59,9 @@ describe("@lumi/cron — parseCron", () => {
 
   it("parses day-of-month ranges", () => {
     const parsed = parseCron("0 0 1-15 * *");
-    expect(parsed.dayOfMonth).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+    expect(parsed.dayOfMonth).toEqual(
+      Array.from({ length: 15 }, (_, i) => i + 1),
+    );
   });
 
   it("parses day-of-month step", () => {
@@ -69,7 +73,9 @@ describe("@lumi/cron — parseCron", () => {
     const parsed = parseCron("*/30 9-17 1-15 1,6,12 Mon-Fri");
     expect(parsed.minute).toEqual([0, 30]);
     expect(parsed.hour).toEqual(Array.from({ length: 9 }, (_, i) => i + 9));
-    expect(parsed.dayOfMonth).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+    expect(parsed.dayOfMonth).toEqual(
+      Array.from({ length: 15 }, (_, i) => i + 1),
+    );
     expect(parsed.month).toEqual([1, 6, 12]);
     expect(parsed.dayOfWeek).toEqual([1, 2, 3, 4, 5]);
   });
@@ -223,7 +229,9 @@ describe("@lumi/cron — matchesCron", () => {
       expect(matchesCron("0 4 * * *", date)).toBe(true);
     }
     // Wrong hour
-    expect(matchesCron("0 4 * * *", new Date("2024-06-15T05:00:00.000Z"))).toBe(false);
+    expect(matchesCron("0 4 * * *", new Date("2024-06-15T05:00:00.000Z"))).toBe(
+      false,
+    );
   });
 
   it("handles real-world cron: reminders hourly at minute 0", () => {

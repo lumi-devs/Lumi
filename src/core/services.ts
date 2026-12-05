@@ -11,10 +11,7 @@ import { DistributedScheduler } from "@lumi/scheduler";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
 import type { Redis } from "ioredis";
-import {
-  ConfigService,
-  type GuildSettings,
-} from "./ConfigService.js";
+import { ConfigService, type GuildSettings } from "./ConfigService.js";
 
 export interface CoreServicesOptions {
   client: Client;

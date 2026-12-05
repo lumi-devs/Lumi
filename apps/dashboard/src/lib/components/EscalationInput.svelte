@@ -143,11 +143,9 @@
 </script>
 
 <div class="field full">
-  <span class="label"
-    >{field.label}{#if field.required}<span aria-hidden="true">
-        *</span
-      >{/if}</span
-  >
+  <span class="label">
+    {field.label}{#if field.required}<span aria-hidden="true"> *</span>{/if}
+  </span>
   <input type="hidden" name={field.key} value={serialized} />
   {#if entries.length === 0}
     <p class="muted" style="margin:0.4rem 0">

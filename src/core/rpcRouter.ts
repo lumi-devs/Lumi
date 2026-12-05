@@ -165,7 +165,10 @@ export class RpcRouteRegistry {
       return true;
     }
 
-    if (matchedEntry.route.auth !== false && !isAuthorized(req, options.token)) {
+    if (
+      matchedEntry.route.auth !== false &&
+      !isAuthorized(req, options.token)
+    ) {
       finish(401, { error: "unauthorized" });
       return true;
     }
@@ -199,6 +202,8 @@ export class RpcRouteRegistry {
   }
 }
 
+import type { ClusterIpc, ClusterRegistry } from "@lumi/clustering";
+
 export interface RpcRouterOptions {
   readonly client: Client;
   readonly prisma: PrismaClient;
@@ -214,6 +219,10 @@ export interface RpcRouterOptions {
     invalidate(namespace: string, keys: string[]): Promise<void>;
   };
   readonly rpcRegistry?: RpcRouteRegistry;
+  readonly clusterRegistry?: ClusterRegistry;
+  readonly clusterIpc?: ClusterIpc;
+  readonly totalShards?: number;
+  readonly shardsPerCluster?: number;
 }
 
 export function createRpcRouter(
@@ -235,13 +244,20 @@ export function createRpcRouter(
     healthMonitor,
     moduleLoader,
     token,
+    clusterRegistry: options.clusterRegistry,
   });
   const nodesHandler = createPermitNodesHandler({
     moduleLoader,
     permits,
     token,
   });
-  const guildHandler = createGuildHandler({ client, token });
+  const guildHandler = createGuildHandler({
+    client,
+    token,
+    clusterIpc: options.clusterIpc,
+    totalShards: options.totalShards,
+    shardsPerCluster: options.shardsPerCluster,
+  });
   const addonHandler = createAddonHandler({ addons, token });
   const moduleHandler = createModuleHandler({
     moduleLoader,

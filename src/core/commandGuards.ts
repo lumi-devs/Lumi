@@ -12,10 +12,7 @@ import { isModuleLocked } from "./locks.js";
 import type { RegisteredCommand, RegisteredComponent } from "./modules.js";
 
 export type PermissionSet =
-  | PermissionsBitField
-  | Readonly<PermissionsBitField>
-  | null
-  | undefined;
+  PermissionsBitField | Readonly<PermissionsBitField> | null | undefined;
 
 export interface AdminAccessGuardInput {
   client: Client;
@@ -194,7 +191,8 @@ export async function runCommandGuards(
       memberPermissions: input.memberPermissions,
       hasMember: input.hasMember,
       enforcePermits,
-      message: "You need **Manage Server** or an admin permit to use that command.",
+      message:
+        "You need **Manage Server** or an admin permit to use that command.",
       replyError,
     });
     if (!allowed) return { allowed: false };

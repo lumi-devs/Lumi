@@ -271,7 +271,10 @@ describeBun("validateAddon", () => {
 
   it("rejects vendored package.json", async () => {
     const dir = await makeAddon({
-      "package.json": JSON.stringify({ name: "evil", scripts: { postinstall: "id" } }),
+      "package.json": JSON.stringify({
+        name: "evil",
+        scripts: { postinstall: "id" },
+      }),
     });
     await expect(validateAddon(dir)).resolves.toContainEqual(
       expect.stringContaining("package.json may not be vendored"),

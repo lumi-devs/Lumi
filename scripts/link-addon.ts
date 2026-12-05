@@ -39,7 +39,10 @@ function linkAddon(targetInput: string): void {
 
   let manifest: Record<string, unknown>;
   try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as Record<
+      string,
+      unknown
+    >;
   } catch (error) {
     console.error(`Error parsing manifest.json:`, error);
     process.exit(1);
@@ -55,7 +58,9 @@ function linkAddon(targetInput: string): void {
     if (stat.isSymbolicLink()) {
       fs.unlinkSync(destLink);
     } else {
-      console.error(`Error: "${destLink}" already exists and is a regular file/directory.`);
+      console.error(
+        `Error: "${destLink}" already exists and is a regular file/directory.`,
+      );
       process.exit(1);
     }
   }
@@ -64,7 +69,10 @@ function linkAddon(targetInput: string): void {
   console.log(`✅ Successfully linked add-on "${name}":`);
   console.log(`   data/addons/${name} -> ${resolved}`);
 
-  if (Array.isArray(manifest.requirements) && manifest.requirements.length > 0) {
+  if (
+    Array.isArray(manifest.requirements) &&
+    manifest.requirements.length > 0
+  ) {
     const rawReqs: unknown[] = manifest.requirements;
     const invalidReqs = rawReqs.filter((req) => !isSafePackageSpec(req));
     if (invalidReqs.length > 0) {
@@ -82,9 +90,14 @@ function linkAddon(targetInput: string): void {
       { cwd: resolved, stdio: "inherit" },
     );
     if (result.error) {
-      console.warn("Warning: Could not automatically install requirements:", result.error);
+      console.warn(
+        "Warning: Could not automatically install requirements:",
+        result.error,
+      );
     } else if (result.status !== 0) {
-      console.warn(`Warning: bun add exited with status ${result.status ?? "unknown"}`);
+      console.warn(
+        `Warning: bun add exited with status ${result.status ?? "unknown"}`,
+      );
     }
   }
 
@@ -102,12 +115,16 @@ function unlinkAddon(name: string): void {
 
   const stat = fs.lstatSync(target);
   if (!stat.isSymbolicLink()) {
-    console.error(`Error: "${target}" is not a symbolic link. Remove it manually to prevent accidental data loss.`);
+    console.error(
+      `Error: "${target}" is not a symbolic link. Remove it manually to prevent accidental data loss.`,
+    );
     process.exit(1);
   }
 
   fs.unlinkSync(target);
-  console.log(`🗑️  Successfully unlinked add-on "${name}" from data/addons/${name}.`);
+  console.log(
+    `🗑️  Successfully unlinked add-on "${name}" from data/addons/${name}.`,
+  );
 }
 
 function main(): void {

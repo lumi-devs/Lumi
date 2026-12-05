@@ -71,12 +71,12 @@
         <div class="field">
           <label for="p-polarity">Polarity</label>
           <select id="p-polarity" name="polarity">
-            <option value="Grant" selected={data.permit.polarity === "Grant"}
-              >Grant</option
-            >
-            <option value="Deny" selected={data.permit.polarity === "Deny"}
-              >Deny</option
-            >
+            <option value="Grant" selected={data.permit.polarity === "Grant"}>
+              Grant
+            </option>
+            <option value="Deny" selected={data.permit.polarity === "Deny"}>
+              Deny
+            </option>
           </select>
         </div>
         <div class="field">
@@ -178,11 +178,11 @@
               <td><code>{assignment.targetId}</code></td>
               <td>{assignment.grantedBy}</td>
               <td>{formatDate(assignment.grantedAt)}</td>
-              <td
-                >{assignment.expiresAt
+              <td>
+                {assignment.expiresAt
                   ? formatDate(assignment.expiresAt)
-                  : "Never"}</td
-              >
+                  : "Never"}
+              </td>
               <td>
                 <form method="POST" action="?/unassign">
                   <input
@@ -228,8 +228,9 @@
         </div>
       {/if}
       <div class="field">
-        <label for="a-id">{data.permit.builtin ? "User ID" : "Target ID"}</label
-        >
+        <label for="a-id">
+          {data.permit.builtin ? "User ID" : "Target ID"}
+        </label>
         <input
           id="a-id"
           name="targetId"

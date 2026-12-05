@@ -27,6 +27,7 @@ modules/utility/tempvc/
 ## 2. Two-Tier Caching & Request Coalescing
 
 ### A. Channel Record Cache (`@lumi/db`)
+
 - `packages/db/src/helpers/utility.ts` (`helpers.utility.tempvc.findChannel`) uses `createTieredRecordCache<CachedTempVcRecord>` from `packages/db/src/cache.ts`:
   - **L1 (in-memory LRU)**: bounded `Map` (`maxEntries: 5_000`), `positiveTtlMs: 60_000`, `negativeTtlMs: 30_000`.
   - **L2 (Redis)**: key prefix `lumi:tempvc:ch:<channelId>`.
@@ -35,6 +36,7 @@ modules/utility/tempvc/
   - **Singleflight**: concurrent `getOrLoad(channelId, loader)` calls for the same key share a single in-flight Promise.
 
 ### B. Guild Config L1 Cache (`config.ts`)
+
 - `getTempVcConfigWithGenerators(services, guildId)` caches parsed `TempVcConfig` + a pre-built `generatorsByChannelId: ReadonlyMap<string, TempVcGenerator>` for **15 seconds** (`ConfigCacheTtlMs = 15_000`, `ConfigCacheMaxEntries = 2_000`).
 - Provides **O(1)** generator lookup on hot `voiceStateUpdate` paths and avoids re-running `TempVcConfigSchema.parse(...)` on every event.
 - `saveTempVcConfig` writes through to `setCachedConfig`; `onUnload` calls `clearConfigCache()`.

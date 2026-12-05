@@ -841,6 +841,8 @@ export class ModuleLoader {
   }
 }
 
-export function createModuleLoader(options?: ModuleLoaderOptions): ModuleLoader {
+export function createModuleLoader(
+  options?: ModuleLoaderOptions,
+): ModuleLoader {
   return new ModuleLoader(options);
 }

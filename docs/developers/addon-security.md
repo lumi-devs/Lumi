@@ -53,6 +53,7 @@ Declare external npm dependencies as registry semver ranges in `manifest.json`:
 ## 4. Repository Trust, SSRF & Commit Pinning
 
 `AddonManager` (`packages/downloader/src/manager.ts`) uses `isomorphic-git` with:
+
 - **HTTPS-only & SSRF protection**: Rejects embedded URL credentials, `localhost`, loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`), and private RFC1918/ULA ranges, and verifies `.git` `origin` URLs before adopting existing repo directories.
 - **Secret redaction**: `GIT_TOKEN` and `Bearer`/`Basic` authorization headers are scrubbed from error messages and logs.
 - **Commit pinning & rollback**: Addons can be pinned to exact commits, and `updateRepo()` stages, validates, checks conflicts, and rolls back per-module on failure.
