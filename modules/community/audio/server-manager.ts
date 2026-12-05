@@ -57,7 +57,9 @@ export class AudioServerManager {
   constructor(options: AudioServerManagerOptions) {
     this.options = {
       ...options,
-      dataDir: resolve(options.dataDir ?? join(process.cwd(), ".lumi-audio")),
+      dataDir: resolve(
+        options.dataDir ?? join(process.cwd(), "data", "audio"),
+      ),
       nodelinkCluster: options.nodelinkCluster ?? false,
       readyTimeoutMs: options.readyTimeoutMs ?? 45_000,
       log: options.log ?? ((msg) => console.log(`[audio:server] ${msg}`)),
