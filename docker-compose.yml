@@ -1,5 +1,5 @@
 x-lumi-image: &lumi-image
-  image: ghcr.io/lumi-devs/lumi:${LUMI_TAG:-latest}
+  image: ghcr.io/lumi-devs/lumi-bot:${LUMI_TAG:-latest}
   build:
     context: .
     dockerfile: Dockerfile
