@@ -124,15 +124,10 @@ export class AudioServerManager {
 
     await this.configureNodeLink(dir);
 
-    this.process = spawn(
-      "node",
-      [
-        "--dns-result-order=ipv4first",
-        "--experimental-strip-types",
-        "src/index.ts",
-      ],
-      { cwd: dir, stdio: "ignore" },
-    );
+    this.process = spawn("bun", ["run", "src/index.ts"], {
+      cwd: dir,
+      stdio: "ignore",
+    });
   }
 
   private async configureNodeLink(dir: string): Promise<void> {

@@ -27,6 +27,7 @@ RUN apk add --no-cache \
     giflib \
     font-noto \
     curl \
+    git \
     tini
 
 COPY --from=base --chown=1000:1000 /app/node_modules ./node_modules
