@@ -131,12 +131,6 @@ function buildMoreActionsRow(author: string) {
           description: "Show lyrics for this track",
         },
         {
-          label: "Volume",
-          value: "vol_set",
-          emoji: "🔊",
-          description: "Set a custom volume (0-100%)",
-        },
-        {
           label: "Audio Profiles / DSP",
           value: "filters",
           emoji: "🎛️",
@@ -421,6 +415,35 @@ export function createFilterSelectCard(): AudioCardPayload {
             description: "Enhanced guitars and drums",
           },
         ],
+      }),
+    ),
+  );
+  return wrapContainer(container);
+}
+
+export function createBitratePromptCard(
+  channelId: string,
+  currentKbps: number,
+  targetBitrate: number,
+  targetKbps: number,
+): AudioCardPayload {
+  const container = new ContainerBuilder();
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(
+      `### 🎚️ Low Voice Channel Bitrate\n<#${channelId}> is currently capped at **${currentKbps} kbps**, which can make music sound compressed.\nWould you like to increase it to **${targetKbps} kbps**?`,
+    ),
+  );
+  container.addActionRowComponents(
+    row(
+      createActionButton({
+        customId: `${AudioCustomIds.BitrateBoostPrefix}${channelId}:${targetBitrate}`,
+        label: `Boost to ${targetKbps} kbps`,
+        style: ButtonStyle.Primary,
+      }),
+      createActionButton({
+        customId: AudioCustomIds.BitrateDismiss,
+        label: "Dismiss",
+        style: ButtonStyle.Secondary,
       }),
     ),
   );

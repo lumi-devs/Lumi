@@ -4,7 +4,6 @@ import type {
   FilterPresetName,
   LoopMode,
 } from "@lumi/audio";
-import { scaleLogarithmicVolume } from "@lumi/audio";
 import type { Client, Message, VoiceBasedChannel } from "discord.js";
 import type { Player } from "shoukaku";
 import {
@@ -367,13 +366,6 @@ export class GuildVoicePlayer {
     void player.setPaused(false);
     this.startProgressUpdates(15_000);
     return true;
-  }
-
-  setVolume(volume: number): void {
-    const player = getShoukakuPlayer(this.guildId);
-    if (!player) return;
-    const scaled = scaleLogarithmicVolume(Math.max(0, Math.min(100, volume)));
-    void player.setFilters({ volume: scaled / 100 });
   }
 
   async setFilter(presetName: FilterPresetName): Promise<void> {

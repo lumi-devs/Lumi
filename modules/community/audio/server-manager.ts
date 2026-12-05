@@ -157,7 +157,12 @@ export class AudioServerManager {
         /password:\s*['"][^'"]+['"]/,
         `password: ${JSON.stringify(this.options.password)}`,
       )
-      .replace(/useBunServer:\s*true/, "useBunServer: false");
+      .replace(/useBunServer:\s*true/, "useBunServer: false")
+      .replace(
+        /processingMode:\s*['"]legacy['"]/,
+        "processingMode: 'protected'",
+      )
+      .replace(/opusComplexity:\s*\d+/, "opusComplexity: 10");
 
     if (!this.options.nodelinkCluster) {
       cfg = cfg

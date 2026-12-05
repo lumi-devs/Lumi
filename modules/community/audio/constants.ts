@@ -6,8 +6,6 @@ export const AudioCustomIds = {
   Stop: "audio:stop",
   Loop: "audio:loop",
   Shuffle: "audio:shuffle",
-  VolumeSet: "audio:vol_set",
-  VolumeModal: "audio:vol_modal",
   AudioFilters: "audio:filters",
   FilterSelect: "audio:filter_select",
   Save: "audio:save",
@@ -16,6 +14,8 @@ export const AudioCustomIds = {
   Similar: "audio:similar_songs",
   Autoplay: "audio:autoplay",
   More: "audio:more",
+  BitrateBoostPrefix: "audio:boost_bitrate:",
+  BitrateDismiss: "audio:dismiss_bitrate",
 } as const;
 
 export const DefaultAlbumArtwork =

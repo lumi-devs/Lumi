@@ -47,6 +47,7 @@ export const FilterPresets = {
     rotation: { rotationHz: 0 },
     tremolo: { frequency: 0, depth: 0 },
     vibrato: { frequency: 0, depth: 0 },
+    karaoke: { level: 0, monoLevel: 0, filterBand: 220, filterWidth: 100 },
   } as AudioFilterPayload,
 
   bassboostLow: {

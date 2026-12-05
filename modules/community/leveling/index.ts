@@ -324,6 +324,7 @@ const onMessageListener: ListenerDefinition = {
     if (!message.inGuild() || message.author.bot) return;
 
     const guildId = message.guildId;
+    if (!services.modules.isEnabled(guildId, LevelingModuleName)) return;
     const config = await getLevelingConfig(services, guildId);
 
     if (message.content.length < config.minMessageLength) return;
@@ -432,6 +433,7 @@ const onMemberRemoveListener: ListenerDefinition = {
   event: Events.GuildMemberRemove,
   async handler(member: GuildMember, services: ModuleServices) {
     const guildId = member.guild.id;
+    if (!services.modules.isEnabled(guildId, LevelingModuleName)) return;
     const config = await getLevelingConfig(services, guildId);
     if (config.keepXpOnLeave) return;
 
@@ -450,6 +452,7 @@ const onMemberAddListener: ListenerDefinition = {
   event: Events.GuildMemberAdd,
   async handler(member: GuildMember, services: ModuleServices) {
     const guildId = member.guild.id;
+    if (!services.modules.isEnabled(guildId, LevelingModuleName)) return;
     const config = await getLevelingConfig(services, guildId);
     if (!config.keepXpOnLeave) return;
     const user = await services.helpers.leveling.findUser(guildId, member.id);

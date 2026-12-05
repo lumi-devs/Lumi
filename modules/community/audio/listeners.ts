@@ -16,13 +16,26 @@ export function clearDisconnectTimer(guildId: string): void {
   }
 }
 
+function hasHumanListeners(
+  guild: VoiceState["guild"],
+  channelId: string,
+): boolean {
+  for (const vs of guild.voiceStates.cache.values()) {
+    if (vs.channelId === channelId && !vs.member?.user.bot) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function handleVoiceStateChange(
   oldState: VoiceState,
   newState: VoiceState,
   services: ModuleServices,
 ): Promise<void> {
   if (!isMusicEnabled()) return;
-  const guildId = requireGuildId(newState.guild.id ?? oldState.guild.id);
+  const guild = newState.guild ?? oldState.guild;
+  const guildId = requireGuildId(guild.id);
   if (!guildId) return;
 
   if (!services.modules.isEnabled(guildId, AudioModuleName)) return;
@@ -33,10 +46,8 @@ export async function handleVoiceStateChange(
   const queue = getGuildQueue(guildId, services);
   if (!queue) return;
 
-  const botMember = newState.guild.members.me ?? oldState.guild.members.me;
-  const botChannel = botMember?.voice.channel;
+  const botChannel = guild.members.me?.voice.channel;
   if (!botChannel) {
-    // Bot is not in any voice channel in this guild
     clearDisconnectTimer(guildId);
     if (queue.state !== "idle") {
       queue.stop();
@@ -45,33 +56,40 @@ export async function handleVoiceStateChange(
     return;
   }
 
-  // Count human (non-bot) listeners in the channel
-  const humanListeners = botChannel.members.filter((m) => !m.user.bot).size;
-
-  if (humanListeners === 0) {
-    if (!disconnectTimers.has(guildId)) {
-      const config = await getGuildConfig(guildId, services);
-      const delayMs = config.autoDisconnectDelaySec * 1000;
-
-      const timer = setTimeout(() => {
-        disconnectTimers.delete(guildId);
-        const currentQueue = getGuildQueue(guildId, services);
-        if (currentQueue) {
-          currentQueue.stop();
-          getVoicePlayer(guildId, services).stop();
-        }
-        services.observability.logger.info(
-          `[audio] Auto-disconnected from empty voice channel in guild ${guildId}`,
-        );
-      }, delayMs);
-
-      timer.unref();
-      disconnectTimers.set(guildId, timer);
-    }
-  } else {
-    // Humans are present; cancel any pending disconnect timer
+  if (hasHumanListeners(guild, botChannel.id)) {
     clearDisconnectTimer(guildId);
+    return;
   }
+
+  if (disconnectTimers.has(guildId)) return;
+
+  const config = await getGuildConfig(guildId, services);
+  if (disconnectTimers.has(guildId)) return;
+
+  const currentBotChannel = guild.members.me?.voice.channel;
+  if (!currentBotChannel || hasHumanListeners(guild, currentBotChannel.id)) {
+    return;
+  }
+
+  const delayMs = config.autoDisconnectDelaySec * 1000;
+  const timer = setTimeout(() => {
+    disconnectTimers.delete(guildId);
+    const activeChannel = guild.members.me?.voice.channel;
+    if (activeChannel && hasHumanListeners(guild, activeChannel.id)) {
+      return;
+    }
+    const currentQueue = getGuildQueue(guildId, services);
+    if (currentQueue) {
+      currentQueue.stop();
+      getVoicePlayer(guildId, services).stop();
+    }
+    services.observability.logger.info(
+      `[audio] Auto-disconnected from empty voice channel in guild ${guildId}`,
+    );
+  }, delayMs);
+
+  timer.unref();
+  disconnectTimers.set(guildId, timer);
 }
 
 export const voiceStateListener: ListenerDefinition = {

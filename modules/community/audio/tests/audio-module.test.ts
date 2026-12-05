@@ -173,13 +173,12 @@ describe("Audio Commands", () => {
     expect(nowPlayingCommand.aliases).toContain("np");
     expect(audioCommands.length).toBeGreaterThan(0);
   });
-  it("initializes GuildVoicePlayer with pause, resume, and volume controls", () => {
+  it("initializes GuildVoicePlayer with pause, resume, and stop controls", () => {
     const player = getVoicePlayer("123456789");
     expect(player).toBeDefined();
     expect(player.guildId).toBe("123456789");
     expect(typeof player.pause).toBe("function");
     expect(typeof player.resume).toBe("function");
-    expect(typeof player.setVolume).toBe("function");
     expect(typeof player.stop).toBe("function");
     expect(typeof isLavalinkAvailable).toBe("function");
   });
@@ -241,7 +240,7 @@ describe("Audio Commands", () => {
     expect(savedCommand.data.name).toBe("saved");
     expect(historyCommand.data.name).toBe("history");
     expect(lyricsCommand.data.name).toBe("lyrics");
-    expect(audioCommands.length).toBe(20);
+    expect(audioCommands.length).toBe(19);
   });
 
   it("fetches lyrics via lrclib clean resolver", async () => {

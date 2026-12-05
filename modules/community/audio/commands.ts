@@ -13,8 +13,10 @@ import {
 import {
   type ChatInputCommandInteraction,
   type GuildMember,
+  PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
+import { getSuggestedBitrate } from "./bitrate.js";
 import { AudioModuleName } from "./constants.js";
 import { getShoukakuPlayer, isLavalinkAvailable } from "./lavalink.js";
 import { fetchLyrics } from "./lyrics.js";
@@ -29,6 +31,7 @@ import {
 } from "./service.js";
 import {
   createLyricsCard,
+  createBitratePromptCard,
   createNowPlayingCard,
   createQueueCard,
   createTrackEnqueuedCard,
@@ -165,6 +168,30 @@ export const playCommand: CommandDefinition = {
             .then(() => interaction.fetchReply());
     if (wasIdle && sent) {
       voicePlayer.setNowPlayingMessage(sent);
+    }
+
+    if (voiceChannel) {
+      const suggestion = getSuggestedBitrate(
+        voiceChannel.bitrate,
+        voiceChannel.guild.maximumBitrate,
+      );
+      const me = voiceChannel.guild.members.me;
+      if (
+        suggestion &&
+        me &&
+        voiceChannel.permissionsFor(me)?.has(PermissionFlagsBits.ManageChannels)
+      ) {
+        await interaction
+          .followUp(
+            createBitratePromptCard(
+              voiceChannel.id,
+              suggestion.currentKbps,
+              suggestion.targetBitrate,
+              suggestion.targetKbps,
+            ),
+          )
+          .catch(() => undefined);
+      }
     }
   },
 };
@@ -366,35 +393,6 @@ export const queueCommand: CommandDefinition = {
 
     const page = interaction.options.getInteger("page") ?? 1;
     await interaction.reply(createQueueCard(queue.getStats(), page));
-  },
-};
-
-export const volumeCommand: CommandDefinition = {
-  data: new SlashCommandBuilder()
-    .setName("volume")
-    .setDescription("Set the audio playback volume")
-    .addIntegerOption((opt) =>
-      opt
-        .setName("level")
-        .setDescription("Volume level from 0 to 100")
-        .setMinValue(0)
-        .setMaxValue(100)
-        .setRequired(true),
-    ),
-  aliases: ["vol", "v"],
-  async execute(interaction, services) {
-    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-    if (!ctx) return;
-
-    const level = interaction.options.getInteger("level", true);
-    const queue = await getOrCreateGuildQueue(ctx.guildId, services);
-    const newVol = queue.setVolume(level);
-    getVoicePlayer(ctx.guildId, services).setVolume(newVol);
-
-    await interaction.reply(
-      makeSuccessCard("Volume Updated", `Volume set to \`${newVol}%\`.`),
-    );
   },
 };
 
@@ -1022,7 +1020,6 @@ export const audioCommands = [
   stopCommand,
   nowPlayingCommand,
   queueCommand,
-  volumeCommand,
   loopCommand,
   shuffleCommand,
   clearCommand,

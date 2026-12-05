@@ -91,6 +91,9 @@ export function initLavalink(
 
   shoukakuInstance.on("error", (name, error) => {
     console.error(`[shoukaku] Node "${name}" error:`, error.message);
+    if (shoukakuInstance?.nodes.get(name)?.state === 3) {
+      scheduleReconnect(name);
+    }
   });
 
   return shoukakuInstance;
@@ -144,25 +147,32 @@ export function destroyLavalink(): void {
   shoukakuInstance = null;
 }
 
+const BASE_RESET_FILTERS = {
+  equalizer: FilterPresets.clear.equalizer ?? [],
+  timescale: FilterPresets.clear.timescale,
+  rotation: FilterPresets.clear.rotation,
+  tremolo: FilterPresets.clear.tremolo,
+  vibrato: FilterPresets.clear.vibrato,
+  karaoke: FilterPresets.clear.karaoke,
+};
+
 export async function applyPlayerFilter(
   player: Player,
   filterName: FilterPresetName,
 ): Promise<void> {
-  if (filterName === "clear") {
-    await player.clearFilters();
-    return;
-  }
-
   const preset = FilterPresets[filterName];
   if (!preset) return;
 
-  await player.clearFilters();
-  await player.setFilters({
-    ...(preset.equalizer ? { equalizer: preset.equalizer } : {}),
-    ...(preset.timescale ? { timescale: preset.timescale } : {}),
-    ...(preset.tremolo ? { tremolo: preset.tremolo } : {}),
-    ...(preset.vibrato ? { vibrato: preset.vibrato } : {}),
-    ...(preset.rotation ? { rotation: preset.rotation } : {}),
-    ...(preset.karaoke ? { karaoke: preset.karaoke } : {}),
-  });
+  const payload = { ...BASE_RESET_FILTERS };
+
+  if (filterName !== "clear") {
+    if (preset.equalizer) payload.equalizer = preset.equalizer;
+    if (preset.timescale) payload.timescale = preset.timescale;
+    if (preset.tremolo) payload.tremolo = preset.tremolo;
+    if (preset.vibrato) payload.vibrato = preset.vibrato;
+    if (preset.rotation) payload.rotation = preset.rotation;
+    if (preset.karaoke) payload.karaoke = preset.karaoke;
+  }
+
+  await player.setFilters(payload);
 }

@@ -14,17 +14,14 @@ import {
   makeSuccessCard,
 } from "@lumi/ui";
 import {
-  ActionRowBuilder,
   type ButtonInteraction,
   type GuildMember,
   type Interaction,
   MessageFlags,
-  ModalBuilder,
-  type ModalSubmitInteraction,
+  PermissionFlagsBits,
   type StringSelectMenuInteraction,
-  TextInputBuilder,
-  TextInputStyle,
 } from "discord.js";
+import { parseBitrateBoostCustomId } from "./bitrate.js";
 import { AudioCustomIds, AudioModuleName } from "./constants.js";
 import { fetchLyrics } from "./lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
@@ -44,13 +41,12 @@ import {
 } from "./ui.js";
 
 type AudioComponentInteraction =
-  ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
+  ButtonInteraction | StringSelectMenuInteraction;
 
 const MORE_ACTION_MAP: Record<string, string> = {
   loop: AudioCustomIds.Loop,
   shuffle: AudioCustomIds.Shuffle,
   save: AudioCustomIds.Save,
-  vol_set: AudioCustomIds.VolumeSet,
   filters: AudioCustomIds.AudioFilters,
   artist: AudioCustomIds.Similar,
   rec: AudioCustomIds.Similar,
@@ -260,34 +256,73 @@ async function updateNowPlayingCard(
   await replyEphemeral(interaction, card);
 }
 
-function buildVolumeModal(currentVolume: number): ModalBuilder {
-  const input = new TextInputBuilder()
-    .setCustomId("volume_value")
-    .setLabel("Volume (0 - 100%)")
-    .setStyle(TextInputStyle.Short)
-    .setPlaceholder("e.g. 50")
-    .setValue(String(currentVolume))
-    .setMinLength(1)
-    .setMaxLength(3)
-    .setRequired(true);
+async function handleBitrateAction(
+  interaction: ButtonInteraction,
+  member: GuildMember,
+): Promise<void> {
+  if (interaction.customId === AudioCustomIds.BitrateDismiss) {
+    await interaction.deferUpdate();
+    await interaction.message?.delete().catch(() => undefined);
+    return;
+  }
 
-  return new ModalBuilder()
-    .setCustomId(AudioCustomIds.VolumeModal)
-    .setTitle("Audio Volume Settings")
-    .addComponents(
-      new ActionRowBuilder<TextInputBuilder>().addComponents(input),
+  const parsed = parseBitrateBoostCustomId(interaction.customId);
+  const guild = interaction.guild;
+  if (!parsed || !guild) {
+    await replyError(
+      interaction,
+      "Invalid Action",
+      "Could not parse the voice channel bitrate request.",
     );
+    return;
+  }
+
+  const channel = guild.channels.cache.get(parsed.channelId);
+  if (!channel?.isVoiceBased()) {
+    await replyError(
+      interaction,
+      "Channel Not Found",
+      "That voice channel no longer exists.",
+    );
+    return;
+  }
+
+  if (!member.permissionsIn(channel).has(PermissionFlagsBits.ManageChannels)) {
+    await replyError(
+      interaction,
+      "Permission Required",
+      "You need **Manage Channels** permission in that voice channel to change its bitrate.",
+    );
+    return;
+  }
+
+  const me = guild.members.me;
+  if (!me?.permissionsIn(channel).has(PermissionFlagsBits.ManageChannels)) {
+    await replyError(
+      interaction,
+      "Missing Bot Permission",
+      "I need **Manage Channels** permission in that voice channel to update its bitrate.",
+    );
+    return;
+  }
+
+  const clampedBitrate = Math.min(parsed.targetBitrate, guild.maximumBitrate);
+  await channel.setBitrate(
+    clampedBitrate,
+    `Bitrate boosted by ${member.user.tag} via Lumi music`,
+  );
+  const card = makeSuccessCard(
+    "Voice Bitrate Updated",
+    `Increased <#${channel.id}> bitrate to **${Math.round(clampedBitrate / 1000)} kbps**.`,
+  );
+  await interaction.update({ ...card, allowedMentions: { parse: [] } });
 }
 
 export async function handleAudioInteraction(
   interaction: Interaction,
   services: ModuleServices,
 ): Promise<boolean> {
-  if (
-    !interaction.isButton() &&
-    !interaction.isStringSelectMenu() &&
-    !interaction.isModalSubmit()
-  ) {
+  if (!interaction.isButton() && !interaction.isStringSelectMenu()) {
     return false;
   }
   if (!interaction.customId.startsWith("audio:")) return false;
@@ -309,6 +344,15 @@ export async function handleAudioInteraction(
 
   if (isLyricsInteraction(interaction)) {
     await handleLyricsAction(interaction, guildId, services);
+    return true;
+  }
+
+  if (
+    interaction.isButton() &&
+    (interaction.customId === AudioCustomIds.BitrateDismiss ||
+      interaction.customId.startsWith(AudioCustomIds.BitrateBoostPrefix))
+  ) {
+    await handleBitrateAction(interaction, member);
     return true;
   }
 
@@ -392,11 +436,6 @@ export async function handleAudioInteraction(
     case AudioCustomIds.Shuffle:
       queue.shuffle();
       break;
-    case AudioCustomIds.VolumeSet:
-      if (!interaction.isModalSubmit()) {
-        await interaction.showModal(buildVolumeModal(queue.volume));
-      }
-      return true;
     case AudioCustomIds.AudioFilters:
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       await replyEphemeral(interaction, createFilterSelectCard());
@@ -417,8 +456,12 @@ export async function handleAudioInteraction(
         await voicePlayer.setFilter(preset);
         await replySuccess(
           interaction,
-          "Audio Profile Applied",
-          `Applied the **${preset}** DSP profile.`,
+          preset === "clear"
+            ? "Audio Profile Cleared"
+            : "Audio Profile Applied",
+          preset === "clear"
+            ? "Cleared all active DSP audio filters."
+            : `Applied the **${preset}** DSP profile.`,
         );
       } catch (err) {
         await replyError(
@@ -427,42 +470,6 @@ export async function handleAudioInteraction(
           `Failed to apply **${preset}**: ${(err as Error).message}`,
         );
       }
-      return true;
-    }
-    case AudioCustomIds.VolumeModal: {
-      if (!interaction.isModalSubmit()) return false;
-      const raw = interaction.fields.getTextInputValue("volume_value").trim();
-      const parsed = Number.parseInt(raw, 10);
-      if (
-        !Number.isFinite(parsed) ||
-        parsed < 0 ||
-        parsed > 100 ||
-        String(parsed) !== raw
-      ) {
-        await replyError(
-          interaction,
-          "Invalid Volume",
-          "Please enter a whole number between `0` and `100`.",
-        );
-        return true;
-      }
-      const applied = queue.setVolume(parsed);
-      voicePlayer.setVolume(applied);
-      if (interaction.message?.editable) {
-        await interaction.message
-          .edit(
-            createNowPlayingCard(
-              queue.getStats(),
-              voicePlayer.isAutoplayEnabled(),
-            ),
-          )
-          .catch(() => undefined);
-      }
-      await replySuccess(
-        interaction,
-        "Volume Updated",
-        `Volume set to **${applied}%**.`,
-      );
       return true;
     }
     case AudioCustomIds.Autoplay: {
