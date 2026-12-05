@@ -26,7 +26,7 @@ Lumi is a self-hosted Discord bot for moderation, server security, tickets, cust
 
 ### Option A: Docker (Prebuilt Images)
 
-`docker compose pull` downloads prebuilt `ghcr.io/lumi-devs/lumi` and `ghcr.io/lumi-devs/lumi-dashboard` images from GHCR — no local build needed.
+`docker compose pull` downloads prebuilt `ghcr.io/lumi-devs/lumi-bot` and `ghcr.io/lumi-devs/lumi-dashboard` images from GHCR — no local build needed.
 
 1. **Create `.env`:**
    ```sh

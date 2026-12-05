@@ -105,7 +105,7 @@ services:
     container_name: lumi-bot
     environment:
       BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN in .env}
-      OWNER_IDS: ${OWNER_IDS}
+      OWNER_IDS: ${OWNER_IDS:-}
       DATABASE_URL: postgresql://lumi:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/lumi
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -121,6 +121,15 @@ services:
       RPC_HTTP_HOST: 0.0.0.0
       RPC_HTTP_PORT: "8091"
       RPC_INTERNAL_TOKEN: ${RPC_INTERNAL_TOKEN:?set RPC_INTERNAL_TOKEN in .env}
+      LUMI_MUSIC_ENABLED: ${LUMI_MUSIC_ENABLED:-false}
+      AUDIO_ENGINE: ${AUDIO_ENGINE:-nodelink}
+      AUTO_START_LOCAL_AUDIO_SERVER: ${AUTO_START_LOCAL_AUDIO_SERVER:-false}
+      LAVALINK_HOST: ${LAVALINK_HOST:-127.0.0.1}
+      LAVALINK_PORT: ${LAVALINK_PORT:-2333}
+      LAVALINK_PASSWORD: ${LAVALINK_PASSWORD:-youshallnotpass}
+      LAVALINK_SECURE: ${LAVALINK_SECURE:-false}
+      AUDIO_NODES: ${AUDIO_NODES:-}
+      NODELINK_CLUSTER: ${NODELINK_CLUSTER:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -162,7 +171,7 @@ services:
       SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-604800}
       SESSION_MAX_AGE_SECONDS: ${SESSION_MAX_AGE_SECONDS:-2592000}
       DASHBOARD_INSECURE_COOKIES: ${DASHBOARD_INSECURE_COOKIES:-0}
-      OWNER_IDS: ${OWNER_IDS}
+      OWNER_IDS: ${OWNER_IDS:-}
       NODE_ENV: production
       PORT: "4173"
     depends_on:
