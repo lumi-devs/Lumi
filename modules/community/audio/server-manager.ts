@@ -124,10 +124,18 @@ export class AudioServerManager {
 
     await this.configureNodeLink(dir);
 
-    this.process = spawn("bun", ["run", "src/index.ts"], {
-      cwd: dir,
-      stdio: "ignore",
-    });
+    this.process = spawn(
+      "node",
+      [
+        "--dns-result-order=ipv4first",
+        "--experimental-strip-types",
+        "src/index.ts",
+      ],
+      {
+        cwd: dir,
+        stdio: "ignore",
+      },
+    );
     this.process.once("error", (err) => {
       this.options.log(`nodelink process error: ${err.message}`);
       this.process = null;

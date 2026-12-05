@@ -28,6 +28,7 @@ RUN apk add --no-cache \
     font-noto \
     curl \
     git \
+    nodejs \
     tini
 
 COPY --from=base --chown=1000:1000 /app/node_modules ./node_modules
