@@ -282,7 +282,7 @@ model ModuleData {
   guildId    String    @map("guild_id")
   guild      Guild     @relation(fields: [guildId], references: [id], onDelete: Cascade)
   moduleName String    @map("module_name") @db.VarChar(64)
-  targetId   String    @map("target_id") @db.VarChar(64)
+  targetId   String    @map("target_id") @db.VarChar(191)
   key        String    @db.VarChar(128)
   value      Json
   expiresAt  DateTime? @map("expires_at")

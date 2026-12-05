@@ -31,6 +31,7 @@ RUN apk add --no-cache \
 
 COPY --from=base --chown=1000:1000 /app/node_modules ./node_modules
 COPY --from=base --chown=1000:1000 /app/dist ./dist
+COPY --from=base --chown=1000:1000 /app/src ./src
 COPY --from=base --chown=1000:1000 /app/packages ./packages
 COPY --from=base --chown=1000:1000 /app/modules ./modules
 COPY --from=base --chown=1000:1000 /app/tsconfig.json ./tsconfig.json
