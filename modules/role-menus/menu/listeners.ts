@@ -179,8 +179,10 @@ export const roleMenuReactionAddListener = {
   async handler(
     reaction: MessageReaction | PartialMessageReaction,
     user: User | PartialUser,
-    services: ModuleServices,
+    detailsOrServices: unknown,
+    maybeServices?: ModuleServices,
   ) {
+    const services = maybeServices ?? (detailsOrServices as ModuleServices);
     const context = await loadReactionContext(reaction, user, services);
     if (!context) return;
     const result = await applyRoleSelection(
@@ -206,8 +208,10 @@ export const roleMenuReactionRemoveListener = {
   async handler(
     reaction: MessageReaction | PartialMessageReaction,
     user: User | PartialUser,
-    services: ModuleServices,
+    detailsOrServices: unknown,
+    maybeServices?: ModuleServices,
   ) {
+    const services = maybeServices ?? (detailsOrServices as ModuleServices);
     const context = await loadReactionContext(reaction, user, services);
     if (!context) return;
     const result = await applyForcedRoleRemoval(
