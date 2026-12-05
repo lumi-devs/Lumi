@@ -57,9 +57,7 @@ export class AudioServerManager {
   constructor(options: AudioServerManagerOptions) {
     this.options = {
       ...options,
-      dataDir: resolve(
-        options.dataDir ?? join(process.cwd(), "data", "audio"),
-      ),
+      dataDir: resolve(options.dataDir ?? join(process.cwd(), "data", "audio")),
       nodelinkCluster: options.nodelinkCluster ?? false,
       readyTimeoutMs: options.readyTimeoutMs ?? 45_000,
       log: options.log ?? ((msg) => console.log(`[audio:server] ${msg}`)),
@@ -130,6 +128,10 @@ export class AudioServerManager {
       cwd: dir,
       stdio: "ignore",
     });
+    this.process.once("error", (err) => {
+      this.options.log(`nodelink process error: ${err.message}`);
+      this.process = null;
+    });
   }
 
   private async configureNodeLink(dir: string): Promise<void> {
@@ -138,11 +140,14 @@ export class AudioServerManager {
     if (existsSync(cfgPath) || !existsSync(defaultCfgPath)) return;
 
     let cfg = (await readFile(defaultCfgPath, "utf8"))
-      .replace(/host:\s*['"][^'"]+['"]/, `host: '${this.options.host}'`)
+      .replace(
+        /host:\s*['"][^'"]+['"]/,
+        `host: ${JSON.stringify(this.options.host)}`,
+      )
       .replace(/port:\s*\d+/, `port: ${this.options.port}`)
       .replace(
         /password:\s*['"][^'"]+['"]/,
-        `password: '${this.options.password}'`,
+        `password: ${JSON.stringify(this.options.password)}`,
       );
 
     if (!this.options.nodelinkCluster) {
@@ -176,10 +181,10 @@ export class AudioServerManager {
       const yml = [
         "server:",
         `  port: ${this.options.port}`,
-        `  address: ${this.options.host}`,
+        `  address: ${JSON.stringify(this.options.host)}`,
         "lavalink:",
         "  server:",
-        `    password: "${this.options.password}"`,
+        `    password: ${JSON.stringify(this.options.password)}`,
         "logging:",
         "  level:",
         "    root: WARN",
@@ -191,6 +196,10 @@ export class AudioServerManager {
     this.process = spawn("java", ["-jar", jarPath], {
       cwd: dir,
       stdio: "ignore",
+    });
+    this.process.once("error", (err) => {
+      this.options.log(`lavalink process error: ${err.message}`);
+      this.process = null;
     });
   }
 

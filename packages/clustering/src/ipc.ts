@@ -43,6 +43,7 @@ export class ClusterIpc {
     string,
     {
       replies: Array<{ clusterId: number; result: unknown }>;
+      completedCount: number;
       expectedCount: number;
       resolve: (replies: Array<{ clusterId: number; result: unknown }>) => void;
       timer: NodeJS.Timeout;
@@ -137,7 +138,15 @@ export class ClusterIpc {
       timer,
     });
 
-    void this.publisher.publish(this.requestChannel, JSON.stringify(payload));
+    void this.publisher
+      .publish(this.requestChannel, JSON.stringify(payload))
+      .catch((err) => {
+        const pending = this.pendingRequests.get(id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        this.pendingRequests.delete(id);
+        pending.reject(err instanceof Error ? err : new Error(String(err)));
+      });
     return promise;
   }
 
@@ -193,14 +202,16 @@ export class ClusterIpc {
     }, timeoutMs);
     timer.unref();
 
-    this.pendingBroadcasts.set(id, {
+    const entry = {
       replies: replies as Array<{ clusterId: number; result: unknown }>,
+      completedCount: 0,
       expectedCount: expectedClusters,
       resolve: resolve as (
         reps: Array<{ clusterId: number; result: unknown }>,
       ) => void,
       timer,
-    });
+    };
+    this.pendingBroadcasts.set(id, entry);
 
     // Handle locally as well
     const localHandler = this.handlers.get(action);
@@ -208,16 +219,32 @@ export class ClusterIpc {
       Promise.resolve(localHandler(data, this.clusterId))
         .then((result) => {
           replies.push({ clusterId: this.clusterId, result: result as T });
-          if (replies.length >= expectedClusters) {
+        })
+        .catch(() => {})
+        .finally(() => {
+          entry.completedCount++;
+          if (entry.completedCount >= expectedClusters) {
             clearTimeout(timer);
             this.pendingBroadcasts.delete(id);
             resolve(replies);
           }
-        })
-        .catch(() => {});
+        });
+    } else {
+      entry.completedCount++;
+      if (entry.completedCount >= expectedClusters) {
+        clearTimeout(timer);
+        this.pendingBroadcasts.delete(id);
+        resolve(replies);
+      }
     }
 
-    void this.publisher.publish(this.requestChannel, JSON.stringify(payload));
+    void this.publisher
+      .publish(this.requestChannel, JSON.stringify(payload))
+      .catch(() => {
+        clearTimeout(timer);
+        this.pendingBroadcasts.delete(id);
+        resolve(replies);
+      });
     return promise;
   }
 
@@ -282,13 +309,14 @@ export class ClusterIpc {
     // Check pending broadcast
     const broadcast = this.pendingBroadcasts.get(reply.id);
     if (broadcast) {
+      broadcast.completedCount++;
       if (reply.success) {
         broadcast.replies.push({
           clusterId: reply.clusterId,
           result: reply.result,
         });
       }
-      if (broadcast.replies.length >= broadcast.expectedCount) {
+      if (broadcast.completedCount >= broadcast.expectedCount) {
         clearTimeout(broadcast.timer);
         this.pendingBroadcasts.delete(reply.id);
         broadcast.resolve(broadcast.replies);

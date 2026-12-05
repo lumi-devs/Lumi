@@ -21,7 +21,9 @@ export function startMetricsServer(
   const isDraining = (): boolean =>
     draining || (options?.isDraining?.() ?? false);
 
+  const hostname = process.env.METRICS_HOST ?? "127.0.0.1";
   const server = Bun.serve({
+    hostname,
     port,
     fetch: async (request) => {
       const url = new URL(request.url);

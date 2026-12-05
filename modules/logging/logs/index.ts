@@ -283,7 +283,7 @@ const onMessageUpdateListener: ListenerDefinition = {
     newMessage: Message,
     services: ModuleServices,
   ) {
-    if (!newMessage.inGuild() || newMessage.author.bot) return;
+    if (!newMessage.inGuild() || newMessage.author?.bot) return;
     if (oldMessage.content === newMessage.content) return;
 
     const guildId = newMessage.guildId;
@@ -292,11 +292,15 @@ const onMessageUpdateListener: ListenerDefinition = {
 
     if (!config.editLogChannel || isIgnored(newMessage, config)) return;
 
+    const authorField = newMessage.author
+      ? `${inlineCode(newMessage.author.tag)} (\`${newMessage.author.id}\`)`
+      : "Unknown (uncached)";
+
     const card = eventCard(
       "✏️ Message Edited",
       AccentColors.warning,
       [
-        `**Author**\n${inlineCode(newMessage.author.tag)} (\`${newMessage.author.id}\`)`,
+        `**Author**\n${authorField}`,
         `**Channel**\n<#${newMessage.channelId}>`,
         `**Before**\n${fencedCode(oldMessage.content ?? "", 512)}`,
         `**After**\n${fencedCode(newMessage.content ?? "", 512)}`,

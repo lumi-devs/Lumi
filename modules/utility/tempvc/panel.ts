@@ -334,11 +334,12 @@ async function createTempVoiceChannelUnlocked(
     maxGeneratorPosition >= 0 ? maxGeneratorPosition + 1 : undefined;
 
   const template = generator?.templateName ?? config.templateName;
-  let name = template.replaceAll("{user}", member.displayName);
-  if (name.includes("{number}")) {
-    name = name.replaceAll("{number}", String((total ?? 0) + 1));
-  }
-  name = name.slice(0, 100);
+  const nextNumber = String((total ?? 0) + 1);
+  const name = template
+    .replace(/\{(user|number)\}/g, (_, token: string) =>
+      token === "user" ? member.displayName : nextNumber,
+    )
+    .slice(0, 100);
 
   let channel: VoiceChannel;
   try {
