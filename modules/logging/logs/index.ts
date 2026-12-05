@@ -311,7 +311,7 @@ const onMessageUpdateListener: ListenerDefinition = {
 const onMessageDeleteListener: ListenerDefinition = {
   event: "messageDelete",
   async handler(message: Message, services: ModuleServices) {
-    if (!message.inGuild() || message.author.bot) return;
+    if (!message.inGuild() || message.author?.bot) return;
 
     const guildId = message.guildId;
     if (!isLoggingEnabled(services, guildId)) return;
@@ -319,11 +319,15 @@ const onMessageDeleteListener: ListenerDefinition = {
 
     if (!config.deleteLogChannel || isIgnored(message, config)) return;
 
+    const authorField = message.author
+      ? `${inlineCode(message.author.tag)} (\`${message.author.id}\`)`
+      : "Unknown (uncached)";
+
     const card = eventCard(
       "🗑️ Message Deleted",
       AccentColors.error,
       [
-        `**Author**\n${inlineCode(message.author.tag)} (\`${message.author.id}\`)`,
+        `**Author**\n${authorField}`,
         `**Channel**\n<#${message.channelId}>`,
         `**Content**\n${fencedCode(message.content ?? "", 1024)}`,
       ],
