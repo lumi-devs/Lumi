@@ -1,3 +1,4 @@
+import { isBotOwner } from "@lumi/permits";
 import {
   type CardReply,
   ephemeralCard,
@@ -63,8 +64,12 @@ export function guildIcon(interaction: HubInteraction): string | undefined {
 
 export function navigationRow(
   active: HubView,
+  interaction: HubInteraction,
 ): ActionRowBuilder<MessageActionRowComponentBuilder> {
-  return tabRow("lumi", HubTabs, active);
+  const tabs = isBotOwner(interaction.user.id)
+    ? HubTabs
+    : HubTabs.filter((tab) => tab.id !== "addons");
+  return tabRow("lumi", tabs, active);
 }
 
 export async function showPanel(

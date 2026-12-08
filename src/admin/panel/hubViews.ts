@@ -1,4 +1,5 @@
 import { DefaultPrefix } from "@lumi/module-kit";
+import { isBotOwner } from "@lumi/permits";
 import {
   type CardReply,
   createActionButton,
@@ -36,8 +37,7 @@ async function renderHome(
 ): Promise<CardReply> {
   const guildId = interaction.guildId!;
   const client = interaction.client;
-  const allModules = services.moduleLoader.listGlobal();
-  const modules = allModules.filter((module) => module.origin === "bundled");
+  const modules = services.moduleLoader.listGlobal();
   const states = await moduleStates(services, guildId, modules);
   const enabled = modules.filter(
     (module) => states.get(module.name) ?? false,
@@ -63,7 +63,9 @@ async function renderHome(
         "**Modules** - enable, disable, and configure features",
         "**Permissions** - permits and access overrides",
         "**Settings** - command prefix and server options",
-        "**Add-ons** - extend Lumi with add-on modules",
+        ...(isBotOwner(interaction.user.id)
+          ? ["**Add-ons** - install and update add-on modules"]
+          : []),
       ]
         .map((line) => `-# ${line}`)
         .join("\n"),
@@ -72,7 +74,7 @@ async function renderHome(
       breadcrumbs: ["Hub"],
       thumbnailUrl: guildIcon(interaction),
       footer: "Select a tab below to continue.",
-      actionRows: [navigationRow("home")],
+      actionRows: [navigationRow("home", interaction)],
       separatorAboveActionRows: true,
     },
   );
@@ -172,7 +174,7 @@ async function renderPermits(
         style: ButtonStyle.Primary,
       }),
     ),
-    navigationRow("permits"),
+    navigationRow("permits", interaction),
   ];
 
   if (permits.length === 0) {

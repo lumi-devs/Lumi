@@ -12,7 +12,6 @@ export function moduleItems(
   isEnabled: (name: string) => boolean,
 ): ModuleListItem[] {
   return modules
-    .filter((module) => module.origin === "bundled")
     .map((module) => ({
       ...module,
       enabled: isEnabled(module.name),

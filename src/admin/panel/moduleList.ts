@@ -43,21 +43,19 @@ export async function renderModules(
   notice?: string,
 ): Promise<CardReply> {
   const guildId = interaction.guildId!;
-  const allModules = services.moduleLoader
-    .listGlobal()
-    .filter((module) => module.origin === "bundled");
+  const allModules = services.moduleLoader.listGlobal();
   const states = await moduleStates(services, guildId, allModules);
   const modules = moduleItems(allModules, (name) => states.get(name) ?? false);
 
   if (modules.length === 0) {
     return makeEmptyCard(
       "Modules",
-      "No modules are installed on this bot.",
-      "Install one from the Add-ons tab.",
+      "No modules are loaded on this bot.",
+      "Bot owners can install more from the Add-ons tab.",
       {
         breadcrumbs: ["Hub", "Modules"],
         thumbnailUrl: guildIcon(interaction),
-        actionRows: [navigationRow("modules")],
+        actionRows: [navigationRow("modules", interaction)],
         separatorAboveActionRows: true,
       },
     );
@@ -71,15 +69,16 @@ export async function renderModules(
 
   const sections = shown.map((module, index) => {
     const previous = shown[index - 1];
+    const status = `${module.enabled ? "Enabled" : "Disabled"}${
+      module.origin === "addon" ? " · Add-on" : ""
+    }`;
     const lines =
       !previous || previous.category !== module.category
         ? [
             `**${module.category}**`,
-            `${module.emoji} **${module.displayName}** - ${module.enabled ? "Enabled" : "Disabled"}`,
+            `${module.emoji} **${module.displayName}** - ${status}`,
           ]
-        : [
-            `${module.emoji} **${module.displayName}** - ${module.enabled ? "Enabled" : "Disabled"}`,
-          ];
+        : [`${module.emoji} **${module.displayName}** - ${status}`];
     lines.push(`-# ${cut(module.description || "No description", 80)}`);
     return settingRow(lines, {
       customId: `lumi:modopen:${module.name}:0`,
@@ -142,7 +141,7 @@ export async function renderModules(
         `${enabledCount} of ${modules.length} enabled`,
       ),
       blocks: sections,
-      actionRows: [navigationRow("modules"), ...rows],
+      actionRows: [navigationRow("modules", interaction), ...rows],
       separatorAboveActionRows: true,
     },
   );

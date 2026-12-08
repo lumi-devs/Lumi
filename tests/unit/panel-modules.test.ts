@@ -37,7 +37,7 @@ const enabled = new Set(["afk", "addon-status"]);
 const isEnabled = (name: string) => enabled.has(name);
 
 describe("moduleItems", () => {
-  it("lists bundled modules grouped by category and excludes add-ons", () => {
+  it("lists every module, including add-ons, grouped by category", () => {
     expect(moduleItems(modules, isEnabled)).toEqual([
       expect.objectContaining({
         name: "uncategorized",
@@ -59,10 +59,13 @@ describe("moduleItems", () => {
         category: "Utility",
         enabled: false,
       }),
+      expect.objectContaining({
+        name: "addon-status",
+        origin: "addon",
+        category: "Utility",
+        enabled: true,
+      }),
     ]);
-    expect(
-      moduleItems(modules, isEnabled).map((item) => item.name),
-    ).not.toContain("addon-status");
   });
 
   it("falls back to Other when category is absent", () => {

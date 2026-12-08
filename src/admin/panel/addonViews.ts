@@ -161,6 +161,7 @@ function findingsByName(
 }
 
 async function renderHome(
+  interaction: HubInteraction,
   services: BotServices,
   notice?: string,
 ): Promise<CardReply> {
@@ -217,7 +218,7 @@ async function renderHome(
     {
       blocks: installedRows,
       breadcrumbs: ["Hub", "Add-ons"],
-      actionRows: [actions, navigationRow("addons")],
+      actionRows: [actions, navigationRow("addons", interaction)],
       separatorAboveActionRows: true,
     },
   );
@@ -706,6 +707,6 @@ export async function renderAddonPanel(
     case "auto":
       return renderAutoUpdate(interaction, services, notice);
     default:
-      return renderHome(services, notice);
+      return renderHome(interaction, services, notice);
   }
 }

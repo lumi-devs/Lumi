@@ -164,11 +164,13 @@ const isSectionList = (body: CardBody): body is readonly CardSection[] =>
 function toSections(body: CardBody): readonly CardSection[] {
   if (typeof body === "string") return [{ rows: [body].filter(isNonEmpty) }];
   if (body.length === 0) return [];
-  if (typeof body[0] === "string") {
-    return [{ rows: (body as readonly string[]).filter(isNonEmpty) }];
-  }
   if (isSectionList(body)) return body;
-  return [{ rows: body as readonly CardRow[] }];
+  if (typeof body[0] === "string") {
+    return (body as readonly string[])
+      .filter(isNonEmpty)
+      .map((part) => ({ rows: [part] }));
+  }
+  return (body as readonly CardRow[]).map((row) => ({ rows: [row] }));
 }
 
 function appendActionRow(
@@ -210,22 +212,15 @@ function appendSections(
   sections: readonly CardSection[],
   dividerEnabled: boolean,
 ): void {
-  let emitted = 0;
-  for (const section of sections) {
+  for (const [index, section] of sections.entries()) {
+    if (index > 0) {
+      addSeparator(c, dividerEnabled);
+    }
     if (section.rows.length === 0) {
-      if (section.label) {
-        if (emitted > 0) {
-          addSeparator(c, dividerEnabled);
-        }
-        appendText(c, `**${section.label}**`);
-        emitted += 1;
-      }
+      if (section.label) appendText(c, `**${section.label}**`);
       continue;
     }
     for (const [rowIndex, row] of section.rows.entries()) {
-      if (emitted > 0) {
-        addSeparator(c, dividerEnabled);
-      }
       const text =
         rowIndex === 0 && section.label
           ? `**${section.label}**\n${formatRow(row)}`
@@ -235,7 +230,6 @@ function appendSections(
       } else {
         appendText(c, text);
       }
-      emitted += 1;
     }
   }
 }
