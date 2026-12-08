@@ -32,17 +32,29 @@ const actionRows = (container: any) =>
 
 describe("tempvc control panel", () => {
   it("renders the owner line, real numbers, and four control buttons", () => {
-    const card = controlPanelCard(state);
+    const card = controlPanelCard({
+      ...state,
+      ownerAvatarUrl: "https://example.test/avatar.png",
+    });
     const container = containerOf(card);
     const serialized = JSON.stringify(container);
 
     expect(container.accent_color).toBe(0xffd43b);
-    expect(container.components[0].content).toBe("## 🔊 Lounge");
-    expect(serialized).toContain("-# Owned by <@owner-1>");
-    expect(serialized).toContain("**Members** — 3 connected");
-    expect(serialized).toContain("**Limit** — 10");
-    expect(serialized).toContain("**Bitrate** — 64 kbps");
-    expect(serialized).toContain("**Access** — Open · visible");
+    expect(container.components[0].content).toBe("## Lounge");
+    expect(serialized).toContain("-# 👑 Owned by <@owner-1>");
+    expect(serialized).toContain("👥 Members: __**3/10**__");
+    expect(serialized).toContain("🎚️ Bitrate: __**64 kbps**__");
+    expect(serialized).toContain("🔓 Access: __**Open**__");
+    expect(serialized).toContain("👁️ Visibility: __**Visible**__");
+    expect(serialized).toContain(
+      "-# Only the channel owner can use these controls.",
+    );
+
+    const details = container.components.find(
+      (component: any) => component.type === 9,
+    );
+    expect(details.accessory.type).toBe(11);
+    expect(details.accessory.media.url).toBe("https://example.test/avatar.png");
 
     const buttons = actionRows(container)[0].components;
     expect(buttons).toHaveLength(4);
@@ -53,6 +65,16 @@ describe("tempvc control panel", () => {
       "Claim",
     ]);
     expect(buttons[3].disabled).toBe(true);
+  });
+
+  it("never stacks two separators", () => {
+    const types = containerOf(
+      controlPanelCard(state, "Channel locked."),
+    ).components.map((component: any) => component.type);
+
+    for (let index = 1; index < types.length; index += 1) {
+      expect(types[index] === 14 && types[index - 1] === 14).toBe(false);
+    }
   });
 
   it("keeps the same layout when a change is announced", () => {
@@ -88,10 +110,18 @@ describe("tempvc control panel", () => {
     const container = containerOf(
       controlPanelCard({ ...state, hidden: true, locked: true }),
     );
+    const serialized = JSON.stringify(container);
 
     expect(container.accent_color).toBe(0x4e5058);
-    expect(JSON.stringify(container)).toContain("**Access** — Locked · hidden");
+    expect(serialized).toContain("🔒 Access: __**Locked**__");
+    expect(serialized).toContain("🙈 Visibility: __**Hidden**__");
     expect(actionRows(container)[0].components[0].label).toBe("Unlock");
+  });
+
+  it("shows an unlimited member cap as ∞", () => {
+    expect(
+      JSON.stringify(containerOf(controlPanelCard({ ...state, userLimit: 0 }))),
+    ).toContain("👥 Members: __**3/∞**__");
   });
 });
 

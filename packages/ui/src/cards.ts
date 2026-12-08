@@ -70,6 +70,7 @@ export interface CardOptions {
     | { readonly status: string; readonly label?: string | undefined }
     | undefined;
   readonly footer?: string | undefined;
+  readonly footerSpacing?: "small" | "large" | undefined;
   readonly thumbnailUrl?: string | undefined;
   readonly divider?: boolean | undefined;
   readonly hideTitle?: boolean | undefined;
@@ -199,12 +200,14 @@ function appendText(c: ContainerBuilder, text: string): void {
   );
 }
 
-function addSeparator(c: ContainerBuilder, divider = true): void {
+function addSeparator(
+  c: ContainerBuilder,
+  divider = true,
+  spacing: 1 | 2 = 1,
+): void {
   const last = c.components.at(-1) as { data?: { type?: number } } | undefined;
   if (last?.data?.type === 14) return;
-  c.addSeparatorComponents((sep) =>
-    sep.setSpacing(1).setDivider(divider),
-  );
+  c.addSeparatorComponents((sep) => sep.setSpacing(spacing).setDivider(divider));
 }
 
 function appendSections(
@@ -304,7 +307,7 @@ function appendMedia(c: ContainerBuilder, opts: CardOptions): void {
 function appendFooter(c: ContainerBuilder, opts: CardOptions): void {
   if (opts.footer) {
     if (c.components.length > 0) {
-      c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
+      addSeparator(c, true, opts.footerSpacing === "large" ? 2 : 1);
     }
     c.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(`-# ${clipBody(opts.footer)}`),

@@ -10,7 +10,7 @@ import {
   makeInfoCard,
   row,
 } from "@lumi/ui";
-import { ButtonStyle } from "discord.js";
+import { ButtonStyle, SectionBuilder, TextDisplayBuilder, ThumbnailBuilder } from "discord.js";
 import { type MemberAction, TempVcIds } from "./ids.js";
 
 export interface ControlPanelState {
@@ -144,6 +144,14 @@ const panelActions = [
   },
 ] as const;
 
+function avatarSection(url: string, lines: readonly string[]): SectionBuilder {
+  return new SectionBuilder()
+    .setThumbnailAccessory(new ThumbnailBuilder().setURL(url))
+    .addTextDisplayComponents(
+      ...lines.map((line) => new TextDisplayBuilder().setContent(line)),
+    );
+}
+
 /** Renders the main temporary voice channel control panel card. */
 export function controlPanelCard(
   state: ControlPanelState,
@@ -154,22 +162,23 @@ export function controlPanelCard(
     : state.locked
       ? "warning"
       : "info";
-  const access = `${state.locked ? "Locked" : "Open"} · ${state.hidden ? "hidden" : "visible"}`;
-  const rows: (string | CardRow)[] = [];
-  if (notice) rows.push(notice);
-  rows.push(
-    { label: "Members", value: `${state.memberCount} connected` },
-    { label: "Limit", value: limitLabel(state.userLimit) },
-    { label: "Bitrate", value: bitrateLabel(state.bitrate) },
-    {
-      label: "Access",
-      value: state.ownerPresent ? access : `${access} · owner away`,
-    },
-  );
+  const stats = [
+    `👥 Members: __**${state.memberCount}/${state.userLimit === 0 ? "∞" : state.userLimit}**__`,
+    `🎚️ Bitrate: __**${bitrateLabel(state.bitrate)}**__`,
+    `${state.locked ? "🔒" : "🔓"} Access: __**${state.locked ? "Locked" : "Open"}**__`,
+    `${state.hidden ? "🙈" : "👁️"} Visibility: __**${state.hidden ? "Hidden" : "Visible"}**__`,
+  ].join("\n");
 
-  return makeCard(accent, `🔊 ${state.channelName}`, [{ rows }], {
-    subtitle: `Owned by <@${state.ownerId}>`,
-    thumbnailUrl: state.ownerAvatarUrl ?? undefined,
+  const parts = notice ? [notice, stats] : [stats];
+  const details = state.ownerAvatarUrl
+    ? avatarSection(state.ownerAvatarUrl, parts)
+    : null;
+
+  return makeCard(accent, state.channelName, details ? [] : parts, {
+    subtitle: `👑 Owned by <@${state.ownerId}>${state.ownerPresent ? "" : " · owner away"}`,
+    blocks: details ? [details] : [],
+    footer: "Only the channel owner can use these controls.",
+    footerSpacing: "large",
     separatorAboveActionRows: true,
     actionRows: [
       row(
