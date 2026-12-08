@@ -1,6 +1,7 @@
 import {
   type CommandDefinition,
   defineModule,
+  type ListenerDefinition,
   type ModuleDefinition,
 } from "@lumi/module-kit";
 import {
@@ -14,6 +15,8 @@ import {
   row,
 } from "@lumi/ui";
 import {
+  type ButtonInteraction,
+  ButtonStyle,
   type ChatInputCommandInteraction,
   type GuildMember,
   SlashCommandBuilder,
@@ -25,30 +28,91 @@ const UtilityConfigSchema = z.object({});
 
 interface AvatarCardOptions {
   displayName: string;
+  userId: string;
   avatarUrl: string | null;
+  reveal: boolean;
 }
+
+const avatarLink = (url: string) =>
+  row(
+    createActionButton({
+      label: "Avatar link",
+      url,
+    }),
+  );
 
 const buildAvatarCard = ({
   displayName,
+  userId,
   avatarUrl,
+  reveal,
 }: AvatarCardOptions) => {
   if (!avatarUrl) {
     return makeInfoCard(`${displayName}'s avatar`, "No avatar is set.");
   }
+  if (!reveal) {
+    return makeInfoCard(
+      `${displayName}'s avatar`,
+      "Open the full image with the button below.",
+      {
+        actionRows: [
+          row(
+            createActionButton({
+              customId: `utility:avatar:view:${userId}`,
+              label: "View avatar",
+              style: ButtonStyle.Primary,
+            }),
+          ),
+        ],
+      },
+    );
+  }
+  return mediaCard(`${displayName}'s avatar`, [], avatarUrl, [
+    avatarLink(avatarUrl),
+  ]);
+};
 
-  return mediaCard(
-    `${displayName}'s avatar`,
-    [],
-    avatarUrl,
-    [
-      row(
-        createActionButton({
-          label: "Avatar link",
-          url: avatarUrl,
-        }),
-      ),
-    ],
-  );
+interface BannerCardOptions {
+  displayName: string;
+  userId: string;
+  bannerUrl: string | null;
+  reveal: boolean;
+}
+
+const buildBannerCard = ({
+  displayName,
+  userId,
+  bannerUrl,
+  reveal,
+}: BannerCardOptions) => {
+  if (!bannerUrl) {
+    return makeInfoCard(`${displayName}'s banner`, "No banner is set.");
+  }
+  if (!reveal) {
+    return makeInfoCard(
+      `${displayName}'s banner`,
+      "Open the full image with the button below.",
+      {
+        actionRows: [
+          row(
+            createActionButton({
+              customId: `utility:banner:view:${userId}`,
+              label: "View banner",
+              style: ButtonStyle.Primary,
+            }),
+          ),
+        ],
+      },
+    );
+  }
+  return mediaCard(`${displayName}'s banner`, [], bannerUrl, [
+    row(
+      createActionButton({
+        label: "Open banner",
+        url: bannerUrl,
+      }),
+    ),
+  ]);
 };
 
 function buildUserProfileCard(
@@ -108,7 +172,9 @@ const avatarDef: CommandDefinition = {
     });
     const card = buildAvatarCard({
       displayName: target.displayName,
+      userId: target.id,
       avatarUrl,
+      reveal: isSelf,
     });
 
     await interaction.reply(isSelf ? card : ephemeralCard(card));
@@ -128,36 +194,68 @@ const bannerDef: CommandDefinition = {
   aliases: ["b"],
   async execute(interaction) {
     const target = interaction.options.getUser("user") ?? interaction.user;
+    const isSelf = target.id === interaction.user.id;
     const user = await interaction.client.users.fetch(target.id, {
       force: true,
     });
     const banner = user.bannerURL({ size: 512, extension: "png" });
+    const card = buildBannerCard({
+      displayName: target.displayName,
+      userId: target.id,
+      bannerUrl: banner ?? null,
+      reveal: isSelf,
+    });
 
-    if (!banner) {
+    await interaction.reply(isSelf ? card : ephemeralCard(card));
+  },
+};
+
+const utilityViewListener: ListenerDefinition = {
+  event: "interactionCreate",
+  async handler(interaction: ButtonInteraction) {
+    if (!interaction.isButton()) return;
+    const kind = interaction.customId.startsWith("utility:avatar:view:")
+      ? "avatar"
+      : interaction.customId.startsWith("utility:banner:view:")
+        ? "banner"
+        : null;
+    if (!kind) return;
+
+    const userId = interaction.customId.split(":")[3];
+    if (!userId) return;
+    const user = await interaction.client.users
+      .fetch(userId, { force: true })
+      .catch(() => null);
+    if (!user) {
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard("No banner", `${target.tag} has no banner.`),
+          makeErrorCard(
+            "Unavailable",
+            "That user's image could not be loaded.",
+          ),
         ),
       );
       return;
     }
 
-    await interaction.reply(
-      mediaCard(
-        `🖼️ ${target.tag}'s banner`,
-        [],
-        banner,
-        [
-          row(
-            createActionButton({
-              label: "Open banner",
-              url: banner,
-            }),
-          ),
-        ],
-        { accent: "info" },
-      ),
-    );
+    const card =
+      kind === "avatar"
+        ? buildAvatarCard({
+            displayName: user.displayName,
+            userId: user.id,
+            avatarUrl: user.avatar
+              ? user.displayAvatarURL({ size: 4096, extension: "png" })
+              : null,
+            reveal: true,
+          })
+        : buildBannerCard({
+            displayName: user.displayName,
+            userId: user.id,
+            bannerUrl: user.bannerURL({ size: 512, extension: "png" }) ?? null,
+            reveal: true,
+          });
+
+    await interaction.reply(ephemeralCard(card));
   },
 };
 
@@ -461,7 +559,7 @@ const utilityModule: ModuleDefinition = defineModule({
   version: "2.0.0",
   config: UtilityConfigSchema,
   commands: [avatarDef, bannerDef, whoisDef, serverinfoDef, infoDef],
-  listeners: [],
+  listeners: [utilityViewListener],
   tasks: [],
 });
 
