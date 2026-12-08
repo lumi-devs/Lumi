@@ -140,3 +140,16 @@ nix develop --command bun run test        # vitest run
   - `scripts/link-addon.ts` symlinked into `data/addons` while discovery skips symlinks, so linked add-ons could never load. It now copies, and `addon:unlink` removes the copy; docs updated.
 - (fix) **`botVersion` is enforced.** `createModuleLoader({ botVersion })` is now required (throws without it), the bot reads its version from the root `package.json`, and the bundled `dist` carries it (verified in build output). `minBotVersion`/`maxBotVersion` are a real gate; docs corrected.
 - **Final gate:** typecheck ✓ · biome 552 files ✓ · **947 tests passed** / 54 skipped (147 files).
+- (P6) **Package restructure landed.**
+  - `@lumi/module-contracts` owns manifest/config/command/component/listener/task/RPC/data/service types with no runtime values; `module-kit` is runtime-only; `module-runtime` keeps the Zod schema and re-exports the types. The dashboard imports contracts.
+  - `@lumi/db` split into `tickets`, `economy`, `moderation`, `roles`, `community`, `analytics` (barrels per domain, root keeps client + composition).
+  - `services.helpers` is gone: `services.db.<domain>` (`DatabaseServices`), `services.locks` for lock/cooldown primitives. 81 files migrated.
+  - `botVersion` is required by the loader, so manifest version bounds are enforced.
+- (P7, bot side) **Add-on API v3.**
+  - `ModuleManifestSchema` is `apiVersion: 3`; all 35 manifests bumped; `capabilities` removed from the schema and manifests; the add-on validator now imports the bot schema instead of hand-rolling it.
+  - `@lumi/addon-kit`: `defineAddon`, `defineConfig`, `hasPermit`, `deleteGuildUserData`, `deleteUserData`.
+  - Add-on services have `db` stripped to `{ cache }` at load time, so no repository/Prisma path; `data` is required.
+  - `scripts/link.sh` in the add-ons repo copies instead of symlinking (discovery skips symlinks).
+- (P8) **Debloat.**
+  - Deleted the `/logging` slash surface; `onLoad`/`onUnload` are optional, and 14 log-only hooks removed.
+  - `ModuleConfigService.read/save` dropped the dead `moduleName` parameter (15 call sites).
