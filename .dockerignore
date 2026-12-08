@@ -42,3 +42,7 @@ SETUP.md
 !bun.lock
 !tsconfig.json
 !prisma.config.ts
+**/tests
+**/*.test.ts
+**/*.spec.ts
+**/README.md
