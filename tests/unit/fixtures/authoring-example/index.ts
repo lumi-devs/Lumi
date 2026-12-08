@@ -34,7 +34,6 @@ async function readConfig(
 ): Promise<Config> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? ConfigKey,
     ConfigKey,
   );
   return ConfigSchema.parse(stored ?? {});

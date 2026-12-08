@@ -302,7 +302,7 @@ describe("ModuleHost lifecycle, async disposers, drain, and onReady", () => {
 
     const mod: LoadedModule = {
       manifest: {
-        apiVersion: 2,
+        apiVersion: 3,
         name: "demo",
         displayName: "Demo",
         emoji: "x",
@@ -312,7 +312,6 @@ describe("ModuleHost lifecycle, async disposers, drain, and onReady", () => {
         dependencies: {},
         requirements: [],
         conflicts: [],
-        capabilities: [],
         configFields: [],
       },
       definition: {

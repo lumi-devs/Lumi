@@ -34,7 +34,7 @@ function loadedModule(
 ): LoadedModule {
   return {
     manifest: {
-      apiVersion: 2,
+      apiVersion: 3,
       name,
       displayName: name,
       emoji: "x",
@@ -44,7 +44,6 @@ function loadedModule(
       dependencies: {},
       requirements: [],
       conflicts: [],
-      capabilities: [],
       configFields: [],
     },
     definition: definition(name, options),

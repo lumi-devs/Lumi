@@ -20,7 +20,6 @@ const PermitNode = "authoring-addon.greet";
 async function greeting(services: ModuleServices, guildId: string): Promise<string> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? "authoring-addon",
     "authoring-addon",
   );
   return ConfigSchema.parse(stored ?? {}).greeting;

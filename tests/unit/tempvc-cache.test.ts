@@ -1,6 +1,5 @@
 import { ChannelType } from "discord.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearConfigCache } from "../../modules/utility/tempvc/config.ts";
+import { describe, expect, it, vi } from "vitest";
 import { TempVcIds } from "../../modules/utility/tempvc/ids.ts";
 import { handleTempVcInteraction } from "../../modules/utility/tempvc/interactions.ts";
 import {
@@ -446,10 +445,6 @@ describe("createTieredRecordCache + createUtilityHelpers().tempvc", () => {
 });
 
 describe("handleVoiceStateChange", () => {
-  beforeEach(() => {
-    clearConfigCache();
-  });
-
   it("exits early when oldState.channelId === newState.channelId with 0 config/DB calls", async () => {
     const env = makeModuleServices({ guildId: "g-early" });
     const state = {
