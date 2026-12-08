@@ -7,6 +7,10 @@ import path from "node:path";
 export default defineConfig({
   resolve: {
     alias: {
+      "@lumi/module-kit/regex": path.resolve(
+        import.meta.dirname,
+        "../../packages/module-kit/src/regex.ts",
+      ),
       "@lumi/module-kit": path.resolve(
         import.meta.dirname,
         "../../packages/module-kit/src/index.ts",

@@ -1,4 +1,4 @@
-import { compileSafeRegex, RegexMaxLength } from "@lumi/module-kit";
+import { compileSafeRegex, RegexMaxLength } from "@lumi/module-kit/regex";
 import { z } from "zod";
 import type { ConfigField } from "./modules";
 import {

@@ -42,6 +42,7 @@
       "@lumi/module-contracts": ["./packages/module-contracts/src"],
       "@lumi/module-contracts/manifest": ["./packages/module-contracts/src/manifest.ts"],
       "@lumi/module-kit": ["./packages/module-kit/src"],
+      "@lumi/module-kit/regex": ["./packages/module-kit/src/regex.ts"],
       "@lumi/module-kit/testing": ["./packages/module-kit/src/testing.ts"],
       "@lumi/module-runtime": ["./packages/module-runtime/src"],
       "@lumi/downloader": ["./packages/downloader/src"]
