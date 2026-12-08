@@ -7,6 +7,10 @@ let shoukakuInstance: Shoukaku | null = null;
 
 const nodeUrlMap = new Map<string, string>();
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let watchdog: ReturnType<typeof setInterval> | null = null;
+
+const ConnectedState = 1;
+const WatchdogIntervalMs = 30_000;
 
 function clearReconnectTimer(name: string): void {
   const timer = reconnectTimers.get(name);
@@ -20,23 +24,38 @@ function scheduleReconnect(name: string, delayMs = 15_000): void {
   if (!shoukakuInstance || reconnectTimers.has(name)) return;
   const timer = setTimeout(() => {
     reconnectTimers.delete(name);
-    if (!shoukakuInstance) return;
-    const node = shoukakuInstance.nodes.get(name);
-    if (!node || node.state === 1 || node.state === 0) return;
+    const node = shoukakuInstance?.nodes.get(name);
+    if (!node || node.state === ConnectedState) return;
+    if (node.state === 0) {
+      // A connection attempt is already in flight; check again shortly.
+      scheduleReconnect(name, 10_000);
+      return;
+    }
     void node.connect().catch((err: unknown) => {
       console.warn(
         `[shoukaku] Node "${name}" reconnect attempt failed:`,
         err instanceof Error ? err.message : String(err),
       );
+      scheduleReconnect(name);
     });
   }, delayMs);
   timer.unref();
   reconnectTimers.set(name, timer);
 }
 
+/** Reconnects any node that fell behind, even after the library gives up. */
+function watchNodes(): void {
+  if (!shoukakuInstance) return;
+  for (const [name, node] of shoukakuInstance.nodes) {
+    if (node.state !== ConnectedState) scheduleReconnect(name);
+  }
+}
+
 export function isLavalinkAvailable(): boolean {
   if (!shoukakuInstance) return false;
-  return [...shoukakuInstance.nodes.values()].some((n) => n.state === 1); // 1 = CONNECTED
+  return [...shoukakuInstance.nodes.values()].some(
+    (n) => n.state === ConnectedState,
+  );
 }
 
 export function initLavalink(
@@ -88,10 +107,11 @@ export function initLavalink(
 
   shoukakuInstance.on("error", (name, error) => {
     console.error(`[shoukaku] Node "${name}" error:`, error.message);
-    if (shoukakuInstance?.nodes.get(name)?.state === 3) {
-      scheduleReconnect(name);
-    }
+    scheduleReconnect(name);
   });
+
+  watchdog = setInterval(watchNodes, WatchdogIntervalMs);
+  watchdog.unref();
 
   return shoukakuInstance;
 }
@@ -120,7 +140,9 @@ export function getShoukakuNode(): Node | null {
   if (!shoukakuInstance) return null;
   return (
     shoukakuInstance.getIdealNode() ??
-    [...shoukakuInstance.nodes.values()].find((n) => n.state === 1) ??
+    [...shoukakuInstance.nodes.values()].find(
+      (n) => n.state === ConnectedState,
+    ) ??
     null
   );
 }
@@ -131,6 +153,10 @@ export function getShoukakuPlayer(guildId: string): Player | null {
 }
 
 export function destroyLavalink(): void {
+  if (watchdog) {
+    clearInterval(watchdog);
+    watchdog = null;
+  }
   for (const timer of reconnectTimers.values()) {
     clearTimeout(timer);
   }
