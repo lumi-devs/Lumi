@@ -27,7 +27,6 @@ export async function getRoleMenusConfig(
 ): Promise<RoleMenusConfig> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? RoleMenusConfigKey,
     RoleMenusConfigKey,
   );
   const parsed = RoleMenusConfigSchema.safeParse(stored ?? {});

@@ -20,9 +20,6 @@ const RoleMenusMenuModule = defineModule({
     services.observability.logger.info("[role-menus] Module loaded");
     return registerRoleMenuRoutes(services);
   },
-  async onUnload(services) {
-    services.observability.logger.info("[role-menus] Module unloaded");
-  },
 });
 
 export default RoleMenusMenuModule;

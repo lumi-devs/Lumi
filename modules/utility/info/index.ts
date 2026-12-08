@@ -529,13 +529,6 @@ const utilityModule: ModuleDefinition = defineModule({
   commands: [avatarDef, bannerDef, whoisDef, serverinfoDef, infoDef],
   listeners: [avatarViewListener],
   tasks: [],
-  async onLoad(services) {
-    services.observability.logger.info("[utility] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[utility] Module unloaded");
-  },
 });
 
 export default utilityModule;

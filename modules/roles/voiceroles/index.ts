@@ -29,7 +29,6 @@ import {
 } from "../../shared/roles.js";
 import { countLabel } from "../../shared/ui-text.js";
 import {
-  clearConfigCache,
   getVoiceRolesConfig,
   VoiceRolesConfigSchema,
 } from "./config.js";
@@ -473,12 +472,7 @@ const voiceRolesModule: ModuleDefinition = defineModule({
       },
     },
   ],
-  async onLoad(services) {
-    services.observability.logger.info("[voiceroles] Module loaded");
-    return [];
-  },
   async onUnload(services) {
-    clearConfigCache();
     clearGraceExpiryTimers();
     services.observability.logger.info("[voiceroles] Module unloaded");
   },

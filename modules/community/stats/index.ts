@@ -84,10 +84,6 @@ const statsModule: ModuleDefinition = defineModule({
   permitNodes: [StatsPermitNode],
   listeners: [...trackingListeners, ...statsButtonListeners],
   tasks: [snapshotTask, voiceFlushTask, retentionTask],
-  async onLoad(services) {
-    services.observability.logger.info("[stats] Module loaded");
-    return [];
-  },
   async onUnload(services) {
     await shutdownStatsTracking(services);
     services.observability.logger.info("[stats] Module unloaded");

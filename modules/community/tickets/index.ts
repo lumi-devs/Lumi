@@ -75,10 +75,6 @@ const ticketsModule: ModuleDefinition = defineModule({
     ticketChannelDeleteListener,
   ],
   tasks: [autoCloseTask, retentionTask],
-  async onLoad(services) {
-    services.observability.logger.info("[tickets] Module loaded");
-    return [];
-  },
   async onUnload(services) {
     clearTicketSessions();
     clearTicketChannelCache();

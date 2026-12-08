@@ -1,8 +1,8 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "autorecovery",
   "displayName": "Auto Recovery",
-  "emoji": "\u267b\ufe0f",
+  "emoji": "♻️",
   "description": "Automatic server restore from latest backup when panic mode triggers or nuke detected",
   "version": "2.0.0",
   "category": "Security",
@@ -26,15 +26,6 @@
   "dependencies": {
     "backups": "^2.0.0"
   },
-  "capabilities": [
-    {
-      "name": "autorecovery",
-      "version": "2.0.0",
-      "provides": [
-        "security.autorecovery"
-      ]
-    }
-  ],
   "conflicts": [],
   "requirements": []
 }

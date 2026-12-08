@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "bulkrole",
   "displayName": "Bulk Role",
   "emoji": "🧰",
@@ -9,13 +9,6 @@
   "entry": "index.ts",
   "requirements": [],
   "conflicts": [],
-  "capabilities": [
-    {
-      "name": "bulkrole",
-      "version": "2.0.0",
-      "provides": ["roles.bulk"]
-    }
-  ],
   "configFields": [
     {
       "key": "batchSize",

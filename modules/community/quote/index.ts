@@ -14,13 +14,6 @@ const quoteModule: ModuleDefinition = defineModule({
   commands: [quoteCommand],
   listeners: [quoteRemoveListener],
   tasks: [],
-  async onLoad(services) {
-    services.observability.logger.info("[quote] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[quote] Module unloaded");
-  },
 });
 
 export default quoteModule;

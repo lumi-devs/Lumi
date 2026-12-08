@@ -44,7 +44,6 @@ export async function readConfig<T>(
   try {
     stored = await services.moduleConfig.read(
       guildId,
-      services.moduleName ?? key,
       key,
     );
   } catch (error) {

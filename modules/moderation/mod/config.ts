@@ -95,7 +95,6 @@ export async function getModerationConfig(
 ): Promise<ModerationConfig> {
   const stored = ((await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? ModerationConfigKey,
     ModerationConfigKey,
   )) ?? {}) as Record<string, unknown>;
   const quarantineRoleId = stored.quarantineRoleId;

@@ -73,7 +73,6 @@ export async function getEconomyConfig(
 ): Promise<EconomyConfig> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? EconomyConfigKey,
     EconomyConfigKey,
   );
   const parsed = EconomyConfigSchema.safeParse(stored ?? {});

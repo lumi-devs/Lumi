@@ -462,13 +462,6 @@ const remindersModule: ModuleDefinition = defineModule({
   commands: [remindCommand],
   listeners: [],
   tasks: [deliveryTask, cleanupTask],
-  async onLoad(services) {
-    services.observability.logger.info("[reminders] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[reminders] Module unloaded");
-  },
 });
 
 export default remindersModule;

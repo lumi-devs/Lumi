@@ -226,7 +226,7 @@ describe("autorole pending queue", () => {
     const services = createServices(rows, guild, {
       warn: vi.fn<(message: string, meta?: unknown) => void>(),
     });
-    await services.moduleConfig.save("guild-1", "autorole", "autorole", {
+    await services.moduleConfig.save("guild-1", "autorole", {
       paused: true,
     });
 

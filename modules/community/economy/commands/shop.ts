@@ -15,10 +15,6 @@ import {
   makeErrorCard,
   makeInfoCard,
   makeSuccessCard,
-  mediaCard,
-  type RenderedImage,
-  renderAttachment,
-  renderImage,
 } from "@lumi/ui";
 import {
   type ButtonInteraction,
@@ -32,7 +28,6 @@ import {
   purchaseShopRole,
   type ShopRoleItem,
 } from "../purchase.js";
-import type { ShopCardData, ShopItemData } from "../shopCard.js";
 import { getOrCreateUser } from "../store.js";
 
 const ShopPerPage = 4;
@@ -47,7 +42,7 @@ function itemRows(
 ): string[] {
   return items.map(
     (item) =>
-      `**${item.name}** — ${formatMoney(symbol, item.price)}\n-# Grants <@&${item.roleId}>${item.description ? ` · ${item.description}` : ""}`,
+      `**${item.name}** · ${formatMoney(symbol, item.price)}\n-# Grants <@&${item.roleId}>${item.description ? ` · ${item.description}` : ""}`,
   );
 }
 
@@ -99,49 +94,6 @@ export const shopDef: CommandDefinition = {
       thumbnailUrl: guild.iconURL({ size: 256, extension: "png" }) ?? undefined,
       footer: formatPageFooter(page - 1, totalPages, items.length),
     };
-
-    const shopItems: ShopItemData[] = paginatedItems.map((item) => ({
-      id: item.id,
-      name: item.name,
-      description: item.description,
-      price: item.price,
-      type: item.type,
-      roleId: item.roleId,
-      currencySymbol: symbol,
-    }));
-
-    const cardData: ShopCardData = {
-      guildName: guild.name,
-      guildIconUrl: guild.iconURL({ size: 256, extension: "png" }),
-      currencyName,
-      currencySymbol: symbol,
-      items: shopItems,
-      page,
-      totalPages,
-    };
-
-    let rendered: RenderedImage | null = null;
-    try {
-      const { generateShopCard } = await import("../shopCard.js");
-      rendered = await renderImage(await generateShopCard(cardData), {
-        name: "shop",
-      });
-    } catch (error) {
-      services.observability?.logger?.warn?.(
-        "[economy] shop card generation failed",
-        { error },
-      );
-    }
-
-    if (rendered) {
-      await interaction.reply({
-        ...ephemeralCard(
-          mediaCard("Shop", sections, rendered.reference, [], options),
-        ),
-        files: [renderAttachment(rendered)],
-      });
-      return;
-    }
 
     await interaction.reply(
       ephemeralCard(makeCard("info", "Shop", sections, options)),

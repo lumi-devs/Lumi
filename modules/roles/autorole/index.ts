@@ -637,13 +637,6 @@ const autoroleModule: ModuleDefinition = defineModule({
       },
     },
   ],
-  async onLoad(services) {
-    services.observability.logger.info("[autorole] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[autorole] Module unloaded");
-  },
 });
 
 export default autoroleModule;

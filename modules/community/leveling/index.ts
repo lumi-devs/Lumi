@@ -12,10 +12,6 @@ import {
   ephemeralCard,
   makeCard,
   makeEmptyCard,
-  mediaCard,
-  type RenderedImage,
-  renderAttachment,
-  renderImage,
 } from "@lumi/ui";
 import {
   type ChatInputCommandInteraction,
@@ -35,7 +31,6 @@ import {
 } from "../../shared/leaderboard.js";
 import {
   channelEarnsXp,
-  clearLevelingConfigCache,
   getLevelingConfig,
   type LevelingConfig,
   LevelingConfigSchema,
@@ -182,42 +177,6 @@ const rankDef: CommandDefinition = {
       subtitle,
       thumbnailUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
     };
-
-    let rendered: RenderedImage | null = null;
-    try {
-      const { generateRankCard } = await import("./rankCard.js");
-      rendered = await renderImage(
-        await generateRankCard({
-          username: target.username,
-          avatarUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
-          level: progress.level,
-          xp: progress.xpIntoLevel,
-          xpToNext: progress.xpForNext,
-          rank,
-          totalUsers,
-          guildName: interaction.guild?.name,
-        }),
-        { name: "rank" },
-      );
-    } catch (error) {
-      services.observability?.logger?.warn?.(
-        "[leveling] rank card generation failed",
-        { error },
-      );
-    }
-
-    if (rendered) {
-      await interaction.reply({
-        ...ephemeralCard(
-          mediaCard("Rank", [sections[1]!], rendered.reference, [], {
-            ...options,
-            accent: "info",
-          }),
-        ),
-        files: [renderAttachment(rendered)],
-      });
-      return;
-    }
 
     await interaction.reply(
       ephemeralCard(makeCard("info", "Rank", sections, options)),
@@ -578,13 +537,8 @@ const levelingModule: ModuleDefinition = defineModule({
     onMemberRemoveListener,
   ],
   tasks: [],
-  async onLoad(services) {
-    services.observability.logger.info("[leveling] Module loaded");
-    return [];
-  },
   async onUnload(services) {
     clearVoiceSessions();
-    clearLevelingConfigCache();
     await stopXpSink();
     services.observability.logger.info("[leveling] Module unloaded");
   },

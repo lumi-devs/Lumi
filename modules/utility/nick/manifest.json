@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "nick",
   "displayName": "Nicknames",
   "emoji": "📛",
@@ -24,13 +24,6 @@
       "max": 32,
       "description": "Maximum nickname length",
       "default": 32
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "nick",
-      "version": "2.0.0",
-      "provides": ["utility.nick"]
     }
   ],
   "conflicts": [],

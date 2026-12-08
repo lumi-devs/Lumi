@@ -1,4 +1,4 @@
-import { asIdList, isSnowflake, TTL } from "@lumi/module-kit";
+import { asIdList, isSnowflake } from "@lumi/module-kit";
 import { z } from "zod";
 import { LevelingConfigKey } from "./constants.js";
 import {
@@ -194,36 +194,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-const ConfigCacheMaxEntries = 2_000;
-
-interface ConfigCacheEntry {
-  readonly value: LevelingConfig;
-  readonly expiresAtMs: number;
-}
-
-const configCache = new Map<string, ConfigCacheEntry>();
-
-function setCachedConfig(guildId: string, value: LevelingConfig): void {
-  if (configCache.size >= ConfigCacheMaxEntries && !configCache.has(guildId)) {
-    const oldest = configCache.keys().next().value;
-    if (oldest !== undefined) configCache.delete(oldest);
-  }
-  configCache.delete(guildId);
-  configCache.set(guildId, {
-    value,
-    expiresAtMs: Date.now() + TTL.moduleConfig,
-  });
-}
-
-/** Clears the in-memory L1 leveling guild config cache. */
-export function clearLevelingConfigCache(guildId?: string): void {
-  if (guildId) {
-    configCache.delete(guildId);
-    return;
-  }
-  configCache.clear();
-}
-
 interface ConfigServices {
   moduleConfig: {
     read(guildId: string, moduleName: string, key?: string): Promise<unknown>;
@@ -232,21 +202,14 @@ interface ConfigServices {
 }
 
 /**
- * Reads and normalizes the guild's leveling configuration, using a short-lived
- * L1 cache to avoid repeated config reads and parsing on hot message/voice paths.
+ * Reads and normalizes the guild's leveling configuration.
  */
 export async function getLevelingConfig(
   services: ConfigServices,
   guildId: string,
 ): Promise<LevelingConfig> {
-  const cached = configCache.get(guildId);
-  if (cached && cached.expiresAtMs > Date.now()) {
-    return cached.value;
-  }
-
   const stored = ((await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? LevelingConfigKey,
     LevelingConfigKey,
   )) ?? {}) as Record<string, unknown>;
 
@@ -333,7 +296,6 @@ export async function getLevelingConfig(
     ignoredRoles: asIdList(stored.ignoredRoles),
     whitelistedRoles: asIdList(stored.whitelistedRoles),
   };
-  setCachedConfig(guildId, config);
   return config;
 }
 

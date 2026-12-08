@@ -1,8 +1,8 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "automod",
   "displayName": "Automod",
-  "emoji": "\ud83e\udd16",
+  "emoji": "🤖",
   "description": "Heat-based automod with 13 filters, escalating punishments, and permit-based immunity",
   "version": "2.0.0",
   "category": "Security",
@@ -339,15 +339,6 @@
   "dependencies": {
     "panic": "^2.0.0"
   },
-  "capabilities": [
-    {
-      "name": "automod",
-      "version": "2.0.0",
-      "provides": [
-        "security.automod"
-      ]
-    }
-  ],
   "conflicts": [],
   "requirements": []
 }

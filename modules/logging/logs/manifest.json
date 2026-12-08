@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "logs",
   "displayName": "Logging",
   "emoji": "📝",
@@ -15,7 +15,9 @@
       "type": "channel",
       "description": "Channel for new messages",
       "category": "Channels",
-      "channelTypes": [0]
+      "channelTypes": [
+        0
+      ]
     },
     {
       "key": "editLogChannel",
@@ -23,7 +25,9 @@
       "type": "channel",
       "description": "Channel for edited messages",
       "category": "Channels",
-      "channelTypes": [0]
+      "channelTypes": [
+        0
+      ]
     },
     {
       "key": "deleteLogChannel",
@@ -31,7 +35,9 @@
       "type": "channel",
       "description": "Channel for deleted messages",
       "category": "Channels",
-      "channelTypes": [0]
+      "channelTypes": [
+        0
+      ]
     },
     {
       "key": "voiceLogChannel",
@@ -39,7 +45,9 @@
       "type": "channel",
       "description": "Channel for voice activity",
       "category": "Channels",
-      "channelTypes": [0]
+      "channelTypes": [
+        0
+      ]
     },
     {
       "key": "ignoredChannels",
@@ -47,13 +55,6 @@
       "type": "multi-channel",
       "description": "Channels excluded from logging",
       "category": "Filters"
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "logs",
-      "version": "2.0.0",
-      "provides": ["logging.channels"]
     }
   ],
   "conflicts": [],

@@ -89,7 +89,6 @@ const getAfkConfig = async (
   try {
     stored = await services.moduleConfig.read(
       guildId,
-      services.moduleName ?? AfkConfigKey,
       AfkConfigKey,
     );
   } catch (error) {
@@ -366,10 +365,6 @@ const afkModule: ModuleDefinition = defineModule({
   commands: [afkDef],
   listeners: [onMessageListener],
   tasks: [],
-  async onLoad(services) {
-    services.observability.logger.info("[afk] Module loaded");
-    return [];
-  },
   async onUnload(services) {
     afkConfigCache.clear();
     services.observability.logger.info("[afk] Module unloaded");

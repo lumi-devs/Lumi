@@ -26,7 +26,6 @@ import {
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
 import {
-  clearConfigCache,
   getTempVcConfig,
   isModuleEnabled,
 } from "./config.js";
@@ -228,7 +227,6 @@ const tempvcModule: ModuleDefinition = defineModule({
   },
   async onUnload(services) {
     clearLocalCreateCooldowns();
-    clearConfigCache();
     clearChannelExpirationTimers();
     services.observability.logger.info("[tempvc] Module unloaded");
   },

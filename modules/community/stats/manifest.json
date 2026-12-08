@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "stats",
   "displayName": "Server Stats",
   "emoji": "📊",
@@ -10,13 +10,6 @@
   "configKey": "stats",
   "requirements": [],
   "conflicts": [],
-  "capabilities": [
-    {
-      "name": "stats",
-      "version": "1.0.0",
-      "provides": ["stats.tracking", "stats.view"]
-    }
-  ],
   "configFields": [
     {
       "key": "public",

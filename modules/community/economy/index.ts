@@ -5,6 +5,7 @@ import { baltopComponent, leaderboardDef } from "./commands/leaderboard.js";
 import { dailyDef, weeklyDef, workDef } from "./commands/rewards.js";
 import { buyComponent, buyDef, shopDef } from "./commands/shop.js";
 import { transferDef } from "./commands/transfer.js";
+import { provideEconomyCapability } from "./capability.js";
 import { EconomyConfigSchema } from "./config.js";
 import { EconomyModuleName } from "./constants.js";
 
@@ -39,11 +40,8 @@ const economyModule: ModuleDefinition = defineModule({
   components: [baltopComponent, buyComponent],
   tasks: [],
   async onLoad(services) {
-    services.observability.logger.info("[economy] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[economy] Module unloaded");
+    const dispose = provideEconomyCapability(services);
+    return dispose ? [dispose] : [];
   },
 });
 

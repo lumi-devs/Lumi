@@ -37,7 +37,6 @@ export async function getQuoteConfig(
 ): Promise<QuoteConfig> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? QuoteConfigKey,
     QuoteConfigKey,
   );
   const parsed = QuoteConfigSchema.safeParse(stored ?? {});

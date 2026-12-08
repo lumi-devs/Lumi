@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "tickets",
   "displayName": "Tickets",
   "emoji": "🎫",
@@ -10,13 +10,6 @@
   "configKey": "tickets",
   "requirements": [],
   "conflicts": [],
-  "capabilities": [
-    {
-      "name": "tickets",
-      "version": "2.0.0",
-      "provides": ["tickets.threads"]
-    }
-  ],
   "configFields": [
     {
       "key": "transcriptChannelId",
@@ -24,7 +17,9 @@
       "type": "channel",
       "description": "Channel that receives the HTML transcript when a ticket closes. Local transcript files follow the retention policy.",
       "category": "Transcripts",
-      "channelTypes": [0]
+      "channelTypes": [
+        0
+      ]
     },
     {
       "key": "retentionDays",

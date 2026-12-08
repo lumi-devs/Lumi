@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "panic",
   "displayName": "Panic Mode",
   "emoji": "🚨",
@@ -32,13 +32,6 @@
       "description": "DM server owners when lockdown activates",
       "default": true,
       "category": "Response"
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "panic",
-      "version": "2.0.0",
-      "provides": ["security.panic", "security.lockdown"]
     }
   ],
   "conflicts": [],

@@ -1,8 +1,8 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "backups",
   "displayName": "Backups",
-  "emoji": "\ud83d\udcbe",
+  "emoji": "💾",
   "description": "Periodic server structure snapshots for auto-recovery and manual restore",
   "version": "2.0.0",
   "category": "Security",
@@ -25,15 +25,6 @@
       "default": 10,
       "min": 1,
       "max": 50
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "backups",
-      "version": "2.0.0",
-      "provides": [
-        "security.backups"
-      ]
     }
   ],
   "conflicts": [],

@@ -134,7 +134,6 @@ export async function getTicketsConfig(
   try {
     stored = await services.moduleConfig.read(
       guildId,
-      services.moduleName ?? TicketsConfigKey,
       TicketsConfigKey,
     );
   } catch (error) {

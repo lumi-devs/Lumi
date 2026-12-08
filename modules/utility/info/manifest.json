@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "info",
   "displayName": "Info Commands",
   "emoji": "🔧",
@@ -8,13 +8,6 @@
   "category": "Utility",
   "entry": "index.ts",
   "configFields": [],
-  "capabilities": [
-    {
-      "name": "info",
-      "version": "2.0.0",
-      "provides": ["utility.info"]
-    }
-  ],
   "conflicts": [],
   "requirements": []
 }

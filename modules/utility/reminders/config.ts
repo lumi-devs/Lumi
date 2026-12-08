@@ -21,7 +21,6 @@ export async function readReminderConfig(
   try {
     stored = await services.moduleConfig.read(
       guildId,
-      services.moduleName ?? ConfigKey,
       ConfigKey,
     );
   } catch (error) {

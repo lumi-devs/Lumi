@@ -1,4 +1,4 @@
-import { type ModuleServices, TTL } from "@lumi/module-kit";
+import type { ModuleServices } from "@lumi/module-kit";
 import {
   type TempVcConfig,
   TempVcConfigSchema,
@@ -7,47 +7,17 @@ import {
 
 export const TempVcModuleName = "tempvc";
 
-const ConfigCacheMaxEntries = 2_000;
-
-export interface CachedTempVcConfig {
+export interface TempVcConfigWithGenerators {
   readonly config: TempVcConfig;
   readonly generatorsByChannelId: ReadonlyMap<string, TempVcGenerator>;
 }
 
-interface ConfigCacheEntry {
-  readonly value: CachedTempVcConfig;
-  readonly expiresAtMs: number;
-}
-
-const configCache = new Map<string, ConfigCacheEntry>();
-
-function buildCachedConfig(config: TempVcConfig): CachedTempVcConfig {
+function buildConfigView(config: TempVcConfig): TempVcConfigWithGenerators {
   const generatorsByChannelId = new Map<string, TempVcGenerator>();
   for (const generator of config.generators) {
     generatorsByChannelId.set(generator.channelId, generator);
   }
   return { config, generatorsByChannelId };
-}
-
-function setCachedConfig(guildId: string, value: CachedTempVcConfig): void {
-  if (configCache.size >= ConfigCacheMaxEntries && !configCache.has(guildId)) {
-    const oldest = configCache.keys().next().value;
-    if (oldest !== undefined) configCache.delete(oldest);
-  }
-  configCache.delete(guildId);
-  configCache.set(guildId, {
-    value,
-    expiresAtMs: Date.now() + TTL.moduleConfig,
-  });
-}
-
-/** Clears the in-memory L1 tempvc guild config cache. */
-export function clearConfigCache(guildId?: string): void {
-  if (guildId) {
-    configCache.delete(guildId);
-    return;
-  }
-  configCache.clear();
 }
 
 /** Returns whether the tempvc module is enabled for the given guild. */
@@ -58,24 +28,17 @@ export const isModuleEnabled = (
 
 /**
  * Reads and validates the guild's tempvc configuration together with an O(1)
- * generator lookup map, using a short-lived L1 cache to avoid repeated Zod
- * parsing on hot voiceStateUpdate paths.
+ * generator lookup map.
  */
 export async function getTempVcConfigWithGenerators(
   services: ModuleServices,
   guildId: string,
-): Promise<CachedTempVcConfig> {
-  const cached = configCache.get(guildId);
-  if (cached && cached.expiresAtMs > Date.now()) {
-    return cached.value;
-  }
-
+): Promise<TempVcConfigWithGenerators> {
   let raw: unknown = {};
   try {
     raw =
       (await services.moduleConfig.read(
         guildId,
-        services.moduleName ?? TempVcModuleName,
         TempVcModuleName,
       )) ?? {};
   } catch (error) {
@@ -100,9 +63,7 @@ export async function getTempVcConfigWithGenerators(
     );
     parsed = TempVcConfigSchema.parse({});
   }
-  const entry = buildCachedConfig(parsed);
-  setCachedConfig(guildId, entry);
-  return entry;
+  return buildConfigView(parsed);
 }
 
 /** Reads and validates the guild's tempvc configuration. */
@@ -114,7 +75,7 @@ export async function getTempVcConfig(
   return entry.config;
 }
 
-/** Persists the guild's tempvc configuration and refreshes the L1 cache. */
+/** Persists the guild's tempvc configuration. */
 export async function saveTempVcConfig(
   services: ModuleServices,
   guildId: string,
@@ -123,7 +84,6 @@ export async function saveTempVcConfig(
   if (typeof services.config.set !== "function") return false;
   try {
     await services.config.set(guildId, TempVcModuleName, config);
-    setCachedConfig(guildId, buildCachedConfig(config));
     return true;
   } catch (error) {
     services.observability?.logger?.warn?.("tempvc config save failed", {

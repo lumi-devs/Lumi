@@ -1,8 +1,8 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "join-gate",
   "displayName": "Join Gate",
-  "emoji": "\ud83d\udeaa",
+  "emoji": "🚪",
   "description": "On-join security filters: no avatar, min age, unverified bots, advertising names, suspicious accounts, username patterns, and raid detection",
   "version": "2.0.0",
   "category": "Security",
@@ -196,15 +196,6 @@
         "quarantine"
       ],
       "category": "Filters"
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "join-gate",
-      "version": "2.0.0",
-      "provides": [
-        "security.join-gate"
-      ]
     }
   ],
   "conflicts": [],

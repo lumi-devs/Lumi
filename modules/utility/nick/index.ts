@@ -33,7 +33,6 @@ const getNickConfig = async (
   NickConfigSchema.parse(
     (await services.moduleConfig.read(
       guildId,
-      services.moduleName ?? NickConfigKey,
       NickConfigKey,
     )) ?? {},
   );
@@ -302,13 +301,6 @@ const nickModule: ModuleDefinition = defineModule({
   listeners: [],
   permitNodes: ["mod.nick"],
   tasks: [],
-  async onLoad(services) {
-    services.observability.logger.info("[nick] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[nick] Module unloaded");
-  },
 });
 
 export default nickModule;

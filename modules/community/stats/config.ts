@@ -22,7 +22,6 @@ export async function getStatsConfig(
 ): Promise<StatsConfig> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? StatsConfigKey,
     StatsConfigKey,
   );
   const parsed = StatsConfigSchema.safeParse(stored ?? {});

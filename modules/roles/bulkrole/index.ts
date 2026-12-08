@@ -706,13 +706,6 @@ const bulkRoleModule: ModuleDefinition = defineModule({
       },
     },
   ],
-  async onLoad(services) {
-    services.observability.logger.info("[bulkrole] Module loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[bulkrole] Module unloaded");
-  },
 });
 
 export default bulkRoleModule;

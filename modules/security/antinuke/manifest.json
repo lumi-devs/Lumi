@@ -1,8 +1,8 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "antinuke",
   "displayName": "Anti-Nuke",
-  "emoji": "\u2622\ufe0f",
+  "emoji": "☢️",
   "description": "Anti-nuke detection with per-action and aggregate windows, quarantine/ban/trust-revocation responses, and trusted role exemptions",
   "version": "2.0.0",
   "category": "Security",
@@ -272,15 +272,6 @@
   "dependencies": {
     "panic": "^2.0.0"
   },
-  "capabilities": [
-    {
-      "name": "antinuke",
-      "version": "2.0.0",
-      "provides": [
-        "security.antinuke"
-      ]
-    }
-  ],
   "conflicts": [],
   "requirements": []
 }

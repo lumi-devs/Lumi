@@ -1,8 +1,8 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "verification",
   "displayName": "Verification",
-  "emoji": "\u2705",
+  "emoji": "✅",
   "description": "Member verification with a typed challenge, pending/verified roles, DM-or-channel delivery, and timeout sweep",
   "version": "2.0.0",
   "category": "Security",
@@ -78,15 +78,6 @@
         "suspicious"
       ],
       "category": "Setup"
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "verification",
-      "version": "2.0.0",
-      "provides": [
-        "security.verification"
-      ]
     }
   ],
   "conflicts": [],

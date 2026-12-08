@@ -1,46 +1,19 @@
 import {
-  type CommandDefinition,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
-import {
-  type CardAccent,
-  type CardReply,
-  type CardRow,
-  ephemeralCard,
-  makeCard,
-  makeErrorCard,
-  makeSuccessCard,
-  settingsCard,
-} from "@lumi/ui";
-import {
-  type Message,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
-  type VoiceState,
-} from "discord.js";
+import { type CardAccent, type CardReply, type CardRow, makeCard } from "@lumi/ui";
+import { type Message, type VoiceState } from "discord.js";
 
 import {
-  clearLoggingConfigCache,
   getLoggingConfig,
   isLoggingEnabled,
-  type LoggingConfig,
-  LoggingConfigKey,
   LoggingConfigSchema,
 } from "./config.js";
 import { fencedCode, inlineCode } from "./format.js";
 import { isIgnored, sendLog } from "./services.js";
-
-async function saveLoggingConfig(
-  services: ModuleServices,
-  guildId: string,
-  config: LoggingConfig,
-): Promise<void> {
-  await services.config.set(guildId, LoggingConfigKey, config);
-  clearLoggingConfigCache(guildId);
-}
 
 const EventAccents = {
   message: "success",
@@ -61,243 +34,6 @@ function eventCard(
     thumbnailUrl,
   });
 }
-
-type LogChannelKey =
-  | "messageLogChannel"
-  | "editLogChannel"
-  | "deleteLogChannel"
-  | "voiceLogChannel";
-
-const LogChannelKeys: Record<string, LogChannelKey> = {
-  message: "messageLogChannel",
-  edit: "editLogChannel",
-  delete: "deleteLogChannel",
-  voice: "voiceLogChannel",
-};
-
-function logChannelKey(type: string): LogChannelKey | null {
-  return LogChannelKeys[type] ?? null;
-}
-
-const loggingConfigDef: CommandDefinition = {
-  data: new SlashCommandBuilder()
-    .setName("logging")
-    .setDescription("Configure logging channels")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addSubcommand((s) =>
-      s
-        .setName("set")
-        .setDescription("Set a log channel")
-        .addStringOption((o) =>
-          o
-            .setName("type")
-            .setDescription("Log type")
-            .setRequired(true)
-            .addChoices(
-              { name: "Message", value: "message" },
-              { name: "Edit", value: "edit" },
-              { name: "Delete", value: "delete" },
-              { name: "Voice", value: "voice" },
-            ),
-        )
-        .addChannelOption((o) =>
-          o
-            .setName("channel")
-            .setDescription("Channel to log to")
-            .setRequired(true),
-        ),
-    )
-    .addSubcommand((s) =>
-      s
-        .setName("remove")
-        .setDescription("Remove a log channel")
-        .addStringOption((o) =>
-          o
-            .setName("type")
-            .setDescription("Log type")
-            .setRequired(true)
-            .addChoices(
-              { name: "Message", value: "message" },
-              { name: "Edit", value: "edit" },
-              { name: "Delete", value: "delete" },
-              { name: "Voice", value: "voice" },
-            ),
-        ),
-    )
-    .addSubcommand((s) =>
-      s
-        .setName("ignore")
-        .setDescription("Ignore a channel")
-        .addChannelOption((o) =>
-          o.setName("channel").setDescription("Channel").setRequired(true),
-        ),
-    )
-    .addSubcommand((s) =>
-      s
-        .setName("unignore")
-        .setDescription("Unignore a channel")
-        .addChannelOption((o) =>
-          o.setName("channel").setDescription("Channel").setRequired(true),
-        ),
-    )
-    .addSubcommand((s) =>
-      s.setName("view").setDescription("View current settings"),
-    ),
-  requiredPermit: "admin.config",
-  async execute(interaction, services) {
-    const sub = interaction.options.getSubcommand();
-    const guildId = interaction.guildId!;
-    const config = await getLoggingConfig(services, guildId);
-
-    switch (sub) {
-      case "set": {
-        const type = interaction.options.getString("type", true);
-        const channel = interaction.options.getChannel("channel", true);
-        if (!channel || !("guildId" in channel)) {
-          await interaction.reply(
-            ephemeralCard(
-              makeErrorCard("Invalid channel", "Must be a guild text channel"),
-            ),
-          );
-          return;
-        }
-        const key = logChannelKey(type);
-        if (!key) return;
-        await saveLoggingConfig(services, guildId, {
-          ...config,
-          [key]: channel.id,
-        });
-        await interaction.reply(
-          ephemeralCard(
-            makeSuccessCard("Log channel set", [
-              {
-                rows: [
-                  { label: "Type", value: type },
-                  { label: "Channel", value: `<#${channel.id}>` },
-                ],
-              },
-            ]),
-          ),
-        );
-        break;
-      }
-      case "remove": {
-        const type = interaction.options.getString("type", true);
-        const key = logChannelKey(type);
-        if (!key) return;
-        const nextConfig: LoggingConfig = { ...config };
-        delete nextConfig[key];
-        await saveLoggingConfig(services, guildId, nextConfig);
-        await interaction.reply(
-          ephemeralCard(
-            makeSuccessCard("Log channel removed", [
-              { rows: [{ label: "Type", value: type }] },
-            ]),
-          ),
-        );
-        break;
-      }
-      case "ignore": {
-        const channel = interaction.options.getChannel("channel", true);
-        if (!channel || !("guildId" in channel)) {
-          await interaction.reply(
-            ephemeralCard(
-              makeErrorCard("Invalid channel", "Must be a guild channel"),
-            ),
-          );
-          return;
-        }
-        const ignoredChannels = config.ignoredChannels.includes(channel.id)
-          ? config.ignoredChannels
-          : [...config.ignoredChannels, channel.id];
-        await saveLoggingConfig(services, guildId, {
-          ...config,
-          ignoredChannels,
-        });
-        await interaction.reply(
-          ephemeralCard(
-            makeSuccessCard("Channel ignored", [
-              { rows: [{ label: "Channel", value: `<#${channel.id}>` }] },
-            ]),
-          ),
-        );
-        break;
-      }
-      case "unignore": {
-        const channel = interaction.options.getChannel("channel", true);
-        if (!channel || !("guildId" in channel)) {
-          await interaction.reply(
-            ephemeralCard(
-              makeErrorCard("Invalid channel", "Must be a guild channel"),
-            ),
-          );
-          return;
-        }
-        await saveLoggingConfig(services, guildId, {
-          ...config,
-          ignoredChannels: config.ignoredChannels.filter(
-            (id) => id !== channel.id,
-          ),
-        });
-        await interaction.reply(
-          ephemeralCard(
-            makeSuccessCard("Channel unignored", [
-              { rows: [{ label: "Channel", value: `<#${channel.id}>` }] },
-            ]),
-          ),
-        );
-        break;
-      }
-      case "view": {
-        const ignored =
-          config.ignoredChannels.map((id) => `<#${id}>`).join(", ") || "None";
-        await interaction.reply(
-          ephemeralCard(
-            settingsCard(
-              "📝 Logging",
-              "Where each event type is posted",
-              [
-                {
-                  label: "Channels",
-                  rows: [
-                    {
-                      label: "Messages",
-                      value: config.messageLogChannel
-                        ? `<#${config.messageLogChannel}>`
-                        : "Not set",
-                    },
-                    {
-                      label: "Edits",
-                      value: config.editLogChannel
-                        ? `<#${config.editLogChannel}>`
-                        : "Not set",
-                    },
-                    {
-                      label: "Deletes",
-                      value: config.deleteLogChannel
-                        ? `<#${config.deleteLogChannel}>`
-                        : "Not set",
-                    },
-                    {
-                      label: "Voice",
-                      value: config.voiceLogChannel
-                        ? `<#${config.voiceLogChannel}>`
-                        : "Not set",
-                    },
-                  ],
-                },
-                { label: "Ignored channels", rows: [ignored] },
-              ],
-              [],
-              { footer: "Set a channel with /logging set" },
-            ),
-          ),
-        );
-        break;
-      }
-    }
-  },
-};
 
 const onMessageCreateListener: ListenerDefinition = {
   event: "messageCreate",
@@ -478,7 +214,7 @@ const loggingModule: ModuleDefinition = defineModule({
   description: "Message, edit, delete, voice, and moderation logging",
   version: "2.0.0",
   config: LoggingConfigSchema,
-  commands: [loggingConfigDef],
+  commands: [],
   listeners: [
     onMessageCreateListener,
     onMessageUpdateListener,
@@ -486,12 +222,7 @@ const loggingModule: ModuleDefinition = defineModule({
     onVoiceStateListener,
   ],
   tasks: [],
-  async onLoad(services) {
-    services.observability.logger.info("[logging] Module loaded");
-    return [];
-  },
   async onUnload(services) {
-    clearLoggingConfigCache();
     services.observability.logger.info("[logging] Module unloaded");
   },
 });

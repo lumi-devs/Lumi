@@ -93,7 +93,7 @@ describe("stats message counters", () => {
     const addMessageCounts = vi.fn(async () => undefined);
     const addVoiceSeconds = vi.fn(async () => undefined);
     const services = bootServices({ addMessageCounts, addVoiceSeconds });
-    await services.moduleConfig.save("guild-1", "stats", "stats", {
+    await services.moduleConfig.save("guild-1", "stats", {
       ignoredChannels: ["channel-ignored"],
     });
 

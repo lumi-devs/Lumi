@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "leveling",
   "displayName": "Leveling",
   "emoji": "📈",
@@ -179,13 +179,6 @@
       "description": "Only members with one of these roles earn XP. Overrides the ignored role list.",
       "default": [],
       "category": "Filters"
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "leveling",
-      "version": "2.1.0",
-      "provides": ["leveling.xp", "leveling.rewards"]
     }
   ],
   "conflicts": [],

@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "audio",
   "displayName": "Music & Audio",
   "emoji": "🎵",
@@ -10,13 +10,6 @@
   "configKey": "audio",
   "requirements": [],
   "conflicts": [],
-  "capabilities": [
-    {
-      "name": "audio",
-      "version": "2.0.0",
-      "provides": ["audio.playback", "audio.queue"]
-    }
-  ],
   "configFields": [
     {
       "key": "defaultVolume",

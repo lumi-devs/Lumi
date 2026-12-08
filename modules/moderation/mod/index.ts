@@ -68,10 +68,6 @@ const modModule: ModuleDefinition = defineModule({
   ],
   listeners: [casesPaginationListener],
   tasks: [vcmuteExpiryTask, timeoutExpiryTask],
-  async onLoad(services) {
-    services.observability.logger.info("[mod] Module loaded");
-    return [];
-  },
   async onUnload(services) {
     clearUnmuteTimers();
     services.observability.logger.info("[mod] Module unloaded");
