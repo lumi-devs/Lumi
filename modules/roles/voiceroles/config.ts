@@ -1,16 +1,14 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, TTL } from "@lumi/module-kit";
 import { z } from "zod";
 import { readConfig } from "../../shared/roles.js";
 export const VoiceRolesModuleName = "voiceroles";
 export const VoiceRolesConfigKey = "voiceroles";
 export const VoiceRolesConfigSchema = z.object({
-  enabled: z.boolean().default(true),
   defaultGraceSeconds: z.number().int().min(0).max(86400).default(0),
 });
 
 export type VoiceRolesConfig = z.infer<typeof VoiceRolesConfigSchema>;
 
-const ConfigCacheTtlMs = 15_000;
 const ConfigCacheMaxEntries = 2_000;
 
 interface ConfigCacheEntry {
@@ -28,7 +26,7 @@ function setCachedConfig(guildId: string, value: VoiceRolesConfig): void {
   configCache.delete(guildId);
   configCache.set(guildId, {
     value,
-    expiresAtMs: Date.now() + ConfigCacheTtlMs,
+    expiresAtMs: Date.now() + TTL.moduleConfig,
   });
 }
 

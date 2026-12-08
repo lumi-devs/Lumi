@@ -1,6 +1,7 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { makeSuccessCard } from "@lumi/ui";
 import type { Guild, GuildMember } from "discord.js";
+import { createDeltaSink, type DeltaSink } from "../../shared/delta-sink.js";
 import {
   type LevelingConfig,
   type LevelReward,
@@ -19,6 +20,19 @@ interface GrantXpInput {
   lastXpAt?: Date;
   fallbackChannelId?: string | null;
 }
+
+interface XpDelta {
+  guildId: string;
+  userId: string;
+  amount: number;
+  messageCount: number;
+  voiceMinutes: number;
+  lastXpAt: number;
+  fallbackChannelId: string | null;
+  config: LevelingConfig;
+}
+
+let xpSink: DeltaSink<XpDelta> | null = null;
 
 function earnedRewards(rewards: LevelReward[], level: number): LevelReward[] {
   return rewards
@@ -52,12 +66,12 @@ export async function applyRewardRoles(
     if (!member.roles.cache.has(highest.roleId)) {
       await member.roles
         .add(highest.roleId, "Level reward")
-        .catch((error: unknown) =>
-          services.observability?.logger?.warn?.(
+        .catch((error: unknown) => {
+          services.observability.logger.warn(
             "[leveling] failed to grant reward role",
             { roleId: highest.roleId, userId: member.id, error },
-          ),
-        );
+          );
+        });
     }
     return;
   }
@@ -79,12 +93,12 @@ export async function applyRewardRoles(
     if (member.roles.cache.has(reward.roleId)) continue;
     await member.roles
       .add(reward.roleId, "Level reward")
-      .catch((error: unknown) =>
-        services.observability?.logger?.warn?.(
+      .catch((error: unknown) => {
+        services.observability.logger.warn(
           "[leveling] failed to grant reward role",
           { roleId: reward.roleId, userId: member.id, error },
-        ),
-      );
+        );
+      });
   }
 }
 
@@ -106,13 +120,14 @@ async function announceLevelUp(
   services: ModuleServices,
   config: LevelingConfig,
   guild: Guild,
-  input: GrantXpInput,
+  userId: string,
+  fallbackChannelId: string | null,
   level: number,
   totalXp: number,
 ): Promise<void> {
   if (!config.announceEnabled) return;
 
-  const channelId = config.announceChannel ?? input.fallbackChannelId ?? null;
+  const channelId = config.announceChannel ?? fallbackChannelId;
   let channel = channelId ? guild.channels.cache.get(channelId) : undefined;
   if (channelId && !channel) {
     channel =
@@ -121,61 +136,106 @@ async function announceLevelUp(
   if (!channel) channel = guild.systemChannel ?? undefined;
   if (!channel?.isTextBased()) return;
 
-  const content = formatAnnouncement(config, input.userId, level, totalXp);
-  await channel
-    .send(makeSuccessCard("🎉 Level Up", content))
-    .catch((error: unknown) =>
-      services.observability?.logger?.warn?.(
-        "[leveling] failed to send level-up announcement",
-        { guildId: input.guildId, userId: input.userId, error },
-      ),
+  const content = formatAnnouncement(config, userId, level, totalXp);
+  await channel.send(makeSuccessCard("Level up", content)).catch((error) => {
+    services.observability.logger.warn(
+      "[leveling] failed to send level-up announcement",
+      { guildId: guild.id, userId, error },
     );
+  });
 }
 
-export async function grantXp(
+async function applyXpDeltas(
+  services: ModuleServices,
+  entries: readonly XpDelta[],
+): Promise<void> {
+  const applied = await services.db.leveling.applyXpBatch(
+    entries.map((entry) => ({
+      guildId: entry.guildId,
+      userId: entry.userId,
+      xp: entry.amount,
+      messageCount: entry.messageCount,
+      voiceMinutes: entry.voiceMinutes,
+      lastXpAt: new Date(entry.lastXpAt),
+    })),
+  );
+
+  const sources = new Map(
+    entries.map((entry) => [`${entry.guildId}:${entry.userId}`, entry]),
+  );
+  for (const row of applied) {
+    const entry = sources.get(`${row.guildId}:${row.userId}`);
+    if (!entry) continue;
+
+    const totalXp = Number(row.totalXp);
+    const { level } = levelForTotalXp(entry.config.levelFormula, totalXp);
+    if (level <= row.level) continue;
+
+    const advanced = await services.db.leveling.advanceLevel(
+      row.guildId,
+      row.userId,
+      level,
+    );
+    if (!advanced) continue;
+
+    const guild = services.client.guilds.cache.get(row.guildId) ?? null;
+    const member = guild
+      ? await guild.members.fetch(row.userId).catch(() => null)
+      : null;
+    if (member) await applyRewardRoles(services, entry.config, member, level);
+    if (guild) {
+      await announceLevelUp(
+        services,
+        entry.config,
+        guild,
+        row.userId,
+        entry.fallbackChannelId,
+        level,
+        totalXp,
+      );
+    }
+  }
+}
+
+function sink(services: ModuleServices): DeltaSink<XpDelta> {
+  xpSink ??= createDeltaSink<XpDelta>({
+    label: "leveling",
+    keyOf: (entry) => `${entry.guildId}:${entry.userId}`,
+    merge: (current, next) => ({
+      ...next,
+      amount: current.amount + next.amount,
+      messageCount: current.messageCount + next.messageCount,
+      voiceMinutes: current.voiceMinutes + next.voiceMinutes,
+      lastXpAt: Math.max(current.lastXpAt, next.lastXpAt),
+    }),
+    apply: (entries) => applyXpDeltas(services, entries),
+    logger: services.observability.logger,
+  });
+  return xpSink;
+}
+
+export function grantXp(
   services: ModuleServices,
   config: LevelingConfig,
   input: GrantXpInput,
-): Promise<void> {
+): void {
   if (input.amount <= 0) return;
+  sink(services).add({
+    guildId: input.guildId,
+    userId: input.userId,
+    amount: input.amount,
+    messageCount: input.messageCount ?? 0,
+    voiceMinutes: input.voiceMinutes ?? 0,
+    lastXpAt: (input.lastXpAt ?? new Date()).getTime(),
+    fallbackChannelId: input.fallbackChannelId ?? null,
+    config,
+  });
+}
 
-  const user = await services.helpers.leveling.addXp(
-    input.guildId,
-    input.userId,
-    {
-      xp: input.amount,
-      totalXp: input.amount,
-      messageCount: input.messageCount,
-      voiceMinutes: input.voiceMinutes,
-      lastXpAt: input.lastXpAt,
-    },
-  );
-
-  const totalXp = Number(user.totalXp);
-  const { level } = levelForTotalXp(config.levelFormula, totalXp);
-  if (level <= user.level) return;
-
-  const advanced = await services.helpers.leveling.advanceLevel(
-    input.guildId,
-    input.userId,
-    level,
-  );
-  if (!advanced) return;
-
-  const member =
-    input.member ??
-    (input.guild
-      ? await input.guild.members.fetch(input.userId).catch(() => null)
-      : null);
-
-  if (member) {
-    await applyRewardRoles(services, config, member, level);
-  }
-
-  const guild = input.guild ?? member?.guild ?? null;
-  if (guild) {
-    await announceLevelUp(services, config, guild, input, level, totalXp);
-  }
+export async function stopXpSink(): Promise<void> {
+  const current = xpSink;
+  xpSink = null;
+  await current?.stop();
 }
 
 export async function grantVoiceXp(
@@ -192,7 +252,7 @@ export async function grantVoiceXp(
     Math.round(config.voiceXpPerMinute * minutes * config.globalMultiplier),
   );
 
-  await grantXp(services, config, {
+  grantXp(services, config, {
     guildId: guild.id,
     userId: member.id,
     amount,

@@ -1,10 +1,15 @@
-import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
+import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
-import { getCaseLink, getReason, resolveModerationTarget } from "../helpers.js";
+import {
+  getCaseLink,
+  getReason,
+  recordCase,
+  resolveModerationTarget,
+} from "../helpers.js";
 
 export const softbanDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -41,49 +46,59 @@ export const softbanDef: CommandDefinition = {
       if (!resolved.ok) return;
 
       await guild.members.ban(target, { reason, deleteMessageSeconds: 86400 });
-
-      try {
-        await guild.bans.remove(target.id, `Softban: ${reason}`);
-      } catch (unbanError) {
-        await services.helpers.moderation
-          .create({
-            guildId: guild.id,
-            kind: "ban",
-            targetId: target.id,
-            moderatorId: interaction.user.id,
-            reason: `Softban (unban failed): ${reason}`,
-            ...getCaseLink(interaction),
-            metadata: { softbanUnbanFailed: true },
-          })
-          .catch(() => undefined);
-
-        await replyError(
-          interaction,
-          "Partial softban",
-          `${target.tag} (\`${target.id}\`) was banned, but the automatic unban failed: ${errorMessage(unbanError)}`,
-        );
-        return;
-      }
-
-      await services.helpers.moderation.create({
-        guildId: guild.id,
-        kind: "softban",
-        targetId: target.id,
-        moderatorId: interaction.user.id,
-        reason,
-        ...getCaseLink(interaction),
-      });
-
-      await interaction.reply(
-        ephemeralCard(
-          makeSuccessCard("Softbanned", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Reason**\n${reason}`,
-          ]),
-        ),
-      );
     } catch (e) {
       await replyError(interaction, "Softban failed", errorMessage(e));
+      return;
     }
+
+    let unbanError: unknown = null;
+    try {
+      await guild.bans.remove(target.id, `Softban: ${reason}`);
+    } catch (error) {
+      unbanError = error;
+    }
+
+    const recorded = await recordCase(services, {
+      guildId: guild.id,
+      kind: unbanError === null ? "softban" : "ban",
+      targetId: target.id,
+      moderatorId: interaction.user.id,
+      reason:
+        unbanError === null ? reason : `Softban (unban failed): ${reason}`,
+      ...getCaseLink(interaction),
+      ...(unbanError === null
+        ? {}
+        : { metadata: { softbanUnbanFailed: true } }),
+    });
+
+    if (unbanError !== null) {
+      const caseNote = recorded.ok ? "" : " The case was not recorded.";
+      await replyError(
+        interaction,
+        "Partial softban",
+        `${target.tag} was banned, but the automatic unban failed.${caseNote}`,
+      );
+      return;
+    }
+
+    await interaction.reply(
+      ephemeralCard(
+        makeSuccessCard("Member softbanned", [
+          {
+            rows: [
+              { label: "User", value: target.tag },
+              { label: "Reason", value: reason },
+              ...(recorded.ok
+                ? []
+                : [{ label: "Case", value: "Not recorded" }]),
+            ],
+          },
+        ], {
+          footer: recorded.ok
+            ? undefined
+            : "Check the bot logs for the case write error",
+        }),
+      ),
+    );
   },
 };

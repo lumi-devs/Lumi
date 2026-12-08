@@ -1,5 +1,5 @@
-import { isSnowflake } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { errorMessage, isSnowflake } from "@lumi/module-kit";
 import {
   type CardReply,
   makeErrorCard,
@@ -8,8 +8,6 @@ import {
 } from "@lumi/ui";
 import type {
   APIInteractionDataResolvedChannel,
-  APIInteractionGuildMember,
-  ButtonInteraction,
   Channel,
   ChatInputCommandInteraction,
   Guild,
@@ -24,6 +22,10 @@ import { replyError } from "../../shared/replies.js";
 import { botMember } from "../../shared/roles.js";
 import type { ModerationConfig } from "./config.js";
 
+export type ModerationTextChannel = GuildTextBasedChannel & {
+  permissionOverwrites: GuildChannel["permissionOverwrites"];
+};
+
 export function isTextGuildChannel(
   channel:
     | Channel
@@ -31,9 +33,7 @@ export function isTextGuildChannel(
     | APIInteractionDataResolvedChannel
     | null
     | undefined,
-): channel is GuildTextBasedChannel & {
-  permissionOverwrites: GuildChannel["permissionOverwrites"];
-} {
+): channel is ModerationTextChannel {
   return Boolean(
     channel &&
     "isTextBased" in channel &&
@@ -43,15 +43,27 @@ export function isTextGuildChannel(
   );
 }
 
+const UserMentionPattern = /<@!?(\d{17,20})>/g;
+
+export function parseUserIds(raw: string): string[] {
+  const ids = new Set<string>();
+  for (const match of raw.matchAll(UserMentionPattern)) {
+    const id = match[1];
+    if (id) ids.add(id);
+  }
+  for (const token of raw.split(/[\s,]+/)) {
+    if (isSnowflake(token)) ids.add(token);
+  }
+  return [...ids];
+}
+
 export async function getTargets(
   interaction: ChatInputCommandInteraction,
   maxTargets: number,
 ): Promise<User[]> {
   const single = interaction.options.getUser("user");
   const extra = interaction.options.getString("users");
-  const ids = new Set(
-    extra ? extra.split(/\s+/).filter((s) => isSnowflake(s)) : [],
-  );
+  const ids = new Set(extra ? parseUserIds(extra) : []);
   if (single) ids.add(single.id);
 
   const targetIds = [...ids].slice(0, maxTargets);
@@ -148,57 +160,51 @@ export function actionCard(
   failures: number,
   total: number,
 ): CardReply {
-  if (failures === 0) return makeSuccessCard(title, lines);
-  if (failures >= total) return makeErrorCard(title, lines);
-  return makeWarningCard(title, lines);
+  const body =
+    total > 0
+      ? [`**${total - failures} of ${total} succeeded**`, ...lines]
+      : lines;
+  if (failures === 0) return makeSuccessCard(title, body);
+  if (failures >= total) return makeErrorCard(title, body);
+  return makeWarningCard(title, body);
 }
 
-type AnyMember = GuildMember | APIInteractionGuildMember | null | undefined;
+export type ModerationCaseRecordInput = Parameters<
+  ModuleServices["db"]["moderation"]["create"]
+>[0];
 
-function roleIdsOf(member: AnyMember): string[] {
-  if (!member) return [];
-  const roles: unknown = member.roles;
-  if (Array.isArray(roles)) {
-    return roles.filter((role): role is string => typeof role === "string");
-  }
-  const cache = (roles as { cache?: Map<string, unknown> } | undefined)?.cache;
-  return cache ? [...cache.keys()] : [];
+export interface CaseRecordResult {
+  readonly ok: boolean;
+  readonly error?: string;
 }
 
-/** Checks whether the interaction user holds the requested moderation permit. */
-export async function canRunModPermit(
-  interaction: ChatInputCommandInteraction | ButtonInteraction,
+export async function recordCase(
   services: ModuleServices,
-  permitNode: string,
-): Promise<boolean> {
-  const guildId = interaction.guildId;
-  if (!guildId) return false;
-  try {
-    const enforcePermits =
-      (await services.config?.get(guildId, "enforcePermits")) === true;
-    const result = await services.permits.explainPermit(
-      {
-        guildId,
-        userId: interaction.user.id,
-        roleIds: roleIdsOf(interaction.member),
-        channelId: interaction.channelId,
-        guildOwnerId: interaction.guild?.ownerId,
-        permitNode,
-        ...(enforcePermits ? { managerBypass: false } : {}),
-      },
-      services.client,
-    );
-    return result?.allowed === true;
-  } catch (error) {
-    services.observability?.logger?.warn?.("[mod] permit check failed", {
-      guildId,
-      userId: interaction.user.id,
-      permitNode,
-      error,
-    });
-    return false;
+  input: ModerationCaseRecordInput,
+): Promise<CaseRecordResult> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await services.db.moderation.create(input);
+      return { ok: true };
+    } catch (error) {
+      lastError = error;
+    }
   }
+  const message = errorMessage(lastError);
+  services.observability.logger.error("[mod] case insert failed", {
+    guildId: input.guildId,
+    kind: input.kind,
+    targetId: input.targetId,
+    error: message,
+  });
+  return { ok: false, error: message };
 }
+
+export function caseNotRecordedNote(result: CaseRecordResult): string {
+  return result.ok ? "" : " — action succeeded, case not recorded";
+}
+
 
 export type BotHierarchyCheck =
   "manageable" | "kickable" | "bannable" | "moderatable";
@@ -357,7 +363,7 @@ export interface ApplyQuarantineOptions {
 }
 
 export type ApplyQuarantineResult =
-  | { ok: true; oldRoles: string[] }
+  | { ok: true; oldRoles: string[]; caseRecorded: boolean; caseError?: string }
   | { ok: false; reason: "already_quarantined" };
 
 /** Quarantines a member while preserving managed, booster, and bot-unmanageable roles. */
@@ -375,7 +381,7 @@ export async function applyQuarantine(
     metadata,
   } = options;
 
-  const existing = await services.helpers.moderation.findActive(
+  const existing = await services.db.moderation.findActive(
     guild.id,
     "quarantine",
     member.id,
@@ -405,7 +411,7 @@ export async function applyQuarantine(
   const targetRoles = [...new Set([quarantineRole.id, ...preservedRoles])];
   await member.roles.set(targetRoles, reason);
 
-  await services.helpers.moderation.create({
+  const recorded = await recordCase(services, {
     guildId: guild.id,
     kind: "quarantine",
     targetId: member.id,
@@ -415,9 +421,14 @@ export async function applyQuarantine(
     metadata: { ...metadata, oldRoles },
   });
 
-  await services.helpers.cache
+  await services.db.cache
     .setString(quarantineCacheKey(guild.id, member.id), "true")
     .catch(() => undefined);
 
-  return { ok: true, oldRoles };
+  return {
+    ok: true,
+    oldRoles,
+    caseRecorded: recorded.ok,
+    ...(recorded.ok ? {} : { caseError: recorded.error }),
+  };
 }

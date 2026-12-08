@@ -4,8 +4,10 @@ import { AutoroleModuleName, getAutoroleConfig } from "./config.js";
 import {
   choosePendingAssignAt,
   mergePendingRoleIds,
+  nextRetryAt,
   resolveAssignAt,
   selectRolesToAssign,
+  shouldDropPending,
 } from "./logic.js";
 
 export interface PendingAutorole {
@@ -14,6 +16,8 @@ export interface PendingAutorole {
   readonly userId: string;
   readonly roleIds: readonly string[];
   readonly assignAt: Date;
+  readonly nextAttemptAt: Date;
+  readonly attempts: number;
 }
 
 export interface EnqueueAutoroleInput {
@@ -24,6 +28,8 @@ export interface EnqueueAutoroleInput {
   readonly nowMs?: number;
 }
 
+const PausedRetryMs = 3_600_000;
+
 export async function enqueueAutorole(
   services: ModuleServices,
   input: EnqueueAutoroleInput,
@@ -31,24 +37,23 @@ export async function enqueueAutorole(
   if (input.roleIds.length === 0) return null;
   const nowMs = input.nowMs ?? Date.now();
   const assignAt = resolveAssignAt(nowMs, input.delaySeconds);
-  const existing = await services.helpers.roles.autorole.findByUser(
+  const existing = await services.db.roles.autorole.findByUser(
     input.guildId,
     input.userId,
   );
+  const roleIds = existing
+    ? mergePendingRoleIds(existing.roleIds ?? [], input.roleIds)
+    : [...new Set(input.roleIds)];
+  const mergedAssignAt = existing
+    ? choosePendingAssignAt(new Date(existing.assignAt), assignAt)
+    : assignAt;
 
-  if (existing) {
-    const roleIds = mergePendingRoleIds(existing.roleIds ?? [], input.roleIds);
-    return services.helpers.roles.autorole.updatePending(existing.id, {
-      roleIds,
-      assignAt: choosePendingAssignAt(new Date(existing.assignAt), assignAt),
-    });
-  }
-
-  return services.helpers.roles.autorole.createPending({
+  return services.db.roles.autorole.upsertPending({
     guildId: input.guildId,
     userId: input.userId,
-    roleIds: [...new Set(input.roleIds)],
-    assignAt,
+    roleIds,
+    assignAt: mergedAssignAt,
+    nextAttemptAt: mergedAssignAt,
   });
 }
 
@@ -56,7 +61,7 @@ export async function countPendingAutoroles(
   services: ModuleServices,
   guildId: string,
 ): Promise<number> {
-  return services.helpers.roles.autorole.count(guildId);
+  return services.db.roles.autorole.count(guildId);
 }
 
 export async function cancelPendingAutoroles(
@@ -64,7 +69,15 @@ export async function cancelPendingAutoroles(
   guildId: string,
   userId?: string,
 ): Promise<number> {
-  return services.helpers.roles.autorole.cancel(guildId, userId);
+  return services.db.roles.autorole.cancel(guildId, userId);
+}
+
+export async function releasePendingAutoroles(
+  services: ModuleServices,
+  guildId: string,
+  nowMs = Date.now(),
+): Promise<void> {
+  await services.db.roles.autorole.release(guildId, new Date(nowMs));
 }
 
 export interface ProcessAutoroleOptions {
@@ -86,7 +99,7 @@ export async function processPendingAutoroles(
 ): Promise<ProcessAutoroleResult> {
   const nowMs = options.nowMs ?? Date.now();
   const pending: PendingAutorole[] =
-    await services.helpers.roles.autorole.listDue(nowMs, options.limit ?? 200, {
+    await services.db.roles.autorole.listDue(nowMs, options.limit ?? 200, {
       guildId: options.guildId,
       userId: options.userId,
     });
@@ -95,27 +108,29 @@ export async function processPendingAutoroles(
   let failed = 0;
   for (const row of pending) {
     if (!services.modules.isEnabled(row.guildId, AutoroleModuleName)) {
+      await services.db.roles.autorole.deletePending(row.id);
       continue;
     }
 
     const guild = services.client.guilds.cache.get(row.guildId);
     if (!guild) {
-      await services.helpers.roles.autorole.deletePending(row.id);
+      await services.db.roles.autorole.deletePending(row.id);
       failed += 1;
       continue;
     }
 
     const config = await getAutoroleConfig(services, row.guildId);
-    if (!config.enabled) {
-      continue;
-    }
     if (config.paused && options.force !== true) {
+      await services.db.roles.autorole.defer(
+        row.id,
+        new Date(nowMs + PausedRetryMs),
+      );
       continue;
     }
 
     const member = await fetchMember(guild, row.userId);
     if (!member) {
-      await services.helpers.roles.autorole.deletePending(row.id);
+      await services.db.roles.autorole.deletePending(row.id);
       failed += 1;
       continue;
     }
@@ -124,7 +139,7 @@ export async function processPendingAutoroles(
       ...member.roles.cache.keys(),
     ]);
     if (roleIds.length === 0) {
-      await services.helpers.roles.autorole.deletePending(row.id);
+      await services.db.roles.autorole.deletePending(row.id);
       continue;
     }
 
@@ -136,11 +151,30 @@ export async function processPendingAutoroles(
       "Autorole",
     );
     if (result.failed.length === 0) {
-      await services.helpers.roles.autorole.deletePending(row.id);
+      await services.db.roles.autorole.deletePending(row.id);
       processed += 1;
-    } else {
-      failed += 1;
+      continue;
     }
+
+    const attempts = row.attempts + 1;
+    failed += 1;
+    if (shouldDropPending(attempts)) {
+      await services.db.roles.autorole.deletePending(row.id);
+      services.observability.logger.warn(
+        "[autorole] dropped a pending assignment after repeated failures",
+        {
+          guildId: row.guildId,
+          userId: row.userId,
+          roleIds: result.failed,
+          attempts,
+        },
+      );
+      continue;
+    }
+    await services.db.roles.autorole.recordAttempt(row.id, {
+      attempts,
+      nextAttemptAt: nextRetryAt(nowMs, attempts),
+    });
   }
 
   return { processed, failed };

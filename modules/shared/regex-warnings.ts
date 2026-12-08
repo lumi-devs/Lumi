@@ -1,5 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { invalidRegexPatterns } from "./regex.js";
+import { invalidRegexPatterns } from "@lumi/module-kit";
 
 const warned = new Set<string>();
 const MaxWarnings = 500;

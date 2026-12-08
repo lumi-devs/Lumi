@@ -5,11 +5,9 @@ export const ModuleName = "reminders";
 export const ConfigKey = "reminders";
 
 export const ReminderConfigSchema = z.object({
-  enabled: z.boolean().default(true),
   maxPerUser: z.number().int().min(1).max(100).default(25),
   dmFallback: z.boolean().default(true),
   fallbackChannelId: z.string().nullable().optional(),
-  retentionDays: z.number().int().min(1).max(365).default(30),
   allowRecurring: z.boolean().default(false),
 });
 

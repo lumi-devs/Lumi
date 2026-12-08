@@ -1,4 +1,4 @@
-import { requireGuildId as extractGuildId } from "@lumi/foundation";
+import { requireGuildId as extractGuildId } from "@lumi/module-kit";
 import type { Guild } from "discord.js";
 import { type ReplyTarget, replyError } from "./replies.js";
 

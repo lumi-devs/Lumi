@@ -1,5 +1,5 @@
+import { compileSafeRegex, safeRegexTest } from "@lumi/module-kit";
 import { describe, expect, it } from "vitest";
-import { compileSafeRegex, safeRegexTest } from "../../../shared/regex.js";
 
 describe("ticket auto-tag regex safety", () => {
   it("blocks catastrophic auto-tag patterns", () => {

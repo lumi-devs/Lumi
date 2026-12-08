@@ -1,16 +1,18 @@
 import {
   type CardReply,
+  type CardRow,
+  type CardSection,
+  confirmCard,
   createActionButton,
   createChannelSelectMenu,
   createStringSelectMenu,
-  makeCard,
-  makeWarningCard,
   row,
+  settingsCard,
 } from "@lumi/ui";
 import { ButtonStyle, ChannelType, type Guild } from "discord.js";
 import { TempVcIds } from "./ids.js";
 import type { TempVcConfig, TempVcGenerator } from "./panel.js";
-import { limitLabel } from "./ui.js";
+import { bitrateLabel, limitLabel } from "./ui.js";
 
 const clip = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -26,43 +28,49 @@ function generatorName(
   );
 }
 
-function generatorLines(
-  generators: TempVcGenerator[],
-  config: TempVcConfig,
-): string[] {
-  return generators.slice(0, 20).map((generator) => {
-    const template = generator.templateName ?? config.templateName;
-    const limit = generator.userLimit ?? config.defaultUserLimit;
-    return `• <#${generator.channelId}> · ${code(template)} · Limit ${limitLabel(limit)}`;
-  });
-}
-
 export function adminPanelCard(
   guild: Guild | null,
   config: TempVcConfig,
   notice?: string,
 ): CardReply {
   const generators = config.generators;
-  const body: string[] = [];
-  if (notice) body.push(notice);
-  body.push(
-    generators.length === 0
-      ? "No generator channels are configured yet."
-      : `**${generators.length}** generator${generators.length === 1 ? "" : "s"} configured.`,
-  );
-  if (generators.length > 0) {
-    body.push(...generatorLines(generators, config));
-    if (generators.length > 20) {
-      body.push(`-# ...and ${generators.length - 20} more generator(s).`);
+  const rows: (string | CardRow)[] = [];
+  if (notice) rows.push(notice);
+  const maxVisible = notice ? 3 : 4;
+  if (generators.length === 0) {
+    rows.push(
+      "No generator channels yet. Pick a voice channel below to add one.",
+    );
+  } else {
+    for (const generator of generators.slice(0, maxVisible)) {
+      const template = generator.templateName ?? config.templateName;
+      const limit = generator.userLimit ?? config.defaultUserLimit;
+      rows.push({
+        label: clip(generatorName(guild, generator), 80),
+        value: `<#${generator.channelId}> · ${code(template)} · limit ${limitLabel(limit)}`,
+      });
+    }
+    if (generators.length > maxVisible) {
+      rows.push(`-# ${generators.length - maxVisible} more not shown.`);
     }
   }
-  body.push(
-    `**Category** ${config.categoryId ? `<#${config.categoryId}>` : "Not set"}`,
-    `**Default Template** ${code(config.templateName)}`,
-    `**Default Limit** ${limitLabel(config.defaultUserLimit)}`,
-  );
 
-  const actionRows = [
+  const sections: CardSection[] = [
+    { label: "Generators", rows },
+    {
+      label: "Defaults",
+      rows: [
+        {
+          label: "Category",
+          value: config.categoryId ? `<#${config.categoryId}>` : "Not set",
+        },
+        { label: "Name template", value: code(config.templateName) },
+        { label: "User limit", value: limitLabel(config.defaultUserLimit) },
+      ],
+    },
+  ];
+
+  const actions = [
     row(
       createChannelSelectMenu({
         customId: TempVcIds.adminAdd,
@@ -75,7 +83,7 @@ export function adminPanelCard(
   ];
 
   if (generators.length > 0) {
-    actionRows.push(
+    actions.push(
       row(
         createStringSelectMenu({
           customId: TempVcIds.adminPick,
@@ -84,7 +92,7 @@ export function adminPanelCard(
             label: clip(generatorName(guild, generator), 100),
             value: generator.channelId,
             description: clip(
-              `Template ${generator.templateName ?? config.templateName} · Limit ${limitLabel(generator.userLimit ?? config.defaultUserLimit)}`,
+              `Template ${generator.templateName ?? config.templateName} · limit ${limitLabel(generator.userLimit ?? config.defaultUserLimit)}`,
               100,
             ),
           })),
@@ -93,24 +101,27 @@ export function adminPanelCard(
     );
   }
 
-  actionRows.push(
+  actions.push(
     row(
       createActionButton({
         customId: TempVcIds.adminConfig,
-        label: "Module Settings",
+        label: "Module settings",
         emoji: "⚙️",
         style: ButtonStyle.Secondary,
       }),
     ),
   );
 
-  return makeCard(undefined, "🔊 Temp VC Generators", body, {
-    subtitle: "Join-to-create voice channel management",
-    breadcrumbs: ["Temp VC", "Admin"],
-    footer: "Members joining a generator receive their own temporary channel",
-    separatorAboveActionRows: true,
-    actionRows,
-  });
+  return settingsCard(
+    "🔊 Temp VC generators",
+    "Join-to-create voice channels",
+    sections,
+    actions,
+    {
+      breadcrumbs: ["Temp VC", "Admin"],
+      footer: `${generators.length} generator${generators.length === 1 ? "" : "s"}`,
+    },
+  );
 }
 
 export function generatorManageCard(
@@ -122,20 +133,23 @@ export function generatorManageCard(
   const name = generatorName(guild, generator);
   const template = generator.templateName ?? config.templateName;
   const limit = generator.userLimit ?? config.defaultUserLimit;
-  const body = [
-    notice ?? `**Generator** <#${generator.channelId}>`,
-    `**Channel Name** ${clip(name, 100)}`,
-    `**Name Template** ${code(template)}`,
-    `**User Limit** ${limitLabel(limit)}`,
-    `**Category** ${config.categoryId ? `<#${config.categoryId}>` : "Not set"}`,
-  ].filter(Boolean);
+  const rows: (string | CardRow)[] = [];
+  if (notice) rows.push(notice);
+  rows.push(
+    { label: "Channel", value: `<#${generator.channelId}>` },
+    { label: "Name template", value: code(template) },
+    { label: "User limit", value: limitLabel(limit) },
+    {
+      label: "Category",
+      value: config.categoryId ? `<#${config.categoryId}>` : "Not set",
+    },
+  );
 
-  return makeCard(undefined, `🔊 ${clip(name, 80)}`, body, {
-    subtitle: "Generator settings",
-    breadcrumbs: ["Temp VC", "Admin", clip(name, 60)],
-    footer: "Settings apply to channels created from this generator",
-    separatorAboveActionRows: true,
-    actionRows: [
+  return settingsCard(
+    `🔊 ${clip(name, 80)}`,
+    "Generator settings",
+    [{ rows }],
+    [
       row(
         createActionButton({
           customId: TempVcIds.adminRename(generator.channelId),
@@ -145,7 +159,7 @@ export function generatorManageCard(
         }),
         createActionButton({
           customId: TempVcIds.adminLimit(generator.channelId),
-          label: "Set Limit",
+          label: "Set limit",
           emoji: "🔢",
           style: ButtonStyle.Secondary,
         }),
@@ -162,7 +176,11 @@ export function generatorManageCard(
         }),
       ),
     ],
-  });
+    {
+      breadcrumbs: ["Temp VC", "Admin", clip(name, 60)],
+      footer: "Settings apply to channels created here",
+    },
+  );
 }
 
 export function generatorRemoveCard(
@@ -170,79 +188,68 @@ export function generatorRemoveCard(
   generator: TempVcGenerator,
 ): CardReply {
   const name = generatorName(guild, generator);
-  return makeWarningCard(
-    "Remove Generator",
+  return confirmCard(
+    "Remove generator",
     [
-      `Stop using **${clip(name, 80)}** as a generator?`,
-      "The voice channel itself is not deleted. Existing temporary channels are unaffected.",
+      `You are about to stop using **${clip(name, 80)}** as a generator.`,
+      "The voice channel is not deleted. Existing temporary channels stay.",
     ],
     {
-      breadcrumbs: ["Temp VC", "Admin", clip(name, 60), "Remove"],
-      separatorAboveActionRows: true,
-      actionRows: [
-        row(
-          createActionButton({
-            customId: TempVcIds.adminRemoveConfirm(generator.channelId),
-            label: "Remove Generator",
-            emoji: "🗑️",
-            style: ButtonStyle.Danger,
-          }),
-          createActionButton({
-            customId: TempVcIds.adminRemoveCancel(generator.channelId),
-            label: "Cancel",
-            style: ButtonStyle.Secondary,
-          }),
-        ),
-      ],
+      confirmId: TempVcIds.adminRemoveConfirm(generator.channelId),
+      cancelId: TempVcIds.adminRemoveCancel(generator.channelId),
+      confirmLabel: "Remove generator",
+      cancelLabel: "Cancel",
+      danger: true,
+      footer: "Join-to-create stops for this channel",
     },
   );
 }
 
 const configEditOptions = [
   {
-    label: "Name Template",
+    label: "Name template",
     value: "templateName",
     emoji: "✏️",
     description: "Use {user} for the member's display name",
   },
   {
-    label: "Default User Limit",
+    label: "Default user limit",
     value: "defaultUserLimit",
     emoji: "🔢",
     description: "0 means unlimited",
   },
   {
-    label: "Default Bitrate",
+    label: "Default bitrate",
     value: "defaultBitrate",
     emoji: "🎚️",
     description: "8000 to 384000 bps",
   },
   {
-    label: "Max Channels",
+    label: "Max channels",
     value: "maxChannels",
     emoji: "📚",
     description: "Guild-wide temporary channel cap",
   },
   {
-    label: "Max Per User",
+    label: "Max per user",
     value: "maxPerUser",
     emoji: "👤",
     description: "Channels one member may own",
   },
   {
-    label: "Empty Timeout",
+    label: "Empty timeout",
     value: "emptyTimeoutMs",
     emoji: "⏱️",
     description: "Milliseconds before an empty channel is deleted",
   },
   {
-    label: "Create Cooldown",
+    label: "Create cooldown",
     value: "createCooldownMs",
     emoji: "⏳",
     description: "Milliseconds between channel creations (0 = off)",
   },
   {
-    label: "Delete On Owner Leave",
+    label: "Delete on owner leave",
     value: "ownerLeaveDelete",
     emoji: "🚪",
     description: "Delete the channel when its owner disconnects",
@@ -253,25 +260,48 @@ export function configPanelCard(
   config: TempVcConfig,
   notice?: string,
 ): CardReply {
-  const body = [
-    notice ?? "Configure defaults for temporary voice channels.",
-    `**Category** ${config.categoryId ? `<#${config.categoryId}>` : "Not set"}`,
-    `**Name Template** ${code(config.templateName)}`,
-    `**Default Bitrate** ${config.defaultBitrate} bps`,
-    `**Default User Limit** ${limitLabel(config.defaultUserLimit)}`,
-    `**Max Channels** ${config.maxChannels}`,
-    `**Max Per User** ${config.maxPerUser}`,
-    `**Empty Timeout** ${Math.round(config.emptyTimeoutMs / 1000)}s`,
-    `**Create Cooldown** ${Math.round(config.createCooldownMs / 1000)}s`,
-    `**Delete On Owner Leave** ${config.ownerLeaveDelete ? "Enabled" : "Disabled"}`,
-  ].filter(Boolean);
+  const rows: (string | CardRow)[] = [];
+  if (notice) rows.push(notice);
+  const sections: CardSection[] = [
+    {
+      label: "Defaults",
+      rows: [
+        ...rows,
+        {
+          label: "Category",
+          value: config.categoryId ? `<#${config.categoryId}>` : "Not set",
+        },
+        { label: "Name template", value: code(config.templateName) },
+        { label: "Default limit", value: limitLabel(config.defaultUserLimit) },
+        { label: "Default bitrate", value: bitrateLabel(config.defaultBitrate) },
+      ],
+    },
+    {
+      label: "Limits",
+      rows: [
+        { label: "Max channels", value: String(config.maxChannels) },
+        { label: "Max per user", value: String(config.maxPerUser) },
+        {
+          label: "Empty timeout",
+          value: `${Math.round(config.emptyTimeoutMs / 1000)}s`,
+        },
+        {
+          label: "Create cooldown",
+          value: `${Math.round(config.createCooldownMs / 1000)}s`,
+        },
+        {
+          label: "Delete on owner leave",
+          value: config.ownerLeaveDelete ? "On" : "Off",
+        },
+      ],
+    },
+  ];
 
-  return makeCard(undefined, "⚙️ Temp VC Settings", body, {
-    subtitle: "Module defaults",
-    breadcrumbs: ["Temp VC", "Admin", "Settings"],
-    footer: "Per-generator templates and limits override these defaults",
-    separatorAboveActionRows: true,
-    actionRows: [
+  return settingsCard(
+    "⚙️ Temp VC settings",
+    "Defaults for new temporary channels",
+    sections,
+    [
       row(
         createChannelSelectMenu({
           customId: TempVcIds.cfgCategory,
@@ -296,5 +326,9 @@ export function configPanelCard(
         }),
       ),
     ],
-  });
+    {
+      breadcrumbs: ["Temp VC", "Admin", "Settings"],
+      footer: "Per-generator settings override these defaults",
+    },
+  );
 }

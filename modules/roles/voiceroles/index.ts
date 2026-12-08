@@ -5,11 +5,13 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
   ephemeralCard,
+  makeEmptyCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
+  settingsCard,
 } from "@lumi/ui";
 import {
   ChannelType,
@@ -18,32 +20,36 @@ import {
   SlashCommandBuilder,
   type VoiceState,
 } from "discord.js";
+import { formatDuration } from "../../shared/duration.js";
 import {
   botMember,
   canManageGuildRole,
-  canManageRolesCommand,
   resolveActorMember,
   roleMentions,
 } from "../../shared/roles.js";
+import { countLabel } from "../../shared/ui-text.js";
 import {
   clearConfigCache,
   getVoiceRolesConfig,
   VoiceRolesConfigSchema,
 } from "./config.js";
 import {
-  deleteVoiceRoleMapping,
   getVoiceRoleMapping,
+  listGuildVoiceSessions,
   listVoiceRoleMappings,
   setVoiceRoleEnabled,
   upsertVoiceRoleMapping,
 } from "./store.js";
 import {
   clearGraceExpiryTimers,
+  deleteVoiceRoleMapping,
   expireVoiceGraceSessions,
   handleVoiceStateUpdate,
+  reconcileVoiceSessions,
 } from "./voice.js";
 
 const PermitNode = "roles.voiceroles";
+const SessionCountLimit = 1_000;
 
 const voiceRolesCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -126,18 +132,31 @@ const voiceRolesCommand: CommandDefinition = {
     if (!guild) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Server Only", "Voice roles run per server."),
+          makeErrorCard("Server only", [
+            { label: "Why", value: "Voice roles works per server." },
+            { label: "Next", value: "Run `/voiceroles list` inside a server." },
+          ]),
         ),
       );
       return;
     }
-    if (!(await canManageRolesCommand(interaction, services, PermitNode))) {
+    if (
+      !(await hasPermitAccess(
+        services,
+        permitActorFromInteraction(interaction),
+        PermitNode,
+        { memberPermissions: interaction.memberPermissions ?? null },
+      ))
+    ) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Missing Permission",
-            "You need **Manage Server** or the `roles.voiceroles` permit.",
-          ),
+          makeErrorCard("You cannot manage voice roles", [
+            {
+              label: "Why",
+              value: "You need **Manage Server** or the `roles.voiceroles` permit.",
+            },
+            { label: "Next", value: "Ask an admin for access." },
+          ]),
         ),
       );
       return;
@@ -155,7 +174,13 @@ const voiceRolesCommand: CommandDefinition = {
       if (!guildRole) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Role Not Found", "That role is not in this server."),
+            makeErrorCard("Role not found", [
+              {
+                label: "Why",
+                value: "That role is not in this server.",
+              },
+              { label: "Next", value: "Pick a role from this server." },
+            ]),
           ),
         );
         return;
@@ -169,7 +194,15 @@ const voiceRolesCommand: CommandDefinition = {
       const hierarchy = canManageGuildRole(guild, bot, actor, guildRole);
       if (!hierarchy.allowed) {
         await interaction.reply(
-          ephemeralCard(makeErrorCard("Cannot Manage Role", hierarchy.reason)),
+          ephemeralCard(
+            makeErrorCard("Cannot manage that role", [
+              { label: "Why", value: hierarchy.reason },
+              {
+                label: "Next",
+                value: "Pick a role below both my highest role and yours.",
+              },
+            ]),
+          ),
         );
         return;
       }
@@ -184,11 +217,19 @@ const voiceRolesCommand: CommandDefinition = {
       });
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Voice Role Saved", [
-            `**Channel**\n<#${channel.id}>`,
-            `**Role**\n<@&${role.id}>`,
-            `**Category**\n${category ? `<#${category.id}>` : "None"}`,
-            `**Grace**\n${grace ?? config.defaultGraceSeconds}s`,
+          makeSuccessCard("Voice role saved", [
+            { label: "Channel", value: `<#${channel.id}>` },
+            { label: "Role", value: `<@&${role.id}>` },
+            {
+              label: "Grace",
+              value:
+                (grace ?? config.defaultGraceSeconds) > 0
+                  ? formatDuration((grace ?? config.defaultGraceSeconds) * 1000)
+                  : "Removed immediately on leave",
+            },
+            ...(category
+              ? [{ label: "Category", value: `<#${category.id}>` }]
+              : []),
           ]),
         ),
       );
@@ -205,14 +246,20 @@ const voiceRolesCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           removed
-            ? makeSuccessCard(
-                "Voice Role Removed",
-                `Removed the mapping for <#${channel.id}>.`,
-              )
-            : makeErrorCard(
-                "Not Mapped",
-                `<#${channel.id}> does not have a voice role mapping.`,
-              ),
+            ? makeSuccessCard("Voice role removed", [
+                { label: "Channel", value: `<#${channel.id}>` },
+                {
+                  label: "Effect",
+                  value: "Members in that channel lose the role.",
+                },
+              ])
+            : makeErrorCard("No mapping on that channel", [
+                { label: "Channel", value: `<#${channel.id}>` },
+                {
+                  label: "Next",
+                  value: "Run `/voiceroles list` to see the mapped channels.",
+                },
+              ]),
         ),
       );
       return;
@@ -228,10 +275,13 @@ const voiceRolesCommand: CommandDefinition = {
       if (!existing) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard(
-              "Not Mapped",
-              `<#${channel.id}> does not have a voice role mapping.`,
-            ),
+            makeErrorCard("No mapping on that channel", [
+              { label: "Channel", value: `<#${channel.id}>` },
+              {
+                label: "Next",
+                value: "Run `/voiceroles list` to see the mapped channels.",
+              },
+            ]),
           ),
         );
         return;
@@ -245,8 +295,17 @@ const voiceRolesCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeSuccessCard(
-            "Voice Role Toggled",
-            `Mapping for <#${channel.id}> is now **${updated?.enabled ? "enabled" : "disabled"}**.`,
+            updated?.enabled ? "Voice role turned on" : "Voice role turned off",
+            [
+              { label: "Channel", value: `<#${channel.id}>` },
+              { label: "Role", value: `<@&${existing.roleId}>` },
+              {
+                label: "Effect",
+                value: updated?.enabled
+                  ? "Members in the channel receive the role."
+                  : "Nobody is granted or stripped until you turn it back on.",
+              },
+            ],
           ),
         ),
       );
@@ -257,28 +316,82 @@ const voiceRolesCommand: CommandDefinition = {
     if (mappings.length === 0) {
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard(
-            "🔊 Voice Roles",
-            "No voice role mappings are configured. Use `/voiceroles add`.",
+          makeEmptyCard(
+            "No voice roles yet",
+            "No channel is mapped to a role.",
+            "Add one with `/voiceroles add`.",
           ),
         ),
       );
       return;
     }
-    const lines = mappings.slice(0, 20).map((mapping) => {
-      const category = mapping.categoryId
-        ? ` · category <#${mapping.categoryId}>`
-        : "";
-      return `<#${mapping.channelId}> → ${roleMentions([mapping.roleId])} · ${mapping.enabled ? "Enabled" : "Disabled"} · grace ${mapping.graceSeconds}s${category}`;
-    });
+
+    const sessions = await listGuildVoiceSessions(
+      services,
+      guild.id,
+      SessionCountLimit,
+    ).catch(() => []);
+    const enabled = mappings.filter((mapping) => mapping.enabled).length;
+    const visible = mappings.slice(0, 5);
+    const graceLabel = (seconds: number) =>
+      seconds > 0 ? formatDuration(seconds * 1000) : "None";
+
     await interaction.reply(
       ephemeralCard(
-        makeInfoCard("🔊 Voice Roles", [
-          ...lines,
-          ...(mappings.length > lines.length
-            ? [`…and ${mappings.length - lines.length} more`]
-            : []),
-        ]),
+        settingsCard(
+          "Voice roles",
+          "Roles granted while a member sits in a voice channel · add one with `/voiceroles add`",
+          [
+            {
+              label: "Mappings",
+              rows: [
+                ...visible.map((mapping) => ({
+                  label: `<#${mapping.channelId}>`,
+                  value: [
+                    roleMentions([mapping.roleId]),
+                    mapping.enabled ? "On" : "Off",
+                    `grace ${graceLabel(mapping.graceSeconds)}`,
+                    ...(mapping.categoryId
+                      ? [`category <#${mapping.categoryId}>`]
+                      : []),
+                  ].join(" · "),
+                })),
+                ...(mappings.length > visible.length
+                  ? [`-# ${mappings.length - visible.length} more mappings.`]
+                  : []),
+              ],
+            },
+            {
+              label: "State",
+              rows: [
+                {
+                  label: "Mappings",
+                  value: `${mappings.length} total · ${enabled} on`,
+                },
+                {
+                  label: "Default grace",
+                  value: graceLabel(config.defaultGraceSeconds),
+                },
+                {
+                  label: "Tracked sessions",
+                  value:
+                    sessions.length >= SessionCountLimit
+                      ? `${SessionCountLimit}+ members`
+                      : countLabel(sessions.length, "member"),
+                },
+              ],
+            },
+          ],
+          [],
+          {
+            statusBadge: {
+              status: enabled > 0 ? "online" : "paused",
+              label: enabled > 0 ? "Active" : "All off",
+            },
+            thumbnailUrl: interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+            footer: "Reconciled every 10 minutes and on every voice state change.",
+          },
+        ),
       ),
     );
   },
@@ -328,14 +441,14 @@ const voiceRolesModule: ModuleDefinition = defineModule({
   config: VoiceRolesConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.roles.voiceRole.listSessionsForUser(
+      return services.db.roles.voiceRole.listSessionsForUser(
         guildId,
         userId,
       );
     },
     async deleteUserData(services, guildId, userId) {
       const result =
-        await services.helpers.roles.voiceRole.deleteSessionsForUser(
+        await services.db.roles.voiceRole.deleteSessionsForUser(
           guildId,
           userId,
         );
@@ -350,6 +463,13 @@ const voiceRolesModule: ModuleDefinition = defineModule({
       cron: "*/1 * * * *",
       async handler(services: ModuleServices) {
         await expireVoiceGraceSessions(services);
+      },
+    },
+    {
+      name: "reconcile",
+      cron: "*/10 * * * *",
+      async handler(services: ModuleServices) {
+        await reconcileVoiceSessions(services);
       },
     },
   ],

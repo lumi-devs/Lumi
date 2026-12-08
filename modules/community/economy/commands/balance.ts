@@ -1,9 +1,16 @@
 import type { CommandDefinition } from "@lumi/module-kit";
-import { AccentColors, ephemeralCard, makeCard } from "@lumi/ui";
-import { AttachmentBuilder, SlashCommandBuilder } from "discord.js";
+import {
+  ephemeralCard,
+  makeCard,
+  mediaCard,
+  type RenderedImage,
+  renderAttachment,
+  renderImage,
+} from "@lumi/ui";
+import { SlashCommandBuilder } from "discord.js";
 import type { BalanceCardData } from "../balanceCard.js";
 import { getEconomyConfig } from "../config.js";
-import { requireGuild } from "../format.js";
+import { formatMoney, requireGuild } from "../format.js";
 import { getOrCreateUser } from "../store.js";
 
 export const balanceDef: CommandDefinition = {
@@ -22,15 +29,28 @@ export const balanceDef: CommandDefinition = {
     const user = await getOrCreateUser(services, guild.id, target.id, config);
 
     const symbol = config.currencySymbol;
-    const title = `${symbol} ${target.username}`;
     const body = [
-      `**${symbol} Wallet** — ${user.balance}`,
-      `**🏦 Bank** — ${user.bankBalance}`,
-      `**📈 Total earned** — ${user.totalEarned}`,
-      `**📉 Total spent** — ${user.totalSpent}`,
+      {
+        label: "Balance",
+        rows: [
+          { label: "Wallet", value: formatMoney(symbol, user.balance) },
+          { label: "Bank", value: formatMoney(symbol, user.bankBalance) },
+          {
+            label: "Total",
+            value: formatMoney(symbol, user.balance + user.bankBalance),
+          },
+        ],
+      },
+      {
+        label: "Lifetime",
+        rows: [
+          { label: "Earned", value: formatMoney(symbol, user.totalEarned) },
+          { label: "Spent", value: formatMoney(symbol, user.totalSpent) },
+        ],
+      },
     ];
     const options = {
-      subtitle: `${config.currencyName} • ${target.tag}`,
+      subtitle: `${target.username} · ${config.currencyName}`,
       thumbnailUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
       footer: guild.name,
     };
@@ -46,11 +66,11 @@ export const balanceDef: CommandDefinition = {
       totalSpent: user.totalSpent.toString(),
     };
 
-    let attachment: AttachmentBuilder | null = null;
+    let rendered: RenderedImage | null = null;
     try {
       const { generateBalanceCard } = await import("../balanceCard.js");
-      attachment = new AttachmentBuilder(await generateBalanceCard(cardData), {
-        name: "balance.png",
+      rendered = await renderImage(await generateBalanceCard(cardData), {
+        name: "balance",
       });
     } catch (error) {
       services.observability?.logger?.warn?.(
@@ -59,21 +79,18 @@ export const balanceDef: CommandDefinition = {
       );
     }
 
-    if (attachment) {
+    if (rendered) {
       await interaction.reply({
         ...ephemeralCard(
-          makeCard(AccentColors.gold, title, body, {
-            ...options,
-            headerImages: ["attachment://balance.png"],
-          }),
+          mediaCard("Wallet", body, rendered.reference, [], options),
         ),
-        files: [attachment],
+        files: [renderAttachment(rendered)],
       });
       return;
     }
 
     await interaction.reply(
-      ephemeralCard(makeCard(AccentColors.gold, title, body, options)),
+      ephemeralCard(makeCard("info", "Wallet", body, options)),
     );
   },
 };

@@ -1,4 +1,4 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import {
   ChannelType,
   type Guild,

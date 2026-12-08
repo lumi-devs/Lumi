@@ -43,7 +43,7 @@ export async function createTicketOpenSession(
     session,
     expiresAt: Date.now() + SessionTtlMs,
   });
-  await services.helpers.cache
+  await services.db.cache
     .set(key(session.token), session, SessionTtlMs)
     .catch(() => undefined);
   return session;
@@ -53,7 +53,7 @@ export async function getTicketOpenSession(
   services: ModuleServices,
   token: string,
 ): Promise<TicketOpenSession | null> {
-  const cached = await services.helpers.cache
+  const cached = await services.db.cache
     .get<TicketOpenSession>(key(token))
     .catch(() => null);
   if (cached) return cached;
@@ -74,7 +74,7 @@ export async function updateTicketOpenSession(
     session,
     expiresAt: Date.now() + SessionTtlMs,
   });
-  await services.helpers.cache
+  await services.db.cache
     .set(key(session.token), session, SessionTtlMs)
     .catch(() => undefined);
 }
@@ -84,7 +84,7 @@ export async function deleteTicketOpenSession(
   token: string,
 ): Promise<void> {
   memory.delete(token);
-  await services.helpers.cache.del(key(token)).catch(() => undefined);
+  await services.db.cache.del(key(token)).catch(() => undefined);
 }
 
 export function clearTicketSessions(): void {

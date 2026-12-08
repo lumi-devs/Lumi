@@ -18,14 +18,6 @@
   ],
   "configFields": [
     {
-      "key": "enabled",
-      "label": "Autorole Enabled",
-      "type": "boolean",
-      "description": "Assign configured roles when members join",
-      "default": true,
-      "category": "General"
-    },
-    {
       "key": "roleIds",
       "label": "Autoroles",
       "type": "multi-role",
@@ -78,7 +70,7 @@
       "key": "onlyOnJoin",
       "label": "Only On Join",
       "type": "boolean",
-      "description": "Only apply from the join listener, not manual runs",
+      "description": "Only apply from the join listener; an explicit /autorole run of one member always applies",
       "default": true,
       "category": "Filters"
     },

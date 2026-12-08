@@ -1,6 +1,6 @@
-import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
-import { makeInfoCard, makeListCard, makeSuccessCard } from "@lumi/ui";
+import { requireGuildId } from "@lumi/module-kit";
+import { makeEmptyCard, makeListCard, makeSuccessCard } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { accessContextFromInteraction, ticketAccess } from "../access.js";
 import { getTicketsConfig } from "../config.js";
@@ -30,8 +30,8 @@ export async function feedbackCommand(
   if (!ticket || ticket.guildId !== guildId) {
     await replyError(
       interaction,
-      "Ticket Missing",
-      "That ticket could not be found.",
+      "Ticket missing",
+      "That ticket was deleted or never existed. Check `/ticket list` for open tickets.",
     );
     return;
   }
@@ -44,22 +44,28 @@ export async function feedbackCommand(
     feedbackEnabledFor(config, ticket.category),
   );
   if (!validation.ok) {
-    await replyError(interaction, "Feedback Not Accepted", validation.reason);
+    await replyError(interaction, "Feedback not accepted", validation.reason);
     return;
   }
   const comment =
     interaction.options.getString("comment")?.slice(0, 1000) ?? null;
-  await services.helpers.tickets.updateTicket(ticket.id, {
+  await services.db.tickets.updateTicket(ticket.id, {
     feedback: rating,
     feedbackComment: comment,
   });
   await invalidateTicketChannelCache(services, ticket.channelId);
   await replyCard(
     interaction,
-    makeSuccessCard(
-      "Feedback Recorded",
-      `Thank you! Your rating of **${rating}/5** has been saved.`,
-    ),
+    makeSuccessCard("Feedback recorded", [
+      {
+        rows: [
+          { label: "Rating", value: `${rating} of 5` },
+          ...(comment
+            ? [{ label: "Comment", value: comment.slice(0, 200) }]
+            : []),
+        ],
+      },
+    ]),
   );
 }
 
@@ -76,7 +82,7 @@ export async function infoCommand(
   if (!ticket || ticket.guildId !== guildId) {
     await replyError(
       interaction,
-      "Ticket Missing",
+      "Ticket missing",
       "Provide a ticket ID or run this inside the ticket thread.",
     );
     return;
@@ -93,7 +99,7 @@ export async function infoCommand(
   if (ticket.userId !== interaction.user.id && !access.isStaff) {
     await replyError(
       interaction,
-      "Not Allowed",
+      "Not allowed",
       "Only the ticket opener or ticket staff can view this ticket.",
     );
     return;
@@ -111,15 +117,20 @@ export async function listCommand(
   const config = await getTicketsConfig(services, guildId);
   if (!(await requireStaff(interaction, services, config))) return;
   const status = interaction.options.getString("status") ?? "open";
-  const rows = (await services.helpers.tickets
+  const rows = (await services.db.tickets
     .listTickets(guildId, status, 25)
     .catch(() => [])) as TicketRecord[];
   if (rows.length === 0) {
     await replyCard(
       interaction,
-      makeInfoCard(
-        "Tickets",
-        `No ${status === "all" ? "" : status} tickets found.`,
+      makeEmptyCard(
+        "No tickets",
+        status === "open"
+          ? "No open tickets right now."
+          : `No ${status} tickets found.`,
+        status === "open"
+          ? "Members can open one from the ticket panel."
+          : "Tickets appear here once their status changes.",
       ),
     );
     return;

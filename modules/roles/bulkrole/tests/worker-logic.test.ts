@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyProgress,
+  applyBatchCounters,
+  type BulkJobCounters,
   type BulkJobProgress,
   cancelJobStatus,
+  classifyJobStatus,
   isRunnableJob,
   isTerminalJob,
-  nextBatch,
-  nextJobStatus,
+  MaxBulkRoleBatchAttempts,
+  nextTargetBatch,
   progressBar,
   progressPercent,
+  readTargets,
   resumeJobStatus,
 } from "../worker-logic.js";
 
@@ -17,6 +20,14 @@ const job: BulkJobProgress = {
   total: 10,
   processed: 4,
   failed: 1,
+};
+
+const counters: BulkJobCounters = {
+  total: 200,
+  targetCursor: 190,
+  processed: 190,
+  failed: 0,
+  attempts: 0,
 };
 
 describe("bulk role job resume logic", () => {
@@ -43,57 +54,96 @@ describe("bulk role job resume logic", () => {
   });
 });
 
-describe("bulk role job progress", () => {
-  it("keeps a job pending while work remains", () => {
-    expect(
-      nextJobStatus({ status: "running", remaining: 3, failed: 0, total: 10 }),
-    ).toBe("pending");
+describe("bulk role frozen target set", () => {
+  it("only accepts string target ids", () => {
+    expect(readTargets(["a", 1, "b", null])).toEqual(["a", "b"]);
+    expect(readTargets({})).toEqual([]);
   });
 
-  it("completes a job with no remaining work", () => {
-    expect(
-      nextJobStatus({ status: "running", remaining: 0, failed: 2, total: 10 }),
-    ).toBe("completed");
+  it("pages the frozen targets by cursor without re-reading the guild", () => {
+    expect(nextTargetBatch(["a", "b", "c", "d"], 0, 2)).toEqual(["a", "b"]);
+    expect(nextTargetBatch(["a", "b", "c", "d"], 2, 2)).toEqual(["c", "d"]);
+    expect(nextTargetBatch(["a", "b", "c", "d"], 4, 2)).toEqual([]);
   });
 
-  it("fails a job when every member failed", () => {
-    expect(
-      nextJobStatus({ status: "running", remaining: 0, failed: 10, total: 10 }),
-    ).toBe("failed");
-  });
-
-  it("never revives a cancelled job", () => {
-    expect(
-      nextJobStatus({
-        status: "cancelled",
-        remaining: 0,
-        failed: 0,
-        total: 10,
-      }),
-    ).toBe("cancelled");
-  });
-
-  it("accumulates progress and caps processed at total", () => {
-    expect(applyProgress(job, 3, 1)).toEqual({
-      status: "running",
-      total: 10,
-      processed: 7,
-      failed: 2,
+  it("counts each target once", () => {
+    const next = applyBatchCounters(
+      { ...counters, total: 4, targetCursor: 0, processed: 0 },
+      { attempted: 2, succeeded: 2, failed: 0 },
+    );
+    expect(next).toEqual({
+      total: 4,
+      targetCursor: 2,
+      processed: 2,
+      failed: 0,
+      attempts: 0,
     });
-    expect(applyProgress(job, 50, 0).processed).toBe(10);
+    const afterSecond = applyBatchCounters(next, {
+      attempted: 2,
+      succeeded: 1,
+      failed: 1,
+    });
+    expect(afterSecond.targetCursor).toBe(4);
+    expect(afterSecond.processed).toBe(4);
+    expect(afterSecond.failed).toBe(1);
   });
 
+  it("does not classify a mostly-successful job as failed", () => {
+    const done = applyBatchCounters(counters, {
+      attempted: 10,
+      succeeded: 9,
+      failed: 1,
+    });
+    expect(done).toMatchObject({ targetCursor: 200, processed: 200, failed: 1 });
+    expect(classifyJobStatus(done)).toBe("completed");
+  });
+
+  it("never exceeds total when counters are capped", () => {
+    const capped = applyBatchCounters(
+      { ...counters, total: 3, targetCursor: 3, processed: 3, failed: 1 },
+      { attempted: 5, succeeded: 5, failed: 5 },
+    );
+    expect(capped.targetCursor).toBe(3);
+    expect(capped.processed).toBe(3);
+    expect(capped.failed).toBe(3);
+  });
+
+  it("gives up after a capped number of fruitless batches", () => {
+    let state = applyBatchCounters(
+      { ...counters, targetCursor: 0, processed: 0, failed: 0 },
+      { attempted: 10, succeeded: 0, failed: 10 },
+    );
+    expect(classifyJobStatus(state)).toBe("pending");
+    for (let index = 1; index < MaxBulkRoleBatchAttempts; index += 1) {
+      state = applyBatchCounters(state, {
+        attempted: 0,
+        succeeded: 0,
+        failed: 10,
+      });
+    }
+    expect(state.attempts).toBe(MaxBulkRoleBatchAttempts);
+    expect(classifyJobStatus(state)).toBe("failed");
+  });
+
+  it("resets the attempt counter after any success", () => {
+    const failing = applyBatchCounters(
+      { ...counters, targetCursor: 0, processed: 0, failed: 0, attempts: 3 },
+      { attempted: 1, succeeded: 0, failed: 1 },
+    );
+    expect(failing.attempts).toBe(4);
+    const recovered = applyBatchCounters(failing, {
+      attempted: 1,
+      succeeded: 1,
+      failed: 0,
+    });
+    expect(recovered.attempts).toBe(0);
+  });
+});
+
+describe("bulk role progress rendering", () => {
   it("renders progress percentages and bars", () => {
     expect(progressPercent(job)).toBe(40);
     expect(progressBar(job, 10)).toBe("████░░░░░░");
     expect(progressPercent({ ...job, total: 0 })).toBe(100);
-  });
-
-  it("returns the next batch and remaining count", () => {
-    expect(nextBatch([1, 2, 3, 4], 2)).toEqual({
-      batch: [1, 2],
-      remaining: 2,
-    });
-    expect(nextBatch([1], 0)).toEqual({ batch: [1], remaining: 0 });
   });
 });

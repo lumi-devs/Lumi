@@ -1,9 +1,10 @@
-import { asIdList, isSnowflake } from "@lumi/foundation";
+import { asIdList, isSnowflake } from "@lumi/module-kit";
+import { z } from "zod";
 import { ModerationConfigKey } from "./constants.js";
 
-type WarnAction = "timeout" | "kick" | "ban" | "quarantine";
+export type WarnAction = "timeout" | "kick" | "ban" | "quarantine";
 
-interface WarnThreshold {
+export interface WarnThreshold {
   action: WarnAction;
   duration: number | null;
 }
@@ -21,6 +22,29 @@ const ModerationDefaults: ModerationConfig = {
   immuneRoleIds: [],
   warnThresholds: {},
 };
+
+const SnowflakeSchema = z.string().regex(/^\d{16,22}$/);
+
+export const ModerationConfigSchema = z.object({
+  quarantineRoleId: SnowflakeSchema.nullable().default(null),
+  maxTargets: z.number().int().min(1).max(100).default(10),
+  immuneRoleIds: z.array(SnowflakeSchema).max(100).default([]),
+  warnThresholds: z
+    .record(
+      z.string(),
+      z.object({
+        action: z.enum(["timeout", "kick", "ban", "quarantine"]),
+        duration: z
+          .number()
+          .int()
+          .min(60)
+          .max(2_419_200)
+          .nullable()
+          .default(null),
+      }),
+    )
+    .default({}),
+});
 
 function asThresholds(value: unknown): Record<string, WarnThreshold> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

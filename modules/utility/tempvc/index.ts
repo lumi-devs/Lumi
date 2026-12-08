@@ -1,16 +1,23 @@
-import { requireGuildId } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  requireGuildId,
   type TaskDefinition,
 } from "@lumi/module-kit";
-import { ephemeralCard } from "@lumi/ui";
+import {
+  hasPermitAccess,
+  permitActorFromInteraction,
+} from "@lumi/permits";
+import {
+  ephemeralCard,
+} from "@lumi/ui";
 import {
   ChannelType,
   type DMChannel,
+  type Guild,
   type GuildMember,
   type Interaction,
   type NonThreadGuildBasedChannel,
@@ -18,7 +25,6 @@ import {
   type VoiceState,
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
-import { canUseTempVcAdmin } from "./access.js";
 import {
   clearConfigCache,
   getTempVcConfig,
@@ -34,6 +40,7 @@ import {
   sweepExpiredTempChannels,
   TempVcConfigSchema,
 } from "./panel.js";
+import { cleanupGuild, reconcileAllGuilds } from "./reconcile.js";
 import { adminPanelCard } from "./ui-admin.js";
 import { handleVoiceStateChange } from "./voice.js";
 
@@ -42,6 +49,14 @@ const tempVcSweepTask: TaskDefinition = {
   cron: "*/1 * * * *",
   handler: async (services) => {
     await sweepExpiredTempChannels(services);
+  },
+};
+
+const tempVcReconcileTask: TaskDefinition = {
+  name: "tempvc-reconcile",
+  cron: "0 * * * *",
+  handler: async (services) => {
+    await reconcileAllGuilds(services);
   },
 };
 
@@ -62,7 +77,7 @@ const tempvcCommand: CommandDefinition = {
     if (!guildId) {
       await replyError(
         interaction,
-        "Server Only",
+        "Server only",
         "Temporary voice controls only work inside a server.",
       );
       return;
@@ -71,7 +86,7 @@ const tempvcCommand: CommandDefinition = {
     if (!isModuleEnabled(services, guildId)) {
       await replyError(
         interaction,
-        "Module Disabled",
+        "Module disabled",
         "The tempvc module is disabled on this server.",
       );
       return;
@@ -80,10 +95,17 @@ const tempvcCommand: CommandDefinition = {
     const subcommand = interaction.options.getSubcommand();
 
     if (subcommand === "admin") {
-      if (!(await canUseTempVcAdmin(interaction, services))) {
+      if (
+        !(await hasPermitAccess(
+          services,
+          permitActorFromInteraction(interaction),
+          "tempvc.admin",
+          { memberPermissions: interaction.memberPermissions ?? null },
+        ))
+      ) {
         await replyError(
           interaction,
-          "Staff Only",
+          "Staff only",
           "You need the **tempvc.admin** permit or **Manage Server** to use generator management.",
         );
         return;
@@ -99,7 +121,7 @@ const tempvcCommand: CommandDefinition = {
     if (!channelId) {
       await replyError(
         interaction,
-        "Not Connected",
+        "Not connected",
         "Join your temporary voice channel first, then run `/tempvc panel` again.",
       );
       return;
@@ -113,7 +135,7 @@ const tempvcCommand: CommandDefinition = {
     if (!card) {
       await replyError(
         interaction,
-        "Not Managed",
+        "Not managed",
         "This voice channel is not a managed temporary channel.",
       );
       return;
@@ -157,8 +179,15 @@ const onChannelDeleteListener: ListenerDefinition = {
     if (channel.type !== ChannelType.GuildVoice) return;
     cancelChannelExpiration(channel.id);
     if (await findTempChannel(services, channel.id)) {
-      await services.helpers.utility.tempvc.delete(channel.id);
+      await services.db.utility.tempvc.delete(channel.id);
     }
+  },
+};
+
+const onGuildDeleteListener: ListenerDefinition = {
+  event: "guildDelete",
+  async handler(guild: Guild, services: ModuleServices) {
+    await cleanupGuild(services, guild.id);
   },
 };
 
@@ -172,10 +201,10 @@ const tempvcModule: ModuleDefinition = defineModule({
   config: TempVcConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.utility.tempvc.listOwned(guildId, userId);
+      return services.db.utility.tempvc.listOwned(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      const result = await services.helpers.utility.tempvc.deleteByOwner(
+      const result = await services.db.utility.tempvc.deleteByOwner(
         guildId,
         userId,
       );
@@ -187,10 +216,13 @@ const tempvcModule: ModuleDefinition = defineModule({
     onVoiceStateListener,
     onInteractionListener,
     onChannelDeleteListener,
+    onGuildDeleteListener,
   ],
-  tasks: [tempVcSweepTask],
+  permitNodes: ["tempvc.admin"],
+  tasks: [tempVcSweepTask, tempVcReconcileTask],
   async onLoad(services) {
     void sweepExpiredTempChannels(services).catch(() => undefined);
+    void reconcileAllGuilds(services).catch(() => undefined);
     services.observability.logger.info("[tempvc] Module loaded");
     return [];
   },

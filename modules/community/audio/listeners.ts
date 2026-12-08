@@ -1,6 +1,5 @@
-import { isMusicEnabled } from "@lumi/audio";
-import { requireGuildId } from "@lumi/foundation";
 import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import { requireGuildId } from "@lumi/module-kit";
 import type { Interaction, VoiceState } from "discord.js";
 import { AudioModuleName } from "./constants.js";
 import { handleAudioInteraction } from "./interactions.js";
@@ -33,7 +32,6 @@ export async function handleVoiceStateChange(
   newState: VoiceState,
   services: ModuleServices,
 ): Promise<void> {
-  if (!isMusicEnabled()) return;
   const guild = newState.guild ?? oldState.guild;
   const guildId = requireGuildId(guild.id);
   if (!guildId) return;

@@ -1,6 +1,6 @@
-import type { AudioManager } from "@lumi/audio";
 import type { ModuleRpcRoute, ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
+import type { AudioManager } from "./lib/manager.js";
 import { resolveTrack } from "./search.js";
 
 const AudioTrackSchema = z.object({

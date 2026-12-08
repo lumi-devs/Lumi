@@ -6,7 +6,7 @@ import { bucketStart } from "./ranges.js";
 interface SnapshotServices {
   client: Client;
   modules: { isEnabled(guildId: string, moduleName: string): boolean };
-  helpers: Pick<ModuleServices["helpers"], "stats">;
+  db: Pick<ModuleServices["db"], "stats">;
 }
 
 export interface SnapshotCounts {
@@ -74,7 +74,7 @@ export async function captureGuildSnapshot(
 ): Promise<void> {
   const capturedAt = bucketStart(now, SnapshotIntervalMinutes);
   const counts = countGuildSnapshot(guild);
-  await services.helpers.stats.upsertSnapshot(guild.id, capturedAt, counts);
+  await services.db.stats.upsertSnapshot(guild.id, capturedAt, counts);
 }
 
 export async function captureAllSnapshots(

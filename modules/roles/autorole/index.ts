@@ -5,26 +5,28 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
   ephemeralCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
+  settingsCard,
 } from "@lumi/ui";
 import { type GuildMember, type Role, SlashCommandBuilder } from "discord.js";
+import { formatDuration } from "../../shared/duration.js";
 import {
-  addMemberRoles,
   botMember,
   canManageGuildRole,
-  canManageRolesCommand,
   fetchMember,
   parseRoleIds,
   resolveActorMember,
   roleMentions,
 } from "../../shared/roles.js";
+import { countLabel } from "../../shared/ui-text.js";
 import {
   AutoroleConfigSchema,
+  AutoroleModuleName,
   getAutoroleConfig,
   saveAutoroleConfig,
 } from "./config.js";
@@ -34,6 +36,7 @@ import {
   countPendingAutoroles,
   enqueueAutorole,
   processPendingAutoroles,
+  releasePendingAutoroles,
 } from "./store.js";
 
 const PermitNode = "roles.autorole";
@@ -166,18 +169,31 @@ const autoroleCommand: CommandDefinition = {
     if (!guild) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Server Only", "Autorole runs per server."),
+          makeErrorCard("Server only", [
+            { label: "Why", value: "Autorole works per server." },
+            { label: "Next", value: "Run `/autorole status` inside a server." },
+          ]),
         ),
       );
       return;
     }
-    if (!(await canManageRolesCommand(interaction, services, PermitNode))) {
+    if (
+      !(await hasPermitAccess(
+        services,
+        permitActorFromInteraction(interaction),
+        PermitNode,
+        { memberPermissions: interaction.memberPermissions ?? null },
+      ))
+    ) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Missing Permission",
-            "You need **Manage Server** or the `roles.autorole` permit.",
-          ),
+          makeErrorCard("You cannot manage autorole", [
+            {
+              label: "Why",
+              value: "You need **Manage Server** or the `roles.autorole` permit.",
+            },
+            { label: "Next", value: "Ask an admin for access." },
+          ]),
         ),
       );
       return;
@@ -194,10 +210,17 @@ const autoroleCommand: CommandDefinition = {
       if (roleIds.length === 0) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard(
-              "No Valid Roles",
-              "Provide at least one role mention or role ID from this server.",
-            ),
+            makeErrorCard("No usable roles", [
+              {
+                label: "Why",
+                value:
+                  "None of the roles you gave exist in this server.",
+              },
+              {
+                label: "Next",
+                value: "Mention at least one role from this server.",
+              },
+            ]),
           ),
         );
         return;
@@ -215,10 +238,14 @@ const autoroleCommand: CommandDefinition = {
         if (!decision.allowed) {
           await interaction.reply(
             ephemeralCard(
-              makeErrorCard(
-                "Cannot Manage Role",
-                `<@&${roleId}>: ${decision.reason}`,
-              ),
+              makeErrorCard("Cannot manage that role", [
+                { label: "Role", value: `<@&${roleId}>` },
+                { label: "Why", value: decision.reason },
+                {
+                  label: "Next",
+                  value: "Move my role above it, then run this again.",
+                },
+              ]),
             ),
           );
           return;
@@ -233,16 +260,19 @@ const autoroleCommand: CommandDefinition = {
       if (!(await saveAutoroleConfig(services, guild.id, next))) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Save Failed", "Could not save autorole settings."),
+            makeErrorCard("Settings were not saved", [
+              { label: "Why", value: "The config write failed." },
+              { label: "Next", value: "Try again, then check database access." },
+            ]),
           ),
         );
         return;
       }
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Autoroles Updated", [
-            `**Roles**\n${roleMentions(roleIds)}`,
-            `**Delay**\n${next.delaySeconds}s`,
+          makeSuccessCard("Autoroles updated", [
+            { label: "Roles", value: roleMentions(roleIds) },
+            { label: "Delay", value: formatDuration(next.delaySeconds * 1000) },
           ]),
         ),
       );
@@ -274,19 +304,28 @@ const autoroleCommand: CommandDefinition = {
       if (!(await saveAutoroleConfig(services, guild.id, next))) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Save Failed", "Could not save autorole filters."),
+            makeErrorCard("Filters were not saved", [
+              { label: "Why", value: "The config write failed." },
+              { label: "Next", value: "Try again, then check database access." },
+            ]),
           ),
         );
         return;
       }
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Autorole Filters Updated", [
-            `**Minimum account age**\n${next.minAccountAgeHours}h`,
-            `**Required roles**\n${roleMentions(next.requiredRoleIds)}`,
-            `**Ignored roles**\n${roleMentions(next.ignoredRoleIds)}`,
-            `**Ignore bots**\n${next.ignoreBots ? "Yes" : "No"}`,
-            `**Only on join**\n${next.onlyOnJoin ? "Yes" : "No"}`,
+          makeSuccessCard("Autorole filters updated", [
+            {
+              label: "Minimum account age",
+              value:
+                next.minAccountAgeHours > 0
+                  ? `${next.minAccountAgeHours} hours`
+                  : "Off",
+            },
+            { label: "Required roles", value: roleMentions(next.requiredRoleIds) },
+            { label: "Ignored roles", value: roleMentions(next.ignoredRoleIds) },
+            { label: "Ignore bots", value: next.ignoreBots ? "Yes" : "No" },
+            { label: "Only on join", value: next.onlyOnJoin ? "Yes" : "No" },
           ]),
         ),
       );
@@ -303,17 +342,25 @@ const autoroleCommand: CommandDefinition = {
       ) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Save Failed", "Could not save the autorole delay."),
+            makeErrorCard("Delay was not saved", [
+              { label: "Why", value: "The config write failed." },
+              { label: "Next", value: "Try again, then check database access." },
+            ]),
           ),
         );
         return;
       }
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard(
-            "Autorole Delay Updated",
-            `New members receive roles after **${seconds}s**.`,
-          ),
+          makeSuccessCard("Autorole delay updated", [
+            {
+              label: "Delay",
+              value:
+                seconds > 0
+                  ? formatDuration(seconds * 1000)
+                  : "Immediate on join",
+            },
+          ]),
         ),
       );
       return;
@@ -326,10 +373,10 @@ const autoroleCommand: CommandDefinition = {
         if (!member) {
           await interaction.reply(
             ephemeralCard(
-              makeErrorCard(
-                "Member Not Found",
-                "That member is not in this server.",
-              ),
+              makeErrorCard("Member not found", [
+                { label: "Why", value: "That user is not in this server." },
+                { label: "Next", value: "Pick a current member." },
+              ]),
             ),
           );
           return;
@@ -339,13 +386,22 @@ const autoroleCommand: CommandDefinition = {
             isBot: member.user.bot,
             accountAgeMs: Date.now() - member.user.createdTimestamp,
             roleIds: [...member.roles.cache.keys()],
-            isJoin: false,
+            isJoin: true,
           },
           config,
         );
         if (!decision.eligible) {
           await interaction.reply(
-            ephemeralCard(makeWarningCard("Not Eligible", decision.reason)),
+            ephemeralCard(
+              makeWarningCard("Not eligible", [
+                { label: "Why", value: decision.reason },
+                {
+                  label: "Next",
+                  value:
+                    "Adjust `/autorole filters`, or queue the member without filters.",
+                },
+              ]),
+            ),
           );
           return;
         }
@@ -366,9 +422,20 @@ const autoroleCommand: CommandDefinition = {
       });
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Autorole Queue Processed", [
-            `**Completed**\n${result.processed}`,
-            `**Failed**\n${result.failed}`,
+          makeSuccessCard("Autorole queue processed", [
+            { label: "Assigned", value: countLabel(result.processed, "member") },
+            ...(result.failed > 0
+              ? [{ label: "Failed", value: countLabel(result.failed, "member") }]
+              : []),
+            ...(result.failed > 0
+              ? [
+                  {
+                    label: "Next",
+                    value:
+                      "Failed entries retry with backoff until the attempt limit.",
+                  },
+                ]
+              : []),
           ]),
         ),
       );
@@ -384,17 +451,24 @@ const autoroleCommand: CommandDefinition = {
       ) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Save Failed", "Could not resume the queue."),
+            makeErrorCard("Queue was not resumed", [
+              { label: "Why", value: "The config write failed." },
+              { label: "Next", value: "Try again, then check database access." },
+            ]),
           ),
         );
         return;
       }
+      await releasePendingAutoroles(services, guild.id);
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard(
-            "Autorole Resumed",
-            "Pending autoroles will be processed on the next minute tick.",
-          ),
+          makeSuccessCard("Autorole resumed", [
+            { label: "Queue", value: "Running every minute" },
+            {
+              label: "Next",
+              value: "Pending members are processed on the next minute tick.",
+            },
+          ]),
         ),
       );
       return;
@@ -409,9 +483,12 @@ const autoroleCommand: CommandDefinition = {
       );
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Autorole Queue Cancelled", [
-            `**Cancelled**\n${cancelled} pending ${cancelled === 1 ? "entry" : "entries"}`,
-            ...(target ? [`**Member**\n<@${target.id}>`] : []),
+          makeSuccessCard("Autorole queue cancelled", [
+            {
+              label: "Cancelled",
+              value: countLabel(cancelled, "pending entry", "pending entries"),
+            },
+            ...(target ? [{ label: "Member", value: `<@${target.id}>` }] : []),
           ]),
         ),
       );
@@ -419,19 +496,73 @@ const autoroleCommand: CommandDefinition = {
     }
 
     const pending = await countPendingAutoroles(services, guild.id);
+    const enabled = services.modules.isEnabled(guild.id, AutoroleModuleName);
     await interaction.reply(
       ephemeralCard(
-        makeInfoCard("🚪 Autorole", [
-          `**Status**\n${config.enabled ? "Enabled" : "Disabled"}${config.paused ? " · Paused" : ""}`,
-          `**Roles**\n${roleMentions(config.roleIds)}`,
-          `**Delay**\n${config.delaySeconds}s`,
-          `**Minimum account age**\n${config.minAccountAgeHours}h`,
-          `**Required roles**\n${roleMentions(config.requiredRoleIds)}`,
-          `**Ignored roles**\n${roleMentions(config.ignoredRoleIds)}`,
-          `**Ignore bots**\n${config.ignoreBots ? "Yes" : "No"}`,
-          `**Only on join**\n${config.onlyOnJoin ? "Yes" : "No"}`,
-          `**Pending**\n${pending}`,
-        ]),
+        settingsCard(
+          "Autorole",
+          "Roles added when a member joins, with optional filters and a delay",
+          [
+            {
+              label: "On join",
+              rows: [
+                { label: "Roles", value: roleMentions(config.roleIds) },
+                {
+                  label: "Delay",
+                  value:
+                    config.delaySeconds > 0
+                      ? formatDuration(config.delaySeconds * 1000)
+                      : "Immediate",
+                },
+                {
+                  label: "Queue",
+                  value: config.paused ? "Paused" : "Running every minute",
+                },
+                { label: "Waiting", value: countLabel(pending, "member") },
+              ],
+            },
+            {
+              label: "Filters",
+              rows: [
+                {
+                  label: "Minimum account age",
+                  value:
+                    config.minAccountAgeHours > 0
+                      ? `${config.minAccountAgeHours} hours`
+                      : "Off",
+                },
+                {
+                  label: "Required roles",
+                  value: roleMentions(config.requiredRoleIds),
+                },
+                {
+                  label: "Ignored roles",
+                  value: roleMentions(config.ignoredRoleIds),
+                },
+                {
+                  label: "Ignore bots",
+                  value: config.ignoreBots ? "Yes" : "No",
+                },
+                {
+                  label: "Only on join",
+                  value: config.onlyOnJoin ? "Yes" : "No",
+                },
+              ],
+            },
+          ],
+          [],
+          {
+            statusBadge: {
+              status: enabled && !config.paused ? "online" : "paused",
+              label: enabled ? (config.paused ? "Paused" : "Active") : "Off",
+            },
+            thumbnailUrl:
+              interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+            footer: config.paused
+              ? "Pending members stay queued until `/autorole resume`."
+              : undefined,
+          },
+        ),
       ),
     );
   },
@@ -459,17 +590,19 @@ const onMemberAddListener: ListenerDefinition = {
     ]);
     if (roleIds.length === 0) return;
 
-    if (config.delaySeconds === 0) {
-      await addMemberRoles(services, guild, member, roleIds, "Autorole");
-      return;
-    }
-
     await enqueueAutorole(services, {
       guildId: guild.id,
       userId: member.id,
       roleIds,
       delaySeconds: config.delaySeconds,
     });
+    if (config.delaySeconds === 0) {
+      await processPendingAutoroles(services, {
+        guildId: guild.id,
+        userId: member.id,
+        limit: 1,
+      });
+    }
   },
 };
 
@@ -483,10 +616,10 @@ const autoroleModule: ModuleDefinition = defineModule({
   config: AutoroleConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.roles.autorole.findByUser(guildId, userId);
+      return services.db.roles.autorole.findByUser(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      const deleted = await services.helpers.roles.autorole.cancel(
+      const deleted = await services.db.roles.autorole.cancel(
         guildId,
         userId,
       );

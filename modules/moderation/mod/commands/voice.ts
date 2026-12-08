@@ -1,9 +1,9 @@
-import { errorMessage } from "@lumi/foundation";
 import type {
   CommandDefinition,
   ModuleServices,
   TaskDefinition,
 } from "@lumi/module-kit";
+import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import {
   type Guild,
@@ -55,8 +55,8 @@ async function expireVoiceMute(
       await member.voice.setMute(false, "VC mute expired").catch(() => {});
     }
   }
-  await services.helpers.moderation.close(caseId).catch(() => undefined);
-  await services.helpers.moduleData
+  await services.db.moderation.close(caseId).catch(() => undefined);
+  await services.db.moduleData
     .delete(guildId, ModerationModuleName, userId, VoiceMuteExpiryKey)
     .catch(() => undefined);
 }
@@ -98,36 +98,41 @@ export const vcmuteExpiryTask: TaskDefinition = {
   name: "vcmute-expiry",
   cron: "*/1 * * * *",
   async handler(services) {
-    let entries: Array<{
-      guildId: string;
-      targetId: string;
-      value: VoiceMuteExpiryRecord;
-    }>;
     try {
-      entries = await services.helpers.moduleData.list<VoiceMuteExpiryRecord>({
-        moduleName: ModerationModuleName,
-        key: VoiceMuteExpiryKey,
-        limit: 200,
-      });
+      let after: string | undefined;
+      for (;;) {
+        const page = await services.db.moduleData.list<VoiceMuteExpiryRecord>(
+          {
+            scope: "guild",
+            moduleName: ModerationModuleName,
+            key: VoiceMuteExpiryKey,
+            limit: 200,
+            ...(after !== undefined ? { after: { id: after } } : {}),
+          },
+        );
+        const now = Date.now();
+        for (const entry of page.rows) {
+          if (entry.guildId === null) continue;
+          const expiresMs = Date.parse(entry.value?.expiresAt ?? "");
+          if (Number.isFinite(expiresMs) && expiresMs > now) continue;
+          cancelScheduledUnmute(entry.guildId, entry.targetId);
+          await expireVoiceMute(
+            services,
+            entry.guildId,
+            entry.targetId,
+            entry.value?.caseId ?? "",
+          );
+        }
+        if (!page.hasMore) break;
+        after = page.rows.at(-1)?.id;
+        if (after === undefined) break;
+      }
     } catch (error) {
       services.observability?.logger?.warn?.(
         "[mod] vcmute expiry sweep failed",
         { error },
       );
       return;
-    }
-
-    const now = Date.now();
-    for (const entry of entries) {
-      const expiresMs = Date.parse(entry.value?.expiresAt ?? "");
-      if (Number.isFinite(expiresMs) && expiresMs > now) continue;
-      cancelScheduledUnmute(entry.guildId, entry.targetId);
-      await expireVoiceMute(
-        services,
-        entry.guildId,
-        entry.targetId,
-        entry.value?.caseId ?? "",
-      );
     }
   },
 };
@@ -198,7 +203,7 @@ export const vcmuteDef: CommandDefinition = {
       const expiresAt =
         duration > 0 ? new Date(Date.now() + duration * 60 * 1000) : null;
 
-      const createdCase = await services.helpers.moderation.create({
+      const createdCase = await services.db.moderation.create({
         guildId: guild.id,
         kind: "voice",
         targetId: target.id,
@@ -211,7 +216,7 @@ export const vcmuteDef: CommandDefinition = {
       });
 
       if (expiresAt) {
-        await services.helpers.moduleData.set<VoiceMuteExpiryRecord>(
+        await services.db.moduleData.set<VoiceMuteExpiryRecord>(
           guild.id,
           ModerationModuleName,
           target.id,
@@ -230,17 +235,27 @@ export const vcmuteDef: CommandDefinition = {
         );
       } else {
         cancelScheduledUnmute(guild.id, target.id);
-        await services.helpers.moduleData
+        await services.db.moduleData
           .delete(guild.id, ModerationModuleName, target.id, VoiceMuteExpiryKey)
           .catch(() => undefined);
       }
 
       await interaction.reply(
         ephemeralCard(
-          makeWarningCard("VC Muted", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Duration**\n${duration > 0 ? `${duration} minute${duration === 1 ? "" : "s"}` : "Permanent"}`,
-            `**Reason**\n${reason}`,
+          makeWarningCard("VC muted", [
+            {
+              rows: [
+                { label: "User", value: target.tag },
+                {
+                  label: "Duration",
+                  value:
+                    duration > 0
+                      ? `${duration} minute${duration === 1 ? "" : "s"}`
+                      : "Permanent",
+                },
+                { label: "Reason", value: reason },
+              ],
+            },
           ]),
         ),
       );
@@ -293,20 +308,20 @@ export const vcmuteRemoveDef: CommandDefinition = {
       cancelScheduledUnmute(guild.id, target.id);
       await member.voice.setMute(false, reason);
 
-      await services.helpers.moduleData
+      await services.db.moduleData
         .delete(guild.id, ModerationModuleName, target.id, VoiceMuteExpiryKey)
         .catch(() => undefined);
 
-      const activeVoiceCase = await services.helpers.moderation
+      const activeVoiceCase = await services.db.moderation
         .findActive(guild.id, "voice", target.id)
         .catch(() => null);
       if (activeVoiceCase) {
-        await services.helpers.moderation
+        await services.db.moderation
           .close(activeVoiceCase.id)
           .catch(() => undefined);
       }
 
-      await services.helpers.moderation.create({
+      await services.db.moderation.create({
         guildId: guild.id,
         kind: "unvoice",
         targetId: target.id,
@@ -317,9 +332,13 @@ export const vcmuteRemoveDef: CommandDefinition = {
 
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("VC Unmuted", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Reason**\n${reason}`,
+          makeSuccessCard("VC unmuted", [
+            {
+              rows: [
+                { label: "User", value: target.tag },
+                { label: "Reason", value: reason },
+              ],
+            },
           ]),
         ),
       );

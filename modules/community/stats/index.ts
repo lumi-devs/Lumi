@@ -12,7 +12,10 @@ import { StatsModuleName, StatsPermitNode } from "./constants.js";
 import { purgeOldStats } from "./retention.js";
 import { captureAllSnapshots } from "./snapshots.js";
 import {
+  discardPendingCounters,
+  flushStatsCounters,
   flushVoiceSessions,
+  shutdownStatsTracking,
   statsListeners as trackingListeners,
 } from "./tracking.js";
 
@@ -22,6 +25,16 @@ const snapshotTask: TaskDefinition = {
   timezone: "UTC",
   async handler(services) {
     await captureAllSnapshots(services);
+  },
+};
+
+const voiceFlushTask: TaskDefinition = {
+  name: "voice-flush",
+  cron: "*/5 * * * *",
+  timezone: "UTC",
+  async handler(services) {
+    await flushVoiceSessions(services);
+    await flushStatsCounters();
   },
 };
 
@@ -46,18 +59,19 @@ const statsModule: ModuleDefinition = defineModule({
     async exportUserData(services, guildId, userId) {
       const epoch = new Date(0);
       const [messageBuckets, voiceBuckets, events] = await Promise.all([
-        services.helpers.stats.findMessageBucketsForUser(
+        services.db.stats.findMessageBucketsForUser(
           guildId,
           userId,
           epoch,
         ),
-        services.helpers.stats.findVoiceBucketsForUser(guildId, userId, epoch),
-        services.helpers.stats.listEventsForUser(guildId, userId),
+        services.db.stats.findVoiceBucketsForUser(guildId, userId, epoch),
+        services.db.stats.listEventsForUser(guildId, userId),
       ]);
       return { messageBuckets, voiceBuckets, events };
     },
     async deleteUserData(services, guildId, userId) {
-      const result = await services.helpers.stats.deleteUserData(
+      discardPendingCounters(guildId, userId);
+      const result = await services.db.stats.deleteUserData(
         guildId,
         userId,
       );
@@ -69,13 +83,13 @@ const statsModule: ModuleDefinition = defineModule({
   commands: [statsCommand],
   permitNodes: [StatsPermitNode],
   listeners: [...trackingListeners, ...statsButtonListeners],
-  tasks: [snapshotTask, retentionTask],
+  tasks: [snapshotTask, voiceFlushTask, retentionTask],
   async onLoad(services) {
     services.observability.logger.info("[stats] Module loaded");
     return [];
   },
   async onUnload(services) {
-    await flushVoiceSessions(services);
+    await shutdownStatsTracking(services);
     services.observability.logger.info("[stats] Module unloaded");
   },
 });

@@ -10,7 +10,11 @@ import { ticketCommand } from "./commands/index.js";
 import { TicketsConfigSchema } from "./config.js";
 import { TicketsModuleName } from "./constants.js";
 import { handleTicketInteraction } from "./interactions.js";
-import { ticketMessageListener } from "./listeners.js";
+import {
+  ticketChannelDeleteListener,
+  ticketMessageListener,
+  ticketThreadDeleteListener,
+} from "./listeners.js";
 import { clearTicketChannelCache } from "./repository.js";
 import { clearTicketSessions } from "./sessions.js";
 import {
@@ -53,14 +57,23 @@ const ticketsModule: ModuleDefinition = defineModule({
   config: TicketsConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.tickets.listTicketsForUser(guildId, userId);
+      return services.db.tickets.listTicketsForUser(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      return services.helpers.tickets.anonymiseUserData(guildId, userId);
+      return services.db.tickets.anonymiseUserData(guildId, userId);
     },
   },
   commands: [ticketCommand],
-  listeners: [ticketMessageListener, ticketInteractionListener],
+  // `/ticket` has no command-wide permit: the opener must be able to close,
+  // leave feedback on, and inspect their own ticket. Each subcommand keeps its
+  // own admin/staff/opener gate. These nodes are the module's operator contract.
+  permitNodes: ["tickets.manage", "tickets.admin"],
+  listeners: [
+    ticketMessageListener,
+    ticketInteractionListener,
+    ticketThreadDeleteListener,
+    ticketChannelDeleteListener,
+  ],
   tasks: [autoCloseTask, retentionTask],
   async onLoad(services) {
     services.observability.logger.info("[tickets] Module loaded");

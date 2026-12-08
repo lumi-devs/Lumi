@@ -1,13 +1,11 @@
-import { isSnowflake } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { isSnowflake } from "@lumi/module-kit";
 import type {
   APIInteractionGuildMember,
-  ChatInputCommandInteraction,
   Guild,
   GuildMember,
   Role,
 } from "discord.js";
-import { PermissionFlagsBits } from "discord.js";
 import type { z } from "zod";
 
 export function roleIdsOf(
@@ -83,77 +81,6 @@ export async function saveConfig<T>(
     });
     return false;
   }
-}
-
-function hasGuildPermission(
-  interaction: ChatInputCommandInteraction,
-  permission: bigint,
-): boolean {
-  if (!interaction.guildId) return false;
-  if (interaction.guild?.ownerId === interaction.user.id) return true;
-  const permissions =
-    interaction.memberPermissions ?? interaction.member?.permissions;
-  if (!permissions || typeof permissions === "string") return false;
-  return (
-    permissions.has(permission) ||
-    permissions.has(PermissionFlagsBits.Administrator)
-  );
-}
-
-export function hasManageServer(
-  interaction: ChatInputCommandInteraction,
-): boolean {
-  return hasGuildPermission(interaction, PermissionFlagsBits.ManageGuild);
-}
-
-export function hasManageRoles(
-  interaction: ChatInputCommandInteraction,
-): boolean {
-  return hasGuildPermission(interaction, PermissionFlagsBits.ManageRoles);
-}
-
-export async function hasRolePermit(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-  node: string,
-  enforcePermits = false,
-): Promise<boolean> {
-  if (!interaction.guildId) return false;
-  try {
-    const result = await services.permits.explainPermit(
-      {
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        roleIds: roleIdsOf(interaction.member),
-        channelId: interaction.channelId,
-        guildOwnerId: interaction.guild?.ownerId,
-        permitNode: node,
-        managerBypass: !enforcePermits,
-      },
-      services.client,
-    );
-    return result?.allowed === true;
-  } catch (error) {
-    services.observability?.logger?.warn?.("[roles] permit check failed", {
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      node,
-      error,
-    });
-    return false;
-  }
-}
-
-export async function canManageRolesCommand(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-  node: string,
-): Promise<boolean> {
-  const enforcePermits =
-    (await services.config.get(interaction.guildId ?? "", "enforcePermits")) ===
-    true;
-  if (!enforcePermits && hasManageRoles(interaction)) return true;
-  return hasRolePermit(interaction, services, node, enforcePermits);
 }
 
 export interface RoleHierarchyInput {

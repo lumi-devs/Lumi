@@ -1,17 +1,21 @@
-import { errorMessage, isSnowflake } from "@lumi/foundation";
 import type {
   CommandDefinition,
   ListenerDefinition,
   ModuleServices,
 } from "@lumi/module-kit";
+import { errorMessage, isSnowflake } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
+  type CardAccent,
   type CardReply,
+  type CardRow,
   createPaginationRow,
   ephemeralCard,
   formatPageFooter,
   makeCard,
+  makeEmptyCard,
   makeErrorCard,
-  makeInfoCard,
+  makeSuccessCard,
 } from "@lumi/ui";
 import {
   type ButtonInteraction,
@@ -20,82 +24,158 @@ import {
 } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { ModerationModuleName } from "../constants.js";
-import { canRunModPermit } from "../helpers.js";
+
+const caseTypeLabel = (type: string | null | undefined): string => {
+  const value = (type ?? "case").toLowerCase();
+  return `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`;
+};
+
+async function viewCase(
+  interaction: Parameters<CommandDefinition["execute"]>[0],
+  services: ModuleServices,
+): Promise<void> {
+  const caseId = interaction.options.getInteger("id", true);
+  const guildId = interaction.guildId!;
+
+  const modCase = await services.db.moderation.findByNumber(
+    guildId,
+    caseId,
+  );
+
+  if (!modCase) {
+    await replyError(interaction, "Not found", `Case #${caseId} does not exist`);
+    return;
+  }
+
+  const [moderator, target] = await Promise.all([
+    interaction.client.users.fetch(modCase.moderatorId).catch(() => null),
+    interaction.client.users.fetch(modCase.targetId).catch(() => null),
+  ]);
+  const createdAt = Math.floor(new Date(modCase.createdAt).getTime() / 1000);
+  const updatedAt = Math.floor(new Date(modCase.updatedAt).getTime() / 1000);
+  const caseType = caseTypeLabel(modCase.type);
+  const rows: CardRow[] = [
+    { label: "Target", value: target?.tag ?? "Unknown user" },
+    { label: "Moderator", value: moderator?.tag ?? "Unknown moderator" },
+    { label: "Reason", value: modCase.reason ?? "No reason recorded" },
+  ];
+  if (modCase.messageId && modCase.channelId) {
+    rows.push({
+      label: "Message",
+      value: `[Jump to message](https://discord.com/channels/${guildId}/${modCase.channelId}/${modCase.messageId})`,
+    });
+  } else if (modCase.channelId) {
+    rows.push({ label: "Channel", value: `<#${modCase.channelId}>` });
+  }
+
+  const accent: CardAccent = modCase.active === false ? "muted" : "info";
+
+  await interaction.reply(
+    ephemeralCard(
+      makeCard(accent, `Case #${modCase.caseNumber}`, [{ rows }], {
+        subtitle: caseType,
+        statusBadge: {
+          status: modCase.active === false ? "closed" : "active",
+          label: modCase.active === false ? "Closed" : "Active",
+        },
+        thumbnailUrl: target?.displayAvatarURL({ size: 128 }),
+        footer:
+          updatedAt > createdAt
+            ? `Created <t:${createdAt}:F> · Updated <t:${updatedAt}:R>`
+            : `Created <t:${createdAt}:F>`,
+      }),
+    ),
+  );
+}
+
+async function editCase(
+  interaction: Parameters<CommandDefinition["execute"]>[0],
+  services: ModuleServices,
+): Promise<void> {
+  const caseId = interaction.options.getInteger("id", true);
+  const reason = interaction.options.getString("reason", true).slice(0, 512);
+  const guildId = interaction.guildId!;
+
+  const updated = await services.db.moderation.amend(guildId, caseId, {
+    reason,
+  });
+  if (!updated) {
+    await replyError(interaction, "Not found", `Case #${caseId} does not exist`);
+    return;
+  }
+
+  await interaction.reply(
+    ephemeralCard(
+      makeSuccessCard("Case updated", [
+        {
+          rows: [
+            { label: "Case", value: `#${updated.caseNumber}` },
+            { label: "Reason", value: reason },
+          ],
+        },
+      ]),
+    ),
+  );
+}
 
 export const caseDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("case")
-    .setDescription("View a moderation case")
-    .addIntegerOption((o) =>
-      o
-        .setName("id")
-        .setDescription("Case ID")
-        .setMinValue(1)
-        .setRequired(true),
+    .setDescription("View or edit a moderation case")
+    .addSubcommand((sub) =>
+      sub
+        .setName("view")
+        .setDescription("View a moderation case")
+        .addIntegerOption((o) =>
+          o
+            .setName("id")
+            .setDescription("Case ID")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("edit")
+        .setDescription("Change the reason recorded on a case")
+        .addIntegerOption((o) =>
+          o
+            .setName("id")
+            .setDescription("Case ID")
+            .setMinValue(1)
+            .setRequired(true),
+        )
+        .addStringOption((o) =>
+          o
+            .setName("reason")
+            .setDescription("New reason")
+            .setMaxLength(512)
+            .setRequired(true),
+        ),
     ),
   requiredPermit: "mod.case",
   async execute(interaction, services) {
-    const caseId = interaction.options.getInteger("id", true);
-    const guildId = interaction.guildId!;
-
-    try {
-      const modCase = await services.helpers.moderation.findByNumber(
-        guildId,
-        caseId,
+    const sub = interaction.options.getSubcommand();
+    if (sub !== "view" && sub !== "edit") {
+      await replyError(
+        interaction,
+        "Usage",
+        "Use `/case view` or `/case edit`.",
       );
-
-      if (!modCase) {
-        await replyError(
-          interaction,
-          "Not found",
-          `Case #${caseId} does not exist`,
-        );
+      return;
+    }
+    try {
+      if (sub === "edit") {
+        await editCase(interaction, services);
         return;
       }
-
-      const [moderator, target] = await Promise.all([
-        interaction.client.users.fetch(modCase.moderatorId).catch(() => null),
-        interaction.client.users.fetch(modCase.targetId).catch(() => null),
-      ]);
-      const createdAt = Math.floor(
-        new Date(modCase.createdAt).getTime() / 1000,
-      );
-      const updatedAt = Math.floor(
-        new Date(modCase.updatedAt).getTime() / 1000,
-      );
-      const caseType = modCase.type || "CASE";
-      let messageLine: string | null = null;
-      if (modCase.messageId && modCase.channelId) {
-        messageLine = `**Message**\nhttps://discord.com/channels/${guildId}/${modCase.channelId}/${modCase.messageId}`;
-      } else if (modCase.channelId) {
-        messageLine = `**Channel**\n<#${modCase.channelId}>`;
-      }
-
-      await interaction.reply(
-        ephemeralCard(
-          makeInfoCard(
-            `Case #${modCase.caseNumber} — ${caseType}`,
-            [
-              `**Target**\n${target?.tag ?? "Unknown"} (\`${modCase.targetId}\`)`,
-              `**Moderator**\n${moderator?.tag ?? "Unknown"} (\`${modCase.moderatorId}\`)`,
-              `**Reason**\n${modCase.reason ?? "No reason provided"}`,
-              ...(messageLine ? [messageLine] : []),
-            ],
-            {
-              statusBadge: {
-                status: modCase.active === false ? "inactive" : "active",
-                label: modCase.active === false ? "CLOSED" : "ACTIVE",
-              },
-              footer:
-                updatedAt > createdAt
-                  ? `Created <t:${createdAt}:F> · Updated <t:${updatedAt}:R>`
-                  : `Created <t:${createdAt}:F>`,
-            },
-          ),
-        ),
-      );
+      await viewCase(interaction, services);
     } catch (e) {
-      await replyError(interaction, "Case lookup failed", errorMessage(e));
+      await replyError(
+        interaction,
+        sub === "edit" ? "Case update failed" : "Case lookup failed",
+        errorMessage(e),
+      );
     }
   },
 };
@@ -110,14 +190,14 @@ async function buildCasesCard(
   targetTag: string,
   pageIndex: number,
 ): Promise<CardReply> {
-  const total = await services.helpers.moderation.countForTarget(
+  const total = await services.db.moderation.countForTarget(
     guildId,
     targetId,
   );
   const totalPages = Math.max(1, Math.ceil(total / CasesPerPage));
   const page = Math.min(Math.max(1, pageIndex + 1), totalPages);
 
-  const cases = await services.helpers.moderation.listForTarget(
+  const cases = await services.db.moderation.listForTarget(
     guildId,
     targetId,
     (page - 1) * CasesPerPage,
@@ -125,12 +205,11 @@ async function buildCasesCard(
   );
 
   if (cases.length === 0) {
-    return makeInfoCard(
+    return makeEmptyCard(
       `📋 Cases for ${targetTag}`,
-      "No moderation cases found.",
-      {
-        footer: formatPageFooter(0, 1, total),
-      },
+      "No moderation cases for this user.",
+      undefined,
+      { footer: formatPageFooter(0, 1, total) },
     );
   }
 
@@ -149,22 +228,22 @@ async function buildCasesCard(
       i: number,
     ) => {
       const moderator = client.users.cache.get(c.moderatorId);
-      const reason = (c.reason ?? "No reason provided").slice(0, 80);
+      const reason = (c.reason ?? "No reason recorded").slice(0, 80);
       const timestamp = Math.floor(new Date(c.createdAt).getTime() / 1000);
       const when = Number.isFinite(timestamp)
         ? `<t:${timestamp}:R>`
         : "unknown time";
-      const caseType = c.type ?? "CASE";
+      const caseType = caseTypeLabel(c.type);
       const caseNumber = c.caseNumber ?? offset + i + 1;
       const link =
         c.messageId && c.channelId
           ? ` · [message](https://discord.com/channels/${guildId}/${c.channelId}/${c.messageId})`
           : "";
-      return `\`#${caseNumber}\` **${caseType}** — ${reason} · ${moderator?.tag ?? c.moderatorId} · ${when}${link}`;
+      return `\`#${caseNumber}\` **${caseType}** — ${reason} · ${moderator?.tag ?? "Unknown moderator"} · ${when}${link}`;
     },
   );
 
-  return makeCard(undefined, `📋 Cases for ${targetTag}`, lines, {
+  return makeCard("info", `📋 Cases for ${targetTag}`, lines, {
     footer: formatPageFooter(page - 1, totalPages, total),
     actionRows: [
       createPaginationRow({
@@ -243,7 +322,14 @@ export const casesPaginationListener: ListenerDefinition = {
       return;
     }
 
-    if (!(await canRunModPermit(interaction, services, "mod.case"))) {
+    if (
+      !(await hasPermitAccess(
+        services,
+        permitActorFromInteraction(interaction),
+        "mod.case",
+        { memberPermissions: interaction.memberPermissions ?? null },
+      ))
+    ) {
       await replyError(
         interaction,
         "Missing permit",

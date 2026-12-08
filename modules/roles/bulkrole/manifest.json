@@ -18,14 +18,6 @@
   ],
   "configFields": [
     {
-      "key": "enabled",
-      "label": "Bulk Role Enabled",
-      "type": "boolean",
-      "description": "Allow bulk role jobs to run",
-      "default": true,
-      "category": "General"
-    },
-    {
       "key": "batchSize",
       "label": "Batch Size",
       "type": "number",

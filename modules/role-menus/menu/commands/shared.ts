@@ -1,12 +1,7 @@
 import type { ModuleServices } from "@lumi/module-kit";
+import { DefaultPrefix } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
-import {
-  type APIInteractionGuildMember,
-  type AutocompleteInteraction,
-  type ChatInputCommandInteraction,
-  type GuildMember,
-  PermissionFlagsBits,
-} from "discord.js";
+import type { ChatInputCommandInteraction } from "discord.js";
 import { MaxTempDurationSeconds } from "../config.js";
 import { formatTempDuration } from "../selection.js";
 import { findGroup, type GroupRecord } from "../service.js";
@@ -15,64 +10,40 @@ import { groupMode } from "../ui.js";
 export const ModuleName = "role-menus";
 export const PermitNode = "rolemenu.manage";
 
-export function roleIdsOf(
-  member: GuildMember | APIInteractionGuildMember | null | undefined,
-): string[] {
-  if (!member) return [];
-  const roles: unknown = member.roles;
-  if (Array.isArray(roles)) {
-    return roles.filter(
-      (roleId): roleId is string => typeof roleId === "string",
-    );
-  }
-  const cache = (roles as { cache?: Map<string, unknown> } | undefined)?.cache;
-  return cache ? [...cache.keys()] : [];
+export interface PrefixAwareInteraction extends ChatInputCommandInteraction {
+  readonly prefix?: string;
 }
 
-export async function canManage(
-  interaction: ChatInputCommandInteraction | AutocompleteInteraction,
+export async function commandPrefix(
+  interaction: ChatInputCommandInteraction,
   services: ModuleServices,
-): Promise<boolean> {
-  if (!interaction.guildId) return false;
-  if (interaction.guild?.ownerId === interaction.user.id) return true;
-  if (
-    interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
-  ) {
-    return true;
-  }
-  try {
-    const result = await services.permits.explainPermit(
-      {
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        roleIds: roleIdsOf(interaction.member),
-        channelId: interaction.channelId,
-        guildOwnerId: interaction.guild?.ownerId,
-        permitNode: PermitNode,
-      },
-      services.client,
-    );
-    return result?.allowed === true;
-  } catch (error) {
-    services.observability?.logger?.warn?.("role menu permit check failed", {
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      error,
-    });
-    return false;
-  }
+  guildId: string,
+): Promise<string> {
+  const fromInvocation = (interaction as PrefixAwareInteraction).prefix;
+  if (fromInvocation) return fromInvocation;
+  const stored = await services.config
+    .get(guildId, "prefix")
+    .catch(() => null);
+  return typeof stored === "string" && stored.length > 0
+    ? stored
+    : DefaultPrefix;
 }
 
 export function missingGuildCard() {
-  return makeErrorCard("Server Only", "Role menus only work inside a server.");
+  return makeErrorCard("Server only", [
+    { label: "Why", value: "Role menus are posted in server channels." },
+    { label: "Next", value: "Run `/role-menu list` inside a server." },
+  ]);
 }
 
 export function disabledCard() {
-  return makeErrorCard(
-    "Module Disabled",
-    "The Role Menus module is disabled on this server.",
-  );
+  return makeErrorCard("Role menus are off", [
+    {
+      label: "Why",
+      value: "An admin turned the Role Menus module off.",
+    },
+    { label: "Next", value: "Enable it in `/lumi`, then try again." },
+  ]);
 }
 
 export async function resolveGroupOrReply(
@@ -84,10 +55,13 @@ export async function resolveGroupOrReply(
   if (!group) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard(
-          "Unknown Role Menu",
-          `No role menu named or identified by \`${reference}\` exists.`,
-        ),
+        makeErrorCard("No menu with that name", [
+          { label: "Name", value: `\`${reference}\`` },
+          {
+            label: "Next",
+            value: "Run `/role-menu list` to see the menus in this server.",
+          },
+        ]),
       ),
     );
     return null;
@@ -137,12 +111,16 @@ export function groupSummary(
   },
 ): string {
   const options = group.options.length;
-  const temp = formatTempDuration(group.tempDurationSeconds);
-  const limit =
+  const parts = [
     groupMode(group) === "single"
-      ? "single"
+      ? "one role"
       : group.maxSelections && group.maxSelections > 0
-        ? `up to ${group.maxSelections}`
-        : "unlimited";
-  return `**${group.name}** — ${groupMode(group)} (${limit}) · ${options} option${options === 1 ? "" : "s"} · ${temp}${group.requireOne ? " · one required" : ""}${group.autoToggle ? " · auto-toggle" : ""}`;
+        ? `up to ${group.maxSelections} roles`
+        : "any number of roles",
+    `${options} option${options === 1 ? "" : "s"}`,
+    formatTempDuration(group.tempDurationSeconds),
+  ];
+  if (group.requireOne) parts.push("at least one required");
+  if (group.autoToggle) parts.push("press again to remove");
+  return `**${group.name}** — ${parts.join(" · ")}`;
 }

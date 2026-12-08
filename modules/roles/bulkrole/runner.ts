@@ -1,31 +1,28 @@
-import { errorMessage } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
 import type { Guild, GuildMember } from "discord.js";
 import {
   addMemberRoles,
   botMember,
   canBotManageGuildRole,
+  fetchMember,
   removeMemberRoles,
 } from "../../shared/roles.js";
 import { BulkRoleModuleName, getBulkRoleConfig } from "./config.js";
-import {
-  type BulkCandidate,
-  type BulkRoleAction,
-  normalizeBulkFilter,
-  selectBulkRoleChanges,
-} from "./filter.js";
+import { type BulkRoleAction, normalizeBulkFilter } from "./filter.js";
 import {
   type BulkRoleJob,
   claimBulkRoleJob,
-  incrementBulkRoleJob,
+  getBulkRoleJob,
   listRunnableBulkRoleJobs,
+  recordBulkRoleProgress,
   updateBulkRoleJob,
 } from "./store.js";
-import { isRunnableJob, nextBatch, nextJobStatus } from "./worker-logic.js";
-
-interface RunnerCandidate extends BulkCandidate {
-  readonly member: GuildMember;
-}
+import {
+  applyBatchCounters,
+  classifyJobStatus,
+  isRunnableJob,
+  nextTargetBatch,
+} from "./worker-logic.js";
 
 export async function processBulkRoleJobs(
   services: ModuleServices,
@@ -47,6 +44,9 @@ export async function runBulkRoleJob(
   if (!isRunnableJob(job.status)) return;
   if (!(await claimBulkRoleJob(services, job.id))) return;
 
+  const claimed = await getBulkRoleJob(services, job.guildId, job.id);
+  if (!claimed) return;
+
   const guild = await resolveGuild(services, job.guildId);
   if (!guild) {
     await updateBulkRoleJob(services, job.id, {
@@ -65,14 +65,6 @@ export async function runBulkRoleJob(
   }
 
   const config = await getBulkRoleConfig(services, guild.id);
-  if (!config.enabled) {
-    await updateBulkRoleJob(services, job.id, {
-      status: "paused",
-      lastError: "Bulk role module is disabled",
-    });
-    return;
-  }
-
   const role = await guild.roles.fetch(job.roleId).catch(() => null);
   if (!role) {
     await updateBulkRoleJob(services, job.id, {
@@ -92,72 +84,79 @@ export async function runBulkRoleJob(
     return;
   }
 
-  const action: BulkRoleAction = job.action === "remove" ? "remove" : "add";
-  const filter = normalizeBulkFilter(job.filter);
-
-  let members: GuildMember[];
-  try {
-    if (
-      guild.members.cache.size >= (guild.memberCount ?? 0) &&
-      guild.members.cache.size > 0
-    ) {
-      members = [...guild.members.cache.values()];
-    } else {
-      const fetched = await guild.members.fetch();
-      members = [...fetched.values()];
-    }
-  } catch (error) {
+  if (claimed.total > 0 && claimed.targets.length === 0) {
     await updateBulkRoleJob(services, job.id, {
       status: "failed",
-      lastError: `Member fetch failed: ${errorMessage(error)}`,
+      lastError: "Job has no frozen target set; start it again",
     });
     return;
   }
 
-  const candidates: RunnerCandidate[] = members.map((member) => ({
-    member,
-    isBot: member.user.bot,
-    roleIds: [...member.roles.cache.keys()],
-    joinedAtMs: member.joinedTimestamp ?? 0,
-  }));
-
-  const changes = selectBulkRoleChanges(candidates, filter, action, job.roleId);
-  const { batch, remaining } = nextBatch(changes, config.batchSize);
+  const action: BulkRoleAction = job.action === "remove" ? "remove" : "add";
+  const filter = normalizeBulkFilter(job.filter);
+  const total = claimed.targets.length;
+  const countersStart = {
+    total,
+    targetCursor: Math.min(claimed.targetCursor, total),
+    processed: Math.min(claimed.processed, total),
+    failed: Math.min(claimed.failed, total),
+    attempts: claimed.attempts,
+  };
+  const batch = nextTargetBatch(
+    claimed.targets,
+    countersStart.targetCursor,
+    config.batchSize,
+  );
 
   let succeeded = 0;
   let failed = 0;
-  for (const entry of batch) {
+  for (const userId of batch) {
+    const member = await resolveMember(guild, userId);
+    if (!member) {
+      failed += 1;
+      continue;
+    }
     const result =
       action === "add"
         ? await addMemberRoles(
             services,
             guild,
-            entry.candidate.member,
+            member,
             [job.roleId],
             "Bulk role add",
           )
         : await removeMemberRoles(
             services,
             guild,
-            entry.candidate.member,
+            member,
             [job.roleId],
             "Bulk role remove",
           );
-    if (result.changed.length > 0) succeeded += 1;
-    else failed += 1;
+    if (result.failed.length > 0) failed += 1;
+    else succeeded += 1;
   }
 
-  const failedTotal = job.failed + failed;
-  const status = nextJobStatus({
-    status: "running",
-    remaining,
-    failed: failedTotal,
-    total: job.total,
+  const counters = applyBatchCounters(countersStart, {
+    attempted: batch.length,
+    succeeded,
+    failed,
   });
-  await incrementBulkRoleJob(services, job.id, succeeded, failed, {
-    status,
-    lastError: failed > 0 ? `${failed} member(s) failed in this batch` : null,
-  });
+  await recordBulkRoleProgress(
+    services,
+    job.id,
+    classifyJobStatus(counters),
+    counters,
+    failed > 0
+      ? `${failed} member(s) failed for filter ${filter.mode}`
+      : null,
+  );
+}
+
+async function resolveMember(
+  guild: Guild,
+  userId: string,
+): Promise<GuildMember | null> {
+  return guild.members.cache.get(userId) ?? fetchMember(guild, userId);
 }
 
 async function resolveGuild(

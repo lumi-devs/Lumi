@@ -1,13 +1,23 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { type CardReply, createActionButton, makeCard, row } from "@lumi/ui";
 import {
-  AttachmentBuilder,
+  type CardReply,
+  type CardSection,
+  createActionButton,
+  makeCard,
+  mediaCard,
+  renderAttachment,
+  renderImage,
+  row,
+} from "@lumi/ui";
+import {
+  type AttachmentBuilder,
   ButtonStyle,
   type ChatInputCommandInteraction,
   type Guild,
   type InteractionEditReplyOptions,
   type InteractionReplyOptions,
 } from "discord.js";
+import { resolveLeaderboardNames } from "../../shared/leaderboard.js";
 import { DefaultLookback, type Lookback, LookbackValues } from "./constants.js";
 import {
   loadGuildTotals,
@@ -29,6 +39,8 @@ import {
   buildTopPayload,
   buildUserPayload,
   buildVoicePayload,
+  requireSnapshot,
+  requireTotals,
   type ViewData,
 } from "./views/index.js";
 
@@ -113,10 +125,6 @@ export function parseStatsId(customId: string): ParsedStatsId | null {
   };
 }
 
-function pageFor(state: StatsState): number {
-  return state.sub === "top" ? state.page : 1;
-}
-
 function targetFor(state: StatsState): string {
   if (state.sub === "top") {
     return (TopTypes as readonly string[]).includes(state.target)
@@ -128,6 +136,7 @@ function targetFor(state: StatsState): string {
 
 export function buildStatsActionRows(
   state: StatsState,
+  totalPages = 1,
 ): ReturnType<typeof row>[] {
   const rows: ReturnType<typeof row>[] = [];
   rows.push(
@@ -210,10 +219,11 @@ export function buildStatsActionRows(
         }),
         createActionButton({
           customId: encodeStatsId(state, "page", {
-            page: state.page + 1,
+            page: Math.min(totalPages, state.page + 1),
           }),
           label: "Next",
           style: ButtonStyle.Secondary,
+          disabled: state.page >= totalPages,
         }),
       ),
     );
@@ -222,26 +232,42 @@ export function buildStatsActionRows(
   return rows;
 }
 
+type FamilyNeed = "none" | "messages" | "voice" | "both";
+
+function familyNeed(sub: StatsSubcommand, target: string): FamilyNeed {
+  if (sub === "status" || sub === "user") return "none";
+  if (sub === "messages") return "messages";
+  if (sub === "voice") return "voice";
+  if (sub === "top") {
+    return target.startsWith("message") ? "messages" : "voice";
+  }
+  return "both";
+}
+
 async function loadViewData(
   services: ModuleServices,
   guild: Guild,
-  lookback: Lookback,
+  state: StatsState,
 ): Promise<ViewData> {
+  const lookback = parseLookback(state.lookback);
+  const base = { guild, lookback, view: "overview" as const };
+  if (state.sub === "user") return base;
+
+  const need = familyNeed(state.sub, targetFor(state));
   const [totals, message, voice, snapshot] = await Promise.all([
-    loadGuildTotals(services, guild.id),
-    loadMessageStats(services, guild.id, lookback),
-    loadVoiceStats(services, guild.id, lookback),
+    state.sub === "status"
+      ? Promise.resolve(undefined)
+      : loadGuildTotals(services, guild.id),
+    need === "messages" || need === "both"
+      ? loadMessageStats(services, guild.id, lookback)
+      : Promise.resolve(undefined),
+    need === "voice" || need === "both"
+      ? loadVoiceStats(services, guild.id, lookback)
+      : Promise.resolve(undefined),
     loadSnapshotStats(services, guild.id, lookback),
   ]);
-  return {
-    guild,
-    lookback,
-    view: "overview",
-    totals,
-    message,
-    voice,
-    snapshot,
-  };
+
+  return { ...base, totals, message, voice, snapshot };
 }
 
 function pickPayload(
@@ -257,6 +283,7 @@ function pickPayload(
     avatarUrl?: string;
     joinedAt?: Date | null;
   } | null,
+  names: ReadonlyMap<string, string> | undefined,
 ): StatsCardPayload {
   const view = state.view;
   switch (state.sub) {
@@ -286,9 +313,10 @@ function pickPayload(
         guild: data.guild,
         lookback: state.lookback,
         view,
-        totals: data.totals,
+        totals: requireTotals(data),
         top,
-        snapshot: data.snapshot,
+        snapshot: requireSnapshot(data),
+        names,
       });
     }
     default:
@@ -325,29 +353,52 @@ async function resolveUser(
   };
 }
 
-function fallbackBody(payload: StatsCardPayload): string[] {
-  const parts: string[] = [];
+async function topUserNames(
+  guild: Guild,
+  top: Awaited<ReturnType<typeof loadTopStats>>,
+): Promise<Map<string, string> | undefined> {
+  if (!top.type.endsWith("users") || top.entries.length === 0) return undefined;
+  const ids = top.entries.map((entry) => entry.key);
+  const resolved = await resolveLeaderboardNames(guild, ids).catch(
+    () => new Map<string, string>(),
+  );
+  const names = new Map<string, string>();
+  for (const id of ids) {
+    const member = guild.members.cache.get(id);
+    names.set(
+      id,
+      member?.displayName ||
+        member?.user.username ||
+        resolved.get(id) ||
+        "Former member",
+    );
+  }
+  return names;
+}
+
+function fallbackSections(payload: StatsCardPayload): CardSection[] {
+  const list = payload.lists[0];
+  const sections: CardSection[] = [];
+
   for (const box of payload.boxes) {
-    if (box.big) {
-      parts.push(`**${box.title}**\n${box.big.value} ${box.big.label}`);
-      continue;
+    if (sections.length >= (list ? 2 : 3)) break;
+    const rows = box.big
+      ? [`**${box.big.value}** ${box.big.label}`]
+      : box.rows.slice(0, 5).map((line) => `**${line.label}** — ${line.value}`);
+    if (rows.length > 0) sections.push({ label: box.title, rows });
+  }
+
+  if (list) {
+    const rows = list.items
+      .slice(0, 4)
+      .map((item) => `**${item.label}** — ${item.value}`);
+    if (list.items.length > 4) {
+      rows.push(`-# ${list.items.length - 4} more on the full chart.`);
     }
-    parts.push(
-      `**${box.title}**\n${box.rows
-        .map((line) => `${line.label} — ${line.value}`)
-        .join("\n")}`,
-    );
+    if (rows.length > 0) sections.push({ label: list.title, rows });
   }
-  for (const list of payload.lists) {
-    parts.push(
-      `**${list.title}**\n${
-        list.items.length > 0
-          ? list.items.map((item) => `${item.label} — ${item.value}`).join("\n")
-          : "No data yet"
-      }`,
-    );
-  }
-  return parts;
+
+  return sections.slice(0, 3);
 }
 
 export interface RenderedStats {
@@ -355,28 +406,26 @@ export interface RenderedStats {
   files: AttachmentBuilder[];
 }
 
-export function buildStatsReply(
+export async function buildStatsReply(
   payload: StatsCardPayload,
   state: StatsState,
   image: Buffer | null,
-): RenderedStats {
-  const actionRows = buildStatsActionRows(state);
+  totalPages = 1,
+): Promise<RenderedStats> {
+  const actionRows = buildStatsActionRows(state, totalPages);
   if (image) {
-    const attachment = new AttachmentBuilder(image, { name: "stats.png" });
+    const rendered = await renderImage(image, { name: "stats" });
     return {
-      card: makeCard(undefined, "", "", {
-        headerImages: ["attachment://stats.png"],
+      card: mediaCard("", [], rendered.reference, actionRows, {
+        accent: "info",
         footer: payload.footer,
-        noAccent: true,
-        hideTitle: true,
-        actionRows,
       }),
-      files: [attachment],
+      files: [renderAttachment(rendered)],
     };
   }
 
   return {
-    card: makeCard(0x3b82f6, payload.title, fallbackBody(payload), {
+    card: makeCard("info", payload.title, fallbackSections(payload), {
       subtitle: payload.subtitle,
       footer: payload.footer,
       actionRows,
@@ -391,37 +440,33 @@ export async function renderStats(
   state: StatsState,
 ): Promise<RenderedStats> {
   const lookback = parseLookback(state.lookback);
-  const data = await loadViewData(services, guild, lookback);
+  const data = await loadViewData(services, guild, state);
   const isTop = state.sub === "top";
   const isUser = state.sub === "user";
   const topType = targetFor(state) as TopType;
+  const family = topType.startsWith("message") ? data.message : data.voice;
 
   const [user, top] = await Promise.all([
     isUser ? loadUserStats(services, guild.id, state.target, lookback) : null,
-    isTop
-      ? loadTopStats(services, guild.id, topType, lookback, pageFor(state))
-      : null,
+    isTop && family ? Promise.resolve(loadTopStats(topType, family, state.page)) : null,
   ]);
   const target = isUser
     ? await resolveUser(services, guild, state.target)
     : null;
-  const payload = pickPayload(state, data, user, top, target);
+  const names = isTop && top ? await topUserNames(guild, top) : undefined;
+  const payload = pickPayload(state, data, user, top, target, names);
+  const current = top ? { ...state, page: top.page } : state;
 
   let image: Buffer | null = null;
   try {
     image = await generateStatsCard(payload);
   } catch (error) {
-    const logger = (
-      services as {
-        observability?: {
-          logger?: { warn?: (message: string, meta?: unknown) => void };
-        };
-      }
-    ).observability?.logger;
-    logger?.warn?.("[stats] card generation failed", { error });
+    services.observability.logger.warn("[stats] card generation failed", {
+      error,
+    });
   }
 
-  return buildStatsReply(payload, state, image);
+  return buildStatsReply(payload, current, image, top?.totalPages ?? 1);
 }
 
 export async function replyStats(

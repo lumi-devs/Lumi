@@ -5,10 +5,16 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
+  type CardAccent,
+  type CardReply,
+  type CardSection,
   ephemeralCard,
+  formatTimestamp,
+  makeCard,
+  makeEmptyCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
 } from "@lumi/ui";
@@ -16,11 +22,11 @@ import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import {
   botMember,
   canManageGuildRole,
-  canManageRolesCommand,
   parseRoleIds,
   resolveActorMember,
   roleMentions,
 } from "../../shared/roles.js";
+import { countLabel } from "../../shared/ui-text.js";
 import { BulkRoleConfigSchema } from "./config.js";
 import {
   type BulkCandidate,
@@ -28,9 +34,9 @@ import {
   type BulkRoleFilter,
   type BulkRoleFilterMode,
   countBulkMatches,
-  countBulkRoleChanges,
   parseFilterDate,
   selectBulkMatches,
+  selectBulkRoleChanges,
 } from "./filter.js";
 import { processBulkRoleJobs } from "./runner.js";
 import {
@@ -54,20 +60,77 @@ interface CandidateSnapshot extends BulkCandidate {
   readonly member: GuildMember;
 }
 
-function jobSummary(job: BulkRoleJob): string {
-  return `\`${job.id}\` · ${job.action} <@&${job.roleId}> · **${job.status}** · ${job.processed}/${job.total} (${job.failed} failed)`;
+const FilterLabels: Record<BulkRoleFilterMode, string> = {
+  all: "All members",
+  has_roles: "Has any listed role",
+  missing_roles: "Missing every listed role",
+  joined_before: "Joined before a date",
+  joined_after: "Joined after a date",
+  only_humans: "Humans only",
+  only_bots: "Bots only",
+};
+
+const StatusLabels: Record<BulkRoleJob["status"], string> = {
+  pending: "Pending",
+  running: "Running",
+  paused: "Paused",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  failed: "Failed",
+};
+
+const StatusAccents: Record<BulkRoleJob["status"], CardAccent> = {
+  pending: "info",
+  running: "info",
+  paused: "warning",
+  completed: "success",
+  cancelled: "muted",
+  failed: "danger",
+};
+
+function actionLabel(job: BulkRoleJob): string {
+  return `${job.action === "remove" ? "Remove" : "Add"} ${roleMentions([job.roleId])}`;
 }
 
-function jobCard(job: BulkRoleJob) {
-  return makeInfoCard("🧰 Bulk Role Job", [
-    `**Job**\n\`${job.id}\``,
-    `**Action**\n${job.action === "remove" ? "Remove" : "Add"} ${roleMentions([job.roleId])}`,
-    `**Status**\n${job.status}`,
-    `**Progress**\n${progressBar(job, 16)} ${progressPercent(job)}%`,
-    `**Processed**\n${job.processed} / ${job.total}`,
-    `**Failed**\n${job.failed}`,
-    ...(job.lastError ? [`**Last error**\n${job.lastError}`] : []),
-  ]);
+function jobSummary(job: BulkRoleJob): string {
+  return `• \`${job.id}\` — ${actionLabel(job)}\n-# ${StatusLabels[job.status]} · ${job.processed} of ${job.total} processed · ${job.failed} failed`;
+}
+
+function jobCard(job: BulkRoleJob): CardReply {
+  const errorLine = job.lastError?.replace(/\s+/g, " ").slice(0, 160);
+  return makeCard(StatusAccents[job.status], "Bulk role job", [
+    {
+      label: "Job",
+      rows: [
+        { label: "ID", value: `\`${job.id}\`` },
+        { label: "Action", value: actionLabel(job) },
+        { label: "Started", value: formatTimestamp(job.createdAt, "R") },
+      ],
+    },
+    {
+      label: "Progress",
+      rows: [
+        {
+          label: "Done",
+          value: `${progressBar(job, 12)} ${progressPercent(job)}%`,
+        },
+        { label: "Processed", value: `${job.processed} / ${job.total}` },
+        { label: "Failed", value: String(job.failed) },
+      ],
+    },
+    ...(errorLine
+      ? [{ label: "Last error", rows: [errorLine] } satisfies CardSection]
+      : []),
+  ], {
+    statusBadge: {
+      status: job.status,
+      label: StatusLabels[job.status],
+    },
+    footer:
+      job.status === "running" || job.status === "pending"
+        ? "One batch runs every minute."
+        : undefined,
+  });
 }
 
 async function snapshotMembers(
@@ -216,18 +279,31 @@ const bulkRoleCommand: CommandDefinition = {
     if (!guild) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Server Only", "Bulk role jobs run per server."),
+          makeErrorCard("Server only", [
+            { label: "Why", value: "Bulk role works per server." },
+            { label: "Next", value: "Run `/bulkrole status` inside a server." },
+          ]),
         ),
       );
       return;
     }
-    if (!(await canManageRolesCommand(interaction, services, PermitNode))) {
+    if (
+      !(await hasPermitAccess(
+        services,
+        permitActorFromInteraction(interaction),
+        PermitNode,
+        { memberPermissions: interaction.memberPermissions ?? null },
+      ))
+    ) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Missing Permission",
-            "You need **Manage Server** or the `roles.bulkrole` permit.",
-          ),
+          makeErrorCard("You cannot run bulk roles", [
+            {
+              label: "Why",
+              value: "You need **Manage Server** or the `roles.bulkrole` permit.",
+            },
+            { label: "Next", value: "Ask an admin for access." },
+          ]),
         ),
       );
       return;
@@ -250,11 +326,16 @@ const bulkRoleCommand: CommandDefinition = {
       );
       const before = interaction.options.getString("before");
       const after = interaction.options.getString("after");
-      const dryRun = interaction.options.getBoolean("dry_run") ?? true;
+      const dryRun = interaction.options.getBoolean("dry_run") ?? false;
       const built = buildFilter(mode, filterRoles, before, after);
       if (typeof built === "string") {
         await interaction.reply(
-          ephemeralCard(makeErrorCard("Invalid Filter", built)),
+          ephemeralCard(
+            makeErrorCard("That filter is incomplete", [
+              { label: "Why", value: built },
+              { label: "Next", value: "Fix the filter and run the job again." },
+            ]),
+          ),
         );
         return;
       }
@@ -264,7 +345,10 @@ const bulkRoleCommand: CommandDefinition = {
       if (!guildRole) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Role Not Found", "That role is not in this server."),
+            makeErrorCard("Role not found", [
+              { label: "Why", value: "That role is not in this server." },
+              { label: "Next", value: "Pick a role from this server." },
+            ]),
           ),
         );
         return;
@@ -277,7 +361,15 @@ const bulkRoleCommand: CommandDefinition = {
       const hierarchy = canManageGuildRole(guild, bot, actor, guildRole);
       if (!hierarchy.allowed && !dryRun) {
         await interaction.reply(
-          ephemeralCard(makeErrorCard("Cannot Manage Role", hierarchy.reason)),
+          ephemeralCard(
+            makeErrorCard("Cannot manage that role", [
+              { label: "Why", value: hierarchy.reason },
+              {
+                label: "Next",
+                value: "Pick a role below both my highest role and yours.",
+              },
+            ]),
+          ),
         );
         return;
       }
@@ -286,17 +378,28 @@ const bulkRoleCommand: CommandDefinition = {
       if (!candidates) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard(
-              "Member Fetch Failed",
-              "Could not fetch the member list for this server.",
-            ),
+            makeErrorCard("Could not load members", [
+              {
+                label: "Why",
+                value: "Discord did not return the member list.",
+              },
+              {
+                label: "Next",
+                value: "Try again in a moment; large servers take longer.",
+              },
+            ]),
           ),
         );
         return;
       }
 
       const matched = countBulkMatches(candidates, built);
-      const changes = countBulkRoleChanges(candidates, built, action, role.id);
+      const targetIds = selectBulkRoleChanges(
+        candidates,
+        built,
+        action,
+        role.id,
+      ).map((entry) => entry.candidate.member.id);
 
       if (dryRun) {
         const samples = selectBulkMatches(candidates, built)
@@ -304,28 +407,51 @@ const bulkRoleCommand: CommandDefinition = {
           .map((candidate) => `<@${candidate.member.id}>`);
         await interaction.reply(
           ephemeralCard(
-            makeInfoCard("🧰 Bulk Role Dry Run", [
-              `**Action**\n${action === "remove" ? "Remove" : "Add"} ${roleMentions([role.id])}`,
-              `**Filter**\n${built.mode}`,
-              `**Matched members**\n${matched}`,
-              `**Members needing a change**\n${changes}`,
+            makeCard("info", "Bulk role dry run", [
+              {
+                label: "Plan",
+                rows: [
+                  {
+                    label: "Action",
+                    value: `${action === "remove" ? "Remove" : "Add"} ${roleMentions([role.id])}`,
+                  },
+                  { label: "Filter", value: FilterLabels[built.mode] },
+                  {
+                    label: "Matched members",
+                    value: countLabel(matched, "member"),
+                  },
+                  {
+                    label: "Needs a change",
+                    value: countLabel(targetIds.length, "member"),
+                  },
+                ],
+              },
               ...(samples.length > 0
-                ? [`**Sample**\n${samples.join(", ")}`]
+                ? [{ label: "Sample", rows: [samples.join(", ")] }]
                 : []),
-              "No roles were changed.",
-            ]),
+            ], {
+              statusBadge: { status: "pending", label: "Preview" },
+              footer: "No roles were changed.",
+            }),
           ),
         );
         return;
       }
 
-      if (changes === 0) {
+      if (targetIds.length === 0) {
         await interaction.reply(
           ephemeralCard(
-            makeWarningCard(
-              "Nothing To Do",
-              "No members match the filter or already have the requested role state.",
-            ),
+            makeWarningCard("Nothing to change", [
+              {
+                label: "Why",
+                value:
+                  "No member matches the filter, or everyone already has the requested state.",
+              },
+              {
+                label: "Next",
+                value: "Widen the filter, or add `dry_run:false` again later.",
+              },
+            ]),
           ),
         );
         return;
@@ -336,18 +462,35 @@ const bulkRoleCommand: CommandDefinition = {
         roleId: role.id,
         action,
         filter: built,
-        total: changes,
+        targetIds,
         createdBy: interaction.user.id,
       });
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Bulk Role Job Started", [
-            `**Job**\n\`${job.id}\``,
-            `**Action**\n${action === "remove" ? "Remove" : "Add"} ${roleMentions([role.id])}`,
-            `**Filter**\n${built.mode}`,
-            `**Members**\n${changes}`,
-            "The worker processes a batch every minute. Use `/bulkrole progress` to follow it.",
-          ]),
+          makeCard("info", "Bulk role job started", [
+            {
+              label: "Job",
+              rows: [
+                { label: "ID", value: `\`${job.id}\`` },
+                { label: "Action", value: actionLabel(job) },
+                { label: "Filter", value: FilterLabels[built.mode] },
+                { label: "Members", value: countLabel(job.total, "member") },
+              ],
+            },
+            {
+              label: "Progress",
+              rows: [
+                { label: "Processed", value: `0 / ${job.total}` },
+                { label: "Batch", value: "One batch every minute" },
+                {
+                  label: "Follow",
+                  value: "`/bulkrole progress` shows the live counters.",
+                },
+              ],
+            },
+          ], {
+            statusBadge: { status: job.status, label: StatusLabels[job.status] },
+          }),
         ),
       );
       return;
@@ -360,10 +503,13 @@ const bulkRoleCommand: CommandDefinition = {
         if (!job) {
           await interaction.reply(
             ephemeralCard(
-              makeErrorCard(
-                "Job Not Found",
-                "No job with that ID exists here.",
-              ),
+              makeErrorCard("Job not found", [
+                { label: "ID", value: `\`${jobId}\`` },
+                {
+                  label: "Next",
+                  value: "Run `/bulkrole status` without an ID to list jobs.",
+                },
+              ]),
             ),
           );
           return;
@@ -375,20 +521,32 @@ const bulkRoleCommand: CommandDefinition = {
       if (jobs.length === 0) {
         await interaction.reply(
           ephemeralCard(
-            makeInfoCard(
-              "🧰 Bulk Role Jobs",
-              "No bulk role jobs have been started in this server.",
+            makeEmptyCard(
+              "No bulk role jobs yet",
+              "No bulk add or remove has run in this server.",
+              "Start one with `/bulkrole start`.",
             ),
           ),
         );
         return;
       }
+      const running = jobs.filter(
+        (job) => job.status === "running" || job.status === "pending",
+      ).length;
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard(
-            "🧰 Bulk Role Jobs",
-            jobs.map((job) => jobSummary(job)),
-          ),
+          makeCard("info", "Bulk role jobs", [
+            {
+              label: "Latest",
+              rows: jobs.map((job) => jobSummary(job)),
+            },
+          ], {
+            statusBadge: {
+              status: running > 0 ? "online" : "paused",
+              label: running > 0 ? `${running} running` : "Idle",
+            },
+            footer: "Add a job ID to `/bulkrole status` for the full breakdown.",
+          }),
         ),
       );
       return;
@@ -399,7 +557,13 @@ const bulkRoleCommand: CommandDefinition = {
     if (!job) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Job Not Found", "No job with that ID exists here."),
+          makeErrorCard("Job not found", [
+            { label: "ID", value: `\`${jobId}\`` },
+            {
+              label: "Next",
+              value: "Run `/bulkrole status` without an ID to list jobs.",
+            },
+          ]),
         ),
       );
       return;
@@ -410,10 +574,13 @@ const bulkRoleCommand: CommandDefinition = {
       if (status === job.status && isTerminalJob(job.status)) {
         await interaction.reply(
           ephemeralCard(
-            makeWarningCard(
-              "Already Finished",
-              `Job \`${job.id}\` is already **${job.status}**.`,
-            ),
+            makeWarningCard("Job already finished", [
+              { label: "Status", value: StatusLabels[job.status] },
+              {
+                label: "Next",
+                value: "Start a new job with `/bulkrole start`.",
+              },
+            ]),
           ),
         );
         return;
@@ -421,10 +588,14 @@ const bulkRoleCommand: CommandDefinition = {
       await setBulkRoleJobStatus(services, guild.id, job.id, status);
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard(
-            "Bulk Role Job Cancelled",
-            `Job \`${job.id}\` is now **${status}**.`,
-          ),
+          makeWarningCard("Job cancelled", [
+            { label: "ID", value: `\`${job.id}\`` },
+            {
+              label: "Progress kept",
+              value: `${job.processed} of ${job.total} processed`,
+            },
+            { label: "Effect", value: "No further batches will run." },
+          ]),
         ),
       );
       return;
@@ -434,10 +605,13 @@ const bulkRoleCommand: CommandDefinition = {
       if (isTerminalJob(job.status)) {
         await interaction.reply(
           ephemeralCard(
-            makeWarningCard(
-              "Already Finished",
-              `Job \`${job.id}\` is already **${job.status}**.`,
-            ),
+            makeWarningCard("Job already finished", [
+              { label: "Status", value: StatusLabels[job.status] },
+              {
+                label: "Next",
+                value: "Start a new job with `/bulkrole start`.",
+              },
+            ]),
           ),
         );
         return;
@@ -445,10 +619,14 @@ const bulkRoleCommand: CommandDefinition = {
       await setBulkRoleJobStatus(services, guild.id, job.id, "paused");
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard(
-            "Bulk Role Job Paused",
-            `Job \`${job.id}\` is paused.`,
-          ),
+          makeWarningCard("Job paused", [
+            { label: "ID", value: `\`${job.id}\`` },
+            {
+              label: "Progress kept",
+              value: `${job.processed} of ${job.total} processed`,
+            },
+            { label: "Next", value: "`/bulkrole resume` continues it." },
+          ]),
         ),
       );
       return;
@@ -458,10 +636,13 @@ const bulkRoleCommand: CommandDefinition = {
     if (status === job.status) {
       await interaction.reply(
         ephemeralCard(
-          makeWarningCard(
-            "Cannot Resume",
-            `Job \`${job.id}\` is **${job.status}** and cannot be resumed.`,
-          ),
+          makeWarningCard("This job cannot resume", [
+            { label: "Status", value: StatusLabels[job.status] },
+            {
+              label: "Next",
+              value: "Start a new job with `/bulkrole start`.",
+            },
+          ]),
         ),
       );
       return;
@@ -469,10 +650,14 @@ const bulkRoleCommand: CommandDefinition = {
     await setBulkRoleJobStatus(services, guild.id, job.id, status);
     await interaction.reply(
       ephemeralCard(
-        makeSuccessCard(
-          "Bulk Role Job Resumed",
-          `Job \`${job.id}\` will continue on the next minute tick.`,
-        ),
+        makeSuccessCard("Job resumed", [
+          { label: "ID", value: `\`${job.id}\`` },
+          {
+            label: "Progress",
+            value: `${job.processed} of ${job.total} processed`,
+          },
+          { label: "Next", value: "The next batch runs within a minute." },
+        ]),
       ),
     );
   },
@@ -500,10 +685,10 @@ const bulkRoleModule: ModuleDefinition = defineModule({
   config: BulkRoleConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.roles.bulkRole.listByCreator(guildId, userId);
+      return services.db.roles.bulkRole.listByCreator(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      const result = await services.helpers.roles.bulkRole.anonymiseCreator(
+      const result = await services.db.roles.bulkRole.anonymiseCreator(
         guildId,
         userId,
       );

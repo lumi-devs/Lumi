@@ -19,14 +19,6 @@
   ],
   "configFields": [
     {
-      "key": "enabled",
-      "label": "Enabled",
-      "type": "boolean",
-      "description": "Deliver reminders for this server",
-      "default": true,
-      "category": "General"
-    },
-    {
       "key": "maxPerUser",
       "label": "Max Reminders Per User",
       "type": "number",
@@ -50,16 +42,6 @@
       "type": "channel",
       "description": "Channel used when DMs and the original channel are unavailable",
       "category": "Delivery"
-    },
-    {
-      "key": "retentionDays",
-      "label": "Retention (days)",
-      "type": "number",
-      "description": "How long delivered or cancelled reminders are kept",
-      "default": 30,
-      "min": 1,
-      "max": 365,
-      "category": "Cleanup"
     },
     {
       "key": "allowRecurring",

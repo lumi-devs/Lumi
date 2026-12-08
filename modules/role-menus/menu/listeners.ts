@@ -1,31 +1,149 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { cardCreateOptions } from "@lumi/ui";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
-  type Interaction,
-  MessageFlags,
-  type MessageReaction,
-  type PartialMessageReaction,
-  type PartialUser,
-  type User,
-} from "discord.js";
+  ephemeralCard,
+  makeEmptyCard,
+  makeErrorCard,
+  makeSuccessCard,
+  makeWarningCard,
+} from "@lumi/ui";
+import { type Interaction, MessageFlags } from "discord.js";
 import { replyError } from "../../shared/replies.js";
+import { performGroupDelete } from "./commands/groups.js";
+import { PermitNode } from "./commands/shared.js";
 import { RoleMenuIds } from "./ids.js";
-import { reactionForOption } from "./posting.js";
-import type { GroupRecord } from "./service.js";
 import {
-  applyForcedRoleRemoval,
   applyRoleSelection,
+  currentOptionRoleIds,
   fetchMember,
   findGroupById,
-  findMenuMessage,
 } from "./service.js";
 import {
   type MenuOption,
+  previewCard,
   selectionErrorCard,
+  selectionResultCard,
   selectionSuccessCard,
 } from "./ui.js";
 
 const ModuleName = "role-menus";
+
+async function allowedToManage(
+  interaction: Interaction,
+  services: ModuleServices,
+): Promise<boolean> {
+  const guild = interaction.guild;
+  const guildId = interaction.guildId;
+  if (!guild || !guildId) return false;
+  const member = await guild.members
+    .fetch(interaction.user.id)
+    .catch(() => null);
+  if (!member) return false;
+  return hasPermitAccess(
+    services,
+    permitActorFromInteraction({
+      guildId,
+      guild,
+      channelId: interaction.channelId,
+      user: interaction.user,
+      member,
+    }),
+    PermitNode,
+    { memberPermissions: member.permissions },
+  );
+}
+
+async function handleMenuManagement(
+  interaction: Interaction,
+  services: ModuleServices,
+  kind: "preview" | "delete",
+  groupId: string,
+  confirmed: boolean,
+): Promise<void> {
+  if (!interaction.isButton()) return;
+  if (!(await allowedToManage(interaction, services))) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("You cannot manage role menus", [
+          {
+            label: "Why",
+            value: `You do not hold the \`${PermitNode}\` permit.`,
+          },
+          { label: "Next", value: "Ask an admin to do it for you." },
+        ]),
+      ),
+    );
+    return;
+  }
+
+  const group = await findGroupById(services, interaction.guildId!, groupId);
+  if (!group) {
+    await interaction.reply(
+      ephemeralCard(
+        makeEmptyCard(
+          "This menu no longer exists",
+          "It was deleted or renamed.",
+          "Run `/role-menu list` to see what is left.",
+        ),
+      ),
+    );
+    return;
+  }
+
+  if (kind === "preview") {
+    if (group.options.length === 0) {
+      await interaction.reply(
+        ephemeralCard(
+          makeEmptyCard(
+            `🎭 ${group.name}`,
+            "This menu has no roles yet, so there is nothing to preview.",
+            "Add roles with `/role-menu add-option`.",
+          ),
+        ),
+      );
+      return;
+    }
+    await interaction.reply(
+      ephemeralCard(previewCard(group, group.options, "buttons")),
+    );
+    return;
+  }
+
+  if (!confirmed) {
+    await interaction.update(
+      ephemeralCard(
+        makeWarningCard("Menu kept", [
+          { label: "Group", value: group.name },
+          { label: "Effect", value: "Nothing was deleted." },
+        ]),
+      ),
+    );
+    return;
+  }
+
+  const result = await performGroupDelete(services, group);
+  await interaction.update(
+    ephemeralCard(
+      makeSuccessCard("Role menu deleted", [
+        { label: "Group", value: group.name },
+        {
+          label: "Posted messages",
+          value:
+            result.messages === 0
+              ? "None were posted"
+              : `${result.messages} removed`,
+        },
+        {
+          label: "Temporary roles",
+          value:
+            result.tempRoles === 0
+              ? "None active"
+              : `${result.tempRoles} cleared`,
+        },
+      ]),
+    ),
+  );
+}
 
 async function handleComponent(
   interaction: Interaction,
@@ -37,7 +155,7 @@ async function handleComponent(
   if (!interaction.guildId || !interaction.guild) {
     await replyError(
       interaction,
-      "Server Only",
+      "Server only",
       "Role menus only work inside a server.",
     );
     return;
@@ -45,8 +163,29 @@ async function handleComponent(
   if (!services.modules.isEnabled(interaction.guildId, ModuleName)) {
     await replyError(
       interaction,
-      "Module Disabled",
-      "The Role Menus module is disabled on this server.",
+      "Role menus are off",
+      "An admin disabled the Role Menus module for this server.",
+    );
+    return;
+  }
+
+  if (parsed.kind === "preview") {
+    await handleMenuManagement(
+      interaction,
+      services,
+      "preview",
+      parsed.groupId,
+      false,
+    );
+    return;
+  }
+  if (parsed.kind === "delete") {
+    await handleMenuManagement(
+      interaction,
+      services,
+      "delete",
+      parsed.groupId,
+      parsed.confirmed,
     );
     return;
   }
@@ -59,7 +198,7 @@ async function handleComponent(
   if (!group) {
     await replyError(
       interaction,
-      "Menu Missing",
+      "Menu missing",
       "This role menu no longer exists.",
     );
     return;
@@ -73,7 +212,7 @@ async function handleComponent(
     if (!option) {
       await replyError(
         interaction,
-        "Option Missing",
+        "Option missing",
         "That role option no longer exists. Ask staff to refresh the menu.",
       );
       return;
@@ -88,7 +227,7 @@ async function handleComponent(
     if (selected.length !== interaction.values.length) {
       await replyError(
         interaction,
-        "Option Missing",
+        "Option missing",
         "One or more options no longer exist. Ask staff to refresh the menu.",
       );
       return;
@@ -100,11 +239,13 @@ async function handleComponent(
   if (!member) {
     await replyError(
       interaction,
-      "Member Missing",
+      "Member missing",
       "I cannot find your member record in this server.",
     );
     return;
   }
+  const kind = parsed.kind;
+  const before = currentOptionRoleIds(member, options);
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await applyRoleSelection(
@@ -114,6 +255,7 @@ async function handleComponent(
     group,
     options,
     requested,
+    kind === "select" ? "replace" : "toggle",
   );
 
   if (!result.ok) {
@@ -121,113 +263,22 @@ async function handleComponent(
     return;
   }
 
-  await interaction.editReply(
-    selectionSuccessCard(
-      group,
-      result.addedRoleIds,
-      result.removedRoleIds,
-      result.temporary,
-      result.refreshedRoleIds,
-    ),
-  );
-}
+  if (kind === "select") {
+    const held = new Set(before);
+    for (const roleId of result.removedRoleIds) held.delete(roleId);
+    for (const roleId of result.addedRoleIds) held.add(roleId);
+    await interaction.editReply(
+      selectionResultCard(group, options, [...held], result),
+    );
+    return;
+  }
 
-async function loadReactionContext(
-  reaction: MessageReaction | PartialMessageReaction,
-  user: User | PartialUser,
-  services: ModuleServices,
-): Promise<{
-  group: GroupRecord;
-  member: NonNullable<Awaited<ReturnType<typeof fetchMember>>>;
-  roleId: string;
-} | null> {
-  if (user.bot) return null;
-  const fullReaction = reaction.partial ? await reaction.fetch() : reaction;
-  const message = fullReaction.message.partial
-    ? await fullReaction.message.fetch()
-    : fullReaction.message;
-  const guild = message.guild;
-  if (!guild) return null;
-  if (!services.modules.isEnabled(guild.id, ModuleName)) return null;
-
-  const record = await findMenuMessage(services, message.id);
-  if (!record) return null;
-  if (record.style !== "reactions" || !record.groupId) return null;
-  if (record.guildId !== guild.id) return null;
-
-  const group = await findGroupById(services, guild.id, record.groupId);
-  if (!group) return null;
-
-  const option = reactionForOption(group.options, fullReaction.emoji);
-  if (!option) return null;
-
-  const member = await fetchMember(guild, user.id);
-  if (!member) return null;
-
-  return { group, member, roleId: option.roleId };
+  await interaction.editReply(selectionSuccessCard(group, result));
 }
 
 export const roleMenuInteractionListener = {
   event: "interactionCreate",
   async handler(interaction: Interaction, services: ModuleServices) {
     await handleComponent(interaction, services);
-  },
-};
-
-export const roleMenuReactionAddListener = {
-  event: "messageReactionAdd",
-  async handler(
-    reaction: MessageReaction | PartialMessageReaction,
-    user: User | PartialUser,
-    detailsOrServices: unknown,
-    maybeServices?: ModuleServices,
-  ) {
-    const services = maybeServices ?? (detailsOrServices as ModuleServices);
-    const context = await loadReactionContext(reaction, user, services);
-    if (!context) return;
-    const result = await applyRoleSelection(
-      services,
-      context.member.guild,
-      context.member,
-      context.group,
-      context.group.options,
-      [context.roleId],
-    );
-    if (!result.ok && "send" in user) {
-      await user
-        .send(
-          cardCreateOptions(selectionErrorCard(context.group, result.message)),
-        )
-        .catch(() => undefined);
-    }
-  },
-};
-
-export const roleMenuReactionRemoveListener = {
-  event: "messageReactionRemove",
-  async handler(
-    reaction: MessageReaction | PartialMessageReaction,
-    user: User | PartialUser,
-    detailsOrServices: unknown,
-    maybeServices?: ModuleServices,
-  ) {
-    const services = maybeServices ?? (detailsOrServices as ModuleServices);
-    const context = await loadReactionContext(reaction, user, services);
-    if (!context) return;
-    const result = await applyForcedRoleRemoval(
-      services,
-      context.member.guild,
-      context.member,
-      context.group,
-      context.group.options,
-      context.roleId,
-    );
-    if (!result.ok && "send" in user) {
-      await user
-        .send(
-          cardCreateOptions(selectionErrorCard(context.group, result.message)),
-        )
-        .catch(() => undefined);
-    }
   },
 };

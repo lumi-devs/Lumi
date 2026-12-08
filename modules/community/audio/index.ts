@@ -1,4 +1,3 @@
-import { resolveAudioEnv } from "@lumi/audio";
 import {
   type Disposer,
   defineModule,
@@ -11,7 +10,9 @@ import {
   connectAudioNodes,
   destroyLavalink,
   initLavalink,
+  isLavalinkAvailable,
 } from "./lavalink.js";
+import { resolveAudioEnv } from "./lib/env.js";
 import { audioInteractionListener, voiceStateListener } from "./listeners.js";
 import { restoreAudioSessions } from "./player.js";
 import { createAudioRpcRoutes } from "./rpc.js";
@@ -33,11 +34,22 @@ const audioModule: ModuleDefinition = defineModule({
   tasks: [],
   async onLoad(services) {
     const env = resolveAudioEnv();
-    if (!env.enabled) {
-      services.observability.logger.info(
-        "[audio] Music module disabled (set LUMI_MUSIC_ENABLED=true to enable)",
-      );
-      return [];
+    const disposers: Disposer[] = [];
+    const health = services.observability.healthMonitor;
+    if (health) {
+      health.register({
+        name: "audio",
+        check: async () => {
+          const available = isLavalinkAvailable();
+          return {
+            healthy: available,
+            details: available
+              ? `${env.engine} node connected`
+              : `unavailable: no ${env.engine} node connected`,
+          };
+        },
+      });
+      disposers.push(() => health.unregister("audio"));
     }
 
     const shoukaku = initLavalink(services.client, !env.managed);
@@ -47,7 +59,12 @@ const audioModule: ModuleDefinition = defineModule({
           services,
           (guildId) => getGuildQueue(guildId, services),
           (guildId) => getVoicePlayer(guildId, services),
-        );
+        ).catch((error) => {
+          services.observability.logger.error(
+            "[audio] session restore failed",
+            { error },
+          );
+        });
       if (services.client.isReady()) {
         runRestore();
       } else {
@@ -77,7 +94,6 @@ const audioModule: ModuleDefinition = defineModule({
     services.observability.logger.info(
       `[audio] Music module loaded (engine: ${env.engine})`,
     );
-    const disposers: Disposer[] = [];
     const audioManager = getAudioManager(services);
     if (services.capabilities) {
       disposers.push(services.capabilities.provide("audio", audioManager));

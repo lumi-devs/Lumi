@@ -13,7 +13,7 @@ export async function listVoiceRoleMappings(
   services: ModuleServices,
   guildId: string,
 ): Promise<VoiceRoleMapping[]> {
-  return services.helpers.roles.voiceRole.listMappings(guildId);
+  return services.db.roles.voiceRole.listMappings(guildId);
 }
 
 export async function getVoiceRoleMapping(
@@ -21,22 +21,22 @@ export async function getVoiceRoleMapping(
   guildId: string,
   channelId: string,
 ): Promise<VoiceRoleMapping | null> {
-  return services.helpers.roles.voiceRole.findMapping(guildId, channelId);
+  return services.db.roles.voiceRole.findMapping(guildId, channelId);
 }
 
 export async function upsertVoiceRoleMapping(
   services: ModuleServices,
   input: UpsertVoiceRoleInput,
 ): Promise<VoiceRoleMapping> {
-  return services.helpers.roles.voiceRole.upsertMapping(input);
+  return services.db.roles.voiceRole.upsertMapping(input);
 }
 
-export async function deleteVoiceRoleMapping(
+export async function deleteMappingRecord(
   services: ModuleServices,
   guildId: string,
   channelId: string,
 ): Promise<boolean> {
-  return services.helpers.roles.voiceRole.deleteMapping(guildId, channelId);
+  return services.db.roles.voiceRole.deleteMapping(guildId, channelId);
 }
 
 export async function setVoiceRoleEnabled(
@@ -45,7 +45,7 @@ export async function setVoiceRoleEnabled(
   channelId: string,
   enabled: boolean,
 ): Promise<VoiceRoleMapping | null> {
-  return services.helpers.roles.voiceRole.setEnabled(
+  return services.db.roles.voiceRole.setEnabled(
     guildId,
     channelId,
     enabled,
@@ -72,7 +72,7 @@ export async function upsertVoiceSession(
     nowMs: number;
   },
 ): Promise<VoiceSession> {
-  return services.helpers.roles.voiceRole.upsertSession(input);
+  return services.db.roles.voiceRole.upsertSession(input);
 }
 
 export async function findVoiceSessions(
@@ -81,11 +81,30 @@ export async function findVoiceSessions(
   userId: string,
   channelId: string,
 ): Promise<VoiceSession[]> {
-  return services.helpers.roles.voiceRole.findSessions(
+  return services.db.roles.voiceRole.findSessions(
     guildId,
     userId,
     channelId,
   );
+}
+
+export async function findChannelVoiceSessions(
+  services: ModuleServices,
+  guildId: string,
+  channelId: string,
+): Promise<VoiceSession[]> {
+  return services.db.roles.voiceRole.findSessionsForChannel(
+    guildId,
+    channelId,
+  );
+}
+
+export async function listGuildVoiceSessions(
+  services: ModuleServices,
+  guildId: string,
+  limit: number,
+): Promise<VoiceSession[]> {
+  return services.db.roles.voiceRole.listSessions(guildId, limit);
 }
 
 export async function markVoiceSessionGrace(
@@ -93,7 +112,7 @@ export async function markVoiceSessionGrace(
   sessionId: string,
   graceUntil: Date,
 ): Promise<void> {
-  await services.helpers.roles.voiceRole.markSessionGrace(
+  await services.db.roles.voiceRole.markSessionGrace(
     sessionId,
     graceUntil,
   );
@@ -103,7 +122,7 @@ export async function deleteVoiceSession(
   services: ModuleServices,
   sessionId: string,
 ): Promise<void> {
-  await services.helpers.roles.voiceRole.deleteSession(sessionId);
+  await services.db.roles.voiceRole.deleteSession(sessionId);
 }
 
 export async function listExpiredVoiceSessions(
@@ -111,5 +130,5 @@ export async function listExpiredVoiceSessions(
   nowMs: number,
   limit = 200,
 ): Promise<VoiceSession[]> {
-  return services.helpers.roles.voiceRole.listExpiredSessions(nowMs, limit);
+  return services.db.roles.voiceRole.listExpiredSessions(nowMs, limit);
 }

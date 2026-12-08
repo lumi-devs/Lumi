@@ -1,19 +1,62 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { ChannelType, type VoiceState } from "discord.js";
+import type { VoiceState } from "discord.js";
 import { getTempVcConfigWithGenerators, isModuleEnabled } from "./config.js";
 import {
   cancelChannelExpiration,
   createTempVoiceChannel,
   deleteTempVoiceChannel,
   findTempChannel,
+  refreshChannelPanel,
+  resolveGuildVoiceChannel,
   scheduleChannelExpiration,
+  type TempVcConfig,
+  type TempVcRecord,
   updateTempRecord,
 } from "./panel.js";
 
-/**
- * Handles Discord voiceStateUpdate events for tempvc channel creation,
- * empty-channel expiration scheduling, and owner-leave deletion.
- */
+async function handleTempChannelLeave(
+  services: ModuleServices,
+  guildId: string,
+  channelId: string,
+  record: TempVcRecord,
+  memberId: string | undefined,
+  config: TempVcConfig,
+): Promise<void> {
+  if (memberId === record.ownerId && config.ownerLeaveDelete) {
+    const deleted = await deleteTempVoiceChannel(services, guildId, channelId);
+    if (deleted) return;
+  } else {
+    const channel = await resolveGuildVoiceChannel(
+      services,
+      guildId,
+      channelId,
+    );
+    if (!channel) {
+      cancelChannelExpiration(channelId);
+      await services.db.utility.tempvc.delete(channelId);
+      return;
+    }
+    if (channel.members.size > 0) {
+      await refreshChannelPanel(services, guildId, channelId);
+      return;
+    }
+  }
+
+  const expiresAtMs = Date.now() + config.emptyTimeoutMs;
+  const updated = await updateTempRecord(services, channelId, {
+    expiresAt: new Date(expiresAtMs),
+  });
+  if (!updated) {
+    services.observability?.logger?.warn?.(
+      "tempvc expiry write failed; reconcile will retry",
+      { guildId, channelId },
+    );
+  } else {
+    scheduleChannelExpiration(services, guildId, channelId, expiresAtMs);
+  }
+  await refreshChannelPanel(services, guildId, channelId);
+}
+
 export async function handleVoiceStateChange(
   oldState: VoiceState,
   newState: VoiceState,
@@ -43,43 +86,14 @@ export async function handleVoiceStateChange(
   ]);
 
   if (oldState.channelId && leftRecord && leftRecord.guildId === guildId) {
-    if (oldState.member?.id === leftRecord.ownerId && config.ownerLeaveDelete) {
-      const deleted = await deleteTempVoiceChannel(
-        services,
-        guildId,
-        oldState.channelId,
-      );
-      if (!deleted) {
-        const expiresAtMs = Date.now() + config.emptyTimeoutMs;
-        await updateTempRecord(services, oldState.channelId, {
-          expiresAt: new Date(expiresAtMs),
-        });
-        scheduleChannelExpiration(
-          services,
-          guildId,
-          oldState.channelId,
-          expiresAtMs,
-        );
-      }
-    } else {
-      const channel = oldState.guild?.channels.cache.get(oldState.channelId);
-      if (
-        channel &&
-        channel.type === ChannelType.GuildVoice &&
-        channel.members.size === 0
-      ) {
-        const expiresAtMs = Date.now() + config.emptyTimeoutMs;
-        await updateTempRecord(services, oldState.channelId, {
-          expiresAt: new Date(expiresAtMs),
-        });
-        scheduleChannelExpiration(
-          services,
-          guildId,
-          oldState.channelId,
-          expiresAtMs,
-        );
-      }
-    }
+    await handleTempChannelLeave(
+      services,
+      guildId,
+      oldState.channelId,
+      leftRecord,
+      oldState.member?.id,
+      config,
+    );
   }
 
   if (!newState.channelId) return;
@@ -103,5 +117,6 @@ export async function handleVoiceStateChange(
     ) {
       await updateTempRecord(services, newState.channelId, { expiresAt: null });
     }
+    await refreshChannelPanel(services, guildId, newState.channelId);
   }
 }

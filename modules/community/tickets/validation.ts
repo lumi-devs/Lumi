@@ -48,22 +48,31 @@ export function validateFeedback(
   enabled: boolean,
 ): ValidationResult {
   if (!enabled) {
-    return { ok: false, reason: "Ticket feedback is disabled on this server." };
+    return {
+      ok: false,
+      reason:
+        "Ticket feedback is disabled for this category. An administrator can enable it with `/ticket category edit`.",
+    };
   }
   if (ticket.status !== "closed") {
     return {
       ok: false,
-      reason: "Feedback can only be submitted after the ticket is closed.",
+      reason:
+        "Feedback can only be submitted after the ticket is closed. Close the ticket first.",
     };
   }
   if (ticket.userId !== actorId) {
     return {
       ok: false,
-      reason: "Only the member who opened the ticket can leave feedback.",
+      reason:
+        "Only the member who opened the ticket can leave feedback. Ask them to rate it.",
     };
   }
   if (ticket.feedback !== null && ticket.feedback !== undefined) {
-    return { ok: false, reason: "Feedback has already been submitted." };
+    return {
+      ok: false,
+      reason: "Feedback has already been submitted. Each ticket takes one rating.",
+    };
   }
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     return { ok: false, reason: "Rating must be a whole number from 1 to 5." };

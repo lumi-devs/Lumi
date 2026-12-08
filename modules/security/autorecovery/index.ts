@@ -1,26 +1,39 @@
-import { errorMessage } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
+  errorMessage,
+  type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
   type TaskDefinition,
+  withKeyLock,
 } from "@lumi/module-kit";
 import {
+  hasPermitAccess,
+  permitActorFromInteraction,
+} from "@lumi/permits";
+import {
+  type CardReply,
+  confirmCard,
   ephemeralCard,
+  formatTimestamp,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
+  settingsCard,
 } from "@lumi/ui";
-import { MessageFlags, SlashCommandBuilder } from "discord.js";
+import {
+  type ButtonInteraction,
+  MessageFlags,
+  SlashCommandBuilder,
+} from "discord.js";
 import { z } from "zod";
 import {
+  type BackupRecord,
   latestBackup,
   restoreBackup,
 } from "../../shared/backup-store/index.js";
 import { requireGuildId } from "../../shared/guards.js";
-import { tryWithLock } from "../../shared/lock.js";
 import {
   deleteStored,
   getStoredJson,
@@ -31,9 +44,9 @@ import {
 } from "../../shared/security.js";
 
 const ModuleName = "autorecovery";
+const ConfirmPrefix = "lumi:recovery";
 
 const AutoRecoveryConfigSchema = z.object({
-  enabled: z.boolean().default(false),
   triggerOnPanic: z.boolean().default(true),
   triggerOnNuke: z.boolean().default(false),
 });
@@ -45,6 +58,20 @@ interface RecoveryFlag {
   at: number;
 }
 
+interface RestoredOutcome {
+  readonly kind: "restored" | "aborted";
+  readonly backupId: string;
+  readonly roles: number;
+  readonly channels: number;
+  readonly warnings: string[];
+}
+
+type RecoveryOutcome =
+  | RestoredOutcome
+  | { readonly kind: "busy" }
+  | { readonly kind: "server" }
+  | { readonly kind: "no-backup" };
+
 function recoveryKey(guildId: string): string {
   return securityKey("recovery", guildId);
 }
@@ -55,43 +82,99 @@ function allowed(config: AutoRecoveryConfig, reason: string): boolean {
   return false;
 }
 
+function outcomeCard(outcome: RecoveryOutcome): CardReply {
+  if (outcome.kind === "busy") {
+    return makeWarningCard("Another restore is running", [
+      {
+        label: "Next",
+        value: "Wait for it to finish, then run recovery again.",
+      },
+    ]);
+  }
+  if (outcome.kind === "server") {
+    return makeErrorCard("Server unavailable", [
+      { label: "Why", value: "I cannot see this server right now." },
+      { label: "Next", value: "Try again in a moment." },
+    ]);
+  }
+  if (outcome.kind === "no-backup") {
+    return makeErrorCard("No backup to restore", [
+      { label: "Why", value: "This server has no stored snapshot." },
+      { label: "Next", value: "Run `/backup create` first." },
+    ]);
+  }
+
+  const sections = [
+    {
+      label: "Backup",
+      rows: [{ label: "ID", value: `\`${outcome.backupId}\`` }],
+    },
+    {
+      label: "Applied",
+      rows: [
+        { label: "Roles", value: `${outcome.roles} restored` },
+        { label: "Channels", value: `${outcome.channels} restored` },
+      ],
+    },
+    ...(outcome.warnings.length > 0
+      ? [
+          {
+            label: "Warnings",
+            rows: [
+              ...outcome.warnings.slice(0, 4),
+              ...(outcome.warnings.length > 4
+                ? [`-# ${outcome.warnings.length - 4} more warnings.`]
+                : []),
+            ],
+          },
+        ]
+      : []),
+  ];
+
+  if (outcome.kind === "aborted") {
+    return makeErrorCard("Recovery stopped", sections);
+  }
+  return outcome.warnings.length > 0
+    ? makeWarningCard("Recovery finished with warnings", sections)
+    : makeSuccessCard("Recovery finished", sections);
+}
+
 async function recover(
   services: ModuleServices,
   guildId: string,
-): Promise<{ ok: boolean; message: string }> {
-  const locked = await tryWithLock(
+): Promise<RecoveryOutcome> {
+  let acquired = false;
+  const locked = await withKeyLock(
     services,
     securityKey("backups", "restore-lock", guildId),
-    60_000,
-    async () => {
+    async (): Promise<RecoveryOutcome> => {
+      acquired = true;
       const guild = services.client.guilds.cache.get(guildId);
-      if (!guild) return { ok: false, message: "Server unavailable." };
+      if (!guild) return { kind: "server" };
       const latest = await latestBackup(services, guildId);
-      if (!latest) {
-        return {
-          ok: false,
-          message: "No backup is available to restore.",
-        };
-      }
+      if (!latest) return { kind: "no-backup" };
       const result = await restoreBackup(services, guild, latest.data);
-      const summary = `Restored ${result.rolesCreated + result.rolesUpdated} roles and ${result.channelsCreated + result.channelsUpdated} channels from \`${latest.id}\`.`;
-      if (result.warnings.length === 0) {
-        return { ok: true, message: summary };
-      }
       return {
-        ok: true,
-        message: `${summary} ${result.warnings.length} warning(s): ${result.warnings.slice(0, 3).join("; ")}`,
+        kind: result.aborted ? "aborted" : "restored",
+        backupId: latest.id,
+        roles: result.rolesCreated + result.rolesUpdated,
+        channels: result.channelsCreated + result.channelsUpdated,
+        warnings: result.warnings,
       };
     },
-    5_000,
-  );
-  if (!locked.ok) {
-    return {
-      ok: false,
-      message: "Another restore is already in progress for this server.",
-    };
-  }
-  return locked.value;
+    { lockTtlMs: 60_000, deadlineMs: 5_000 },
+  ).catch((error) => {
+    if (acquired) throw error;
+    return null;
+  });
+  if (!locked) return { kind: "busy" };
+  return locked;
+}
+
+function latestLabel(backup: BackupRecord | null): string {
+  return backup
+    ? `${formatTimestamp(backup.createdAt, "R")} · \`${backup.id}\``
+    : "None · create one with `/backup create`";
 }
 
 const recoveryTask: TaskDefinition = {
@@ -101,14 +184,15 @@ const recoveryTask: TaskDefinition = {
     for (const guild of services.client.guilds.cache.values()) {
       try {
         if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-        const config = await readModuleConfig(
+        const read = await readModuleConfig(
           services,
           guild.id,
           ModuleName,
           AutoRecoveryConfigSchema,
           ModuleName,
         );
-        if (!config.enabled) continue;
+        if (!read.ok) continue;
+        const config = read.config;
 
         const flag = await getStoredJson<RecoveryFlag>(
           services,
@@ -120,20 +204,87 @@ const recoveryTask: TaskDefinition = {
           continue;
         }
 
-        const result = await recover(services, guild.id);
+        const outcome = await recover(services, guild.id);
         await deleteStored(services, recoveryKey(guild.id));
         await sendSecurityLog(
           services,
           guild.id,
           securityCard(
-            result.ok ? "♻️ Auto Recovery Complete" : "♻️ Auto Recovery Failed",
-            [`**Trigger**\n${flag.reason}`, `**Result**\n${result.message}`],
+            outcome.kind === "restored"
+              ? "Auto recovery finished"
+              : "Auto recovery did not finish",
+            [
+              {
+                label: "Trigger",
+                rows: [
+                  {
+                    label: "Cause",
+                    value:
+                      flag.reason === "panic"
+                        ? "Panic mode"
+                        : "Anti-nuke quarantine or ban",
+                  },
+                  { label: "Detected", value: formatTimestamp(new Date(flag.at), "R") },
+                ],
+              },
+              ...(outcome.kind === "restored" || outcome.kind === "aborted"
+                ? [
+                    {
+                      label: "Restore",
+                      rows: [
+                        {
+                          label: "Backup",
+                          value: `\`${outcome.backupId}\``,
+                        },
+                        {
+                          label: "Roles",
+                          value: `${outcome.roles} restored`,
+                        },
+                        {
+                          label: "Channels",
+                          value: `${outcome.channels} restored`,
+                        },
+                        {
+                          label: "Warnings",
+                          value:
+                            outcome.warnings.length === 0
+                              ? "None"
+                              : `${outcome.warnings.length} · ${outcome.warnings.slice(0, 2).join("; ")}`,
+                        },
+                      ],
+                    },
+                  ]
+                : [
+                    {
+                      label: "Restore",
+                      rows: [
+                        {
+                          label: "Result",
+                          value:
+                            outcome.kind === "no-backup"
+                              ? "No backup available"
+                              : outcome.kind === "busy"
+                                ? "Another restore was already running"
+                                : "Server unavailable",
+                        },
+                      ],
+                    },
+                  ]),
+            ],
+            {
+              accent:
+                outcome.kind === "restored"
+                  ? outcome.warnings.length > 0
+                    ? "warning"
+                    : "success"
+                  : "danger",
+            },
           ),
         );
         services.observability?.logger?.info?.("auto recovery finished", {
           guildId: guild.id,
           reason: flag.reason,
-          ok: result.ok,
+          ok: outcome.kind === "restored",
         });
       } catch (error) {
         services.observability?.logger?.warn?.(
@@ -170,13 +321,28 @@ const recoveryCommand: CommandDefinition = {
       "Auto recovery runs per server.",
     );
     if (!guildId) return;
-    const config = await readModuleConfig(
+    const read = await readModuleConfig(
       services,
       guildId,
       ModuleName,
       AutoRecoveryConfigSchema,
       ModuleName,
     );
+    if (!read.ok) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Auto recovery unavailable", [
+            {
+              label: "Why",
+              value: "I could not read this server's auto recovery settings.",
+            },
+            { label: "Next", value: "Try again, then check `/lumi`." },
+          ]),
+        ),
+      );
+      return;
+    }
+    const config = read.config;
     const sub = interaction.options.getSubcommand();
 
     if (sub === "status") {
@@ -184,14 +350,58 @@ const recoveryCommand: CommandDefinition = {
         services,
         recoveryKey(guildId),
       );
+      const latest = await latestBackup(services, guildId);
+      const enabled = services.modules.isEnabled(guildId, ModuleName);
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard("♻️ Auto Recovery", [
-            `**Status**\n${config.enabled ? "Enabled" : "Disabled"}`,
-            `**On panic**\n${config.triggerOnPanic ? "Restore" : "Ignore"}`,
-            `**On nuke**\n${config.triggerOnNuke ? "Restore" : "Ignore"}`,
-            `**Pending trigger**\n${flag ? `${flag.reason} (<t:${Math.floor(flag.at / 1000)}:R>)` : "None"}`,
-          ]),
+          settingsCard(
+            "Auto recovery",
+            "Restores the newest snapshot after a lockdown or a nuke · settings in `/lumi`",
+            [
+              {
+                label: "Triggers",
+                rows: [
+                  {
+                    label: "After panic mode",
+                    value: config.triggerOnPanic ? "Restore" : "Do nothing",
+                  },
+                  {
+                    label: "After a nuke",
+                    value: config.triggerOnNuke ? "Restore" : "Do nothing",
+                  },
+                  {
+                    label: "Pending",
+                    value: flag
+                      ? `${flag.reason === "panic" ? "Panic mode" : "Nuke"} · ${formatTimestamp(new Date(flag.at), "R")}`
+                      : "None",
+                  },
+                ],
+              },
+              {
+                label: "Source",
+                rows: [
+                  { label: "Newest backup", value: latestLabel(latest) },
+                  {
+                    label: "On failure",
+                    value: "The pending trigger is cleared and logged",
+                  },
+                ],
+              },
+            ],
+            [],
+            {
+              accent: flag ? "warning" : "info",
+              statusBadge: {
+                status: enabled ? "online" : "paused",
+                label: enabled ? "Active" : "Off",
+              },
+              thumbnailUrl:
+                interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+              footer: latest
+                ? undefined
+                : "Nothing can be recovered until a backup exists.",
+            },
+          ),
         ),
       );
       return;
@@ -199,11 +409,34 @@ const recoveryCommand: CommandDefinition = {
 
     const confirmed = interaction.options.getBoolean("confirm", true);
     if (!confirmed) {
+      const latest = await latestBackup(services, guildId);
       await interaction.reply(
         ephemeralCard(
-          makeWarningCard(
-            "Recovery Cancelled",
-            "Run the command again with `confirm: true` to restore the latest backup.",
+          confirmCard(
+            "Restore the newest backup?",
+            [
+              {
+                label: "This will",
+                rows: [
+                  { label: "Backup", value: latestLabel(latest) },
+                  {
+                    label: "Effect",
+                    value:
+                      "Roles and channels are created or updated in place. Nothing is deleted.",
+                  },
+                ],
+              },
+              {
+                rows: ["-# Keep `confirm: true` next time to skip this step."],
+              },
+            ],
+            {
+              confirmId: `${ConfirmPrefix}:confirm:${guildId}:${interaction.user.id}`,
+              cancelId: `${ConfirmPrefix}:cancel:${guildId}:${interaction.user.id}`,
+              danger: true,
+              confirmLabel: "Restore now",
+              cancelLabel: "Cancel",
+            },
           ),
         ),
       );
@@ -211,14 +444,80 @@ const recoveryCommand: CommandDefinition = {
     }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const result = await recover(services, guildId);
-    await interaction.editReply(
-      ephemeralCard(
-        result.ok
-          ? makeSuccessCard("Recovery Complete", result.message)
-          : makeErrorCard("Recovery Failed", result.message),
-      ),
-    );
+    const outcome = await recover(services, guildId);
+    await interaction.editReply(ephemeralCard(outcomeCard(outcome)));
+  },
+};
+
+const confirmListener: ListenerDefinition = {
+  event: "interactionCreate",
+  async handler(interaction: ButtonInteraction, services: ModuleServices) {
+    if (!interaction.isButton()) return;
+    if (!interaction.customId.startsWith(`${ConfirmPrefix}:`)) return;
+    const [, , action, guildId, userId] = interaction.customId.split(":");
+    if (!action || !guildId || !userId) return;
+    if (interaction.user.id !== userId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeWarningCard("Not your confirmation", [
+            {
+              label: "Next",
+              value: "Run `/recovery run confirm:false` to get your own prompt.",
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    if (action !== "confirm") {
+      await interaction.update(
+        ephemeralCard(
+          makeWarningCard("Recovery cancelled", [
+            { label: "Effect", value: "Nothing was restored." },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const guild = interaction.guild ?? services.client.guilds.cache.get(guildId);
+    if (!guild) return;
+    const member = await guild.members
+      .fetch(interaction.user.id)
+      .catch(() => null);
+    const permitted =
+      member !== null &&
+      (await hasPermitAccess(
+        services,
+        permitActorFromInteraction({
+          guildId,
+          guild,
+          channelId: interaction.channelId,
+          user: interaction.user,
+          member,
+        }),
+        "admin.config",
+        { memberPermissions: member.permissions },
+      ));
+    if (!permitted) {
+      await interaction.update(
+        ephemeralCard(
+          makeErrorCard("You cannot restore backups", [
+            {
+              label: "Why",
+              value: "You no longer hold the `admin.config` permit.",
+            },
+            { label: "Next", value: "Ask an admin to run it for you." },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    await interaction.deferUpdate();
+    const outcome = await recover(services, guildId);
+    await interaction.editReply(ephemeralCard(outcomeCard(outcome)));
   },
 };
 
@@ -230,7 +529,7 @@ const autoRecoveryModule: ModuleDefinition = defineModule({
   version: "2.0.0",
   config: AutoRecoveryConfigSchema,
   commands: [recoveryCommand],
-  listeners: [],
+  listeners: [confirmListener],
   tasks: [recoveryTask],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);

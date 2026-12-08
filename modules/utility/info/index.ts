@@ -5,18 +5,22 @@ import {
   type ModuleDefinition,
 } from "@lumi/module-kit";
 import {
+  type CardReply,
   createActionButton,
   ephemeralCard,
-  makeCard,
+  formatTimestamp,
   makeErrorCard,
   makeInfoCard,
+  mediaCard,
   row,
 } from "@lumi/ui";
 import {
   type ButtonInteraction,
   ButtonStyle,
   type ChatInputCommandInteraction,
+  type GuildMember,
   SlashCommandBuilder,
+  type User,
 } from "discord.js";
 import { z } from "zod";
 
@@ -40,23 +44,74 @@ const buildAvatarCard = ({
         row(
           reveal
             ? createActionButton({
-                label: "Avatar Link",
+                label: "Avatar link",
                 url: avatarUrl,
               })
             : createActionButton({
                 customId: `utility:avatar:view:${userId}`,
-                label: "View Avatar",
+                label: "View avatar",
                 style: ButtonStyle.Primary,
               }),
         ),
       ]
     : [];
 
-  return makeCard(undefined, `${displayName}'s Avatar`, "", {
-    headerImages: reveal && avatarUrl ? [avatarUrl] : undefined,
-    actionRows,
+  if (!avatarUrl) {
+    return makeInfoCard(`${displayName}'s avatar`, "No avatar is set.");
+  }
+
+  if (!reveal) {
+    return makeInfoCard(
+      `${displayName}'s avatar`,
+      "Open the full image with the button below.",
+      {
+        thumbnailUrl: avatarUrl,
+        actionRows,
+      },
+    );
+  }
+
+  return mediaCard(`${displayName}'s avatar`, [], avatarUrl, actionRows, {
+    accent: "info",
   });
 };
+
+function buildUserProfileCard(
+  target: User,
+  member: GuildMember | null,
+): CardReply {
+  const account = [
+    { label: "Username", value: target.tag },
+    { label: "Created", value: formatTimestamp(target.createdAt, "F") },
+  ];
+  if (target.bot) account.push({ label: "Account", value: "Bot" });
+
+  const sections = [{ label: "Account", rows: account }];
+  if (member) {
+    const roleCount = Math.max(0, member.roles.cache.size - 1);
+    sections.push({
+      label: "Member",
+      rows: [
+        {
+          label: "Joined",
+          value: member.joinedTimestamp
+            ? formatTimestamp(new Date(member.joinedTimestamp), "F")
+            : "Unknown",
+        },
+        { label: "Top role", value: member.roles.highest.toString() },
+        {
+          label: "Roles",
+          value: `${roleCount} role${roleCount === 1 ? "" : "s"}`,
+        },
+      ],
+    });
+  }
+
+  return makeInfoCard(`👤 ${target.displayName}`, sections, {
+    subtitle: `@${target.username}`,
+    thumbnailUrl: target.displayAvatarURL({ size: 256 }),
+  });
+}
 
 const avatarDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -108,21 +163,26 @@ const bannerDef: CommandDefinition = {
     if (!banner) {
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard("No Banner", `${target.tag} doesn't have a banner`),
+          makeInfoCard("No banner", `${target.tag} has no banner.`),
         ),
       );
       return;
     }
 
     await interaction.reply(
-      makeCard(
-        undefined,
-        `🖼️ ${target.tag}'s Banner`,
+      mediaCard(
+        `🖼️ ${target.tag}'s banner`,
+        [],
+        banner,
         [
-          `**User**\n${target.tag} (\`${target.id}\`)`,
-          `**Download**\n[PNG](${banner})`,
+          row(
+            createActionButton({
+              label: "Open banner",
+              url: banner,
+            }),
+          ),
         ],
-        { headerImages: [banner] },
+        { accent: "info" },
       ),
     );
   },
@@ -137,34 +197,12 @@ const whoisDef: CommandDefinition = {
     ),
   async execute(interaction) {
     const target = interaction.options.getUser("user") ?? interaction.user;
-    const member = interaction.guild?.members.cache.get(target.id);
+    const member =
+      (interaction.guild?.members.cache.get(target.id) as
+        | GuildMember
+        | undefined) ?? null;
 
-    const lines = [
-      `**Username**\n${target.tag}`,
-      `**ID**\n\`${target.id}\``,
-      `**Bot**\n${target.bot ? "Yes" : "No"}`,
-      `**Account Created**\n<t:${Math.floor(target.createdTimestamp / 1000)}:F>`,
-    ];
-
-    if (member) {
-      const roleList =
-        member.roles.cache.size - 1 > 0
-          ? member.roles.cache
-              .filter((r) => r.id !== interaction.guild!.id)
-              .map((r) => r.toString())
-              .join(", ")
-          : "None";
-      lines.push(
-        `**Joined Server**\n<t:${Math.floor(member.joinedTimestamp! / 1000)}:F>`,
-        `**Roles**\n${roleList.length > 1500 ? `${roleList.slice(0, 1500)}…` : roleList}`,
-      );
-    }
-
-    await interaction.reply(
-      makeCard(undefined, "👤 User Info", lines, {
-        thumbnailUrl: target.displayAvatarURL(),
-      }),
-    );
+    await interaction.reply(buildUserProfileCard(target, member));
   },
 };
 
@@ -177,7 +215,7 @@ const serverinfoDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Server Only",
+            "Server only",
             "This command can only be used in a server.",
           ),
         ),
@@ -188,18 +226,32 @@ const serverinfoDef: CommandDefinition = {
     const banner = guild.bannerURL({ size: 512 });
 
     await interaction.reply(
-      makeCard(
-        undefined,
+      makeInfoCard(
         `🏰 ${guild.name}`,
         [
-          `**ID**\n\`${guild.id}\``,
-          `**Owner**\n<@${guild.ownerId}>`,
-          `**Created**\n<t:${Math.floor(guild.createdTimestamp / 1000)}:F>`,
-          `**Members**\n${guild.memberCount}`,
-          `**Channels**\n${guild.channels.cache.size}`,
-          `**Roles**\n${guild.roles.cache.size}`,
-          `**Boosts**\n${guild.premiumSubscriptionCount ?? 0} (Level ${guild.premiumTier})`,
-          `**Verification**\n${guild.verificationLevel.toString()}`,
+          {
+            label: "Server",
+            rows: [
+              { label: "Owner", value: `<@${guild.ownerId}>` },
+              { label: "Created", value: formatTimestamp(guild.createdAt, "F") },
+              {
+                label: "Verification",
+                value: guild.verificationLevel.toString(),
+              },
+            ],
+          },
+          {
+            label: "Size",
+            rows: [
+              { label: "Members", value: String(guild.memberCount) },
+              { label: "Channels", value: String(guild.channels.cache.size) },
+              { label: "Roles", value: String(guild.roles.cache.size) },
+              {
+                label: "Boosts",
+                value: `${guild.premiumSubscriptionCount ?? 0} · level ${guild.premiumTier}`,
+              },
+            ],
+          },
         ],
         {
           thumbnailUrl: guild.iconURL({ size: 256 }) ?? undefined,
@@ -222,27 +274,36 @@ async function showRoleInfo(
     !("position" in role)
   ) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Invalid", "Role not found in this server")),
+      ephemeralCard(
+        makeErrorCard("Role not found", "That role is not in this server."),
+      ),
     );
     return;
   }
 
-  const color =
-    role.hexColor === "#000000"
-      ? undefined
-      : parseInt(role.hexColor.slice(1), 16);
-
   await interaction.reply(
-    makeCard(color, `🎭 Role Info: ${role.name}`, [
-      `**ID**\n\`${role.id}\``,
-      `**Color**\n#${role.hexColor}`,
-      `**Position**\n${role.position}`,
-      `**Members**\n${role.members.size}`,
-      `**Hoisted**\n${role.hoist ? "Yes" : "No"}`,
-      `**Mentionable**\n${role.mentionable ? "Yes" : "No"}`,
-      `**Managed**\n${role.managed ? "Yes" : "No"}`,
-      `**Created**\n<t:${Math.floor(role.createdTimestamp / 1000)}:F>`,
-    ]),
+    makeInfoCard(
+      `🎭 ${role.name}`,
+      [
+        {
+          label: "Role",
+          rows: [
+            { label: "Colour", value: `#${role.hexColor}` },
+            { label: "Position", value: String(role.position) },
+            { label: "Members", value: String(role.members.size) },
+            { label: "Created", value: formatTimestamp(role.createdAt, "F") },
+          ],
+        },
+        {
+          label: "Settings",
+          rows: [
+            { label: "Hoisted", value: role.hoist ? "Yes" : "No" },
+            { label: "Mentionable", value: role.mentionable ? "Yes" : "No" },
+            { label: "Managed", value: role.managed ? "Yes" : "No" },
+          ],
+        },
+      ],
+    ),
   );
 }
 
@@ -254,31 +315,50 @@ async function showChannelInfo(
 
   if (!channel || !("guildId" in channel) || !channel.name) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Invalid", "Channel not found")),
+      ephemeralCard(
+        makeErrorCard("Channel not found", "That channel is not in this server."),
+      ),
     );
     return;
   }
 
-  const lines = [
-    `**Name**\n${channel.name}`,
-    `**ID**\n\`${channel.id}\``,
-    `**Type**\n${channel.type.toString()}`,
+  const rows = [
+    { label: "Type", value: channel.type.toString() },
   ];
 
   if ("isTextBased" in channel && channel.isTextBased()) {
-    lines.push(
-      `**NSFW**\n${"nsfw" in channel && channel.nsfw ? "Yes" : "No"}`,
-      `**Topic**\n${"topic" in channel ? (channel.topic ?? "None") : "N/A"}`,
+    rows.push(
+      { label: "NSFW", value: "nsfw" in channel && channel.nsfw ? "Yes" : "No" },
+      {
+        label: "Topic",
+        value: "topic" in channel ? (channel.topic ?? "Not set") : "N/A",
+      },
     );
   }
   if ("isVoiceBased" in channel && channel.isVoiceBased()) {
-    lines.push(
-      `**Bitrate**\n${"bitrate" in channel ? `${channel.bitrate / 1000}kbps` : "N/A"}`,
-      `**User Limit**\n${"userLimit" in channel ? (channel.userLimit === 0 ? "Unlimited" : channel.userLimit.toString()) : "N/A"}`,
+    rows.push(
+      {
+        label: "Bitrate",
+        value:
+          "bitrate" in channel ? `${Math.round(channel.bitrate / 1000)} kbps` : "N/A",
+      },
+      {
+        label: "User limit",
+        value:
+          "userLimit" in channel
+            ? channel.userLimit === 0
+              ? "Unlimited"
+              : String(channel.userLimit)
+            : "N/A",
+      },
     );
   }
 
-  await interaction.reply(makeCard(undefined, "📺 Channel Info", lines));
+  await interaction.reply(
+    makeInfoCard("📺 Channel info", [{ rows }], {
+      subtitle: `#${channel.name}`,
+    }),
+  );
 }
 
 async function showEmojiInfo(
@@ -291,8 +371,8 @@ async function showEmojiInfo(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Invalid",
-          "Please provide a custom emoji (e.g. :emoji:)",
+          "Custom emoji required",
+          "Pass a custom emoji, for example `<:name:id>`.",
         ),
       ),
     );
@@ -303,25 +383,30 @@ async function showEmojiInfo(
   if (!emoji) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Not found", "Emoji not found in this server"),
+        makeErrorCard("Emoji not found", "That emoji is not in this server."),
       ),
     );
     return;
   }
 
   await interaction.reply(
-    makeCard(
-      undefined,
-      `😀 Emoji Info: ${emoji.name}`,
+    makeInfoCard(
+      `😀 ${emoji.name}`,
       [
-        `**ID**\n\`${emoji.id}\``,
-        `**Animated**\n${emoji.animated ? "Yes" : "No"}`,
-        `**Managed**\n${emoji.managed ? "Yes" : "No"}`,
-        `**Requires Colons**\n${emoji.requiresColons ? "Yes" : "No"}`,
-        `**Created**\n<t:${Math.floor(emoji.createdTimestamp / 1000)}:F>`,
-        `**URL**\n[Link](${emoji.url})`,
+        {
+          rows: [
+            { label: "Animated", value: emoji.animated ? "Yes" : "No" },
+            { label: "Managed", value: emoji.managed ? "Yes" : "No" },
+            { label: "Requires colons", value: emoji.requiresColons ? "Yes" : "No" },
+            { label: "Created", value: formatTimestamp(emoji.createdAt, "F") },
+            { label: "Image", value: `[Open](${emoji.url})` },
+          ],
+        },
       ],
-      { thumbnailUrl: emoji.url },
+      {
+        thumbnailUrl: emoji.url,
+        footer: `Emoji ${emoji.id}`,
+      },
     ),
   );
 }
@@ -329,7 +414,18 @@ async function showEmojiInfo(
 const infoDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("info")
-    .setDescription("Show information about a channel, role, or emoji")
+    .setDescription("Show information about a user, channel, role, or emoji")
+    .addSubcommand((sub) =>
+      sub
+        .setName("user")
+        .setDescription("Show a member's profile")
+        .addUserOption((o) =>
+          o
+            .setName("user")
+            .setDescription("Member to look up")
+            .setRequired(false),
+        ),
+    )
     .addSubcommand((sub) =>
       sub
         .setName("channel")
@@ -362,6 +458,15 @@ const infoDef: CommandDefinition = {
     ),
   async execute(interaction) {
     const subcommand = interaction.options.getSubcommand(true);
+    if (subcommand === "user") {
+      const target = interaction.options.getUser("user") ?? interaction.user;
+      const member =
+        (interaction.guild?.members.cache.get(target.id) as
+          | GuildMember
+          | undefined) ?? null;
+      await interaction.reply(buildUserProfileCard(target, member));
+      return;
+    }
     if (subcommand === "role") {
       await showRoleInfo(interaction);
       return;
@@ -391,7 +496,7 @@ const avatarViewListener: ListenerDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Avatar Unavailable",
+            "Avatar unavailable",
             "That user's avatar could not be loaded.",
           ),
         ),

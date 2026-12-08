@@ -57,8 +57,8 @@ export async function validateTicketOpen(
   if (!panel || panel.guildId !== input.guildId) {
     return {
       ok: false,
-      title: "Panel Missing",
-      body: "This ticket panel no longer exists.",
+      title: "Panel missing",
+      body: "This ticket panel was deleted. Ask an administrator to post a new one with `/ticket setup panel`.",
     };
   }
 
@@ -70,8 +70,8 @@ export async function validateTicketOpen(
   if (!category?.enabled || !panel.categoryIds.includes(category.id)) {
     return {
       ok: false,
-      title: "Category Unavailable",
-      body: "That ticket category is not available on this panel.",
+      title: "Category unavailable",
+      body: "That category was removed from this panel. Pick another category from the panel.",
     };
   }
 
@@ -79,8 +79,8 @@ export async function validateTicketOpen(
   if (await isBlacklisted(services, input.guildId, input.userId)) {
     return {
       ok: false,
-      title: "Ticket Restricted",
-      body: "You are blacklisted from opening tickets in this server.",
+      title: "Tickets restricted",
+      body: "You are blacklisted from opening tickets in this server. Ask an administrator to review the blacklist.",
     };
   }
 
@@ -90,8 +90,8 @@ export async function validateTicketOpen(
   if (missingRoles.length > 0) {
     return {
       ok: false,
-      title: "Role Required",
-      body: `You need ${roleList(missingRoles)} to open a **${category.name}** ticket.`,
+      title: "Role required",
+      body: `You need ${roleList(missingRoles)} to open a **${category.name}** ticket. Ask an administrator to grant it.`,
     };
   }
 
@@ -103,8 +103,8 @@ export async function validateTicketOpen(
   if (openCount >= config.maxOpenPerUser) {
     return {
       ok: false,
-      title: "Open Ticket Limit",
-      body: `You already have ${openCount} open ticket(s). The server limit is ${config.maxOpenPerUser}.`,
+      title: "Open ticket limit",
+      body: `You already have ${openCount} of ${config.maxOpenPerUser} open tickets. Close one with \`/ticket close\` before opening another.`,
     };
   }
 
@@ -118,8 +118,8 @@ export async function validateTicketOpen(
     if (categoryOpen >= category.memberLimit) {
       return {
         ok: false,
-        title: "Category Limit",
-        body: `You already have ${categoryOpen} open **${category.name}** ticket(s). The category limit is ${category.memberLimit}.`,
+        title: "Category limit",
+        body: `You already have ${categoryOpen} of ${category.memberLimit} open **${category.name}** tickets. Close one before opening another.`,
       };
     }
   }
@@ -133,8 +133,8 @@ export async function validateTicketOpen(
     if (totalOpen >= category.totalLimit) {
       return {
         ok: false,
-        title: "Category Full",
-        body: `**${category.name}** already has ${totalOpen} open ticket(s). The category limit is ${category.totalLimit}.`,
+        title: "Category full",
+        body: `**${category.name}** has ${totalOpen} of ${category.totalLimit} open tickets. Try again once staff close one.`,
       };
     }
   }
@@ -153,7 +153,7 @@ export async function validateTicketOpen(
       if (Number.isFinite(created) && elapsed < category.cooldownSeconds) {
         return {
           ok: false,
-          title: "Cooldown Active",
+          title: "Cooldown active",
           body: `Wait ${formatDuration(category.cooldownSeconds - elapsed)} before opening another **${category.name}** ticket.`,
         };
       }

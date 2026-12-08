@@ -2,20 +2,12 @@
   "apiVersion": 2,
   "name": "antinuke",
   "displayName": "Anti-Nuke",
-  "emoji": "☢️",
-  "description": "Anti-nuke detection with sliding windows, quarantine/ban responses, and trusted role exemptions",
+  "emoji": "\u2622\ufe0f",
+  "description": "Anti-nuke detection with per-action and aggregate windows, quarantine/ban/trust-revocation responses, and trusted role exemptions",
   "version": "2.0.0",
   "category": "Security",
   "entry": "index.ts",
   "configFields": [
-    {
-      "key": "enabled",
-      "label": "Anti-Nuke Enabled",
-      "type": "boolean",
-      "description": "Enable anti-nuke monitoring",
-      "default": false,
-      "category": "Detection"
-    },
     {
       "key": "windowSeconds",
       "label": "Detection Window (seconds)",
@@ -25,6 +17,64 @@
       "min": 10,
       "max": 600,
       "category": "Detection"
+    },
+    {
+      "key": "maxTotal",
+      "label": "Max Destructive Actions (any type)",
+      "type": "number",
+      "description": "Destructive actions of any type allowed per executor within the window",
+      "default": 5,
+      "min": 1,
+      "max": 100,
+      "category": "Aggregate Guard"
+    },
+    {
+      "key": "responseTotal",
+      "label": "Response - Any Destructive Action",
+      "type": "select",
+      "description": "Action taken when the aggregate threshold trips",
+      "default": "quarantine",
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
+      "category": "Aggregate Guard"
+    },
+    {
+      "key": "trustedMaxPerMinute",
+      "label": "Trusted Actions Per Minute",
+      "type": "number",
+      "description": "Actions a trusted role holder may take per minute before their trust is revoked. Set 0 to disable.",
+      "default": 8,
+      "min": 0,
+      "max": 200,
+      "category": "Trusted"
+    },
+    {
+      "key": "trustedMaxPerHour",
+      "label": "Trusted Actions Per Hour",
+      "type": "number",
+      "description": "Actions a trusted role holder may take per hour before their trust is revoked. Set 0 to disable.",
+      "default": 40,
+      "min": 0,
+      "max": 2000,
+      "category": "Trusted"
+    },
+    {
+      "key": "responseTrustedAbuse",
+      "label": "Response - Trusted Role Abuse",
+      "type": "select",
+      "description": "Action taken when a trusted role holder trips the aggregate threshold",
+      "default": "revoke-trust",
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
+      "category": "Aggregate Guard"
     },
     {
       "key": "maxBans",
@@ -42,7 +92,12 @@
       "type": "select",
       "description": "Action taken when ban threshold trips",
       "default": "quarantine",
-      "choices": ["log", "quarantine", "ban"],
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
       "category": "Member Actions"
     },
     {
@@ -61,7 +116,12 @@
       "type": "select",
       "description": "Action taken when kick threshold trips",
       "default": "quarantine",
-      "choices": ["log", "quarantine", "ban"],
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
       "category": "Member Actions"
     },
     {
@@ -80,7 +140,12 @@
       "type": "select",
       "description": "Action taken when channel-delete threshold trips",
       "default": "quarantine",
-      "choices": ["log", "quarantine", "ban"],
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
       "category": "Channel & Role Actions"
     },
     {
@@ -99,7 +164,12 @@
       "type": "select",
       "description": "Action taken when role-delete threshold trips",
       "default": "quarantine",
-      "choices": ["log", "quarantine", "ban"],
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
       "category": "Channel & Role Actions"
     },
     {
@@ -118,7 +188,12 @@
       "type": "select",
       "description": "Action taken when webhook-create threshold trips",
       "default": "quarantine",
-      "choices": ["log", "quarantine", "ban"],
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
       "category": "Webhook & Vanity"
     },
     {
@@ -132,13 +207,41 @@
       "category": "Webhook & Vanity"
     },
     {
+      "key": "responseVanity",
+      "label": "Response - Vanity Changes",
+      "type": "select",
+      "description": "Action taken when the vanity-change threshold trips",
+      "default": "quarantine",
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
+      "category": "Webhook & Vanity"
+    },
+    {
       "key": "maxPermissionGrants",
       "label": "Max Dangerous Permission Grants",
       "type": "number",
-      "description": "Times @everyone can be granted dangerous permissions per executor within window",
+      "description": "Times @everyone can be granted dangerous permissions per executor within the window",
       "default": 1,
       "min": 1,
       "max": 10,
+      "category": "Permissions"
+    },
+    {
+      "key": "responsePermissionGrant",
+      "label": "Response - Permission Grants",
+      "type": "select",
+      "description": "Action taken when @everyone is granted dangerous permissions",
+      "default": "log",
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
       "category": "Permissions"
     },
     {
@@ -150,16 +253,32 @@
       "min": 1,
       "max": 10,
       "category": "Permissions"
+    },
+    {
+      "key": "responseQuarantineBypass",
+      "label": "Response - Quarantine Bypass",
+      "type": "select",
+      "description": "Action taken when a quarantined member's roles are changed",
+      "default": "quarantine",
+      "choices": [
+        "log",
+        "quarantine",
+        "ban",
+        "revoke-trust"
+      ],
+      "category": "Permissions"
     }
   ],
   "dependencies": {
-    "security": "^2.0.0"
+    "panic": "^2.0.0"
   },
   "capabilities": [
     {
       "name": "antinuke",
       "version": "2.0.0",
-      "provides": ["security.antinuke"]
+      "provides": [
+        "security.antinuke"
+      ]
     }
   ],
   "conflicts": [],

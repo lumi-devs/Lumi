@@ -1,7 +1,12 @@
 import type { CommandDefinition, EconomyFailureReason } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
+import {
+  type CardSection,
+  ephemeralCard,
+  makeErrorCard,
+  makeSuccessCard,
+} from "@lumi/ui";
 import { SlashCommandBuilder } from "discord.js";
-import { bankGuard, getEconomyConfig } from "../config.js";
+import { bankGuard, type EconomyConfig, getEconomyConfig } from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
 import { depositToBank, getOrCreateUser, withdrawFromBank } from "../store.js";
 
@@ -14,6 +19,35 @@ const failureMessages: Record<EconomyFailureReason, string> = {
   daily_cap_exceeded: "You have reached the daily limit.",
   insufficient_funds: "Insufficient funds.",
 };
+
+function bankLimits(config: EconomyConfig, symbol: string): string {
+  const limits = [
+    config.bankMin > 0 ? `min ${formatMoney(symbol, config.bankMin)}` : null,
+    config.bankMax > 0 ? `max ${formatMoney(symbol, config.bankMax)}` : null,
+    config.bankDailyCap > 0
+      ? `daily ${formatMoney(symbol, config.bankDailyCap)}`
+      : null,
+  ].filter((entry): entry is string => entry !== null);
+  return limits.length > 0 ? limits.join(" · ") : "No limits set";
+}
+
+function balanceSections(
+  amount: bigint,
+  wallet: bigint,
+  bank: bigint,
+  symbol: string,
+): CardSection[] {
+  return [
+    {
+      label: "Transfer",
+      rows: [
+        { label: "Amount", value: formatMoney(symbol, amount) },
+        { label: "Wallet", value: formatMoney(symbol, wallet) },
+        { label: "Bank", value: formatMoney(symbol, bank) },
+      ],
+    },
+  ];
+}
 
 export const depositDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -46,17 +80,42 @@ export const depositDef: CommandDefinition = {
     );
 
     if (!result.ok) {
+      const insufficient = result.reason === "insufficient_funds";
+      const short = amount > user.balance ? amount - user.balance : 0n;
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            result.reason === "insufficient_funds"
-              ? "Insufficient funds"
-              : "Deposit blocked",
+            insufficient ? "Not enough funds" : "Deposit blocked",
             [
-              `**Wallet** — ${formatMoney(symbol, user.balance)}`,
-              ...(result.reason === "insufficient_funds"
-                ? [`**Needed** — ${formatMoney(symbol, amount)}`]
-                : [failureMessages[result.reason ?? "invalid_amount"]]),
+              {
+                rows: [
+                  ...(insufficient
+                    ? [
+                        {
+                          label: "Wallet",
+                          value: formatMoney(symbol, user.balance),
+                        },
+                        { label: "Needed", value: formatMoney(symbol, amount) },
+                        {
+                          label: "Short by",
+                          value: formatMoney(symbol, short),
+                        },
+                        "**Next** — Earn more with `/work` or `/daily`, then deposit again.",
+                      ]
+                    : [
+                        {
+                          label: "Tried",
+                          value: formatMoney(symbol, amount),
+                        },
+                        failureMessages[result.reason ?? "invalid_amount"],
+                        {
+                          label: "Limits",
+                          value: bankLimits(config, symbol),
+                        },
+                        "**Next** — Run `/deposit` with an amount inside the limits.",
+                      ]),
+                ],
+              },
             ],
           ),
         ),
@@ -66,11 +125,15 @@ export const depositDef: CommandDefinition = {
 
     await interaction.reply(
       ephemeralCard(
-        makeSuccessCard("Deposited", [
-          `**Amount** — ${formatMoney(symbol, amount)}`,
-          `**Wallet** — ${formatMoney(symbol, result.balance?.balance ?? 0n)}`,
-          `**Bank** — ${formatMoney(symbol, result.balance?.bankBalance ?? 0n)}`,
-        ]),
+        makeSuccessCard(
+          "Deposited",
+          balanceSections(
+            amount,
+            result.balance?.balance ?? 0n,
+            result.balance?.bankBalance ?? 0n,
+            symbol,
+          ),
+        ),
       ),
     );
   },
@@ -107,17 +170,43 @@ export const withdrawDef: CommandDefinition = {
     );
 
     if (!result.ok) {
+      const insufficient = result.reason === "insufficient_funds";
+      const short =
+        amount > user.bankBalance ? amount - user.bankBalance : 0n;
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            result.reason === "insufficient_funds"
-              ? "Insufficient funds"
-              : "Withdrawal blocked",
+            insufficient ? "Not enough in the bank" : "Withdrawal blocked",
             [
-              `**Bank** — ${formatMoney(symbol, user.bankBalance)}`,
-              ...(result.reason === "insufficient_funds"
-                ? [`**Needed** — ${formatMoney(symbol, amount)}`]
-                : [failureMessages[result.reason ?? "invalid_amount"]]),
+              {
+                rows: [
+                  ...(insufficient
+                    ? [
+                        {
+                          label: "Bank",
+                          value: formatMoney(symbol, user.bankBalance),
+                        },
+                        { label: "Needed", value: formatMoney(symbol, amount) },
+                        {
+                          label: "Short by",
+                          value: formatMoney(symbol, short),
+                        },
+                        "**Next** — Deposit more or withdraw a smaller amount.",
+                      ]
+                    : [
+                        {
+                          label: "Tried",
+                          value: formatMoney(symbol, amount),
+                        },
+                        failureMessages[result.reason ?? "invalid_amount"],
+                        {
+                          label: "Limits",
+                          value: bankLimits(config, symbol),
+                        },
+                        "**Next** — Run `/withdraw` with an amount inside the limits.",
+                      ]),
+                ],
+              },
             ],
           ),
         ),
@@ -127,11 +216,15 @@ export const withdrawDef: CommandDefinition = {
 
     await interaction.reply(
       ephemeralCard(
-        makeSuccessCard("Withdrawn", [
-          `**Amount** — ${formatMoney(symbol, amount)}`,
-          `**Wallet** — ${formatMoney(symbol, result.balance?.balance ?? 0n)}`,
-          `**Bank** — ${formatMoney(symbol, result.balance?.bankBalance ?? 0n)}`,
-        ]),
+        makeSuccessCard(
+          "Withdrawn",
+          balanceSections(
+            amount,
+            result.balance?.balance ?? 0n,
+            result.balance?.bankBalance ?? 0n,
+            symbol,
+          ),
+        ),
       ),
     );
   },

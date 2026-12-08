@@ -1,4 +1,3 @@
-import { isValidCron } from "@lumi/cron";
 import {
   type CommandDefinition,
   defineModule,
@@ -24,7 +23,7 @@ import {
 } from "./config.js";
 import { deliverDueReminders } from "./delivery.js";
 import { DurationParseError, parseDuration } from "./duration.js";
-import { canCreateReminder } from "./policy.js";
+import { canCreateReminder, isSchedulableCron } from "./policy.js";
 import {
   cancelUserReminder,
   clearUserReminders,
@@ -58,7 +57,7 @@ async function requireReady(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Module Disabled",
+          "Module disabled",
           `The **${ModuleName}** module is disabled on this server.`,
         ),
       ),
@@ -66,17 +65,6 @@ async function requireReady(
     return null;
   }
   const config = await readReminderConfig(services, guildId);
-  if (!config.enabled) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Reminders Disabled",
-          "Reminders are disabled on this server.",
-        ),
-      ),
-    );
-    return null;
-  }
   return { guildId, config };
 }
 
@@ -88,7 +76,7 @@ async function validateChannel(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Invalid Channel",
+          "Invalid channel",
           "Choose a text channel for reminder fallback.",
         ),
       ),
@@ -107,7 +95,7 @@ async function validateChannel(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Missing Permissions",
+          "Missing permissions",
           `I need **View Channel** and **Send Messages** in <#${channel.id}>.`,
         ),
       ),
@@ -222,7 +210,7 @@ const remindCommand: CommandDefinition = {
       if (text.length === 0) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Missing Text", "Enter what to remind you about."),
+            makeErrorCard("Missing text", "Enter what to remind you about."),
           ),
         );
         return;
@@ -237,7 +225,7 @@ const remindCommand: CommandDefinition = {
             ? error.message
             : "That duration is not valid.";
         await interaction.reply(
-          ephemeralCard(makeErrorCard("Invalid Duration", message)),
+          ephemeralCard(makeErrorCard("Invalid duration", message)),
         );
         return;
       }
@@ -245,24 +233,25 @@ const remindCommand: CommandDefinition = {
       const repeatInput = interaction.options.getString("repeat")?.trim();
       const recurringCron =
         repeatInput && repeatInput.length > 0 ? repeatInput : null;
+      const now = new Date();
       if (recurringCron) {
         if (!config.allowRecurring) {
           await interaction.reply(
             ephemeralCard(
               makeErrorCard(
-                "Recurring Disabled",
+                "Recurring disabled",
                 "Recurring reminders are disabled on this server.",
               ),
             ),
           );
           return;
         }
-        if (!isValidCron(recurringCron)) {
+        if (!isSchedulableCron(recurringCron, now)) {
           await interaction.reply(
             ephemeralCard(
               makeErrorCard(
-                "Invalid Cron",
-                "Use a five-field UTC cron expression such as `0 9 * * 1-5`.",
+                "Invalid cron",
+                "Use a five-field UTC cron expression such as `0 9 * * 1-5` that fires within the next 12 months.",
               ),
             ),
           );
@@ -280,7 +269,7 @@ const remindCommand: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeWarningCard(
-              "Reminder Limit Reached",
+              "Reminder limit reached",
               `You already have ${activeCount} active reminders. The limit is ${config.maxPerUser}; cancel or snooze one first.`,
             ),
           ),
@@ -288,7 +277,6 @@ const remindCommand: CommandDefinition = {
         return;
       }
 
-      const now = new Date();
       const reminder = await createReminder(services, {
         guildId,
         userId,
@@ -297,7 +285,6 @@ const remindCommand: CommandDefinition = {
         remindAt: new Date(now.getTime() + durationMs),
         recurringCron,
       });
-
       await interaction.reply(
         ephemeralCard(reminderCreatedCard(reminder, reminder.remindAt)),
       );
@@ -317,7 +304,7 @@ const remindCommand: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeWarningCard(
-              "Ambiguous Reminder",
+              "Ambiguous reminder",
               "That ID matches more than one reminder. Use a longer ID.",
             ),
           ),
@@ -328,7 +315,7 @@ const remindCommand: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(
-              "Reminder Not Found",
+              "Reminder not found",
               "No active reminder with that ID belongs to you.",
             ),
           ),
@@ -340,7 +327,7 @@ const remindCommand: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(
-              "Already Finished",
+              "Already finished",
               "That reminder was delivered or cancelled already.",
             ),
           ),
@@ -359,7 +346,7 @@ const remindCommand: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeWarningCard(
-              "Clear Cancelled",
+              "Clear cancelled",
               "Run the command again with `confirm: true` to cancel all reminders.",
             ),
           ),
@@ -382,7 +369,7 @@ const remindCommand: CommandDefinition = {
           ? error.message
           : "That duration is not valid.";
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Invalid Duration", message)),
+        ephemeralCard(makeErrorCard("Invalid duration", message)),
       );
       return;
     }
@@ -392,7 +379,7 @@ const remindCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeWarningCard(
-            "Ambiguous Reminder",
+            "Ambiguous reminder",
             "That ID matches more than one reminder. Use a longer ID.",
           ),
         ),
@@ -403,7 +390,7 @@ const remindCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Reminder Not Found",
+            "Reminder not found",
             "No active reminder with that ID belongs to you.",
           ),
         ),
@@ -421,7 +408,7 @@ const remindCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Already Finished",
+            "Already finished",
             "That reminder was delivered or cancelled already.",
           ),
         ),
@@ -462,10 +449,10 @@ const remindersModule: ModuleDefinition = defineModule({
   config: ReminderConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.utility.reminders.listByUser(guildId, userId);
+      return services.db.utility.reminders.listByUser(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      const result = await services.helpers.utility.reminders.deleteByUser(
+      const result = await services.db.utility.reminders.deleteByUser(
         guildId,
         userId,
       );

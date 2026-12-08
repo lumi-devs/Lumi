@@ -1,5 +1,5 @@
-import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { compileSafeRegex, requireGuildId } from "@lumi/module-kit";
 import {
   cardCreateOptions,
   makeInfoCard,
@@ -8,7 +8,6 @@ import {
   makeWarningCard,
 } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
-import { compileSafeRegex } from "../../../shared/regex.js";
 import { getTicketsConfig } from "../config.js";
 import { escapeHtml } from "../html.js";
 import { resolveThread } from "../ticket-service.js";
@@ -34,7 +33,7 @@ export async function blacklistCommand(
     const user = interaction.options.getUser("user", true);
     const reason =
       interaction.options.getString("reason")?.slice(0, 500) ?? null;
-    await services.helpers.tickets.upsertBlacklist(guildId, user.id, {
+    await services.db.tickets.upsertBlacklist(guildId, user.id, {
       reason,
       createdBy: interaction.user.id,
     });
@@ -50,7 +49,7 @@ export async function blacklistCommand(
 
   if (action === "remove") {
     const user = interaction.options.getUser("user", true);
-    const deleted = await services.helpers.tickets
+    const deleted = await services.db.tickets
       .removeBlacklist(guildId, user.id)
       .catch(() => null);
     if (!deleted) {
@@ -73,7 +72,7 @@ export async function blacklistCommand(
     return;
   }
 
-  const rows = (await services.helpers.tickets
+  const rows = (await services.db.tickets
     .listBlacklist(guildId, 25)
     .catch(() => [])) as Array<{
     userId: string;
@@ -139,7 +138,7 @@ export async function tagCommand(
       return;
     }
     try {
-      await services.helpers.tickets.createTag({
+      await services.db.tickets.createTag({
         guildId,
         name: name.slice(0, 50),
         content: content.slice(0, 2000),
@@ -193,7 +192,7 @@ export async function tagCommand(
       );
       return;
     }
-    const existing = await services.helpers.tickets
+    const existing = await services.db.tickets
       .findTag(guildId, name)
       .catch(() => null);
     if (!existing) {
@@ -212,7 +211,7 @@ export async function tagCommand(
       return;
     }
     try {
-      await services.helpers.tickets.updateTag(guildId, name, data);
+      await services.db.tickets.updateTag(guildId, name, data);
       await replyCard(
         interaction,
         makeSuccessCard("Tag Updated", `Tag **${name}** has been updated.`),
@@ -229,7 +228,7 @@ export async function tagCommand(
 
   if (action === "remove") {
     const name = interaction.options.getString("name", true).trim();
-    const deleted = await services.helpers.tickets
+    const deleted = await services.db.tickets
       .deleteTag(guildId, name)
       .catch(() => null);
     if (!deleted) {
@@ -247,7 +246,7 @@ export async function tagCommand(
   }
 
   if (action === "list") {
-    const tags = (await services.helpers.tickets
+    const tags = (await services.db.tickets
       .listTags(guildId, 25)
       .catch(() => [])) as Array<{
       name: string;
@@ -282,7 +281,7 @@ export async function tagCommand(
   });
   if (!context) return;
   const name = interaction.options.getString("name", true).trim();
-  const tag = (await services.helpers.tickets
+  const tag = (await services.db.tickets
     .findTag(guildId, name)
     .catch(() => null)) as { content: string } | null;
   if (!tag) {
@@ -311,7 +310,7 @@ export async function tagCommand(
     footer: `Sent by ${interaction.user.tag}`,
   });
   const message = await thread.send(cardCreateOptions(card)).catch(() => null);
-  await services.helpers.tickets
+  await services.db.tickets
     .createMessage({
       ticketId: context.ticket.id,
       messageId: message?.id ?? null,
@@ -321,10 +320,10 @@ export async function tagCommand(
       attachments: [],
     })
     .catch(() => undefined);
-  await services.helpers.tickets
+  await services.db.tickets
     .recordFirstResponse(context.ticket.id, interaction.user.id, new Date())
     .catch(() => undefined);
-  await services.helpers.tickets
+  await services.db.tickets
     .updateTicket(context.ticket.id, { lastActivityAt: new Date() })
     .catch(() => undefined);
   await replyCard(

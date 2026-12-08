@@ -1,5 +1,5 @@
-import { asIdList, isSnowflake } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { asIdList, isSnowflake } from "@lumi/module-kit";
 import { z } from "zod";
 import { TicketsConfigKey, TicketsModuleName } from "./constants.js";
 
@@ -16,7 +16,7 @@ export const TicketMenuOptionSchema = z.object({
 });
 
 export const TicketTextQuestionSchema = TicketQuestionBaseSchema.extend({
-  type: z.literal("text").default("text"),
+  type: z.literal("text"),
   style: z.enum(["short", "long"]).default("short"),
   maxLength: z.number().int().min(1).max(1024).optional(),
 });

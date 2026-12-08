@@ -19,6 +19,23 @@ const failureMessages: Record<EconomyFailureReason, string> = {
   insufficient_funds: "Insufficient funds.",
 };
 
+function transferLimits(
+  config: Awaited<ReturnType<typeof getEconomyConfig>>,
+  symbol: string,
+): string {
+  const tax = Number((config.taxRate * 100).toFixed(2));
+  return [
+    `min ${formatMoney(symbol, config.transferMin)}`,
+    config.transferMax > 0
+      ? `max ${formatMoney(symbol, config.transferMax)}`
+      : "no max",
+    config.transferDailyCap > 0
+      ? `daily ${formatMoney(symbol, config.transferDailyCap)}`
+      : "no daily cap",
+    tax > 0 ? `${tax}% tax` : "no tax",
+  ].join(" · ");
+}
+
 export const transferDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("pay")
@@ -47,7 +64,10 @@ export const transferDef: CommandDefinition = {
     if (target.id === userId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Invalid recipient", "You cannot pay yourself."),
+          makeErrorCard(
+            "Cannot pay yourself",
+            "Choose another member with `/pay`.",
+          ),
         ),
       );
       return;
@@ -55,7 +75,10 @@ export const transferDef: CommandDefinition = {
     if (target.bot) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Invalid recipient", "You cannot pay bots."),
+          makeErrorCard(
+            "Cannot pay bots",
+            "Choose a member instead of a bot.",
+          ),
         ),
       );
       return;
@@ -67,7 +90,7 @@ export const transferDef: CommandDefinition = {
 
     let result: EconomyOperationResult;
     try {
-      result = await services.helpers.economy.transfer({
+      result = await services.db.economy.transfer({
         guildId,
         fromUserId: userId,
         toUserId: target.id,
@@ -96,23 +119,40 @@ export const transferDef: CommandDefinition = {
     }
 
     if (!result.ok) {
-      const balance = await services.helpers.economy.getBalance(
+      const balance = await services.db.economy.getBalance(
         guildId,
         userId,
       );
+      const wallet = balance?.balance ?? 0n;
+      const short = amount > wallet ? amount - wallet : 0n;
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
             result.reason === "insufficient_funds"
-              ? "Insufficient funds"
+              ? "Not enough funds"
               : "Payment blocked",
             [
-              ...(result.reason === "insufficient_funds"
-                ? [
-                    `**Wallet** — ${formatMoney(symbol, balance?.balance ?? 0n)}`,
-                    `**Needed** — ${formatMoney(symbol, amount)}`,
-                  ]
-                : [failureMessages[result.reason ?? "invalid_amount"]]),
+              {
+                rows:
+                  result.reason === "insufficient_funds"
+                    ? [
+                        { label: "Wallet", value: formatMoney(symbol, wallet) },
+                        { label: "Needed", value: formatMoney(symbol, amount) },
+                        {
+                          label: "Short by",
+                          value: formatMoney(symbol, short),
+                        },
+                        "**Next** — Earn more with `/work` or `/daily`, then pay again.",
+                      ]
+                    : [
+                        failureMessages[result.reason ?? "invalid_amount"],
+                        {
+                          label: "Limits",
+                          value: transferLimits(config, symbol),
+                        },
+                        "**Next** — Adjust the amount and run `/pay` again.",
+                      ],
+              },
             ],
           ),
         ),
@@ -123,14 +163,21 @@ export const transferDef: CommandDefinition = {
     await interaction.reply(
       ephemeralCard(
         makeSuccessCard("Payment sent", [
-          `**Recipient** — ${target.tag}`,
-          `**Sent** — ${formatMoney(symbol, amount)}`,
-          ...(result.fee > 0n
-            ? [
-                `**Tax** — ${formatMoney(symbol, result.fee)}`,
-                `**Received** — ${formatMoney(symbol, result.netAmount)}`,
-              ]
-            : []),
+          {
+            rows: [
+              { label: "Recipient", value: `<@${target.id}>` },
+              { label: "Sent", value: formatMoney(symbol, amount) },
+              ...(result.fee > 0n
+                ? [
+                    { label: "Tax", value: formatMoney(symbol, result.fee) },
+                    {
+                      label: "Received",
+                      value: formatMoney(symbol, result.netAmount),
+                    },
+                  ]
+                : []),
+            ],
+          },
         ]),
       ),
     );

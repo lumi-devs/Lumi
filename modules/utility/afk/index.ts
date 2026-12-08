@@ -1,12 +1,17 @@
-import { DefaultPrefix, requireGuildId } from "@lumi/foundation";
 import {
   type CommandDefinition,
+  DefaultPrefix,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  requireGuildId,
+  TTL,
 } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
+import {
+  ephemeralCard,
+  makeErrorCard,
+} from "@lumi/ui";
 import {
   type APIInteractionGuildMember,
   type GuildMember,
@@ -43,7 +48,6 @@ const AfkConfigSchema = z.object({
 type AfkConfig = z.infer<typeof AfkConfigSchema>;
 
 const AfkConfigKey = "afk";
-const AfkConfigCacheTtlMs = 15_000;
 const AfkConfigCacheMaxEntries = 2_000;
 
 interface AfkConfigCacheEntry {
@@ -64,7 +68,7 @@ function setAfkConfigCache(guildId: string, value: AfkConfig): void {
   afkConfigCache.delete(guildId);
   afkConfigCache.set(guildId, {
     value,
-    expiresAtMs: Date.now() + AfkConfigCacheTtlMs,
+    expiresAtMs: Date.now() + TTL.moduleConfig,
   });
 }
 
@@ -177,7 +181,7 @@ const afkDef: CommandDefinition = {
     if (!guildId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Server Only", "AFK status is tracked per server."),
+          makeErrorCard("Server only", "AFK status is tracked per server."),
         ),
       );
       return;
@@ -187,12 +191,12 @@ const afkDef: CommandDefinition = {
     const reason = sanitizeAfkReason(rawReason, config.maxReasonLength);
 
     const [, existing] = await Promise.all([
-      services.helpers.utility.afk.setRemovalCooldown(
+      services.db.utility.afk.setRemovalCooldown(
         guildId,
         interaction.user.id,
         RemovalCooldownMs,
       ),
-      services.helpers.utility.afk.findEntry(guildId, interaction.user.id),
+      services.db.utility.afk.findEntry(guildId, interaction.user.id),
     ]);
 
     const status = existing
@@ -202,7 +206,7 @@ const afkDef: CommandDefinition = {
       : "set";
 
     if (status !== "already") {
-      await services.helpers.utility.afk.upsertEntry(
+      await services.db.utility.afk.upsertEntry(
         guildId,
         interaction.user.id,
         reason,
@@ -252,7 +256,7 @@ const onMessageListener: ListenerDefinition = {
         )
       : [];
     const userIds = [message.author.id, ...mentioned.map((user) => user.id)];
-    const entries = await services.helpers.utility.afk.listEntries(
+    const entries = await services.db.utility.afk.listEntries(
       guildId,
       userIds,
     );
@@ -268,13 +272,13 @@ const onMessageListener: ListenerDefinition = {
 
     if (
       authorAfk &&
-      !(await services.helpers.utility.afk.isRemovalCooldown(
+      !(await services.db.utility.afk.isRemovalCooldown(
         guildId,
         message.author.id,
       ))
     ) {
       try {
-        await services.helpers.utility.afk.deleteEntry(
+        await services.db.utility.afk.deleteEntry(
           guildId,
           message.author.id,
         );
@@ -349,10 +353,10 @@ const afkModule: ModuleDefinition = defineModule({
   config: AfkConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.utility.afk.findEntry(guildId, userId);
+      return services.db.utility.afk.findEntry(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      const result = await services.helpers.utility.afk.deleteByUser(
+      const result = await services.db.utility.afk.deleteByUser(
         guildId,
         userId,
       );

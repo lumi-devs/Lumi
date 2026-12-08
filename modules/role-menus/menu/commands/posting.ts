@@ -1,8 +1,10 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import {
+  type CardSection,
   ephemeralCard,
+  formatTimestamp,
+  makeEmptyCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
 } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
@@ -15,7 +17,7 @@ import {
 } from "../posting.js";
 import type { GroupRecord } from "../service.js";
 import { type RoleMenuStyle, roleMenuListCard } from "../ui.js";
-import { groupSummary } from "./shared.js";
+import { commandPrefix, groupSummary } from "./shared.js";
 
 export async function postGroup(
   interaction: ChatInputCommandInteraction,
@@ -23,8 +25,8 @@ export async function postGroup(
   group: GroupRecord,
   config: RoleMenusConfig,
 ): Promise<void> {
-  const style = (interaction.options.getString("style") ??
-    "buttons") as RoleMenuStyle;
+  const style: RoleMenuStyle =
+    interaction.options.getString("style") === "select" ? "select" : "buttons";
   const requestedChannel = interaction.options.getChannel("channel");
   const channelRef = requestedChannel ?? interaction.channel;
   const channel = channelRef
@@ -37,13 +39,35 @@ export async function postGroup(
     await interaction.reply(ephemeralCard(missingChannelCard()));
     return;
   }
+  if (group.options.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeEmptyCard(
+          `🎭 ${group.name}`,
+          "This menu has no roles yet, so there is nothing for members to pick.",
+          "Add roles with `/role-menu add-option` first.",
+        ),
+      ),
+    );
+    return;
+  }
   if (group.options.length > config.maxOptionsPerGroup) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard(
-          "Too Many Options",
-          `This group has ${group.options.length} options, above the server limit of ${config.maxOptionsPerGroup}.`,
-        ),
+        makeErrorCard("Too many options", [
+          {
+            label: "This menu",
+            value: `${group.options.length} options`,
+          },
+          {
+            label: "Server limit",
+            value: `${config.maxOptionsPerGroup} options`,
+          },
+          {
+            label: "Next",
+            value: "Remove options with `/role-menu remove-option`.",
+          },
+        ]),
       ),
     );
     return;
@@ -59,7 +83,16 @@ export async function postGroup(
   );
   if ("error" in result) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Post Failed", result.error)),
+      ephemeralCard(
+        makeErrorCard("Could not post the menu", [
+          { label: "Why", value: result.error },
+          {
+            label: "Next",
+            value:
+              "Check my **Send Messages** permission in that channel, then try again.",
+          },
+        ]),
+      ),
     );
     return;
   }
@@ -72,6 +105,7 @@ export async function postGroup(
         result.channelId,
         result.messageId,
         group.guildId,
+        group.options.length,
       ),
     ),
   );
@@ -82,13 +116,14 @@ export async function refreshGroup(
   services: ModuleServices,
   group: GroupRecord,
 ): Promise<void> {
-  const messages = await services.helpers.roleMenus.listGroupMessages(group.id);
+  const messages = await services.db.roleMenus.listGroupMessages(group.id);
   if (messages.length === 0) {
     await interaction.reply(
       ephemeralCard(
-        makeInfoCard(
+        makeEmptyCard(
           `🎭 ${group.name}`,
-          "This group has no posted menus to refresh.",
+          "This menu has not been posted in any channel.",
+          "Publish it with `/role-menu post`.",
         ),
       ),
     );
@@ -110,13 +145,50 @@ export async function refreshGroup(
     else skipped += 1;
   }
 
+  const tempRoles = await services.db.roleMenus
+    .listGroupTempRoles(group.id)
+    .catch(() => []);
+
+  const sections: CardSection[] = [
+    {
+      label: "Posted menus",
+      rows: [
+        { label: "Refreshed", value: `${refreshed} of ${messages.length}` },
+        ...(deleted > 0
+          ? [{ label: "Removed", value: `${deleted} message no longer exists` }]
+          : []),
+        ...(skipped > 0
+          ? [
+              {
+                label: "Skipped",
+                value: `${skipped} without options`,
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      label: "Temporary roles",
+      rows:
+        group.tempDurationSeconds && group.tempDurationSeconds > 0
+          ? tempRoles.length > 0
+            ? tempRoles
+                .slice(0, 4)
+                .map(
+                  (entry) =>
+                    `• <@${entry.userId}> — <@&${entry.roleId}> · expires ${formatTimestamp(entry.expiresAt, "R")}`,
+                )
+            : ["None active."]
+          : ["Off · roles stay until removed"],
+    },
+  ];
+
   await interaction.reply(
     ephemeralCard(
-      makeSuccessCard(`🎭 ${group.name}`, [
-        `**Refreshed** ${refreshed}`,
-        `**Deleted missing** ${deleted}`,
-        `**Skipped** ${skipped}`,
-      ]),
+      makeSuccessCard(`🎭 ${group.name}`, sections, {
+        subtitle: "Posted menus refreshed",
+        footer: "Members keep their roles; only the message layout changed.",
+      }),
     ),
   );
 }
@@ -125,16 +197,22 @@ export async function listGroups(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
 ): Promise<void> {
-  const groups = await services.helpers.roleMenus.listGroups(
+  const groups = await services.db.roleMenus.listGroups(
+    interaction.guildId!,
+  );
+  const prefix = await commandPrefix(
+    interaction,
+    services,
     interaction.guildId!,
   );
 
   if (groups.length === 0) {
     await interaction.reply(
       ephemeralCard(
-        makeInfoCard(
-          "🎭 Role Menus",
-          "No role menus exist yet. Create one with `/rolemenu create`.",
+        makeEmptyCard(
+          "No role menus yet",
+          "Nothing has been created in this server.",
+          `Create one with \`${prefix}role-menu create\`.`,
         ),
       ),
     );
@@ -142,5 +220,5 @@ export async function listGroups(
   }
 
   const lines = groups.map((group) => groupSummary(group));
-  await interaction.reply(ephemeralCard(roleMenuListCard(lines)));
+  await interaction.reply(ephemeralCard(roleMenuListCard(lines, prefix)));
 }

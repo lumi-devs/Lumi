@@ -27,7 +27,7 @@ export async function getOrCreateUser(
     ? BigInt(Math.max(0, Math.trunc(config.startingBalance)))
     : 0n;
 
-  return services.helpers.economy.getOrCreate(guildId, userId, startingBalance);
+  return services.db.economy.getOrCreate(guildId, userId, startingBalance);
 }
 
 export async function addBalance(
@@ -40,7 +40,7 @@ export async function addBalance(
 ): Promise<void> {
   if (amount === 0n) return;
 
-  await services.helpers.economy.addBalance(guildId, userId, amount, {
+  await services.db.economy.addBalance(guildId, userId, amount, {
     type,
     description,
   });
@@ -60,7 +60,7 @@ export async function debitWallet(
   amount: bigint,
   options: WalletOptions = {},
 ): Promise<boolean> {
-  return services.helpers.economy.debit(guildId, userId, amount, {
+  return services.db.economy.debit(guildId, userId, amount, {
     trackSpent: options.trackSpent ?? true,
     ledger: options.type
       ? { type: options.type, description: options.description }
@@ -76,7 +76,7 @@ export async function refundWallet(
 ): Promise<void> {
   if (amount <= 0n) return;
 
-  await services.helpers.economy.refund(guildId, userId, amount, {
+  await services.db.economy.refund(guildId, userId, amount, {
     type: "shop_refund",
     description: "Refunded failed shop purchase",
   });
@@ -89,7 +89,7 @@ export async function depositToBank(
   amount: bigint,
   guard?: EconomyGuard,
 ): Promise<EconomyOperationResult> {
-  return services.helpers.economy.depositToBank({
+  return services.db.economy.depositToBank({
     guildId,
     userId,
     amount,
@@ -104,7 +104,7 @@ export async function withdrawFromBank(
   amount: bigint,
   guard?: EconomyGuard,
 ): Promise<EconomyOperationResult> {
-  return services.helpers.economy.withdrawFromBank({
+  return services.db.economy.withdrawFromBank({
     guildId,
     userId,
     amount,
@@ -122,7 +122,7 @@ export async function claimReward(
   cooldownMs: number,
   now: Date = new Date(),
 ): Promise<boolean> {
-  return services.helpers.economy.claimReward(
+  return services.db.economy.claimReward(
     guildId,
     userId,
     field,

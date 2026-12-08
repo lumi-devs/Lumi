@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, TTL } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const LoggingConfigSchema = z.object({
@@ -13,7 +13,6 @@ export type LoggingConfig = z.infer<typeof LoggingConfigSchema>;
 
 export const LoggingConfigKey = "logs";
 
-const ConfigCacheTtlMs = 15_000;
 const ConfigCacheMaxEntries = 2_000;
 
 interface ConfigCacheEntry {
@@ -31,7 +30,7 @@ function setCachedConfig(guildId: string, value: LoggingConfig): void {
   configCache.delete(guildId);
   configCache.set(guildId, {
     value,
-    expiresAtMs: Date.now() + ConfigCacheTtlMs,
+    expiresAtMs: Date.now() + TTL.moduleConfig,
   });
 }
 

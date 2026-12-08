@@ -1,5 +1,5 @@
-import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
+import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
@@ -44,7 +44,7 @@ export const noteDef: CommandDefinition = {
       });
       if (!resolved.ok) return;
 
-      await services.helpers.moderation.create({
+      await services.db.moderation.create({
         guildId: guild.id,
         kind: "note",
         targetId: target.id,
@@ -56,9 +56,13 @@ export const noteDef: CommandDefinition = {
 
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Note Added", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Note**\n${note}`,
+          makeSuccessCard("Note added", [
+            {
+              rows: [
+                { label: "User", value: target.tag },
+                { label: "Note", value: note },
+              ],
+            },
           ]),
         ),
       );

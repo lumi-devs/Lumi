@@ -3,7 +3,6 @@ import {
   type BulkCandidate,
   type BulkRoleFilter,
   countBulkMatches,
-  countBulkRoleChanges,
   matchesBulkFilter,
   normalizeBulkFilter,
   planBulkRoleChange,
@@ -111,8 +110,14 @@ describe("bulk role dry-run counts and change planning", () => {
   it("counts only members that need a change", () => {
     const hasAny = filter("has_roles", { roleIds: ["a", "b"] });
     expect(countBulkMatches(candidates, hasAny)).toBe(3);
-    expect(countBulkRoleChanges(candidates, hasAny, "add", "c")).toBe(3);
-    expect(countBulkRoleChanges(candidates, hasAny, "remove", "b")).toBe(2);
+    expect(
+      selectBulkRoleChanges(candidates, hasAny, "add", "c").map(
+        (entry) => entry.candidate.joinedAtMs,
+      ),
+    ).toHaveLength(3);
+    expect(
+      selectBulkRoleChanges(candidates, hasAny, "remove", "b"),
+    ).toHaveLength(2);
   });
 
   it("produces a stable change preview list", () => {

@@ -2,30 +2,33 @@ import type { ModuleServices } from "@lumi/module-kit";
 import {
   cardCreateOptions,
   createActionButton,
-  makeInfoCard,
+  makeCard,
   row,
 } from "@lumi/ui";
 import { ButtonStyle, type Guild, type ThreadChannel } from "discord.js";
 import { getTicketsConfig } from "./config.js";
-import { TicketIds, TicketsModuleName } from "./constants.js";
-import { renderTranscript } from "./html.js";
+import { TicketsModuleName } from "./constants.js";
 import { selectInactiveTickets } from "./inactivity.js";
 import { feedbackEnabledFor } from "./policy.js";
 import {
-  archiveMessage,
+  archiveMessages,
+  findTicketById,
   invalidateTicketChannelCache,
   listTicketMessages,
   listTicketNotes,
   type TicketRecord,
 } from "./repository.js";
+import { TicketIds } from "./routing.js";
 import {
-  buildTranscriptData,
   deleteTranscriptFile,
-  transcriptRelativePath,
+  type TranscriptFileResult,
   uploadTranscript,
   writeTranscriptFile,
 } from "./transcript.js";
 import { validateCloseReason } from "./validation.js";
+
+const ArchivePageSize = 100;
+const ArchiveMaxPages = 50;
 
 export async function resolveThread(
   services: ModuleServices,
@@ -45,31 +48,39 @@ export async function resolveThread(
   return channel?.isThread() ? channel : null;
 }
 
+/**
+ * Fetches any messages missing from the archive, one page at a time. Each page
+ * is inserted with a single `createMany` (see `repository.archiveMessages`).
+ */
 export async function archiveThreadMessages(
   services: ModuleServices,
   ticket: TicketRecord,
   thread: ThreadChannel,
-): Promise<void> {
+): Promise<number> {
   let before: string | undefined;
-  for (let page = 0; page < 50; page += 1) {
+  let archived = 0;
+  for (let page = 0; page < ArchiveMaxPages; page += 1) {
     const batch = await thread.messages
-      .fetch({ limit: 100, ...(before ? { before } : {}) })
+      .fetch({ limit: ArchivePageSize, ...(before ? { before } : {}) })
       .catch(() => null);
     if (!batch || batch.size === 0) break;
     const messages = [...batch.values()];
-    for (const message of messages) {
-      await archiveMessage(services, ticket.id, {
+    archived += await archiveMessages(
+      services,
+      ticket.id,
+      messages.map((message) => ({
         id: message.id,
         content: message.content,
         author: message.author,
         member: message.member ?? null,
         createdAt: message.createdAt,
         attachments: message.attachments,
-      });
-    }
+      })),
+    );
     before = messages[messages.length - 1]?.id;
-    if (!before || messages.length < 100) break;
+    if (!before || messages.length < ArchivePageSize) break;
   }
+  return archived;
 }
 
 async function sendFeedbackPrompt(
@@ -91,22 +102,23 @@ async function sendFeedbackPrompt(
               : rating === 4
                 ? "🙂"
                 : "😄",
-      style:
-        rating >= 4
-          ? ButtonStyle.Success
-          : rating <= 2
-            ? ButtonStyle.Danger
-            : ButtonStyle.Secondary,
+      style: ButtonStyle.Secondary,
     }),
   );
-  const card = makeInfoCard(
-    "How did we do?",
+  const card = makeCard(
+    "info",
+    "Rate this ticket",
     [
-      `<@${ticket.userId}>, this ticket is now closed.`,
-      "Use the buttons below to rate your support experience from 1 to 5.",
+      {
+        rows: [
+          "Use the buttons below to score how this ticket was handled.",
+        ],
+      },
     ],
     {
-      footer: "Feedback can only be submitted once",
+      subtitle: `<@${ticket.userId}> · ${ticket.category?.name ?? "Support ticket"}`,
+      statusBadge: { status: "closed", label: "Closed" },
+      footer: "One rating per ticket. Staff see the score.",
       separatorAboveActionRows: true,
       actionRows: [row(...buttons)],
     },
@@ -114,11 +126,15 @@ async function sendFeedbackPrompt(
   await thread.send(cardCreateOptions(card)).catch(() => undefined);
 }
 
-export interface CloseTicketResult {
-  ticket: TicketRecord;
-  transcriptPath: string;
-  transcriptUrl: string | null;
-}
+export type CloseTicketOutcome =
+  | {
+      closed: true;
+      ticket: TicketRecord;
+      transcript: TranscriptFileResult | null;
+      transcriptUrl: string | null;
+      threadArchived: boolean;
+    }
+  | { closed: false; ticket: TicketRecord };
 
 export async function closeTicket(
   services: ModuleServices,
@@ -126,16 +142,30 @@ export async function closeTicket(
   ticket: TicketRecord,
   actorId: string,
   rawReason: string | null | undefined,
-): Promise<CloseTicketResult> {
+): Promise<CloseTicketOutcome> {
   const config = await getTicketsConfig(services, ticket.guildId);
   const reason = validateCloseReason(rawReason);
-  const thread = await resolveThread(services, guild, ticket.channelId);
+  const closedAt = new Date();
 
-  if (thread) await archiveThreadMessages(services, ticket, thread);
+  // Claim the open→closed transition before touching Discord or the disk. A
+  // concurrent manual close, another replica's close, or the auto-close sweep
+  // loses this update and bails without a second transcript or feedback prompt.
+  const claim = await services.db.tickets.closeTicketIfOpen(ticket.id, {
+    status: "closed",
+    closedBy: actorId,
+    closedAt,
+    closeReason: reason,
+  });
+  if (claim.count === 0) {
+    const current = await findTicketById(services, ticket.id);
+    return { closed: false, ticket: current ?? ticket };
+  }
+
+  const thread = await resolveThread(services, guild, ticket.channelId);
+  if (thread) await archiveThreadMessages(services, ticket, thread).catch(() => 0);
 
   const messages = await listTicketMessages(services, ticket.id);
   const notes = await listTicketNotes(services, ticket.id);
-  const closedAt = new Date();
   const closedTicket: TicketRecord = {
     ...ticket,
     status: "closed",
@@ -144,32 +174,42 @@ export async function closeTicket(
     closeReason: reason,
   };
 
-  const html = renderTranscript(
-    buildTranscriptData({ ticket: closedTicket, guild, messages, notes }),
-  );
-  const transcriptPath = await writeTranscriptFile(
-    ticket.guildId,
-    ticket.id,
-    html,
-  );
-  const uploadedUrl = await uploadTranscript(
-    services,
-    config,
-    closedTicket,
-    html,
-  );
-  const transcriptUrl =
-    uploadedUrl ?? transcriptRelativePath(ticket.guildId, ticket.id);
+  let transcript: TranscriptFileResult | null = null;
+  try {
+    transcript = await writeTranscriptFile(ticket.guildId, ticket.id, {
+      ticket: closedTicket,
+      guild,
+      messages,
+      notes,
+    });
+  } catch (error) {
+    services.observability?.logger?.warn?.("tickets transcript write failed", {
+      guildId: ticket.guildId,
+      ticketId: ticket.id,
+      error,
+    });
+  }
 
-  const updated = (await services.helpers.tickets.updateTicketWithCategory(
+  let transcriptUrl: string | null = null;
+  if (transcript) {
+    transcriptUrl = await uploadTranscript(
+      services,
+      config,
+      closedTicket,
+      transcript,
+    ).catch((error) => {
+      services.observability?.logger?.warn?.("tickets transcript upload failed", {
+        guildId: ticket.guildId,
+        ticketId: ticket.id,
+        error,
+      });
+      return null;
+    });
+  }
+
+  const updated = (await services.db.tickets.updateTicketWithCategory(
     ticket.id,
-    {
-      status: "closed",
-      closedBy: actorId,
-      closedAt,
-      closeReason: reason,
-      transcriptUrl,
-    },
+    { transcriptUrl },
   )) as TicketRecord;
   await invalidateTicketChannelCache(services, updated.channelId);
 
@@ -182,14 +222,20 @@ export async function closeTicket(
     await thread.setArchived(true, reason).catch(() => undefined);
   }
 
-  return { ticket: updated, transcriptPath, transcriptUrl };
+  return {
+    closed: true,
+    ticket: updated,
+    transcript,
+    transcriptUrl,
+    threadArchived: Boolean(thread),
+  };
 }
 
 export async function sweepExpiredClosedTickets(
   services: ModuleServices,
   now = new Date(),
 ): Promise<number> {
-  const guilds = (await services.helpers.tickets
+  const guilds = (await services.db.tickets
     .listClosedTicketGuildIds()
     .catch(() => [])) as Array<{ guildId: string }>;
 
@@ -202,7 +248,7 @@ export async function sweepExpiredClosedTickets(
     const before = new Date(
       now.getTime() - config.retentionDays * 24 * 60 * 60_000,
     );
-    const rows = (await services.helpers.tickets
+    const rows = (await services.db.tickets
       .listExpiredClosedTickets(guildId, before)
       .catch(() => [])) as Array<{ id: string }>;
     if (rows.length === 0) continue;
@@ -210,7 +256,7 @@ export async function sweepExpiredClosedTickets(
     for (const row of rows) {
       await deleteTranscriptFile(guildId, row.id);
     }
-    await services.helpers.tickets
+    await services.db.tickets
       .deleteTickets(rows.map((row) => row.id))
       .catch((error) => {
         services.observability?.logger?.warn?.(
@@ -227,7 +273,7 @@ export async function sweepInactiveTickets(
   services: ModuleServices,
   now = new Date(),
 ): Promise<number> {
-  const guilds = (await services.helpers.tickets
+  const guilds = (await services.db.tickets
     .listOpenTicketGuildIds()
     .catch(() => [])) as Array<{ guildId: string }>;
 
@@ -237,7 +283,7 @@ export async function sweepInactiveTickets(
     const config = await getTicketsConfig(services, guildId);
     if (!config.autoCloseEnabled) continue;
 
-    const rows = (await services.helpers.tickets
+    const rows = (await services.db.tickets
       .listOpenTickets(guildId)
       .catch(() => [])) as TicketRecord[];
     const inactive = selectInactiveTickets(
@@ -250,14 +296,14 @@ export async function sweepInactiveTickets(
     const guild = await services.client.guilds.fetch(guildId).catch(() => null);
     for (const ticket of inactive) {
       try {
-        await closeTicket(
+        const result = await closeTicket(
           services,
           guild,
           ticket,
           "system",
           "Closed automatically due to inactivity",
         );
-        closed += 1;
+        if (result.closed) closed += 1;
       } catch (error) {
         services.observability?.logger?.warn?.("tickets auto-close failed", {
           guildId,

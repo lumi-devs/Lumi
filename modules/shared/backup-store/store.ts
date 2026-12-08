@@ -92,7 +92,7 @@ export async function createBackup(
   reason: string,
 ): Promise<BackupRecord | null> {
   const data = snapshotGuild(guild);
-  const record = await services.helpers.security.createBackup({
+  const record = await services.db.security.createBackup({
     guildId: guild.id,
     reason,
     data,
@@ -104,7 +104,7 @@ export async function latestBackup(
   services: ModuleServices,
   guildId: string,
 ): Promise<BackupRecord | null> {
-  const record = await services.helpers.security.latestBackup(guildId);
+  const record = await services.db.security.latestBackup(guildId);
   return record ? toBackupRecord(record) : null;
 }
 
@@ -113,7 +113,7 @@ export async function backupById(
   guildId: string,
   backupId: string,
 ): Promise<BackupRecord | null> {
-  const record = await services.helpers.security.backupById(guildId, backupId);
+  const record = await services.db.security.backupById(guildId, backupId);
   return record ? toBackupRecord(record) : null;
 }
 
@@ -122,7 +122,7 @@ export async function listBackups(
   guildId: string,
   take = 10,
 ): Promise<BackupRecord[]> {
-  const records = await services.helpers.security.listBackups(guildId, take);
+  const records = await services.db.security.listBackups(guildId, take);
   return records
     .map((record) => toBackupRecord(record))
     .filter((record): record is BackupRecord => record !== null);
@@ -133,5 +133,5 @@ export async function pruneBackups(
   guildId: string,
   keepCount: number,
 ): Promise<number> {
-  return services.helpers.security.pruneBackups(guildId, keepCount);
+  return services.db.security.pruneBackups(guildId, keepCount);
 }

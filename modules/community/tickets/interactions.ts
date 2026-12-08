@@ -1,5 +1,9 @@
-import { requireGuildId } from "@lumi/foundation";
-import type { ModuleServices } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  mapWithConcurrency,
+  requireGuildId,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   cardCreateOptions,
   createActionButton,
@@ -19,13 +23,15 @@ import {
   type ModalActionRowComponentBuilder,
   ModalBuilder,
   type ModalSubmitInteraction,
+  PermissionFlagsBits,
   TextInputBuilder,
   TextInputStyle,
   type ThreadChannel,
 } from "discord.js";
-import { tryWithLock } from "../../shared/lock.js";
 import { replyError, replySuccess } from "../../shared/replies.js";
+import { resolveStaffThreadMemberIds } from "./access.js";
 import { applyAutoTags } from "./autotags.js";
+import { cancelCloseTicket, confirmCloseTicket } from "./commands/ticket.js";
 import {
   getTicketsConfig,
   isTicketsModuleEnabled,
@@ -34,7 +40,6 @@ import {
   type TicketsConfig,
   type TicketTextQuestion,
 } from "./config.js";
-import { TicketIds } from "./constants.js";
 import { escapeHtml } from "./html.js";
 import { ticketThreadName } from "./naming.js";
 import { ticketOpenedCard } from "./panel.js";
@@ -49,6 +54,11 @@ import {
   type TicketCategoryRecord,
   type TicketPanelRecord,
 } from "./repository.js";
+import {
+  parseTicketId,
+  TicketIds,
+  type TicketRouteKey,
+} from "./routing.js";
 import {
   createTicketOpenSession,
   deleteTicketOpenSession,
@@ -244,8 +254,8 @@ async function finishSession(
   if (!guildId) {
     await replyError(
       interaction,
-      "Guild Only",
-      "Tickets can only be opened in a server.",
+      "Server only",
+      "Tickets can only be opened in a server. Run the panel from a server channel.",
     );
     return;
   }
@@ -320,8 +330,8 @@ async function createTicketFromAnswers(
   if (!guildId || !guild) {
     await replyError(
       interaction,
-      "Guild Only",
-      "Tickets can only be opened in a server.",
+      "Server only",
+      "Tickets can only be opened in a server. Run the panel from a server channel.",
     );
     return;
   }
@@ -344,8 +354,23 @@ async function createTicketFromAnswers(
   if (!parent || !("threads" in parent) || !parent.isTextBased()) {
     await replyError(
       interaction,
-      "Panel Unavailable",
-      "The ticket panel channel is no longer available.",
+      "Panel unavailable",
+      "The panel channel was deleted or I cannot see it. Ask an administrator to check the setup with `/ticket setup panel`.",
+    );
+    return;
+  }
+
+  const me =
+    guild.members.me ?? (await guild.members.fetchMe().catch(() => null));
+  const parentPermissions = me ? parent.permissionsFor(me) : null;
+  const missingThreadPermissions =
+    !parentPermissions?.has(PermissionFlagsBits.CreatePrivateThreads) ||
+    !parentPermissions.has(PermissionFlagsBits.ManageThreads);
+  if (missingThreadPermissions) {
+    await replyError(
+      interaction,
+      "Missing thread permissions",
+      `I need **Create Private Threads** and **Manage Threads** in <#${panel.channelId}> to open a private ticket thread.\nGrant both permissions and press the panel again — no ticket was created.`,
     );
     return;
   }
@@ -353,11 +378,12 @@ async function createTicketFromAnswers(
   const member = interaction.member as GuildMember | null;
   const subject = answers[0]?.trim().slice(0, 120) || null;
 
-  const locked = await tryWithLock(
+  let acquired = false;
+  const created = await withKeyLock(
     services,
     `tickets:create:${guildId}`,
-    15_000,
     async () => {
+      acquired = true;
       const number = (await countGuildTickets(services, guildId)) + 1;
       const threadName = ticketThreadName(category.namingTemplate, {
         number,
@@ -382,7 +408,7 @@ async function createTicketFromAnswers(
       }
 
       try {
-        const ticket = await services.helpers.tickets.createTicket({
+        const ticket = await services.db.tickets.createTicket({
           guildId,
           channelId: thread.id,
           userId: interaction.user.id,
@@ -399,35 +425,56 @@ async function createTicketFromAnswers(
         return { ok: false as const, reason: "db" as const };
       }
     },
-    5_000,
-  );
+    { lockTtlMs: 15_000, deadlineMs: 5_000 },
+  ).catch((error) => {
+    if (acquired) throw error;
+    return null;
+  });
 
-  if (!locked.ok) {
+  if (!created) {
     await replyError(
       interaction,
-      "Ticket Busy",
-      "Another ticket is currently being created. Please try again in a moment.",
+      "Ticket busy",
+      "Another ticket is being created in this server. Try again in a moment.",
     );
     return;
   }
 
-  if (!locked.value.ok) {
+  if (!created.ok) {
     await replyError(
       interaction,
-      "Ticket Creation Failed",
-      locked.value.reason === "thread"
+      "Ticket creation failed",
+      created.reason === "thread"
         ? "I could not create a private thread here. Check my **Create Private Threads** permission."
         : "Could not save the ticket. Please try again.",
     );
     return;
   }
 
-  const { thread, ticket } = locked.value;
+  const { thread, ticket } = created;
 
   await thread.members.add(interaction.user.id).catch(() => undefined);
-  if (member) {
+  if (member && member.id !== interaction.user.id) {
     await thread.members.add(member.id).catch(() => undefined);
   }
+
+  // Private threads are invisible to staff unless they are explicit members
+  // (or hold Manage Threads in the parent channel). Add the configured staff
+  // roles, capped so a large staff team cannot stall the open flow.
+  const staffRoleIds = [
+    ...new Set([...category.staffRoleIds, ...config.staffRoleIds]),
+  ];
+  const staffMemberIds = await resolveStaffThreadMemberIds(
+    guild,
+    staffRoleIds,
+  ).catch(() => []);
+  await mapWithConcurrency(
+    staffMemberIds.filter((memberId) => memberId !== interaction.user.id),
+    5,
+    async (memberId) => {
+      await thread.members.add(memberId).catch(() => undefined);
+    },
+  ).catch(() => undefined);
 
   const answerLines = questions.flatMap((question, index) => {
     const answer = answers[index]?.trim();
@@ -439,7 +486,7 @@ async function createTicketFromAnswers(
     answerLines.length > 0
       ? answerLines.join("\n")
       : "No answers were provided when this ticket was opened.";
-  await services.helpers.tickets
+  await services.db.tickets
     .createMessage({
       ticketId: ticket.id,
       authorId: interaction.user.id,
@@ -514,13 +561,11 @@ async function openTicketFromModal(
 }
 
 async function handleMenuSelect(
-  interaction: Interaction & { values: string[]; customId: string },
+  interaction: Interaction & { values: string[] },
   services: ModuleServices,
+  token: string,
+  index: number,
 ): Promise<void> {
-  const parts = interaction.customId.split(":");
-  const token = parts[3];
-  const index = Number(parts[4]);
-  if (!token || !Number.isInteger(index)) return;
   const session = await getTicketOpenSession(services, token);
   if (
     !session ||
@@ -529,8 +574,8 @@ async function handleMenuSelect(
   ) {
     await replyError(
       interaction,
-      "Prompt Expired",
-      "This ticket prompt is no longer valid.",
+      "Prompt expired",
+      "This prompt expired before it finished. Start again from the ticket panel.",
     );
     return;
   }
@@ -543,8 +588,8 @@ async function handleMenuSelect(
   if (!category) {
     await replyError(
       interaction,
-      "Category Missing",
-      "This ticket category no longer exists.",
+      "Category missing",
+      "This category was deleted before the ticket opened. Start again from the ticket panel.",
     );
     return;
   }
@@ -553,8 +598,8 @@ async function handleMenuSelect(
   if (!question || !isMenuQuestion(question)) {
     await replyError(
       interaction,
-      "Prompt Expired",
-      "This ticket prompt is no longer valid.",
+      "Prompt expired",
+      "This prompt expired before it finished. Start again from the ticket panel.",
     );
     return;
   }
@@ -570,11 +615,9 @@ async function handleMenuSelect(
 async function handleSkip(
   interaction: ButtonInteraction,
   services: ModuleServices,
+  token: string,
+  index: number,
 ): Promise<void> {
-  const parts = interaction.customId.split(":");
-  const token = parts[3];
-  const index = Number(parts[4]);
-  if (!token || !Number.isInteger(index)) return;
   const session = await getTicketOpenSession(services, token);
   if (
     !session ||
@@ -583,8 +626,8 @@ async function handleSkip(
   ) {
     await replyError(
       interaction,
-      "Prompt Expired",
-      "This ticket prompt is no longer valid.",
+      "Prompt expired",
+      "This prompt expired before it finished. Start again from the ticket panel.",
     );
     return;
   }
@@ -596,8 +639,8 @@ async function handleSkip(
   if (!category) {
     await replyError(
       interaction,
-      "Category Missing",
-      "This ticket category no longer exists.",
+      "Category missing",
+      "This category was deleted before the ticket opened. Start again from the ticket panel.",
     );
     return;
   }
@@ -615,9 +658,8 @@ async function handleSkip(
 async function handleSessionModal(
   interaction: ModalSubmitInteraction,
   services: ModuleServices,
+  token: string,
 ): Promise<void> {
-  const token = interaction.customId.split(":")[3];
-  if (!token) return;
   const session = await getTicketOpenSession(services, token);
   if (
     !session ||
@@ -626,8 +668,8 @@ async function handleSessionModal(
   ) {
     await replyError(
       interaction,
-      "Prompt Expired",
-      "This ticket prompt is no longer valid.",
+      "Prompt expired",
+      "This prompt expired before it finished. Start again from the ticket panel.",
     );
     return;
   }
@@ -639,8 +681,8 @@ async function handleSessionModal(
   if (!category) {
     await replyError(
       interaction,
-      "Category Missing",
-      "This ticket category no longer exists.",
+      "Category missing",
+      "This category was deleted before the ticket opened. Start again from the ticket panel.",
     );
     return;
   }
@@ -654,13 +696,12 @@ async function handleSessionModal(
 }
 
 async function handleFeedback(
-  interaction: Interaction & { customId: string },
+  interaction: Interaction,
   services: ModuleServices,
+  ticketId: string,
+  rating: number,
 ): Promise<void> {
-  const parts = interaction.customId.split(":");
-  const ticketId = parts[2];
-  const rating = Number(parts[3]);
-  if (!ticketId || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     return;
   }
   const guildId = requireGuildId(interaction.guildId);
@@ -670,8 +711,8 @@ async function handleFeedback(
   if (!ticket || ticket.guildId !== guildId) {
     await replyError(
       interaction,
-      "Ticket Missing",
-      "That ticket no longer exists.",
+      "Ticket missing",
+      "That ticket was deleted. Check `/ticket list` for open tickets.",
     );
     return;
   }
@@ -683,28 +724,30 @@ async function handleFeedback(
     feedbackEnabledFor(config, ticket.category),
   );
   if (!validation.ok) {
-    await replyError(interaction, "Feedback Not Accepted", validation.reason);
+    await replyError(interaction, "Feedback not accepted", validation.reason);
     return;
   }
-  await services.helpers.tickets.updateTicket(ticketId, { feedback: rating });
+  await services.db.tickets.updateTicket(ticketId, { feedback: rating });
   await invalidateTicketChannelCache(services, ticket.channelId);
-  await threadMessage(interaction, "Thanks for the feedback!").catch(
-    () => undefined,
-  );
-  await replySuccess(
+  await threadMessage(
     interaction,
-    "Feedback Recorded",
-    `You rated this ticket **${rating}/5**. Thank you!`,
-  );
+    "Feedback recorded",
+    `**Rating** — ${rating} of 5`,
+  ).catch(() => undefined);
+  await replySuccess(interaction, "Feedback recorded", `**Rating** — ${rating} of 5`);
 }
 
 async function threadMessage(
   interaction: Interaction & { channel: unknown },
+  title: string,
   content: string,
 ): Promise<void> {
   const channel = interaction.channel;
   if (channel && "send" in channel) {
-    await (channel as ThreadChannel).send({ content }).catch(() => undefined);
+    const card = makeInfoCard(title, content, { footer: "Ticket feedback" });
+    await (channel as ThreadChannel)
+      .send(cardCreateOptions(card))
+      .catch(() => undefined);
   }
 }
 
@@ -720,8 +763,8 @@ async function openPanelCategory(
   if (!panel || !category || panel.guildId !== guildId) {
     await replyError(
       interaction,
-      "Panel Unavailable",
-      "This ticket panel is no longer available.",
+      "Panel unavailable",
+      "This panel was deleted. Ask an administrator to post a new one with `/ticket setup panel`.",
     );
     return;
   }
@@ -744,6 +787,154 @@ async function openPanelCategory(
   );
 }
 
+type TicketInteractionKind = "button" | "select" | "modal";
+
+export interface TicketRouteHandler {
+  readonly kind: TicketInteractionKind;
+  readonly run: (
+    interaction: Interaction,
+    services: ModuleServices,
+    args: readonly string[],
+    guildId: string,
+  ) => Promise<void>;
+}
+
+function integerArg(value: string | undefined): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) ? parsed : Number.NaN;
+}
+
+/**
+ * The only customId→handler table for the module. Typed as a total
+ * `Record<TicketRouteKey, …>` so an emitter added to `TicketIdSpecs` without a
+ * handler fails typecheck; the routing test asserts the reverse direction.
+ */
+export const TicketRouteHandlers: Record<TicketRouteKey, TicketRouteHandler> = {
+  "panel:select": {
+    kind: "select",
+    async run(interaction, services, args, guildId) {
+      const panelId = args[0];
+      const categoryId = "values" in interaction ? interaction.values[0] : null;
+      if (!panelId || !categoryId) return;
+      await openPanelCategory(
+        interaction as never,
+        services,
+        guildId,
+        panelId,
+        categoryId,
+      );
+    },
+  },
+  "panel:open": {
+    kind: "button",
+    async run(interaction, services, args, guildId) {
+      const [panelId, categoryId] = args;
+      if (!panelId || !categoryId) return;
+      await openPanelCategory(
+        interaction as never,
+        services,
+        guildId,
+        panelId,
+        categoryId,
+      );
+    },
+  },
+  "modal:open": {
+    kind: "modal",
+    async run(interaction, services, args) {
+      const [panelId, categoryId] = args;
+      if (!panelId || !categoryId) return;
+      await openTicketFromModal(
+        interaction as ModalSubmitInteraction,
+        services,
+        panelId,
+        categoryId,
+      );
+    },
+  },
+  "open:menu": {
+    kind: "select",
+    async run(interaction, services, args) {
+      const [token, rawIndex] = args;
+      const index = integerArg(rawIndex);
+      if (!token || !Number.isInteger(index)) return;
+      await handleMenuSelect(
+        interaction as never,
+        services,
+        token,
+        index,
+      );
+    },
+  },
+  "open:skip": {
+    kind: "button",
+    async run(interaction, services, args) {
+      const [token, rawIndex] = args;
+      const index = integerArg(rawIndex);
+      if (!token || !Number.isInteger(index)) return;
+      await handleSkip(
+        interaction as ButtonInteraction,
+        services,
+        token,
+        index,
+      );
+    },
+  },
+  "open:modal": {
+    kind: "modal",
+    async run(interaction, services, args) {
+      const token = args[0];
+      if (!token) return;
+      await handleSessionModal(
+        interaction as ModalSubmitInteraction,
+        services,
+        token,
+      );
+    },
+  },
+  "close:confirm": {
+    kind: "button",
+    async run(interaction, services, args) {
+      const ticketId = args[0];
+      if (!ticketId) return;
+      await confirmCloseTicket(
+        interaction as ButtonInteraction,
+        services,
+        ticketId,
+      );
+    },
+  },
+  "close:cancel": {
+    kind: "button",
+    async run(interaction) {
+      await cancelCloseTicket(interaction as ButtonInteraction);
+    },
+  },
+  "feedback:rate": {
+    kind: "button",
+    async run(interaction, services, args) {
+      const [ticketId, rawRating] = args;
+      const rating = integerArg(rawRating);
+      if (!ticketId || !Number.isInteger(rating)) return;
+      await handleFeedback(
+        interaction as never,
+        services,
+        ticketId,
+        rating,
+      );
+    },
+  },
+};
+
+function interactionKindOf(
+  interaction: Interaction,
+): TicketInteractionKind | null {
+  if (interaction.isModalSubmit()) return "modal";
+  if (interaction.isButton()) return "button";
+  if (interaction.isAnySelectMenu()) return "select";
+  return null;
+}
+
 export async function handleTicketInteraction(
   interaction: Interaction,
   services: ModuleServices,
@@ -755,78 +946,21 @@ export async function handleTicketInteraction(
   ) {
     return;
   }
+  const parsed = parseTicketId(interaction.customId);
+  if (!parsed) return;
+  const handler = TicketRouteHandlers[parsed.route];
+
   const guildId = requireGuildId(interaction.guildId);
   if (!guildId) return;
+  if (interactionKindOf(interaction) !== handler.kind) return;
   if (!isTicketsModuleEnabled(services, guildId)) {
     await replyError(
       interaction,
-      "Tickets Disabled",
-      "The tickets module is disabled.",
+      "Tickets disabled",
+      "Tickets are off on this server. An administrator can enable the module with `/lumi`.",
     );
     return;
   }
 
-  const parts = interaction.customId.split(":");
-  if (parts[0] !== "tickets") return;
-
-  if (interaction.isModalSubmit()) {
-    if (parts[1] === "modal" && parts[2] === "open") {
-      const panelId = parts[3];
-      const categoryId = parts[4];
-      if (panelId && categoryId) {
-        await openTicketFromModal(interaction, services, panelId, categoryId);
-      }
-      return;
-    }
-    if (parts[1] === "open" && parts[2] === "modal") {
-      await handleSessionModal(interaction, services);
-      return;
-    }
-  }
-
-  if (interaction.isButton()) {
-    if (parts[1] === "open" && parts[2] === "skip") {
-      await handleSkip(interaction, services);
-      return;
-    }
-    if (parts[1] === "panel" && parts[2] === "open") {
-      const panelId = parts[3];
-      const categoryId = parts[4];
-      if (panelId && categoryId) {
-        await openPanelCategory(
-          interaction,
-          services,
-          guildId,
-          panelId,
-          categoryId,
-        );
-      }
-      return;
-    }
-    if (parts[1] === "feedback") {
-      await handleFeedback(interaction, services);
-      return;
-    }
-  }
-
-  if (interaction.isAnySelectMenu()) {
-    if (parts[1] === "open" && parts[2] === "menu") {
-      await handleMenuSelect(interaction, services);
-      return;
-    }
-    if (parts[1] === "panel" && parts[2] === "select") {
-      const panelId = parts[3];
-      const categoryId = interaction.values[0];
-      if (panelId && categoryId) {
-        await openPanelCategory(
-          interaction,
-          services,
-          guildId,
-          panelId,
-          categoryId,
-        );
-      }
-      return;
-    }
-  }
+  await handler.run(interaction, services, parsed.args, guildId);
 }

@@ -6,12 +6,14 @@ import {
   type ModuleServices,
 } from "@lumi/module-kit";
 import {
-  AccentColors,
+  type CardAccent,
   type CardReply,
+  type CardRow,
   ephemeralCard,
   makeCard,
   makeErrorCard,
   makeSuccessCard,
+  settingsCard,
 } from "@lumi/ui";
 import {
   type Message,
@@ -40,13 +42,24 @@ async function saveLoggingConfig(
   clearLoggingConfigCache(guildId);
 }
 
+const EventAccents = {
+  message: "success",
+  edit: "warning",
+  delete: "danger",
+  voice: "info",
+} as const satisfies Record<string, CardAccent>;
+
 function eventCard(
+  category: keyof typeof EventAccents,
   title: string,
-  color: number,
-  lines: string[],
+  rows: CardRow[],
   footer?: string,
+  thumbnailUrl?: string,
 ): CardReply {
-  return makeCard(color, title, lines, footer ? { footer } : undefined);
+  return makeCard(EventAccents[category], title, [{ rows }], {
+    footer,
+    thumbnailUrl,
+  });
 }
 
 type LogChannelKey =
@@ -157,8 +170,12 @@ const loggingConfigDef: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeSuccessCard("Log channel set", [
-              `**Type**\n${type}`,
-              `**Channel**\n${channel}`,
+              {
+                rows: [
+                  { label: "Type", value: type },
+                  { label: "Channel", value: `<#${channel.id}>` },
+                ],
+              },
             ]),
           ),
         );
@@ -173,7 +190,9 @@ const loggingConfigDef: CommandDefinition = {
         await saveLoggingConfig(services, guildId, nextConfig);
         await interaction.reply(
           ephemeralCard(
-            makeSuccessCard("Log channel removed", [`**Type**\n${type}`]),
+            makeSuccessCard("Log channel removed", [
+              { rows: [{ label: "Type", value: type }] },
+            ]),
           ),
         );
         break;
@@ -197,7 +216,9 @@ const loggingConfigDef: CommandDefinition = {
         });
         await interaction.reply(
           ephemeralCard(
-            makeSuccessCard("Channel ignored", [`**Channel**\n${channel}`]),
+            makeSuccessCard("Channel ignored", [
+              { rows: [{ label: "Channel", value: `<#${channel.id}>` }] },
+            ]),
           ),
         );
         break;
@@ -220,7 +241,9 @@ const loggingConfigDef: CommandDefinition = {
         });
         await interaction.reply(
           ephemeralCard(
-            makeSuccessCard("Channel unignored", [`**Channel**\n${channel}`]),
+            makeSuccessCard("Channel unignored", [
+              { rows: [{ label: "Channel", value: `<#${channel.id}>` }] },
+            ]),
           ),
         );
         break;
@@ -230,17 +253,43 @@ const loggingConfigDef: CommandDefinition = {
           config.ignoredChannels.map((id) => `<#${id}>`).join(", ") || "None";
         await interaction.reply(
           ephemeralCard(
-            makeCard(
-              undefined,
-              "📝 Logging Settings",
+            settingsCard(
+              "📝 Logging",
+              "Where each event type is posted",
               [
-                `**Message Log**\n${config.messageLogChannel ? `<#${config.messageLogChannel}>` : "None"}`,
-                `**Edit Log**\n${config.editLogChannel ? `<#${config.editLogChannel}>` : "None"}`,
-                `**Delete Log**\n${config.deleteLogChannel ? `<#${config.deleteLogChannel}>` : "None"}`,
-                `**Voice Log**\n${config.voiceLogChannel ? `<#${config.voiceLogChannel}>` : "None"}`,
-                `**Ignored Channels**\n${ignored}`,
+                {
+                  label: "Channels",
+                  rows: [
+                    {
+                      label: "Messages",
+                      value: config.messageLogChannel
+                        ? `<#${config.messageLogChannel}>`
+                        : "Not set",
+                    },
+                    {
+                      label: "Edits",
+                      value: config.editLogChannel
+                        ? `<#${config.editLogChannel}>`
+                        : "Not set",
+                    },
+                    {
+                      label: "Deletes",
+                      value: config.deleteLogChannel
+                        ? `<#${config.deleteLogChannel}>`
+                        : "Not set",
+                    },
+                    {
+                      label: "Voice",
+                      value: config.voiceLogChannel
+                        ? `<#${config.voiceLogChannel}>`
+                        : "Not set",
+                    },
+                  ],
+                },
+                { label: "Ignored channels", rows: [ignored] },
               ],
-              { footer: "Use /logging set to configure a channel" },
+              [],
+              { footer: "Set a channel with /logging set" },
             ),
           ),
         );
@@ -262,14 +311,15 @@ const onMessageCreateListener: ListenerDefinition = {
     if (!config.messageLogChannel || isIgnored(message, config)) return;
 
     const card = eventCard(
-      "📨 Message Sent",
-      AccentColors.success,
+      "message",
+      "📨 Message sent",
       [
-        `**Author**\n${inlineCode(message.author.tag)} (\`${message.author.id}\`)`,
-        `**Channel**\n<#${message.channelId}>`,
-        `**Content**\n${fencedCode(message.content, 1024)}`,
+        { label: "Author", value: inlineCode(message.author.tag) },
+        { label: "Channel", value: `<#${message.channelId}>` },
+        { label: "Content", value: fencedCode(message.content, 1024) },
       ],
-      `Message ID: ${message.id}`,
+      `Message ${message.id} · Guild ${message.guildId}`,
+      message.author.displayAvatarURL({ size: 128 }),
     );
 
     await sendLog(services, config.messageLogChannel, card);
@@ -293,19 +343,20 @@ const onMessageUpdateListener: ListenerDefinition = {
     if (!config.editLogChannel || isIgnored(newMessage, config)) return;
 
     const authorField = newMessage.author
-      ? `${inlineCode(newMessage.author.tag)} (\`${newMessage.author.id}\`)`
+      ? inlineCode(newMessage.author.tag)
       : "Unknown (uncached)";
 
     const card = eventCard(
-      "✏️ Message Edited",
-      AccentColors.warning,
+      "edit",
+      "✏️ Message edited",
       [
-        `**Author**\n${authorField}`,
-        `**Channel**\n<#${newMessage.channelId}>`,
-        `**Before**\n${fencedCode(oldMessage.content ?? "", 512)}`,
-        `**After**\n${fencedCode(newMessage.content ?? "", 512)}`,
+        { label: "Author", value: authorField },
+        { label: "Channel", value: `<#${newMessage.channelId}>` },
+        { label: "Before", value: fencedCode(oldMessage.content ?? "", 512) },
+        { label: "After", value: fencedCode(newMessage.content ?? "", 512) },
       ],
-      `Message ID: ${newMessage.id}`,
+      `Message ${newMessage.id} · Guild ${newMessage.guildId}`,
+      newMessage.author?.displayAvatarURL({ size: 128 }),
     );
 
     await sendLog(services, config.editLogChannel, card);
@@ -324,18 +375,19 @@ const onMessageDeleteListener: ListenerDefinition = {
     if (!config.deleteLogChannel || isIgnored(message, config)) return;
 
     const authorField = message.author
-      ? `${inlineCode(message.author.tag)} (\`${message.author.id}\`)`
+      ? inlineCode(message.author.tag)
       : "Unknown (uncached)";
 
     const card = eventCard(
-      "🗑️ Message Deleted",
-      AccentColors.error,
+      "delete",
+      "🗑️ Message deleted",
       [
-        `**Author**\n${authorField}`,
-        `**Channel**\n<#${message.channelId}>`,
-        `**Content**\n${fencedCode(message.content ?? "", 1024)}`,
+        { label: "Author", value: authorField },
+        { label: "Channel", value: `<#${message.channelId}>` },
+        { label: "Content", value: fencedCode(message.content ?? "", 1024) },
       ],
-      `Message ID: ${message.id}`,
+      `Message ${message.id} · Guild ${message.guildId}`,
+      message.author?.displayAvatarURL({ size: 128 }),
     );
 
     await sendLog(services, config.deleteLogChannel, card);
@@ -360,31 +412,43 @@ const onVoiceStateListener: ListenerDefinition = {
     if (!member) return;
 
     if (!oldState.channelId && newState.channelId) {
+      const rows: CardRow[] = [
+        { label: "Member", value: member.user.tag },
+        { label: "Channel", value: `<#${newState.channelId}>` },
+      ];
+      const connected = newState.channel?.members.size;
+      if (connected !== undefined) {
+        rows.push({ label: "Members now", value: String(connected) });
+      }
       await sendLog(
         services,
         config.voiceLogChannel,
         eventCard(
-          "🔊 Voice Join",
-          AccentColors.success,
-          [
-            `**User**\n${inlineCode(member.user.tag)} (\`${member.id}\`)`,
-            `**Channel**\n<#${newState.channelId}>`,
-          ],
-          `User ID: ${member.id}`,
+          "voice",
+          "🔊 Voice joined",
+          rows,
+          `Member ${member.id} · Guild ${guildId}`,
+          member.user.displayAvatarURL({ size: 128 }),
         ),
       );
     } else if (oldState.channelId && !newState.channelId) {
+      const rows: CardRow[] = [
+        { label: "Member", value: member.user.tag },
+        { label: "Channel", value: `<#${oldState.channelId}>` },
+      ];
+      const connected = oldState.channel?.members.size;
+      if (connected !== undefined) {
+        rows.push({ label: "Members left", value: String(connected) });
+      }
       await sendLog(
         services,
         config.voiceLogChannel,
         eventCard(
-          "🔇 Voice Leave",
-          AccentColors.error,
-          [
-            `**User**\n${inlineCode(member.user.tag)} (\`${member.id}\`)`,
-            `**Channel**\n<#${oldState.channelId}>`,
-          ],
-          `User ID: ${member.id}`,
+          "voice",
+          "🔇 Voice left",
+          rows,
+          `Member ${member.id} · Guild ${guildId}`,
+          member.user.displayAvatarURL({ size: 128 }),
         ),
       );
     } else if (oldState.channelId !== newState.channelId) {
@@ -392,14 +456,15 @@ const onVoiceStateListener: ListenerDefinition = {
         services,
         config.voiceLogChannel,
         eventCard(
-          "🔄 Voice Move",
-          AccentColors.cyan,
+          "voice",
+          "🔄 Voice moved",
           [
-            `**User**\n${inlineCode(member.user.tag)} (\`${member.id}\`)`,
-            `**From**\n<#${oldState.channelId}>`,
-            `**To**\n<#${newState.channelId}>`,
+            { label: "Member", value: member.user.tag },
+            { label: "From", value: `<#${oldState.channelId}>` },
+            { label: "To", value: `<#${newState.channelId}>` },
           ],
-          `User ID: ${member.id}`,
+          `Member ${member.id} · Guild ${guildId}`,
+          member.user.displayAvatarURL({ size: 128 }),
         ),
       );
     }

@@ -1,6 +1,11 @@
-import { asIdList, isSnowflake } from "@lumi/foundation";
+import { asIdList, isSnowflake, TTL } from "@lumi/module-kit";
+import { z } from "zod";
 import { LevelingConfigKey } from "./constants.js";
-import { isLevelFormula, type LevelFormula } from "./formulas.js";
+import {
+  isLevelFormula,
+  type LevelFormula,
+  LevelFormulas,
+} from "./formulas.js";
 
 export interface LevelReward {
   level: number;
@@ -63,6 +68,60 @@ const LevelingDefaults: LevelingConfig = {
   ignoredRoles: [],
   whitelistedRoles: [],
 };
+
+const SnowflakeSchema = z.string().regex(/^\d{16,22}$/);
+
+export const LevelingConfigSchema = z.object({
+  levelFormula: z.enum(LevelFormulas).default("disgaea"),
+  xpPerMessage: z.number().int().min(1).max(1000).default(15),
+  cooldownSeconds: z.number().int().min(1).max(3600).default(60),
+  voiceEnabled: z.boolean().default(false),
+  voiceXpPerMinute: z.number().int().min(1).max(1000).default(4),
+  announceEnabled: z.boolean().default(true),
+  announceChannel: SnowflakeSchema.nullable().default(null),
+  announceMessage: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .default(AnnounceMessageDefault),
+  minMessageLength: z.number().int().min(0).max(500).default(4),
+  roleRewards: z
+    .array(
+      z.object({
+        level: z.number().int().min(1),
+        roleId: SnowflakeSchema,
+        removePrevious: z.boolean().default(false),
+      }),
+    )
+    .max(100)
+    .default([]),
+  roleStack: z.boolean().default(true),
+  keepXpOnLeave: z.boolean().default(true),
+  globalMultiplier: z.number().min(0).max(100).default(1),
+  multiplierRoles: z
+    .array(
+      z.object({
+        roleId: SnowflakeSchema,
+        multiplier: z.number().gt(0).max(100),
+      }),
+    )
+    .max(100)
+    .default([]),
+  channelMultipliers: z
+    .array(
+      z.object({
+        channelId: SnowflakeSchema,
+        multiplier: z.number().gt(0).max(100),
+      }),
+    )
+    .max(100)
+    .default([]),
+  ignoredChannels: z.array(SnowflakeSchema).max(100).default([]),
+  whitelistedChannels: z.array(SnowflakeSchema).max(100).default([]),
+  ignoredRoles: z.array(SnowflakeSchema).max(100).default([]),
+  whitelistedRoles: z.array(SnowflakeSchema).max(100).default([]),
+});
 
 function asRewards(value: unknown): LevelReward[] {
   if (!Array.isArray(value)) return [];
@@ -135,7 +194,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-const ConfigCacheTtlMs = 15_000;
 const ConfigCacheMaxEntries = 2_000;
 
 interface ConfigCacheEntry {
@@ -153,7 +211,7 @@ function setCachedConfig(guildId: string, value: LevelingConfig): void {
   configCache.delete(guildId);
   configCache.set(guildId, {
     value,
-    expiresAtMs: Date.now() + ConfigCacheTtlMs,
+    expiresAtMs: Date.now() + TTL.moduleConfig,
   });
 }
 

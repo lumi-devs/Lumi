@@ -1,5 +1,5 @@
-import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { requireGuildId } from "@lumi/module-kit";
 import { ephemeralCard, type makeInfoCard } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
@@ -17,6 +17,7 @@ import {
 import { TicketsModuleName } from "../constants.js";
 import {
   findTicketByChannel,
+  findTicketById,
   questionsOf,
   type TicketCategoryRecord,
   type TicketRecord,
@@ -47,8 +48,8 @@ export async function ensureModule(
   if (isTicketsModuleEnabled(services, guildId)) return true;
   await replyError(
     interaction,
-    "Tickets Disabled",
-    `The ${TicketsModuleName} module is disabled on this server.`,
+    "Tickets disabled",
+    `The ${TicketsModuleName} module is off on this server. An administrator can enable it with \`/lumi\`.`,
   );
   return false;
 }
@@ -61,7 +62,7 @@ export async function requireAdmin(
   if (!context || !(await isTicketAdmin(services, context))) {
     await replyError(
       interaction,
-      "Staff Only",
+      "Staff only",
       "You need the **tickets.admin** permit, **Manage Server**, or **Administrator** to configure tickets.",
     );
     return false;
@@ -78,7 +79,7 @@ export async function requireStaff(
   if (!context || !(await isTicketStaff(services, context, config))) {
     await replyError(
       interaction,
-      "Staff Only",
+      "Staff only",
       "You need a ticket staff role or the **tickets.manage** permit to do that.",
     );
     return false;
@@ -94,7 +95,7 @@ export async function currentTicket(
   if (!ticket) {
     await replyError(
       interaction,
-      "Not A Ticket",
+      "Not a ticket",
       "Run this command inside a ticket thread.",
     );
     return null;
@@ -111,19 +112,30 @@ export interface TicketCommandContext {
 export async function requireTicketAccess(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
-  options: { staffOnly?: boolean; openOnly?: boolean } = {},
+  options: { staffOnly?: boolean; openOnly?: boolean; ticketId?: string } = {},
 ): Promise<TicketCommandContext | null> {
   const guildId = requireGuildId(interaction.guildId);
   if (!guildId) {
     await replyError(
       interaction,
-      "Server Only",
-      "Ticket commands can only be used inside a server.",
+      "Server only",
+      "Ticket commands can only be used inside a server. Run the command in a server channel.",
     );
     return null;
   }
-  const ticket = await currentTicket(interaction, services);
-  if (!ticket || ticket.guildId !== guildId) return null;
+  const ticket = options.ticketId
+    ? await findTicketById(services, options.ticketId)
+    : await currentTicket(interaction, services);
+  if (!ticket || ticket.guildId !== guildId) {
+    if (options.ticketId) {
+      await replyError(
+        interaction,
+        "Ticket missing",
+        `No ticket with ID \`${options.ticketId}\` exists in this server. Check \`/ticket list\` for open tickets.`,
+      );
+    }
+    return null;
+  }
   const config = await getTicketsConfig(services, guildId);
   const context = accessContextFromInteraction(interaction);
   if (!context) return null;
@@ -136,7 +148,7 @@ export async function requireTicketAccess(
   if (options.staffOnly && !access.isStaff) {
     await replyError(
       interaction,
-      "Staff Only",
+      "Staff only",
       "You need a ticket staff role or the **tickets.manage** permit to do that.",
     );
     return null;
@@ -144,7 +156,7 @@ export async function requireTicketAccess(
   if (options.openOnly && ticket.status !== "open") {
     await replyError(
       interaction,
-      "Ticket Closed",
+      "Ticket closed",
       "This ticket is already closed and can no longer be changed.",
     );
     return null;

@@ -1,10 +1,31 @@
 export type BulkRoleJobStatus =
-  "pending" | "running" | "paused" | "completed" | "cancelled" | "failed";
+  | "pending"
+  | "running"
+  | "paused"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
+export const MaxBulkRoleBatchAttempts = 5;
 
 export interface BulkJobProgress {
   readonly status: BulkRoleJobStatus;
   readonly total: number;
   readonly processed: number;
+  readonly failed: number;
+}
+
+export interface BulkJobCounters {
+  readonly total: number;
+  readonly targetCursor: number;
+  readonly processed: number;
+  readonly failed: number;
+  readonly attempts: number;
+}
+
+export interface BatchOutcome {
+  readonly attempted: number;
+  readonly succeeded: number;
   readonly failed: number;
 }
 
@@ -26,32 +47,39 @@ export function cancelJobStatus(status: BulkRoleJobStatus): BulkRoleJobStatus {
   return isTerminalJob(status) ? status : "cancelled";
 }
 
-export interface AfterBatchInput {
-  readonly status: BulkRoleJobStatus;
-  readonly remaining: number;
-  readonly failed: number;
-  readonly total: number;
+export function readTargets(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string");
 }
 
-export function nextJobStatus(input: AfterBatchInput): BulkRoleJobStatus {
-  if (input.status === "cancelled") return "cancelled";
-  if (input.remaining > 0) return "pending";
-  if (input.total > 0 && input.failed >= input.total) return "failed";
-  return "completed";
+export function nextTargetBatch<T>(
+  targets: readonly T[],
+  cursor: number,
+  batchSize: number,
+): T[] {
+  const size = Math.max(1, Math.floor(batchSize));
+  return targets.slice(cursor, cursor + size);
 }
 
-export function applyProgress(
-  job: BulkJobProgress,
-  succeeded: number,
-  failed: number,
-): BulkJobProgress {
-  const processed = Math.min(job.total, job.processed + succeeded);
+export function applyBatchCounters(
+  job: BulkJobCounters,
+  outcome: BatchOutcome,
+): BulkJobCounters {
   return {
-    status: job.status,
     total: job.total,
-    processed,
-    failed: job.failed + failed,
+    targetCursor: Math.min(job.total, job.targetCursor + outcome.attempted),
+    processed: Math.min(job.total, job.processed + outcome.succeeded + outcome.failed),
+    failed: Math.min(job.total, job.failed + outcome.failed),
+    attempts:
+      outcome.succeeded === 0 && outcome.failed > 0 ? job.attempts + 1 : 0,
   };
+}
+
+export function classifyJobStatus(job: BulkJobCounters): BulkRoleJobStatus {
+  if (job.attempts >= MaxBulkRoleBatchAttempts) return "failed";
+  if (job.targetCursor < job.total) return "pending";
+  if (job.total > 0 && job.failed >= job.total) return "failed";
+  return "completed";
 }
 
 export function progressPercent(job: BulkJobProgress): number {
@@ -62,15 +90,4 @@ export function progressPercent(job: BulkJobProgress): number {
 export function progressBar(job: BulkJobProgress, width = 12): string {
   const filled = Math.round((progressPercent(job) / 100) * width);
   return `${"█".repeat(filled)}${"░".repeat(Math.max(0, width - filled))}`;
-}
-
-export function nextBatch<T>(
-  items: readonly T[],
-  batchSize: number,
-): { batch: T[]; remaining: number } {
-  const size = Math.max(1, Math.floor(batchSize));
-  return {
-    batch: items.slice(0, size),
-    remaining: Math.max(0, items.length - size),
-  };
 }

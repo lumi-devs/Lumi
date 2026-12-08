@@ -1,21 +1,20 @@
-import type {
-  AudioQueue,
-  AudioTrack,
-  FilterPresetName,
-  LoopMode,
-} from "@lumi/audio";
-import type { Client, Message, VoiceBasedChannel } from "discord.js";
+import type { ModuleServices } from "@lumi/module-kit";
+import type { Message, VoiceBasedChannel } from "discord.js";
 import type { Player } from "shoukaku";
+import { AudioModuleName } from "./constants.js";
 import {
   applyPlayerFilter,
   getShoukaku,
   getShoukakuPlayer,
   isLavalinkAvailable,
 } from "./lavalink.js";
+import type { FilterPresetName } from "./lib/filters.js";
+import type { AudioQueue } from "./lib/queue.js";
+import type { AudioTrack, LoopMode } from "./lib/types.js";
 import { getAutoplayTrack, resolvedLavalinkTracks } from "./search.js";
 import { createNowPlayingCard } from "./ui.js";
 
-const SessionKey = "activeSessions";
+const SessionKey = "activeSession";
 const SessionTtlMs = 2 * 60 * 60 * 1000;
 
 interface PersistedAudioSession {
@@ -28,20 +27,6 @@ interface PersistedAudioSession {
   loopMode: LoopMode;
   autoplay: boolean;
   savedAt: number;
-}
-
-interface SessionDataServices {
-  client: Client;
-  data?: {
-    global(): {
-      get<T>(key: string): Promise<T | null>;
-      set<T>(
-        key: string,
-        value: T,
-        options?: { ttlMs?: number },
-      ): Promise<void>;
-    };
-  };
 }
 
 function extractEncodedTrack(res: unknown): string | null {
@@ -70,7 +55,7 @@ export class GuildVoicePlayer {
   private progressInFlight = false;
   private lastProgressKey = "";
   private listenersAttached = false;
-  private servicesGetter?: () => unknown;
+  private servicesGetter?: () => ModuleServices;
 
   constructor(guildId: string, getQueueFn: () => AudioQueue | undefined) {
     this.guildId = guildId;
@@ -93,14 +78,12 @@ export class GuildVoicePlayer {
     this.textChannelId = id;
   }
 
-  setServicesGetter(fn: () => unknown): void {
+  setServicesGetter(fn: () => ModuleServices): void {
     this.servicesGetter = fn;
   }
 
-  private getServices(): SessionDataServices | undefined {
-    const raw = this.servicesGetter?.();
-    if (!raw || typeof raw !== "object" || !("client" in raw)) return undefined;
-    return raw as SessionDataServices;
+  private getServices(): ModuleServices | undefined {
+    return this.servicesGetter?.();
   }
 
   private requireShoukaku() {
@@ -303,54 +286,48 @@ export class GuildVoicePlayer {
     this.trackStartedAt = Date.now();
     const queue = this.getQueueFn();
     if (announce && queue) void this.announceTrack(queue);
-    void this.saveSession(track);
+    void this.saveSession(track).catch((error) =>
+      this.reportSessionFailure("save", error),
+    );
     return true;
   }
 
-  private async updatePersistedSessions(
-    mutate: (sessions: Record<string, PersistedAudioSession>) => boolean,
-  ): Promise<void> {
-    const dataStore = this.getServices()?.data?.global();
-    if (!dataStore) return;
-    try {
-      const existing =
-        (await dataStore.get<Record<string, PersistedAudioSession>>(
-          SessionKey,
-        )) ?? {};
-      if (!mutate(existing)) return;
-      await dataStore.set(SessionKey, existing, { ttlMs: SessionTtlMs });
-    } catch {
-      // Best-effort session persistence
-    }
+  private sessionAccessor() {
+    return this.getServices()?.data?.guild(this.guildId);
   }
 
-  private saveSession(track: AudioTrack): Promise<void> {
+  private reportSessionFailure(action: string, error: unknown): void {
+    this.getServices()?.observability.logger.error(
+      `[audio:${this.guildId}] session ${action} failed`,
+      { error },
+    );
+  }
+
+  private async saveSession(track: AudioTrack): Promise<void> {
     const queue = this.getQueueFn();
-    if (!this.activeChannelId || !queue) return Promise.resolve();
-    const voiceChannelId = this.activeChannelId;
-    return this.updatePersistedSessions((existing) => {
-      const stats = queue.getStats();
-      existing[this.guildId] = {
-        guildId: this.guildId,
-        voiceChannelId,
-        textChannelId: this.textChannelId,
-        track,
-        queue: stats.tracks.slice(0, 25),
-        volume: stats.volume,
-        loopMode: stats.loopMode,
-        autoplay: this.autoplayEnabled,
-        savedAt: Date.now(),
-      };
-      return true;
-    });
+    const accessor = this.sessionAccessor();
+    if (!this.activeChannelId || !queue || !accessor) return;
+    const stats = queue.getStats();
+    const session: PersistedAudioSession = {
+      guildId: this.guildId,
+      voiceChannelId: this.activeChannelId,
+      textChannelId: this.textChannelId,
+      track,
+      queue: stats.tracks.slice(0, 25),
+      volume: stats.volume,
+      loopMode: stats.loopMode,
+      autoplay: this.autoplayEnabled,
+      savedAt: Date.now(),
+    };
+    await accessor.withLock(SessionKey, () =>
+      accessor.set(SessionKey, session, { ttlMs: SessionTtlMs }),
+    );
   }
 
-  private clearSession(): Promise<void> {
-    return this.updatePersistedSessions((existing) => {
-      if (!(this.guildId in existing)) return false;
-      delete existing[this.guildId];
-      return true;
-    });
+  private async clearSession(): Promise<void> {
+    const accessor = this.sessionAccessor();
+    if (!accessor) return;
+    await accessor.withLock(SessionKey, () => accessor.delete(SessionKey));
   }
 
   pause(): boolean {
@@ -380,14 +357,18 @@ export class GuildVoicePlayer {
     const player = getShoukakuPlayer(this.guildId);
     if (player) void player.stopTrack();
     this.getQueueFn()?.clear();
-    void this.clearSession();
+    void this.clearSession().catch((error) =>
+      this.reportSessionFailure("clear", error),
+    );
     this.scheduleDisconnect();
   }
 
   destroy(): void {
     this.stopProgressUpdates();
     this.cancelDisconnect();
-    void this.clearSession();
+    void this.clearSession().catch((error) =>
+      this.reportSessionFailure("clear", error),
+    );
     const shoukaku = getShoukaku();
     if (shoukaku) void shoukaku.leaveVoiceChannel(this.guildId);
     this.listenersAttached = false;
@@ -476,55 +457,72 @@ export function clearAllVoicePlayers(): void {
 }
 
 export async function restoreAudioSessions(
-  services: SessionDataServices,
+  services: ModuleServices,
   getQueue: (guildId: string) => AudioQueue | undefined,
   getPlayer: (guildId: string) => GuildVoicePlayer,
 ): Promise<void> {
-  const dataStore = services.data?.global();
-  if (!dataStore) return;
+  const data = services.data;
+  if (!data) return;
 
-  const sessions =
-    await dataStore.get<Record<string, PersistedAudioSession>>(SessionKey);
-  if (!sessions) return;
-
+  const moduleName = services.moduleName ?? AudioModuleName;
   const now = Date.now();
-  const remaining: Record<string, PersistedAudioSession> = {};
+  let after: string | undefined;
 
-  for (const [guildId, session] of Object.entries(sessions)) {
-    if (now - session.savedAt > SessionTtlMs) continue;
+  for (;;) {
+    const page = await services.db.moduleData.list<PersistedAudioSession>({
+      scope: "guild",
+      moduleName,
+      key: SessionKey,
+      limit: 500,
+      ...(after !== undefined ? { after: { id: after } } : {}),
+    });
 
-    const guild = services.client.guilds.cache.get(guildId);
-    const channel = guild?.channels.cache.get(session.voiceChannelId);
-    if (!channel?.isVoiceBased()) continue;
+    for (const row of page.rows) {
+      const guildId = row.guildId;
+      if (guildId === null) continue;
+      const session = row.value;
+      const accessor = data.guild(guildId);
 
-    const hasListeners = channel.members.some((m) => !m.user.bot);
-    if (!hasListeners) continue;
-
-    try {
-      const queue = getQueue(guildId);
-      if (!queue) continue;
-      queue.setVolume(session.volume);
-      queue.setLoopMode(session.loopMode);
-      queue.enqueue([session.track, ...session.queue]);
-      const current = queue.next();
-      if (!current) continue;
-
-      const voicePlayer = getPlayer(guildId);
-      voicePlayer.setServicesGetter(() => services);
-      voicePlayer.setAutoplay(session.autoplay);
-      if (session.textChannelId) {
-        voicePlayer.setTextChannelId(session.textChannelId);
+      if (now - session.savedAt > SessionTtlMs) {
+        await accessor.withLock(SessionKey, () => accessor.delete(SessionKey));
+        continue;
       }
 
-      await voicePlayer.connect(channel);
-      await voicePlayer.playTrack(current, true);
-      remaining[guildId] = session;
-    } catch (err) {
-      console.warn(`[audio:${guildId}] Session restore failed:`, err);
-    }
-  }
+      const guild = services.client.guilds.cache.get(guildId);
+      const channel = guild?.channels.cache.get(session.voiceChannelId);
+      if (!channel?.isVoiceBased()) continue;
 
-  await dataStore
-    .set(SessionKey, remaining, { ttlMs: SessionTtlMs })
-    .catch(() => undefined);
+      const hasListeners = channel.members.some((m) => !m.user.bot);
+      if (!hasListeners) continue;
+
+      try {
+        const queue = getQueue(guildId);
+        if (!queue) continue;
+        queue.setVolume(session.volume);
+        queue.setLoopMode(session.loopMode);
+        queue.enqueue([session.track, ...session.queue]);
+        const current = queue.next();
+        if (!current) continue;
+
+        const voicePlayer = getPlayer(guildId);
+        voicePlayer.setServicesGetter(() => services);
+        voicePlayer.setAutoplay(session.autoplay);
+        if (session.textChannelId) {
+          voicePlayer.setTextChannelId(session.textChannelId);
+        }
+
+        await voicePlayer.connect(channel);
+        await voicePlayer.playTrack(current, true);
+      } catch (error) {
+        services.observability.logger.error(
+          `[audio:${guildId}] session restore failed`,
+          { error },
+        );
+      }
+    }
+
+    if (!page.hasMore) break;
+    after = page.rows.at(-1)?.id;
+    if (after === undefined) break;
+  }
 }

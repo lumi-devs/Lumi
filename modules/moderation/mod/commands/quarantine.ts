@@ -1,5 +1,5 @@
-import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
+import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
@@ -43,7 +43,7 @@ export const quarantineDef: CommandDefinition = {
         await replyError(
           interaction,
           "Not configured",
-          "Quarantine role not set",
+          "No quarantine role is set. Choose one in the moderation module settings first.",
         );
         return;
       }
@@ -62,7 +62,11 @@ export const quarantineDef: CommandDefinition = {
         guild.roles.cache.get(config.quarantineRoleId) ??
         (await guild.roles.fetch(config.quarantineRoleId).catch(() => null));
       if (!quarantineRole) {
-        await replyError(interaction, "Failed", "Quarantine role not found");
+        await replyError(
+          interaction,
+          "Quarantine failed",
+          "The quarantine role no longer exists. Set a new one in the moderation module settings.",
+        );
         return;
       }
 
@@ -87,11 +91,27 @@ export const quarantineDef: CommandDefinition = {
 
       await interaction.reply(
         ephemeralCard(
-          makeWarningCard("Quarantined", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Role**\n${quarantineRole}`,
-            `**Reason**\n${reason}`,
-          ]),
+          makeWarningCard(
+            "Member quarantined",
+            [
+              {
+                rows: [
+                  { label: "Role", value: quarantineRole.toString() },
+                  { label: "Reason", value: reason },
+                  ...(result.caseRecorded
+                    ? []
+                    : [{ label: "Case", value: "Not recorded" }]),
+                ],
+              },
+            ],
+            {
+              subtitle: target.tag,
+              thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+              footer: result.caseRecorded
+                ? undefined
+                : "Check the bot logs for the case write error",
+            },
+          ),
         ),
       );
     } catch (e) {
@@ -135,7 +155,7 @@ export const unquarantineDef: CommandDefinition = {
       if (!resolved.ok || !resolved.member) return;
 
       const { actor, member } = resolved;
-      const quarantineCase = await services.helpers.moderation.findActive(
+      const quarantineCase = await services.db.moderation.findActive(
         guild.id,
         "quarantine",
         target.id,
@@ -192,14 +212,14 @@ export const unquarantineDef: CommandDefinition = {
       }
 
       if (quarantineCase) {
-        await services.helpers.moderation.close(quarantineCase.id);
+        await services.db.moderation.close(quarantineCase.id);
       }
 
-      await services.helpers.cache
+      await services.db.cache
         .del(quarantineCacheKey(guild.id, target.id))
         .catch(() => undefined);
 
-      await services.helpers.moderation.create({
+      await services.db.moderation.create({
         guildId: guild.id,
         kind: "unquarantine",
         targetId: target.id,
@@ -210,11 +230,21 @@ export const unquarantineDef: CommandDefinition = {
 
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Unquarantined", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Roles restored**\n${validRoles.length}`,
-            `**Reason**\n${reason}`,
-          ]),
+          makeSuccessCard(
+            "Quarantine lifted",
+            [
+              {
+                rows: [
+                  { label: "Roles restored", value: String(validRoles.length) },
+                  { label: "Reason", value: reason },
+                ],
+              },
+            ],
+            {
+              subtitle: target.tag,
+              thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+            },
+          ),
         ),
       );
     } catch (e) {

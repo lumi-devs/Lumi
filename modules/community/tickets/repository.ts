@@ -156,7 +156,7 @@ export async function invalidateTicketChannelCache(
   channelId: string,
 ): Promise<void> {
   channelL1.delete(channelId);
-  const cache = services.helpers?.cache;
+  const cache = services.db?.cache;
   if (cache?.distributed) {
     await cache.del(`${ChannelCachePrefix}${channelId}`).catch(() => undefined);
   }
@@ -184,7 +184,7 @@ export async function findTicketByChannel(
   const existingFlight = channelInflight.get(channelId);
   if (existingFlight) return existingFlight;
 
-  const cache = services.helpers?.cache;
+  const cache = services.db?.cache;
   const redisKey = `${ChannelCachePrefix}${channelId}`;
 
   const flight = (async (): Promise<TicketRecord | null> => {
@@ -206,7 +206,7 @@ export async function findTicketByChannel(
     }
 
     try {
-      const record = (await services.helpers.tickets.findTicketByChannel(
+      const record = (await services.db.tickets.findTicketByChannel(
         channelId,
       )) as TicketRecord | null;
       const l2Ttl =
@@ -242,7 +242,7 @@ export async function findTicketById(
   ticketId: string,
 ): Promise<TicketRecord | null> {
   try {
-    return (await services.helpers.tickets.findTicketById(
+    return (await services.db.tickets.findTicketById(
       ticketId,
     )) as TicketRecord | null;
   } catch {
@@ -255,7 +255,7 @@ export async function findPanel(
   panelId: string,
 ): Promise<TicketPanelRecord | null> {
   try {
-    return (await services.helpers.tickets.findPanel(
+    return (await services.db.tickets.findPanel(
       panelId,
     )) as TicketPanelRecord | null;
   } catch {
@@ -269,7 +269,7 @@ export async function findCategory(
   categoryId: string,
 ): Promise<TicketCategoryRecord | null> {
   try {
-    return (await services.helpers.tickets.findCategory(
+    return (await services.db.tickets.findCategory(
       guildId,
       categoryId,
     )) as TicketCategoryRecord | null;
@@ -284,7 +284,7 @@ export async function listCategories(
   options: { enabledOnly?: boolean; ids?: readonly string[] } = {},
 ): Promise<TicketCategoryRecord[]> {
   try {
-    const rows = (await services.helpers.tickets.listCategories(
+    const rows = (await services.db.tickets.listCategories(
       guildId,
       options,
     )) as TicketCategoryRecord[];
@@ -300,7 +300,7 @@ export async function countOpenTickets(
   userId: string,
 ): Promise<number> {
   try {
-    return await services.helpers.tickets.countOpenTickets(guildId, userId);
+    return await services.db.tickets.countOpenTickets(guildId, userId);
   } catch {
     return 0;
   }
@@ -313,7 +313,7 @@ export async function countOpenTicketsForCategory(
   categoryId: string,
 ): Promise<number> {
   try {
-    return await services.helpers.tickets.countOpenTicketsForCategory(
+    return await services.db.tickets.countOpenTicketsForCategory(
       guildId,
       userId,
       categoryId,
@@ -329,7 +329,7 @@ export async function countOpenTicketsInCategory(
   categoryId: string,
 ): Promise<number> {
   try {
-    return await services.helpers.tickets.countOpenTicketsInCategory(
+    return await services.db.tickets.countOpenTicketsInCategory(
       guildId,
       categoryId,
     );
@@ -345,7 +345,7 @@ export async function findLatestTicketForUserCategory(
   categoryId: string,
 ): Promise<{ id: string; createdAt: Date | string } | null> {
   try {
-    return (await services.helpers.tickets.findLatestTicketForUserCategory(
+    return (await services.db.tickets.findLatestTicketForUserCategory(
       guildId,
       userId,
       categoryId,
@@ -360,7 +360,7 @@ export async function countGuildTickets(
   guildId: string,
 ): Promise<number> {
   try {
-    return await services.helpers.tickets.countGuildTickets(guildId);
+    return await services.db.tickets.countGuildTickets(guildId);
   } catch {
     return 0;
   }
@@ -372,7 +372,7 @@ export async function isBlacklisted(
   userId: string,
 ): Promise<boolean> {
   try {
-    return await services.helpers.tickets.isBlacklisted(guildId, userId);
+    return await services.db.tickets.isBlacklisted(guildId, userId);
   } catch {
     return false;
   }
@@ -383,7 +383,7 @@ export async function listTicketMessages(
   ticketId: string,
 ): Promise<TicketMessageRecord[]> {
   try {
-    const rows = (await services.helpers.tickets.listMessages(
+    const rows = (await services.db.tickets.listMessages(
       ticketId,
     )) as TicketMessageRecord[];
     return Array.isArray(rows) ? rows : [];
@@ -397,7 +397,7 @@ export async function listTicketNotes(
   ticketId: string,
 ): Promise<TicketNoteRecord[]> {
   try {
-    const rows = (await services.helpers.tickets.listNotes(
+    const rows = (await services.db.tickets.listNotes(
       ticketId,
     )) as TicketNoteRecord[];
     return Array.isArray(rows) ? rows : [];
@@ -406,42 +406,57 @@ export async function listTicketNotes(
   }
 }
 
+export interface ArchivedMessageInput {
+  id: string;
+  content: string;
+  author: { id: string; username: string; globalName?: string | null };
+  member?: { displayName?: string | null } | null;
+  createdAt?: Date | string;
+  attachments?: unknown;
+}
+
+/**
+ * Archives a batch of Discord messages for one ticket in a single write. Empty
+ * messages (no text and no attachments) are skipped; already-archived ids are
+ * filtered by the database helper.
+ */
+export async function archiveMessages(
+  services: ModuleServices,
+  ticketId: string,
+  messages: readonly ArchivedMessageInput[],
+): Promise<number> {
+  const rows = messages.flatMap((message) => {
+    const attachments = attachmentMetadata(message.attachments);
+    if (!message.content.trim() && attachments.length === 0) return [];
+    return [
+      {
+        ticketId,
+        messageId: message.id,
+        authorId: message.author.id,
+        authorName:
+          message.member?.displayName ??
+          message.author.globalName ??
+          message.author.username,
+        content: escapeHtml(message.content),
+        attachments,
+        ...(message.createdAt ? { createdAt: new Date(message.createdAt) } : {}),
+      },
+    ];
+  });
+  if (rows.length === 0) return 0;
+  try {
+    return await services.db.tickets.createMessages(rows);
+  } catch {
+    return 0;
+  }
+}
+
 export async function archiveMessage(
   services: ModuleServices,
   ticketId: string,
-  message: {
-    id: string;
-    content: string;
-    author: { id: string; username: string; globalName?: string | null };
-    member?: { displayName?: string | null } | null;
-    createdAt?: Date | string;
-    attachments?: unknown;
-  },
+  message: ArchivedMessageInput,
 ): Promise<boolean> {
-  const attachments = attachmentMetadata(message.attachments);
-  if (!message.content.trim() && attachments.length === 0) return false;
-  try {
-    const existing = await services.helpers.tickets.messageExists(
-      ticketId,
-      message.id,
-    );
-    if (existing) return false;
-    await services.helpers.tickets.createMessage({
-      ticketId,
-      messageId: message.id,
-      authorId: message.author.id,
-      authorName:
-        message.member?.displayName ??
-        message.author.globalName ??
-        message.author.username,
-      content: escapeHtml(message.content),
-      attachments,
-      ...(message.createdAt ? { createdAt: new Date(message.createdAt) } : {}),
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  return (await archiveMessages(services, ticketId, [message])) > 0;
 }
 
 export function questionsOf(category: TicketCategoryRecord): TicketQuestion[] {

@@ -1,12 +1,12 @@
 import type { CommandDefinition } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
+import { ephemeralCard } from "@lumi/ui";
 import { ChannelType, SlashCommandBuilder } from "discord.js";
 import { getRoleMenusConfig, MaxTempDurationSeconds } from "../config.js";
 import { createGroup, deleteGroup, editGroup } from "./groups.js";
 import { addOption, removeOption } from "./options.js";
 import { listGroups, postGroup, refreshGroup } from "./posting.js";
 import {
-  canManage,
   disabledCard,
   ModuleName,
   missingGuildCard,
@@ -212,7 +212,6 @@ export const rolemenuCommand: CommandDefinition = {
             .addChoices(
               { name: "Buttons", value: "buttons" },
               { name: "Select menu", value: "select" },
-              { name: "Reactions", value: "reactions" },
             ),
         )
         .addChannelOption((option) =>
@@ -254,12 +253,17 @@ export const rolemenuCommand: CommandDefinition = {
       await interaction.respond([]);
       return;
     }
-    const authorized = await canManage(interaction, services);
+    const authorized = await hasPermitAccess(
+      services,
+      permitActorFromInteraction(interaction),
+      PermitNode,
+      { memberPermissions: interaction.memberPermissions ?? null },
+    );
     if (!authorized) {
       await interaction.respond([]);
       return;
     }
-    const rows = await services.helpers.roleMenus
+    const rows = await services.db.roleMenus
       .searchGroupNames(interaction.guildId, focused.value)
       .catch(() => []);
     await interaction.respond(
@@ -280,18 +284,6 @@ export const rolemenuCommand: CommandDefinition = {
       await interaction.reply(ephemeralCard(disabledCard()));
       return;
     }
-    if (!(await canManage(interaction, services))) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Missing Permissions",
-            "You need **Manage Server** or the **rolemenu.manage** permit.",
-          ),
-        ),
-      );
-      return;
-    }
-
     const subcommand = interaction.options.getSubcommand();
     const config = await getRoleMenusConfig(services, guildId);
 

@@ -4,7 +4,6 @@ import { readConfig, saveConfig } from "../../shared/roles.js";
 export const AutoroleModuleName = "autorole";
 export const AutoroleConfigKey = "autorole";
 export const AutoroleConfigSchema = z.object({
-  enabled: z.boolean().default(true),
   paused: z.boolean().default(false),
   roleIds: z.array(z.string()).default([]),
   delaySeconds: z.number().int().min(0).max(604800).default(0),

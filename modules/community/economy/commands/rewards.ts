@@ -47,7 +47,16 @@ async function claimFixedReward(
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Already claimed", [
-            `**Next ${reward.label}** — <t:${Math.floor(nextAt.getTime() / 1000)}:R>`,
+            {
+              rows: [
+                `Your ${reward.label} is still on cooldown.`,
+                {
+                  label: `Next ${reward.label}`,
+                  value: `<t:${Math.floor(nextAt.getTime() / 1000)}:R>`,
+                },
+                `**Next** — Run \`/${reward.label}\` again once it is ready.`,
+              ],
+            },
           ]),
         ),
       );
@@ -67,7 +76,16 @@ async function claimFixedReward(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard("Already claimed", [
-          `**Next ${reward.label}** — <t:${Math.floor((now.getTime() + reward.cooldownMs) / 1000)}:R>`,
+          {
+            rows: [
+              `Another claim for your ${reward.label} is already in progress.`,
+              {
+                label: `Next ${reward.label}`,
+                value: `<t:${Math.floor((now.getTime() + reward.cooldownMs) / 1000)}:R>`,
+              },
+              `**Next** — Run \`/${reward.label}\` again once it is ready.`,
+            ],
+          },
         ]),
       ),
     );
@@ -87,8 +105,18 @@ async function claimFixedReward(
   await interaction.reply(
     ephemeralCard(
       makeSuccessCard(`${capitalize(reward.label)} claimed`, [
-        `**Reward** — ${formatMoney(config.currencySymbol, rewardAmount)}`,
-        `**Next ${reward.label}** — <t:${Math.floor((now.getTime() + reward.cooldownMs) / 1000)}:R>`,
+        {
+          rows: [
+            {
+              label: "Reward",
+              value: formatMoney(config.currencySymbol, rewardAmount),
+            },
+            {
+              label: `Next ${reward.label}`,
+              value: `<t:${Math.floor((now.getTime() + reward.cooldownMs) / 1000)}:R>`,
+            },
+          ],
+        },
       ]),
     ),
   );
@@ -146,8 +174,17 @@ export const workDef: CommandDefinition = {
       if (nextAt.getTime() > now.getTime()) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("On cooldown", [
-              `**Next shift** — <t:${Math.floor(nextAt.getTime() / 1000)}:R>`,
+            makeErrorCard("Work is on cooldown", [
+              {
+                rows: [
+                  "You already worked a shift recently.",
+                  {
+                    label: "Next shift",
+                    value: `<t:${Math.floor(nextAt.getTime() / 1000)}:R>`,
+                  },
+                  "**Next** — Run `/work` again when the cooldown ends.",
+                ],
+              },
             ]),
           ),
         );
@@ -166,8 +203,17 @@ export const workDef: CommandDefinition = {
     if (!claimed) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("On cooldown", [
-            `**Next shift** — <t:${Math.floor((now.getTime() + cooldownMs) / 1000)}:R>`,
+          makeErrorCard("Work is on cooldown", [
+            {
+              rows: [
+                "Another shift is already being recorded.",
+                {
+                  label: "Next shift",
+                  value: `<t:${Math.floor((now.getTime() + cooldownMs) / 1000)}:R>`,
+                },
+                "**Next** — Run `/work` again when the cooldown ends.",
+              ],
+            },
           ]),
         ),
       );
@@ -181,11 +227,29 @@ export const workDef: CommandDefinition = {
     );
     await addBalance(services, guildId, userId, amount, "work", "Worked");
 
+    const balance = await services.db.economy.getBalance(guildId, userId);
     await interaction.reply(
       ephemeralCard(
-        makeSuccessCard("Work complete", [
-          `**Earned** — ${formatMoney(config.currencySymbol, amount)}`,
-          `**Next shift** — <t:${Math.floor((now.getTime() + cooldownMs) / 1000)}:R>`,
+        makeSuccessCard("Shift complete", [
+          {
+            rows: [
+              {
+                label: "Earned",
+                value: formatMoney(config.currencySymbol, amount),
+              },
+              {
+                label: "Wallet",
+                value: formatMoney(
+                  config.currencySymbol,
+                  balance?.balance ?? amount,
+                ),
+              },
+              {
+                label: "Next shift",
+                value: `<t:${Math.floor((now.getTime() + cooldownMs) / 1000)}:R>`,
+              },
+            ],
+          },
         ]),
       ),
     );

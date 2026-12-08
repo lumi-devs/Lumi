@@ -1,17 +1,19 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import type { BulkRoleFilter } from "./filter.js";
-import type { BulkRoleJobStatus } from "./worker-logic.js";
+import {
+  type BulkJobCounters,
+  type BulkRoleJobStatus,
+  readTargets,
+} from "./worker-logic.js";
 
-export interface BulkRoleJob {
+export interface BulkRoleJob extends BulkJobCounters {
   readonly id: string;
   readonly guildId: string;
   readonly roleId: string;
   readonly action: string;
   readonly filter: unknown;
+  readonly targets: readonly string[];
   readonly status: BulkRoleJobStatus;
-  readonly total: number;
-  readonly processed: number;
-  readonly failed: number;
   readonly lastError: string | null;
   readonly createdBy: string;
   readonly createdAt: Date;
@@ -23,26 +25,34 @@ export interface CreateBulkRoleJobInput {
   readonly roleId: string;
   readonly action: string;
   readonly filter: BulkRoleFilter;
-  readonly total: number;
+  readonly targetIds: readonly string[];
   readonly createdBy: string;
 }
 
-type BulkRoleJobRow = Omit<BulkRoleJob, "status"> & { readonly status: string };
+type BulkRoleJobRow = Omit<BulkRoleJob, "status" | "targets"> & {
+  readonly status: string;
+  readonly targets: unknown;
+};
 
 function toBulkRoleJob(row: BulkRoleJobRow): BulkRoleJob {
-  return { ...row, status: row.status as BulkRoleJobStatus };
+  return {
+    ...row,
+    status: row.status as BulkRoleJobStatus,
+    targets: readTargets(row.targets),
+  };
 }
 
 export async function createBulkRoleJob(
   services: ModuleServices,
   input: CreateBulkRoleJobInput,
 ): Promise<BulkRoleJob> {
-  const row = await services.helpers.roles.bulkRole.create({
+  const row = await services.db.roles.bulkRole.create({
     guildId: input.guildId,
     roleId: input.roleId,
     action: input.action,
     filter: input.filter,
-    total: input.total,
+    targets: [...input.targetIds],
+    total: input.targetIds.length,
     createdBy: input.createdBy,
   });
   return toBulkRoleJob(row);
@@ -52,7 +62,7 @@ export async function listRunnableBulkRoleJobs(
   services: ModuleServices,
   limit = 10,
 ): Promise<BulkRoleJob[]> {
-  const rows = await services.helpers.roles.bulkRole.listRunnable(limit);
+  const rows = await services.db.roles.bulkRole.listRunnable(limit);
   return rows.map(toBulkRoleJob);
 }
 
@@ -61,7 +71,7 @@ export async function claimBulkRoleJob(
   jobId: string,
   leaseMs = 5 * 60_000,
 ): Promise<boolean> {
-  const result = await services.helpers.roles.bulkRole.claim(jobId, leaseMs);
+  const result = await services.db.roles.bulkRole.claim(jobId, leaseMs);
   return result.count > 0;
 }
 
@@ -70,7 +80,7 @@ export async function getBulkRoleJob(
   guildId: string,
   jobId: string,
 ): Promise<BulkRoleJob | null> {
-  const row = await services.helpers.roles.bulkRole.find(guildId, jobId);
+  const row = await services.db.roles.bulkRole.find(guildId, jobId);
   return row ? toBulkRoleJob(row) : null;
 }
 
@@ -79,7 +89,7 @@ export async function listGuildBulkRoleJobs(
   guildId: string,
   limit = 5,
 ): Promise<BulkRoleJob[]> {
-  const rows = await services.helpers.roles.bulkRole.listGuild(guildId, limit);
+  const rows = await services.db.roles.bulkRole.listGuild(guildId, limit);
   return rows.map(toBulkRoleJob);
 }
 
@@ -88,31 +98,27 @@ export async function updateBulkRoleJob(
   jobId: string,
   data: {
     status?: BulkRoleJobStatus;
-    processed?: number;
-    failed?: number;
-    total?: number;
     lastError?: string | null;
   },
 ): Promise<void> {
-  await services.helpers.roles.bulkRole.update(jobId, data);
+  await services.db.roles.bulkRole.update(jobId, data);
 }
 
-export async function incrementBulkRoleJob(
+export async function recordBulkRoleProgress(
   services: ModuleServices,
   jobId: string,
-  succeeded: number,
-  failed: number,
-  data: {
-    status?: BulkRoleJobStatus;
-    lastError?: string | null;
-  } = {},
+  status: BulkRoleJobStatus,
+  counters: BulkJobCounters,
+  lastError: string | null,
 ): Promise<void> {
-  await services.helpers.roles.bulkRole.increment(
-    jobId,
-    succeeded,
-    failed,
-    data,
-  );
+  await services.db.roles.bulkRole.recordProgress(jobId, {
+    status,
+    targetCursor: counters.targetCursor,
+    processed: counters.processed,
+    failed: counters.failed,
+    attempts: counters.attempts,
+    lastError,
+  });
 }
 
 export async function setBulkRoleJobStatus(
@@ -123,6 +129,6 @@ export async function setBulkRoleJobStatus(
 ): Promise<BulkRoleJob | null> {
   const job = await getBulkRoleJob(services, guildId, jobId);
   if (!job) return null;
-  await services.helpers.roles.bulkRole.updateStatus(job.id, status);
+  await services.db.roles.bulkRole.updateStatus(job.id, status);
   return { ...job, status };
 }

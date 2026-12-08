@@ -1,55 +1,61 @@
 import {
+  type CommandDefinition,
   countMentions,
   countZalgo,
+  defineModule,
   findInvites,
   findLinks,
   isHostAllowed,
-  similarity,
-} from "@lumi/foundation";
-import {
-  type CommandDefinition,
-  defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  safeRegexTest,
+  similarity,
+  withKeyLock,
 } from "@lumi/module-kit";
+import {
+  hasPermitAccess,
+  roleIdsFrom,
+} from "@lumi/permits";
 import {
   cardMessage,
   ephemeralCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
-  noPingCard,
+  settingsCard,
 } from "@lumi/ui";
 import {
+  type Guild,
   type GuildMember,
   type Message,
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
-import { tryWithLock } from "../../shared/lock.js";
-import { safeRegexTest } from "../../shared/regex.js";
 import { warnInvalidRegexPatterns } from "../../shared/regex-warnings.js";
 import {
   applyResponse,
   deleteStored,
   getStoredJson,
-  hasPermit,
   incrementWindow,
+  isTrusted,
+  LockdownCapability,
+  type LockdownCapabilityApi,
   readModuleConfig,
+  readSecurityBundle,
   securityCard,
+  securityCounterStoreHealthy,
   securityKey,
   sendSecurityLog,
   setStoredJson,
 } from "../../shared/security.js";
-import { getSecurityConfig } from "../core/config.js";
-import { startPanic } from "../panic/state.js";
+import { getSecurityConfig } from "../../shared/security-config.js";
+import { counterStoreLabel } from "../../shared/security-ui.js";
+import { countLabel, durationLabel, windowLabel } from "../../shared/ui-text.js";
 
 const ModuleName = "automod";
 
 const AutomodConfigSchema = z.object({
-  enabled: z.boolean().default(false),
   perMessage: z.number().int().min(0).max(100).default(0),
   perMention: z.number().int().min(0).max(100).default(3),
   perDuplicate: z.number().int().min(0).max(100).default(5),
@@ -207,12 +213,13 @@ async function processUserHeat(
   const lockKey = securityKey("automod", "heat-lock", guildId, userId);
   const snippet = content.slice(0, 500);
 
-  const locked = await tryWithLock(
+  let acquired = false;
+  const locked = await withKeyLock(
     services,
     lockKey,
-    5_000,
     async () => {
-      const previous = (await services.helpers.cache.getString(lastKey)) ?? "";
+      acquired = true;
+      const previous = (await services.db.cache.getString(lastKey)) ?? "";
       let heat = filterHeat;
       if (config.perDuplicate > 0 && previous && previous === snippet) {
         heat += config.perDuplicate;
@@ -223,7 +230,7 @@ async function processUserHeat(
           heat += config.perSimilar;
         }
       }
-      await services.helpers.cache.setString(lastKey, snippet, 600_000);
+      await services.db.cache.setString(lastKey, snippet, 600_000);
 
       if (config.multiplierEnabled && panicActive) {
         heat = Math.round(heat * config.multiplierBase);
@@ -231,15 +238,17 @@ async function processUserHeat(
 
       return updateHeat(services, heatKey, heat, config.decayPerMinute);
     },
-    2_000,
-  );
+    { lockTtlMs: 5_000, deadlineMs: 2_000 },
+  ).catch((error) => {
+    if (acquired) throw error;
+    return null;
+  });
 
-  if (locked.ok) return locked.value;
+  if (locked !== null) return locked;
 
   services.observability?.logger?.warn?.("automod heat lock unavailable", {
     guildId,
     userId,
-    reason: locked.reason,
   });
   return config.multiplierEnabled && panicActive
     ? Math.round(filterHeat * config.multiplierBase)
@@ -268,6 +277,7 @@ async function punish(
   const guild = message.guild;
   if (!guild) return "failed";
   const security = await getSecurityConfig(services, guild.id);
+  if (!security) return "failed";
   const reason = `Automod heat ${heat}`;
 
   if (config.quarantineThreshold > 0 && heat >= config.quarantineThreshold) {
@@ -287,13 +297,16 @@ async function punish(
   }
   if (config.warnThreshold > 0 && heat >= config.warnThreshold) {
     const payload = cardMessage(
-      noPingCard(
-        makeWarningCard("🤖 Automod Warning", [
-          `**Member**\n<@${member.id}>`,
-          `**Heat**\n${heat}`,
-          "Slow down or you will be timed out.",
-        ]),
-      ),
+      makeWarningCard("Automod warning", [
+        { label: "Heat", value: String(heat) },
+        {
+          label: "Next step",
+          value:
+            config.timeoutThreshold > 0
+              ? `A timeout starts at ${config.timeoutThreshold} heat and lasts ${durationLabel(config.timeoutMinutes)}.`
+              : "Staff can see this warning in the security log.",
+        },
+      ]),
     );
     if (deleted) {
       if ("send" in message.channel) {
@@ -307,6 +320,36 @@ async function punish(
   return "logged";
 }
 
+async function isExempt(
+  services: ModuleServices,
+  member: GuildMember,
+  guild: Guild,
+  security: Parameters<typeof isTrusted>[2],
+  channelId: string,
+): Promise<boolean> {
+  if (isTrusted(member, guild, security)) return true;
+  const cache = services.db.cache;
+  const key = securityKey("automod", "bypass", guild.id, member.id);
+  const load = () =>
+    hasPermitAccess(
+      services,
+      {
+        guildId: guild.id,
+        userId: member.id,
+        roleIds: roleIdsFrom(member, guild.id),
+        channelId,
+        guildOwnerId: guild.ownerId,
+      },
+      "automod.bypass",
+      { memberPermissions: member.permissions },
+    );
+  if (!cache.distributed) return load();
+  const cached = await cache
+    .getOrLoad<boolean>(key, 60_000, load)
+    .catch(() => null);
+  return cached === true;
+}
+
 const onMessageListener: ListenerDefinition = {
   event: "messageCreate",
   async handler(message: Message, services: ModuleServices) {
@@ -316,14 +359,15 @@ const onMessageListener: ListenerDefinition = {
     if (!member) return;
     if (!services.modules.isEnabled(guild.id, ModuleName)) return;
 
-    const config = await readModuleConfig(
+    const bundle = await readSecurityBundle(
       services,
       guild.id,
       ModuleName,
       AutomodConfigSchema,
       ModuleName,
     );
-    if (!config.enabled) return;
+    if (!bundle) return;
+    const { config, security } = bundle;
     warnInvalidRegexPatterns(
       services,
       "automod",
@@ -332,22 +376,7 @@ const onMessageListener: ListenerDefinition = {
       config.regexRules,
     );
 
-    const security = await getSecurityConfig(services, guild.id);
-    if (member.id === guild.ownerId) return;
-    if (
-      security.trustedRoleIds.some((roleId) => member.roles.cache.has(roleId))
-    ) {
-      return;
-    }
-    if (
-      await hasPermit(
-        services,
-        guild,
-        member,
-        "automod.bypass",
-        message.channelId,
-      )
-    ) {
+    if (await isExempt(services, member, guild, security, message.channelId)) {
       return;
     }
 
@@ -380,22 +409,41 @@ const onMessageListener: ListenerDefinition = {
           mentions,
         );
         if (count >= config.lockdownMentionThreshold) {
-          await startPanic(
-            services,
-            guild.id,
-            config.lockdownDurationMinutes,
-            "Mention flood",
-            services.client.user?.id ?? "automod",
-            true,
+          const lockdown = services.capabilities?.get<LockdownCapabilityApi>(
+            LockdownCapability,
           );
-          await sendSecurityLog(
-            services,
-            guild.id,
-            securityCard("🚨 Lockdown Triggered", [
-              `**Reason**\nMention flood (${count} mentions)`,
-              `**Duration**\n${config.lockdownDurationMinutes} minutes`,
-            ]),
-          );
+          const engaged = lockdown
+            ? await lockdown
+                .engage(
+                  guild.id,
+                  `Mention flood: ${count} mentions in ${config.lockdownWindowSeconds}s`,
+                )
+                .catch(() => false)
+            : false;
+          if (engaged) {
+            await sendSecurityLog(
+              services,
+              guild.id,
+              securityCard(
+                "Lockdown triggered",
+                [
+                  {
+                    rows: [
+                      {
+                        label: "Cause",
+                        value: `Mention flood · ${count} mentions in ${windowLabel(config.lockdownWindowSeconds)}`,
+                      },
+                      {
+                        label: "Lockdown",
+                        value: durationLabel(config.lockdownDurationMinutes),
+                      },
+                    ],
+                  },
+                ],
+                { accent: "danger" },
+              ),
+            );
+          }
         }
       }
     }
@@ -420,11 +468,23 @@ const onMessageListener: ListenerDefinition = {
       await sendSecurityLog(
         services,
         guild.id,
-        securityCard("🤖 Automod Filter", [
-          `**Member**\n<@${member.id}>`,
-          `**Filters**\n${filterReasons.join(", ")}`,
-          `**Action**\nTimed out for ${config.filterTimeoutMinutes}m`,
-        ]),
+        securityCard(
+          "Automod filter",
+          [
+            {
+              rows: [
+                { label: "Member", value: `<@${member.id}>` },
+                { label: "Channel", value: `<#${message.channelId}>` },
+                { label: "Matched", value: filterReasons.join(", ") },
+                {
+                  label: "Action",
+                  value: `Timed out for ${durationLabel(config.filterTimeoutMinutes)}`,
+                },
+              ],
+            },
+          ],
+          { accent: "warning", footer: `Member ID ${member.id}` },
+        ),
       );
       return;
     }
@@ -441,12 +501,20 @@ const onMessageListener: ListenerDefinition = {
         await sendSecurityLog(
           services,
           guild.id,
-          securityCard("🤖 Automod Filter", [
-            `**Member**\n<@${member.id}>`,
-            `**Channel**\n<#${message.channelId}>`,
-            `**Filters**\n${filterReasons.join(", ")}`,
-            `**Heat**\n${total}`,
-          ]),
+          securityCard(
+            "Automod filter",
+            [
+              {
+                rows: [
+                  { label: "Member", value: `<@${member.id}>` },
+                  { label: "Channel", value: `<#${message.channelId}>` },
+                  { label: "Matched", value: filterReasons.join(", ") },
+                  { label: "Heat", value: String(total) },
+                ],
+              },
+            ],
+            { accent: "warning", footer: `Member ID ${member.id}` },
+          ),
         );
       }
       return;
@@ -469,13 +537,21 @@ const onMessageListener: ListenerDefinition = {
     await sendSecurityLog(
       services,
       guild.id,
-      securityCard("🤖 Automod Escalation", [
-        `**Member**\n<@${member.id}>`,
-        `**Channel**\n<#${message.channelId}>`,
-        `**Heat**\n${total}`,
-        `**Filters**\n${filterReasons.join(", ") || "heat"}`,
-        `**Action**\n${outcome}`,
-      ]),
+      securityCard(
+        "Automod escalation",
+        [
+          {
+            rows: [
+              { label: "Member", value: `<@${member.id}>` },
+              { label: "Channel", value: `<#${message.channelId}>` },
+              { label: "Heat", value: String(total) },
+              { label: "Matched", value: filterReasons.join(", ") || "Heat" },
+              { label: "Action", value: outcome },
+            ],
+          },
+        ],
+        { accent: "danger", footer: `Member ID ${member.id}` },
+      ),
     );
   },
 };
@@ -510,17 +586,37 @@ const automodCommand: CommandDefinition = {
   async execute(interaction, services) {
     if (!interaction.guildId) {
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Server Only", "Automod runs per server.")),
+        ephemeralCard(
+          makeErrorCard("Server only", [
+            { label: "Why", value: "Automod runs per server." },
+            { label: "Next", value: "Run `/automod status` inside a server." },
+          ]),
+        ),
       );
       return;
     }
-    const config = await readModuleConfig(
+    const read = await readModuleConfig(
       services,
       interaction.guildId,
       ModuleName,
       AutomodConfigSchema,
       ModuleName,
     );
+    if (!read.ok) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Automod unavailable", [
+            {
+              label: "Why",
+              value: "I could not read this server's automod settings.",
+            },
+            { label: "Next", value: "Try again, then check `/lumi`." },
+          ]),
+        ),
+      );
+      return;
+    }
+    const config = read.config;
     const sub = interaction.options.getSubcommand();
     const target = interaction.options.getUser("user") ?? interaction.user;
 
@@ -531,7 +627,10 @@ const automodCommand: CommandDefinition = {
       );
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Heat Reset", `Cleared heat for <@${target.id}>.`),
+          makeSuccessCard("Heat cleared", [
+            { label: "Member", value: `<@${target.id}>` },
+            { label: "Heat", value: "0" },
+          ]),
         ),
       );
       return;
@@ -542,16 +641,117 @@ const automodCommand: CommandDefinition = {
       securityKey("automod", "heat", interaction.guildId, target.id),
     );
     const currentHeat = computeDecayedHeat(stored, config.decayPerMinute);
+    const enabled = services.modules.isEnabled(
+      interaction.guildId,
+      ModuleName,
+    );
+    const healthy = securityCounterStoreHealthy(services);
+    const threshold = (value: number) =>
+      value > 0 ? `${value} heat` : "Off";
+    const allowlist = (list: readonly string[]) =>
+      list.length > 0 ? `${countLabel(list.length, "entry", "entries")} allowed` : "No exceptions";
+
     await interaction.reply(
       ephemeralCard(
-        makeInfoCard("🤖 Automod", [
-          `**Member**\n<@${target.id}>`,
-          `**Heat**\n${currentHeat}`,
-          `**Warn**\n${config.warnThreshold || "disabled"}`,
-          `**Timeout**\n${config.timeoutThreshold || "disabled"}`,
-          `**Quarantine**\n${config.quarantineThreshold || "disabled"}`,
-          `**Status**\n${config.enabled ? "Enabled" : "Disabled"}`,
-        ]),
+        settingsCard(
+          "Automod",
+          `Heat for <@${target.id}> and the limits that escalate it · settings in \`/lumi\``,
+          [
+            {
+              label: "Member",
+              rows: [
+                { label: "Heat", value: String(currentHeat) },
+                { label: "Warn at", value: threshold(config.warnThreshold) },
+                { label: "Timeout at", value: threshold(config.timeoutThreshold) },
+                {
+                  label: "Quarantine at",
+                  value: threshold(config.quarantineThreshold),
+                },
+                {
+                  label: "Decays",
+                  value: `${config.decayPerMinute} heat per minute`,
+                },
+              ],
+            },
+            {
+              label: "Filters",
+              rows: [
+                {
+                  label: "Mentions",
+                  value:
+                    config.maxMentions > 0
+                      ? `${config.maxMentions} per message`
+                      : "Off",
+                },
+                {
+                  label: "Invites",
+                  value: config.blockInvites
+                    ? `Blocked · ${allowlist(config.inviteAllowlist)}`
+                    : "Allowed",
+                },
+                {
+                  label: "Links",
+                  value: config.blockLinks
+                    ? `Blocked · ${allowlist(config.linkAllowlist)}`
+                    : "Allowed",
+                },
+                {
+                  label: "Terms",
+                  value: countLabel(config.terms.length, "term"),
+                },
+                {
+                  label: "Regex rules",
+                  value: countLabel(config.regexRules.length, "rule"),
+                },
+              ],
+            },
+            {
+              label: "Responses",
+              rows: [
+                {
+                  label: "Filter timeout",
+                  value:
+                    config.filterTimeoutMinutes > 0
+                      ? durationLabel(config.filterTimeoutMinutes)
+                      : "Off",
+                },
+                {
+                  label: "Similarity",
+                  value:
+                    config.perSimilar > 0
+                      ? `${Math.round(config.similarityThreshold * 100)}%`
+                      : "Off",
+                },
+                {
+                  label: "Panic multiplier",
+                  value: config.multiplierEnabled
+                    ? `×${config.multiplierBase} while panic mode is active`
+                    : "Off",
+                },
+                {
+                  label: "Mention lockdown",
+                  value:
+                    config.lockdownMentionThreshold > 0
+                      ? `${config.lockdownMentionThreshold} mentions per ${windowLabel(config.lockdownWindowSeconds)} → ${durationLabel(config.lockdownDurationMinutes)} lockdown`
+                      : "Off",
+                },
+                { label: "Counter store", value: counterStoreLabel(healthy) },
+              ],
+            },
+          ],
+          [],
+          {
+            statusBadge: {
+              status: enabled ? "online" : "paused",
+              label: enabled ? "Active" : "Off",
+            },
+            thumbnailUrl:
+              interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+            footer: healthy
+              ? undefined
+              : "Mention windows are counted in this process only until the counter store returns.",
+          },
+        ),
       ),
     );
   },
@@ -567,6 +767,7 @@ const automodModule: ModuleDefinition = defineModule({
   config: AutomodConfigSchema,
   commands: [automodCommand],
   listeners: [onMessageListener],
+  permitNodes: ["admin.config", "automod.bypass", "security.automod.bypass"],
   tasks: [],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);

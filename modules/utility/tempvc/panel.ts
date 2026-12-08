@@ -1,4 +1,10 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  mapWithConcurrency,
+  withCoalescedKeyLock,
+  withKeyLock,
+  withTryKeyLock,
+} from "@lumi/module-kit";
 import { type CardReply, makeWarningCard } from "@lumi/ui";
 import {
   ChannelType,
@@ -8,7 +14,6 @@ import {
   type VoiceChannel,
 } from "discord.js";
 import { z } from "zod";
-import { tryWithLock } from "../../shared/lock.js";
 import { type ControlPanelState, controlPanelCard } from "./ui.js";
 
 export const TempVcGeneratorSchema = z.object({
@@ -37,6 +42,7 @@ export interface TempVcRecord {
   guildId: string;
   channelId: string;
   ownerId: string;
+  panelMessageId?: string | null;
   expiresAt?: Date | string | null;
 }
 
@@ -45,19 +51,47 @@ export interface ManagedChannel {
   channel: VoiceChannel;
 }
 
+export interface ReconcileSummary {
+  checked: number;
+  removed: number;
+  healed: number;
+}
+
+export type OwnershipTransferOutcome =
+  | "ok"
+  | "conflict"
+  | "precondition"
+  | "busy"
+  | "failed";
+
+export interface TransferOwnershipOptions {
+  readonly requireOwnerAbsent?: boolean;
+  readonly requireTargetPresent?: boolean;
+}
+
+const TrustPermissions = {
+  ViewChannel: true,
+  Connect: true,
+  Speak: true,
+  Stream: true,
+  UseVAD: true,
+} as const;
+
 const localCreateCooldowns = new Map<string, number>();
 const channelExpirationTimers = new Map<
   string,
-  ReturnType<typeof setTimeout>
+  { guildId: string; timer: ReturnType<typeof setTimeout> }
 >();
 const MaxTimerDelayMs = 2_147_483_647;
+const ReconcilePageSize = 200;
+const ChannelLockTtlMs = 15_000;
+const ChannelLockDeadlineMs = 1_500;
+const SweepLockTtlMs = 60_000;
 
-/** Clears the in-memory per-user channel creation cooldown cache. */
 export function clearLocalCreateCooldowns(): void {
   localCreateCooldowns.clear();
 }
 
-/** Schedules an in-memory expiration timer for an empty temporary voice channel. */
 export function scheduleChannelExpiration(
   services: ModuleServices,
   guildId: string,
@@ -79,23 +113,29 @@ export function scheduleChannelExpiration(
     ).catch(() => undefined);
   }, delay);
   timer.unref?.();
-  channelExpirationTimers.set(channelId, timer);
+  channelExpirationTimers.set(channelId, { guildId, timer });
 }
 
-/** Cancels any pending in-memory expiration timer for the given channel. */
 export function cancelChannelExpiration(channelId: string): void {
-  const timer = channelExpirationTimers.get(channelId);
-  if (!timer) return;
-  clearTimeout(timer);
+  const entry = channelExpirationTimers.get(channelId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
   channelExpirationTimers.delete(channelId);
 }
 
-/** Clears all pending in-memory temporary voice channel expiration timers. */
 export function clearChannelExpirationTimers(): void {
-  for (const timer of channelExpirationTimers.values()) {
-    clearTimeout(timer);
+  for (const entry of channelExpirationTimers.values()) {
+    clearTimeout(entry.timer);
   }
   channelExpirationTimers.clear();
+}
+
+export function cancelGuildChannelExpirations(guildId: string): void {
+  for (const [channelId, entry] of channelExpirationTimers) {
+    if (entry.guildId !== guildId) continue;
+    clearTimeout(entry.timer);
+    channelExpirationTimers.delete(channelId);
+  }
 }
 
 type CreateCooldown = { acquired: true } | { acquired: false; waitMs: number };
@@ -119,7 +159,7 @@ async function acquireCreateCooldown(
     }
   }
   localCreateCooldowns.set(key, now + cooldownMs);
-  const acquired = await services.helpers.utility.tempvc.claimCreateCooldown(
+  const acquired = await services.db.utility.tempvc.claimCreateCooldown(
     key,
     cooldownMs,
   );
@@ -139,19 +179,55 @@ async function notifyCreateCooldown(
     .disconnect("Temporary channel creation cooldown")
     .catch(() => undefined);
   await member
-    .send(makeWarningCard("Slow Down", `Try again in ${seconds}s.`))
+    .send(makeWarningCard("Slow down", `Try again in ${seconds}s.`))
     .catch(() => undefined);
 }
 
-/** Finds a temporary voice channel database record by channel ID. */
+async function notifyCapacityReached(
+  services: ModuleServices,
+  member: GuildMember,
+  maxChannels: number,
+): Promise<void> {
+  services.observability?.logger?.warn?.("tempvc channel cap reached", {
+    guildId: member.guild.id,
+    userId: member.id,
+    maxChannels,
+  });
+  await member
+    .send(
+      makeWarningCard("Channel limit reached", [
+        `This server allows at most **${maxChannels}** temporary channels at once.`,
+        "A channel frees up once an empty one expires.",
+      ]),
+    )
+    .catch(() => undefined);
+}
+
+async function notifyCreationFailed(
+  services: ModuleServices,
+  member: GuildMember,
+): Promise<void> {
+  services.observability?.logger?.warn?.("tempvc channel creation failed", {
+    guildId: member.guild.id,
+    userId: member.id,
+  });
+  await member
+    .send(
+      makeWarningCard(
+        "Channel not created",
+        "Your temporary channel could not be created. Try again in a moment.",
+      ),
+    )
+    .catch(() => undefined);
+}
+
 export async function findTempChannel(
   services: ModuleServices,
   channelId: string,
 ): Promise<TempVcRecord | null> {
-  return services.helpers.utility.tempvc.findChannel(channelId);
+  return services.db.utility.tempvc.findChannel(channelId);
 }
 
-/** Updates a temporary voice channel database record under a per-channel lock. */
 export async function updateTempRecord(
   services: ModuleServices,
   channelId: string,
@@ -160,33 +236,42 @@ export async function updateTempRecord(
   if (data.expiresAt === null) {
     cancelChannelExpiration(channelId);
   }
-  const locked = await tryWithLock(
-    services,
-    `tempvc:channel:${channelId}`,
-    10_000,
-    () => services.helpers.utility.tempvc.update(channelId, data),
-    1_500,
-  );
-  return locked.ok ? locked.value : false;
+  let acquired = false;
+  try {
+    return await withKeyLock(
+      services,
+      `tempvc:channel:${channelId}`,
+      () => {
+        acquired = true;
+        return services.db.utility.tempvc.update(channelId, data);
+      },
+      { lockTtlMs: ChannelLockTtlMs, deadlineMs: ChannelLockDeadlineMs },
+    );
+  } catch (error) {
+    if (acquired) throw error;
+    return false;
+  }
 }
 
-/** Resolves a guild voice channel from cache or Discord API, returning null if missing. */
 export async function resolveGuildVoiceChannel(
   services: ModuleServices,
   guildId: string,
   channelId: string,
+  options: { force?: boolean } = {},
 ): Promise<VoiceChannel | null> {
   const guild: Guild | undefined =
     services?.client?.guilds?.cache?.get(guildId);
   if (!guild) return null;
-  const cached = guild.channels.cache.get(channelId);
+  const cached = options.force ? null : guild.channels.cache.get(channelId);
   const channel =
-    cached ?? (await guild.channels.fetch(channelId).catch(() => null));
+    cached ??
+    (await guild.channels
+      .fetch(channelId, options.force ? { force: true } : undefined)
+      .catch(() => null));
   if (!channel || channel.type !== ChannelType.GuildVoice) return null;
   return channel;
 }
 
-/** Builds the control panel state snapshot for a temporary voice channel. */
 export function controlState(
   channel: VoiceChannel,
   record: TempVcRecord,
@@ -203,10 +288,13 @@ export function controlState(
     locked: overwrite?.deny.has(PermissionFlagsBits.Connect) ?? false,
     hidden: overwrite?.deny.has(PermissionFlagsBits.ViewChannel) ?? false,
     ownerPresent: channel.members.has(record.ownerId),
+    ownerAvatarUrl:
+      channel.guild.members?.cache
+        .get(record.ownerId)
+        ?.displayAvatarURL({ size: 128 }) ?? null,
   };
 }
 
-/** Builds a control panel card reply for a resolved voice channel and record. */
 export function buildControlPanel(
   channel: VoiceChannel,
   record: TempVcRecord,
@@ -215,7 +303,6 @@ export function buildControlPanel(
   return controlPanelCard(controlState(channel, record), notice);
 }
 
-/** Loads a temporary voice channel and builds its control panel card reply. */
 export async function buildControlPanelForChannel(
   services: ModuleServices,
   guildId: string,
@@ -226,6 +313,52 @@ export async function buildControlPanelForChannel(
   const channel = await resolveGuildVoiceChannel(services, guildId, channelId);
   if (!channel) return null;
   return buildControlPanel(channel, record);
+}
+
+async function editOrPostPanel(
+  services: ModuleServices,
+  channel: VoiceChannel,
+  record: TempVcRecord,
+): Promise<void> {
+  const card = buildControlPanel(channel, record);
+  if (record.panelMessageId) {
+    const message = await channel.messages
+      .fetch(record.panelMessageId)
+      .catch(() => null);
+    if (message) {
+      const edited = await message
+        .edit(card)
+        .then(() => true)
+        .catch(() => false);
+      if (edited) return;
+    }
+  }
+  const message = await channel.send(card).catch(() => null);
+  const messageId = message?.id;
+  if (!messageId) return;
+  await updateTempRecord(services, channel.id, { panelMessageId: messageId });
+}
+
+export async function refreshChannelPanel(
+  services: ModuleServices,
+  guildId: string,
+  channelId: string,
+): Promise<void> {
+  await withCoalescedKeyLock(
+    `tempvc:panel:${channelId}`,
+    undefined,
+    async () => {
+      const record = await findTempChannel(services, channelId);
+      if (!record || record.guildId !== guildId) return;
+      const channel = await resolveGuildVoiceChannel(
+        services,
+        guildId,
+        channelId,
+      );
+      if (!channel) return;
+      await editOrPostPanel(services, channel, record);
+    },
+  ).catch(() => undefined);
 }
 
 async function createTempVoiceChannelUnlocked(
@@ -239,7 +372,7 @@ async function createTempVoiceChannelUnlocked(
     services?.client?.guilds?.cache?.get(guildId);
   if (!guild || member.user.bot) return null;
 
-  const ownedChannels = await services.helpers.utility.tempvc.listOwned(
+  const ownedChannels = await services.db.utility.tempvc.listOwned(
     guildId,
     member.id,
   );
@@ -252,7 +385,7 @@ async function createTempVoiceChannelUnlocked(
     );
     if (!existing) {
       cancelChannelExpiration(owned.channelId);
-      await services.helpers.utility.tempvc.delete(owned.channelId);
+      await services.db.utility.tempvc.delete(owned.channelId);
       continue;
     }
     validOwned.push({ record: owned, channel: existing });
@@ -274,6 +407,7 @@ async function createTempVoiceChannelUnlocked(
           expiresAt: null,
         });
       }
+      await refreshChannelPanel(services, guildId, target.record.channelId);
       return target.channel;
     }
     const expiresAtMs = Date.now() + config.emptyTimeoutMs;
@@ -300,8 +434,11 @@ async function createTempVoiceChannelUnlocked(
     return null;
   }
 
-  const total = await services.helpers.utility.tempvc.count({ guildId });
-  if (total !== null && total >= config.maxChannels) return null;
+  const total = await services.db.utility.tempvc.count({ guildId });
+  if (total !== null && total >= config.maxChannels) {
+    await notifyCapacityReached(services, member, config.maxChannels);
+    return null;
+  }
 
   const generatorChannel = generator
     ? guild.channels.cache.get(generator.channelId)
@@ -367,7 +504,12 @@ async function createTempVoiceChannelUnlocked(
         },
       ],
     })) as VoiceChannel;
-  } catch {
+  } catch (error) {
+    services.observability?.logger?.warn?.("tempvc channel create rejected", {
+      guildId,
+      error,
+    });
+    await notifyCreationFailed(services, member);
     return null;
   }
 
@@ -377,10 +519,11 @@ async function createTempVoiceChannelUnlocked(
     guildId,
     channelId: channel.id,
     ownerId: member.id,
+    panelMessageId: null,
     expiresAt,
   };
 
-  const persisted = await services.helpers.utility.tempvc.create({
+  const persisted = await services.db.utility.tempvc.create({
     guildId,
     channelId: channel.id,
     ownerId: member.id,
@@ -392,6 +535,12 @@ async function createTempVoiceChannelUnlocked(
   }
   scheduleChannelExpiration(services, guildId, channel.id, expiresAtMs);
 
+  const panel = await channel.send(buildControlPanel(channel, record));
+  const panelMessageId: string | null = panel?.id ?? null;
+  if (panelMessageId) {
+    await updateTempRecord(services, channel.id, { panelMessageId });
+  }
+
   const moved = await member.voice
     .setChannel(channel)
     .then(() => true)
@@ -399,16 +548,15 @@ async function createTempVoiceChannelUnlocked(
   if (!moved) {
     cancelChannelExpiration(channel.id);
     await channel.delete().catch(() => undefined);
-    await services.helpers.utility.tempvc.delete(channel.id);
+    await services.db.utility.tempvc.delete(channel.id);
     return null;
   }
 
   cancelChannelExpiration(channel.id);
-  await channel.send(buildControlPanel(channel, record)).catch(() => undefined);
+  await updateTempRecord(services, channel.id, { expiresAt: null });
   return channel;
 }
 
-/** Creates (or redirects to) a temporary voice channel for a member under a per-user lock. */
 export async function createTempVoiceChannel(
   services: ModuleServices,
   guildId: string,
@@ -416,7 +564,7 @@ export async function createTempVoiceChannel(
   config: TempVcConfig,
   generator?: TempVcGenerator,
 ): Promise<VoiceChannel | null> {
-  const locked = await tryWithLock(
+  const locked = await withTryKeyLock(
     services,
     `tempvc:create:${guildId}:${member.id}`,
     20_000,
@@ -429,7 +577,7 @@ export async function createTempVoiceChannel(
         generator,
       ),
   );
-  return locked.ok ? locked.value : null;
+  return locked.acquired ? locked.result : null;
 }
 
 async function deleteTempVoiceChannelUnlocked(
@@ -440,9 +588,13 @@ async function deleteTempVoiceChannelUnlocked(
   cancelChannelExpiration(channelId);
   const guild: Guild | undefined =
     services?.client?.guilds?.cache?.get(guildId);
-  const channel =
-    guild?.channels.cache.get(channelId) ??
-    (await guild?.channels.fetch(channelId).catch(() => null));
+  if (!guild) return false;
+  const channel = await resolveGuildVoiceChannel(
+    services,
+    guildId,
+    channelId,
+    { force: true },
+  );
   if (channel) {
     const deleted = await channel
       .delete()
@@ -450,76 +602,240 @@ async function deleteTempVoiceChannelUnlocked(
       .catch(() => false);
     if (!deleted) return false;
   }
-  await services.helpers.utility.tempvc.delete(channelId);
+  await services.db.utility.tempvc.delete(channelId);
   return true;
 }
 
-/** Deletes a temporary voice channel and its database record under a per-channel lock. */
 export async function deleteTempVoiceChannel(
   services: ModuleServices,
   guildId: string,
   channelId: string,
 ): Promise<boolean> {
-  const locked = await tryWithLock(
-    services,
-    `tempvc:channel:${channelId}`,
-    15_000,
-    () => deleteTempVoiceChannelUnlocked(services, guildId, channelId),
-    1_500,
-  );
-  return locked.ok ? locked.value : false;
+  let acquired = false;
+  try {
+    return await withKeyLock(
+      services,
+      `tempvc:channel:${channelId}`,
+      () => {
+        acquired = true;
+        return deleteTempVoiceChannelUnlocked(services, guildId, channelId);
+      },
+      { lockTtlMs: ChannelLockTtlMs, deadlineMs: ChannelLockDeadlineMs },
+    );
+  } catch (error) {
+    if (acquired) throw error;
+    return false;
+  }
 }
 
-/** Deletes an expired temporary voice channel if its database expiration has elapsed. */
 export async function deleteExpiredTempVoiceChannel(
   services: ModuleServices,
   guildId: string,
   channelId: string,
   now: number,
 ): Promise<boolean> {
-  const locked = await tryWithLock(
-    services,
-    `tempvc:channel:${channelId}`,
-    15_000,
-    async () => {
-      const record = await findTempChannel(services, channelId);
-      if (!record?.expiresAt) return false;
-      const expiresAt = new Date(record.expiresAt).getTime();
-      if (!Number.isFinite(expiresAt) || expiresAt > now) return false;
-      return deleteTempVoiceChannelUnlocked(services, guildId, channelId);
-    },
-    1_500,
-  );
-  return locked.ok ? locked.value : false;
+  let acquired = false;
+  try {
+    return await withKeyLock(
+      services,
+      `tempvc:channel:${channelId}`,
+      async () => {
+        acquired = true;
+        const record = await findTempChannel(services, channelId);
+        if (!record?.expiresAt) return false;
+        const expiresAt = new Date(record.expiresAt).getTime();
+        if (!Number.isFinite(expiresAt) || expiresAt > now) return false;
+        const guild: Guild | undefined =
+          services?.client?.guilds?.cache?.get(guildId);
+        if (!guild) return false;
+        const channel = await resolveGuildVoiceChannel(
+          services,
+          guildId,
+          channelId,
+          { force: true },
+        );
+        if (!channel) {
+          await services.db.utility.tempvc.delete(channelId);
+          return true;
+        }
+        if (channel.members.size > 0) return false;
+        return deleteTempVoiceChannelUnlocked(services, guildId, channelId);
+      },
+      { lockTtlMs: ChannelLockTtlMs, deadlineMs: ChannelLockDeadlineMs },
+    );
+  } catch (error) {
+    if (acquired) throw error;
+    return false;
+  }
 }
 
-/** Sweeps and deletes all expired empty temporary voice channels across guilds. */
 export async function sweepExpiredTempChannels(
   services: ModuleServices,
-): Promise<void> {
-  const rows = await services.helpers.utility.tempvc.listExpired();
-  if (rows.length === 0) return;
-  const now = Date.now();
-  for (const row of rows) {
-    if (!row.expiresAt) continue;
-    const expiresAt = new Date(row.expiresAt).getTime();
-    if (!Number.isFinite(expiresAt) || expiresAt > now) continue;
-    const guild: Guild | undefined = services?.client?.guilds?.cache?.get(
-      row.guildId,
+): Promise<number> {
+  const lockName = services.scheduler.scopedName("tempvc:sweep");
+  const locked = await withTryKeyLock(
+    services,
+    lockName,
+    SweepLockTtlMs,
+    async () => {
+      const rows = await services.db.utility.tempvc.listExpired();
+      const now = Date.now();
+      const due = rows.filter((row) => {
+        if (!services.client.guilds.cache.has(row.guildId)) return false;
+        if (!row.expiresAt) return false;
+        const expiresAt = new Date(row.expiresAt).getTime();
+        return Number.isFinite(expiresAt) && expiresAt <= now;
+      });
+      const results = await mapWithConcurrency(due, 5, (row) =>
+        deleteExpiredTempVoiceChannel(
+          services,
+          row.guildId,
+          row.channelId,
+          now,
+        ),
+      );
+      return results.filter(Boolean).length;
+    },
+  );
+  return locked.acquired ? locked.result : 0;
+}
+
+export async function reconcileGuildTempChannels(
+  services: ModuleServices,
+  guildId: string,
+  config: TempVcConfig,
+): Promise<ReconcileSummary> {
+  const summary: ReconcileSummary = { checked: 0, removed: 0, healed: 0 };
+  const guild: Guild | undefined =
+    services?.client?.guilds?.cache?.get(guildId);
+  if (!guild) return summary;
+  const total = await services.db.utility.tempvc.count({ guildId });
+  if (total === 0) return summary;
+  const channels = await guild.channels.fetch().catch(() => null);
+  if (!channels) return summary;
+
+  let cursor: string | null = null;
+  for (;;) {
+    const page = await services.db.utility.tempvc.listGuildPage(
+      guildId,
+      cursor,
     );
-    const channel = guild?.channels.cache.get(row.channelId);
-    if (
-      channel &&
-      channel.type === ChannelType.GuildVoice &&
-      channel.members.size > 0
-    ) {
-      continue;
+    if (page.length === 0) break;
+    for (const row of page) {
+      summary.checked += 1;
+      const channel = channels.get(row.channelId);
+      if (!channel || channel.type !== ChannelType.GuildVoice) {
+        cancelChannelExpiration(row.channelId);
+        await services.db.utility.tempvc.delete(row.channelId);
+        summary.removed += 1;
+        continue;
+      }
+      if (channel.members.size > 0) continue;
+      if (row.expiresAt) continue;
+      const expiresAtMs = Date.now() + config.emptyTimeoutMs;
+      const updated = await updateTempRecord(services, row.channelId, {
+        expiresAt: new Date(expiresAtMs),
+      });
+      if (!updated) continue;
+      scheduleChannelExpiration(services, guildId, row.channelId, expiresAtMs);
+      summary.healed += 1;
     }
-    await deleteExpiredTempVoiceChannel(
-      services,
-      row.guildId,
-      row.channelId,
-      now,
-    );
+    const last = page[page.length - 1]!;
+    cursor = last.id;
+    if (page.length < ReconcilePageSize) break;
   }
+  return summary;
+}
+
+export async function deleteGuildTempChannels(
+  services: ModuleServices,
+  guildId: string,
+): Promise<number> {
+  const result = await services.db.utility.tempvc.deleteByGuild(guildId);
+  cancelGuildChannelExpirations(guildId);
+  return result.count;
+}
+
+async function grantOwner(
+  channel: VoiceChannel,
+  userId: string,
+): Promise<void> {
+  await channel.permissionOverwrites.edit(userId, {
+    ...TrustPermissions,
+    ManageChannels: true,
+    MoveMembers: true,
+    MuteMembers: true,
+    DeafenMembers: true,
+  });
+}
+
+async function revokeOwner(
+  channel: VoiceChannel,
+  userId: string,
+): Promise<void> {
+  await channel.permissionOverwrites.edit(userId, {
+    ManageChannels: false,
+    MoveMembers: false,
+    MuteMembers: false,
+    DeafenMembers: false,
+  });
+}
+
+export async function transferOwnership(
+  services: ModuleServices,
+  guildId: string,
+  channelId: string,
+  expectedOwnerId: string,
+  newOwnerId: string,
+  options: TransferOwnershipOptions = {},
+): Promise<OwnershipTransferOutcome> {
+  const locked = await withTryKeyLock(
+    services,
+    `tempvc:channel:${channelId}`,
+    ChannelLockTtlMs,
+    async (): Promise<OwnershipTransferOutcome> => {
+      const channel = await resolveGuildVoiceChannel(
+        services,
+        guildId,
+        channelId,
+        { force: true },
+      );
+      if (!channel) return "conflict";
+      if (
+        options.requireTargetPresent !== false &&
+        !channel.members.has(newOwnerId)
+      ) {
+        return "precondition";
+      }
+      if (options.requireOwnerAbsent && channel.members.has(expectedOwnerId)) {
+        return "precondition";
+      }
+      const swapped = await services.db.utility.tempvc.compareAndSetOwner(
+        channelId,
+        expectedOwnerId,
+        newOwnerId,
+      );
+      if (!swapped) return "conflict";
+      try {
+        await revokeOwner(channel, expectedOwnerId);
+        await grantOwner(channel, newOwnerId);
+      } catch (error) {
+        services.observability?.logger?.warn?.("tempvc ownership perms failed", {
+          channelId,
+          error,
+        });
+        await services.db.utility.tempvc
+          .compareAndSetOwner(channelId, newOwnerId, expectedOwnerId)
+          .catch(() => false);
+        await grantOwner(channel, expectedOwnerId).catch(() => undefined);
+        return "failed";
+      }
+      return "ok";
+    },
+  );
+  if (!locked.acquired) return "busy";
+  if (locked.result === "ok") {
+    await refreshChannelPanel(services, guildId, channelId);
+  }
+  return locked.result;
 }

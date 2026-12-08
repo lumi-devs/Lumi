@@ -18,14 +18,6 @@
   ],
   "configFields": [
     {
-      "key": "enabled",
-      "label": "Voice Roles Enabled",
-      "type": "boolean",
-      "description": "Assign roles while members are in mapped voice channels",
-      "default": true,
-      "category": "General"
-    },
-    {
       "key": "defaultGraceSeconds",
       "label": "Default Grace Period",
       "type": "number",

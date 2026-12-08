@@ -1,15 +1,14 @@
-import { isSnowflake, requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { isSnowflake, requireGuildId } from "@lumi/module-kit";
 import {
   type GuildMember,
   type Interaction,
   type MessageComponentInteraction,
   PermissionFlagsBits,
-  type VoiceChannel,
 } from "discord.js";
 import { replyError, replySuccess } from "../../shared/replies.js";
-import { handleAdminInteraction } from "./admin.js";
 import { isModuleEnabled } from "./config.js";
+import { handleAdminInteraction } from "./generator-panel.js";
 import { stripPrefix, TempVcIds, TempVcPrefixes } from "./ids.js";
 import { showTextModal } from "./modals.js";
 import {
@@ -18,8 +17,9 @@ import {
   deleteTempVoiceChannel,
   findTempChannel,
   type ManagedChannel,
+  type OwnershipTransferOutcome,
   resolveGuildVoiceChannel,
-  updateTempRecord,
+  transferOwnership,
 } from "./panel.js";
 import { showCard } from "./reply.js";
 import type { TempVcInteraction } from "./types.js";
@@ -69,7 +69,7 @@ async function loadManaged(
   if (!record || record.guildId !== interaction.guildId) {
     await replyError(
       interaction,
-      "Not Managed",
+      "Not managed",
       "That channel is not a managed temporary voice channel.",
     );
     return null;
@@ -82,7 +82,7 @@ async function loadManaged(
   if (!channel) {
     await replyError(
       interaction,
-      "Channel Missing",
+      "Channel missing",
       "That voice channel no longer exists.",
     );
     return null;
@@ -100,7 +100,7 @@ async function assertOwnerOrManage(
   if (permissions?.has?.(PermissionFlagsBits.ManageChannels)) return true;
   await replyError(
     interaction,
-    "Not Allowed",
+    "Not allowed",
     "Only the channel owner or a member with **Manage Channels** can do that.",
   );
   return false;
@@ -117,6 +117,44 @@ async function refreshNotice(
   );
 }
 
+async function replyOwnershipFailure(
+  interaction: TempVcInteraction,
+  outcome: OwnershipTransferOutcome,
+  action: "claim" | "transfer",
+): Promise<void> {
+  if (outcome === "conflict") {
+    await replyError(
+      interaction,
+      "Ownership changed",
+      action === "claim"
+        ? "Someone else claimed this channel first."
+        : "The owner changed before the transfer completed. Try again.",
+    );
+    return;
+  }
+  if (outcome === "precondition") {
+    await replyError(
+      interaction,
+      "Not allowed",
+      "The channel state changed. The owner must be away and the new owner must be connected.",
+    );
+    return;
+  }
+  if (outcome === "busy") {
+    await replyError(
+      interaction,
+      "Try again",
+      "This channel is busy right now. Try again in a moment.",
+    );
+    return;
+  }
+  await replyError(
+    interaction,
+    action === "claim" ? "Claim failed" : "Transfer failed",
+    "Ownership changed, but the channel permissions could not be updated.",
+  );
+}
+
 async function runDiscordMutation(
   interaction: TempVcInteraction,
   action: () => Promise<unknown>,
@@ -126,7 +164,7 @@ async function runDiscordMutation(
     await action();
     return true;
   } catch {
-    await replyError(interaction, "Action Failed", failureMessage);
+    await replyError(interaction, "Action failed", failureMessage);
     return false;
   }
 }
@@ -149,7 +187,7 @@ async function applyLockState(
   await refreshNotice(
     interaction,
     managed,
-    locked ? "🔒 Channel locked." : "🔓 Channel unlocked.",
+    locked ? "Channel locked." : "Channel unlocked.",
   );
 }
 
@@ -171,7 +209,7 @@ async function applyHideState(
   await refreshNotice(
     interaction,
     managed,
-    hidden ? "🙈 Channel hidden." : "👁️ Channel visible.",
+    hidden ? "Channel hidden." : "Channel visible.",
   );
 }
 
@@ -182,7 +220,7 @@ async function openRenameModal(
 ): Promise<void> {
   await showTextModal(interaction, {
     customId: TempVcIds.modalRename(channelId),
-    title: "Rename Channel",
+    title: "Rename channel",
     label: "Channel name",
     maxLength: 100,
     value: current,
@@ -196,7 +234,7 @@ async function openLimitModal(
 ): Promise<void> {
   await showTextModal(interaction, {
     customId: TempVcIds.modalLimit(channelId),
-    title: "Set User Limit",
+    title: "Set user limit",
     label: "User limit (0 = unlimited)",
     maxLength: 2,
     value: String(current),
@@ -271,7 +309,7 @@ async function handleMemberPick(
 
   const targetId = interaction.values?.[0];
   if (!isSnowflake(targetId)) {
-    await replyError(interaction, "Invalid Member", "Choose a valid member.");
+    await replyError(interaction, "Invalid member", "Choose a valid member.");
     return;
   }
 
@@ -282,7 +320,7 @@ async function handleMemberPick(
   ) {
     await replyError(
       interaction,
-      "Not Allowed",
+      "Not allowed",
       action === "transfer"
         ? "That member already owns the channel."
         : "You cannot use that action on the channel owner.",
@@ -297,7 +335,7 @@ async function handleMemberPick(
     if (!target || target.voice.channelId !== channel.id) {
       await replyError(
         interaction,
-        "Not Connected",
+        "Not connected",
         action === "kick"
           ? "That member is not connected to this channel."
           : "The new owner must be connected to this channel.",
@@ -311,36 +349,26 @@ async function handleMemberPick(
         `Could not disconnect <@${targetId}>.`,
       );
       if (!ok) return;
-      await refreshNotice(interaction, managed, `👢 Kicked <@${targetId}>.`);
+      await refreshNotice(interaction, managed, `Kicked <@${targetId}>.`);
       return;
     }
-    const updated = await updateTempRecord(services, channel.id, {
-      ownerId: targetId,
-    });
-    if (!updated) {
-      await replyError(
+    const outcome = await transferOwnership(
+      services,
+      record.guildId,
+      channel.id,
+      record.ownerId,
+      targetId,
+      { requireTargetPresent: true },
+    );
+    if (outcome === "ok") {
+      await refreshNotice(
         interaction,
-        "Update Failed",
-        "Could not transfer ownership.",
+        { record: { ...record, ownerId: targetId }, channel },
+        `Ownership transferred to <@${targetId}>.`,
       );
       return;
     }
-    const previousOwner = record.ownerId;
-    record.ownerId = targetId;
-    const permsOk = await runDiscordMutation(
-      interaction,
-      async () => {
-        await grantOwner(channel, targetId);
-        await revokeOwner(channel, previousOwner);
-      },
-      "Ownership transferred, but channel permissions could not be updated.",
-    );
-    if (!permsOk) return;
-    await refreshNotice(
-      interaction,
-      managed,
-      `👑 Ownership transferred to <@${targetId}>.`,
-    );
+    await replyOwnershipFailure(interaction, outcome, "transfer");
     return;
   }
 
@@ -351,7 +379,7 @@ async function handleMemberPick(
       `Could not trust <@${targetId}>.`,
     );
     if (!ok) return;
-    await refreshNotice(interaction, managed, `✅ Trusted <@${targetId}>.`);
+    await refreshNotice(interaction, managed, `Trusted <@${targetId}>.`);
     return;
   }
 
@@ -362,7 +390,7 @@ async function handleMemberPick(
       `Could not untrust <@${targetId}>.`,
     );
     if (!ok) return;
-    await refreshNotice(interaction, managed, `❌ Untrusted <@${targetId}>.`);
+    await refreshNotice(interaction, managed, `Untrusted <@${targetId}>.`);
     return;
   }
 
@@ -382,7 +410,7 @@ async function handleMemberPick(
       );
       if (!disconnectOk) return;
     }
-    await refreshNotice(interaction, managed, `⛔ Blocked <@${targetId}>.`);
+    await refreshNotice(interaction, managed, `Blocked <@${targetId}>.`);
     return;
   }
 
@@ -393,36 +421,11 @@ async function handleMemberPick(
       `Could not unblock <@${targetId}>.`,
     );
     if (!ok) return;
-    await refreshNotice(interaction, managed, `♻️ Unblocked <@${targetId}>.`);
+    await refreshNotice(interaction, managed, `Unblocked <@${targetId}>.`);
     return;
   }
 
   await refreshNotice(interaction, managed, "That action is not available.");
-}
-
-async function grantOwner(
-  channel: VoiceChannel,
-  userId: string,
-): Promise<void> {
-  await channel.permissionOverwrites.edit(userId, {
-    ...TrustPermissions,
-    ManageChannels: true,
-    MoveMembers: true,
-    MuteMembers: true,
-    DeafenMembers: true,
-  });
-}
-
-async function revokeOwner(
-  channel: VoiceChannel,
-  userId: string,
-): Promise<void> {
-  await channel.permissionOverwrites.edit(userId, {
-    ManageChannels: false,
-    MoveMembers: false,
-    MuteMembers: false,
-    DeafenMembers: false,
-  });
 }
 
 async function handlePanelInteraction(
@@ -437,7 +440,7 @@ async function handlePanelInteraction(
     if (!managed.channel.members.has(interaction.user.id)) {
       await replyError(
         interaction,
-        "Join First",
+        "Join first",
         "You must be connected to the channel to claim it.",
       );
       return;
@@ -445,7 +448,7 @@ async function handlePanelInteraction(
     if (managed.record.ownerId === interaction.user.id) {
       await replyError(
         interaction,
-        "Already Owner",
+        "Already owner",
         "You already own this channel.",
       );
       return;
@@ -454,33 +457,31 @@ async function handlePanelInteraction(
     if (managed.channel.members.has(previousOwner)) {
       await replyError(
         interaction,
-        "Owner Present",
+        "Owner present",
         "The current owner is still connected. Ownership can only be claimed when they leave.",
       );
       return;
     }
-    const updated = await updateTempRecord(services, managed.channel.id, {
-      ownerId: interaction.user.id,
-    });
-    if (!updated) {
-      await replyError(
+    const outcome = await transferOwnership(
+      services,
+      managed.record.guildId,
+      managed.channel.id,
+      previousOwner,
+      interaction.user.id,
+      { requireOwnerAbsent: true, requireTargetPresent: true },
+    );
+    if (outcome === "ok") {
+      await refreshNotice(
         interaction,
-        "Claim Failed",
-        "Could not claim ownership.",
+        {
+          record: { ...managed.record, ownerId: interaction.user.id },
+          channel: managed.channel,
+        },
+        "You now own this channel.",
       );
       return;
     }
-    managed.record.ownerId = interaction.user.id;
-    const permsOk = await runDiscordMutation(
-      interaction,
-      async () => {
-        await grantOwner(managed.channel, interaction.user.id);
-        await revokeOwner(managed.channel, previousOwner);
-      },
-      "Ownership claimed, but channel permissions could not be updated.",
-    );
-    if (!permsOk) return;
-    await refreshNotice(interaction, managed, "👑 You now own this channel.");
+    await replyOwnershipFailure(interaction, outcome, "claim");
     return;
   }
 
@@ -543,7 +544,7 @@ async function handlePanelInteraction(
     if (!Number.isInteger(bitrate) || bitrate < 8000 || bitrate > maxBitrate) {
       await replyError(
         interaction,
-        "Invalid Bitrate",
+        "Invalid bitrate",
         `Choose a bitrate from 8000 to ${maxBitrate} bps.`,
       );
       return;
@@ -557,7 +558,7 @@ async function handlePanelInteraction(
     await refreshNotice(
       interaction,
       managed,
-      `🎚️ Bitrate set to ${bitrateLabel(bitrate)}.`,
+      `Bitrate set to ${bitrateLabel(bitrate)}.`,
     );
     return;
   }
@@ -566,7 +567,7 @@ async function handlePanelInteraction(
   if (refreshId) {
     const managed = await loadManaged(interaction, services, refreshId);
     if (!managed) return;
-    await refreshNotice(interaction, managed, "");
+    await refreshNotice(interaction, managed, undefined);
     return;
   }
 
@@ -584,13 +585,13 @@ async function handlePanelInteraction(
     if (deleted) {
       await replySuccess(
         interaction,
-        "Channel Deleted",
+        "Channel deleted",
         `Deleted **${name}**.`,
       );
     } else {
       await replyError(
         interaction,
-        "Delete Failed",
+        "Delete failed",
         "The channel could not be deleted.",
       );
     }
@@ -608,7 +609,7 @@ async function handlePanelInteraction(
     if (value.length === 0) {
       await replyError(
         interaction,
-        "Invalid Name",
+        "Invalid name",
         "The channel name cannot be empty.",
       );
       return;
@@ -622,7 +623,7 @@ async function handlePanelInteraction(
     await refreshNotice(
       interaction,
       managed,
-      `✏️ Renamed to **${value.slice(0, 100)}**.`,
+      `Renamed to **${value.slice(0, 100)}**.`,
     );
     return;
   }
@@ -639,7 +640,7 @@ async function handlePanelInteraction(
     if (!Number.isInteger(limit) || limit < 0 || limit > 99) {
       await replyError(
         interaction,
-        "Invalid Limit",
+        "Invalid limit",
         "Enter a number from 0 to 99.",
       );
       return;
@@ -653,7 +654,7 @@ async function handlePanelInteraction(
     await refreshNotice(
       interaction,
       managed,
-      `🔢 User limit set to ${limit === 0 ? "unlimited" : limit}.`,
+      `User limit set to ${limit === 0 ? "unlimited" : limit}.`,
     );
     return;
   }
@@ -684,7 +685,7 @@ async function handlePanelInteraction(
 
   await replyError(
     interaction,
-    "Control Expired",
+    "Control expired",
     "That control is no longer available. Run `/tempvc` for a fresh panel.",
   );
 }
@@ -704,7 +705,7 @@ export async function handleTempVcInteraction(
   if (!guildId) {
     await replyError(
       interaction,
-      "Server Only",
+      "Server only",
       "Temporary voice controls only work inside a server.",
     );
     return true;
@@ -712,7 +713,7 @@ export async function handleTempVcInteraction(
   if (!isModuleEnabled(services, guildId)) {
     await replyError(
       interaction,
-      "Module Disabled",
+      "Module disabled",
       "The tempvc module is disabled on this server.",
     );
     return true;
@@ -735,7 +736,7 @@ export async function handleTempVcInteraction(
     });
     await replyError(
       interaction,
-      "Something Went Wrong",
+      "Something went wrong",
       "That action could not be completed. Try again.",
     );
     return true;

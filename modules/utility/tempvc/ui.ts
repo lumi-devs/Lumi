@@ -1,11 +1,13 @@
 import {
+  type CardAccent,
   type CardReply,
+  type CardRow,
+  confirmCard,
   createActionButton,
   createStringSelectMenu,
   createUserSelectMenu,
-  formatStatusBadge,
   makeCard,
-  makeWarningCard,
+  makeInfoCard,
   row,
 } from "@lumi/ui";
 import { ButtonStyle } from "discord.js";
@@ -21,6 +23,7 @@ export interface ControlPanelState {
   locked: boolean;
   hidden: boolean;
   ownerPresent: boolean;
+  ownerAvatarUrl?: string | null;
 }
 
 export const limitLabel = (limit: number): string =>
@@ -42,79 +45,131 @@ const memberActionMeta: Record<
 > = {
   kick: {
     emoji: "👢",
-    title: "Kick Member",
+    title: "Kick member",
     placeholder: "Choose a connected member...",
-    body: "The selected member will be disconnected from this channel.",
+    body: "The selected member is disconnected from this channel.",
     footer: "Only members currently connected can be kicked",
   },
   trust: {
     emoji: "✅",
-    title: "Trust Member",
+    title: "Trust member",
     placeholder: "Choose a member to trust...",
-    body: "Trusted members can join, speak, and stream even while the channel is locked.",
+    body: "Trusted members can join, speak, and stream while the channel is locked.",
     footer: "Trust grants view, connect, speak, and stream access",
   },
   untrust: {
     emoji: "❌",
-    title: "Untrust Member",
+    title: "Untrust member",
     placeholder: "Choose a member to untrust...",
     body: "The selected member loses their explicit channel access.",
     footer: "Their access returns to the server defaults",
   },
   block: {
     emoji: "⛔",
-    title: "Block Member",
+    title: "Block member",
     placeholder: "Choose a member to block...",
     body: "The selected member is denied access and removed from the channel.",
     footer: "Blocked members cannot see or join this channel",
   },
   unblock: {
     emoji: "♻️",
-    title: "Unblock Member",
+    title: "Unblock member",
     placeholder: "Choose a member to unblock...",
     body: "The selected member regains the channel's default access.",
     footer: "Their explicit block is removed",
   },
   transfer: {
     emoji: "👑",
-    title: "Transfer Ownership",
+    title: "Transfer ownership",
     placeholder: "Choose the new owner...",
-    body: "The selected member becomes the owner and receives channel management.",
+    body: "The selected member becomes the owner and can manage the channel.",
     footer: "Only members currently connected can receive ownership",
   },
 };
+
+const panelActions = [
+  {
+    label: "Set limit",
+    value: "limit",
+    emoji: "🔢",
+    description: "Cap how many members can join",
+  },
+  {
+    label: "Set bitrate",
+    value: "bitrate",
+    emoji: "🎚️",
+    description: "Adjust audio quality for this channel",
+  },
+  {
+    label: "Kick member",
+    value: "kick",
+    emoji: "👢",
+    description: "Disconnect a member from the channel",
+  },
+  {
+    label: "Trust member",
+    value: "trust",
+    emoji: "✅",
+    description: "Grant a member access while locked",
+  },
+  {
+    label: "Untrust member",
+    value: "untrust",
+    emoji: "❌",
+    description: "Remove a member's explicit access",
+  },
+  {
+    label: "Block member",
+    value: "block",
+    emoji: "⛔",
+    description: "Deny a member access to the channel",
+  },
+  {
+    label: "Unblock member",
+    value: "unblock",
+    emoji: "♻️",
+    description: "Remove a member's block",
+  },
+  {
+    label: "Transfer ownership",
+    value: "transfer",
+    emoji: "👑",
+    description: "Give the channel to another member",
+  },
+  {
+    label: "Delete channel",
+    value: "delete",
+    emoji: "🗑️",
+    description: "Permanently delete this channel",
+  },
+] as const;
 
 /** Renders the main temporary voice channel control panel card. */
 export function controlPanelCard(
   state: ControlPanelState,
   notice?: string,
 ): CardReply {
-  const badgeList = [
-    formatStatusBadge(
-      state.locked ? "warning" : "success",
-      state.locked ? "LOCKED" : "UNLOCKED",
-    ),
-    formatStatusBadge(
-      state.hidden ? "disabled" : "active",
-      state.hidden ? "HIDDEN" : "VISIBLE",
-    ),
-  ];
-  if (!state.ownerPresent) {
-    badgeList.push(formatStatusBadge("warning", "OWNER AWAY"));
-  }
-  const badges = badgeList.join(" ");
+  const accent: CardAccent = state.hidden
+    ? "muted"
+    : state.locked
+      ? "warning"
+      : "info";
+  const access = `${state.locked ? "Locked" : "Open"} · ${state.hidden ? "hidden" : "visible"}`;
+  const rows: (string | CardRow)[] = [];
+  if (notice) rows.push(notice);
+  rows.push(
+    { label: "Members", value: `${state.memberCount} connected` },
+    { label: "Limit", value: limitLabel(state.userLimit) },
+    { label: "Bitrate", value: bitrateLabel(state.bitrate) },
+    {
+      label: "Access",
+      value: state.ownerPresent ? access : `${access} · owner away`,
+    },
+  );
 
-  const body = [
-    badges,
-    `**Channel** <#${state.channelId}> · **Owner** <@${state.ownerId}>`,
-    `**Members** ${state.memberCount} / ${limitLabel(state.userLimit)} · **Bitrate** ${bitrateLabel(state.bitrate)}`,
-  ];
-  if (notice) body.unshift(notice);
-
-  return makeCard(undefined, `🔊 ${state.channelName}`, body, {
-    subtitle: "Temporary voice control",
-    footer:
-      "Channel owners and members with Manage Channels can use these controls",
+  return makeCard(accent, `🔊 ${state.channelName}`, [{ rows }], {
+    subtitle: `Owned by <@${state.ownerId}>`,
+    thumbnailUrl: state.ownerAvatarUrl ?? undefined,
     separatorAboveActionRows: true,
     actionRows: [
       row(
@@ -137,12 +192,6 @@ export function controlPanelCard(
           style: ButtonStyle.Secondary,
         }),
         createActionButton({
-          customId: TempVcIds.limitBtn(state.channelId),
-          label: "Limit",
-          emoji: "🔢",
-          style: ButtonStyle.Secondary,
-        }),
-        createActionButton({
           customId: TempVcIds.claim(state.channelId),
           label: "Claim",
           emoji: "👑",
@@ -156,56 +205,7 @@ export function controlPanelCard(
         createStringSelectMenu({
           customId: TempVcIds.panel(state.channelId),
           placeholder: "More actions...",
-          options: [
-            {
-              label: "Set Bitrate",
-              value: "bitrate",
-              emoji: "🎚️",
-              description: "Adjust audio quality for this channel",
-            },
-            {
-              label: "Kick Member",
-              value: "kick",
-              emoji: "👢",
-              description: "Disconnect a member from the channel",
-            },
-            {
-              label: "Trust Member",
-              value: "trust",
-              emoji: "✅",
-              description: "Grant a member access while locked",
-            },
-            {
-              label: "Untrust Member",
-              value: "untrust",
-              emoji: "❌",
-              description: "Remove a member's explicit access",
-            },
-            {
-              label: "Block Member",
-              value: "block",
-              emoji: "⛔",
-              description: "Deny a member access to the channel",
-            },
-            {
-              label: "Unblock Member",
-              value: "unblock",
-              emoji: "♻️",
-              description: "Remove a member's block",
-            },
-            {
-              label: "Transfer Ownership",
-              value: "transfer",
-              emoji: "👑",
-              description: "Give the channel to another member",
-            },
-            {
-              label: "Delete Channel",
-              value: "delete",
-              emoji: "🗑️",
-              description: "Permanently delete this channel",
-            },
-          ],
+          options: panelActions,
         }),
       ),
     ],
@@ -223,13 +223,14 @@ export function bitrateCard(
   const filtered = BitratePresets.filter((b) => b <= maxBitrate);
   const presets =
     filtered.length > 0 ? filtered : [maxBitrate > 0 ? maxBitrate : 64000];
-  const body = [
-    notice ?? `Current bitrate: **${bitrateLabel(state.bitrate)}**`,
-    `Server maximum: **${bitrateLabel(maxBitrate)}**`,
-    `Channel: <#${state.channelId}>`,
-  ].filter(Boolean);
+  const rows: (string | CardRow)[] = [];
+  if (notice) rows.push(notice);
+  rows.push(
+    { label: "Current", value: bitrateLabel(state.bitrate) },
+    { label: "Server maximum", value: bitrateLabel(maxBitrate) },
+  );
 
-  return makeCard(undefined, "🎚️ Set Bitrate", body, {
+  return makeInfoCard("🎚️ Set bitrate", [{ rows }], {
     breadcrumbs: ["Temp VC", state.channelName, "Bitrate"],
     footer: "Higher bitrates improve audio quality for listeners",
     separatorAboveActionRows: true,
@@ -266,13 +267,11 @@ export function memberActionCard(
   notice?: string,
 ): CardReply {
   const meta = memberActionMeta[action];
-  const body = [
-    notice ?? `**${meta.title}**`,
-    meta.body,
-    `Channel: <#${state.channelId}>`,
-  ].filter(Boolean);
+  const rows: (string | CardRow)[] = [];
+  if (notice) rows.push(notice);
+  rows.push(meta.body, { label: "Channel", value: `<#${state.channelId}>` });
 
-  return makeCard(undefined, `${meta.emoji} ${meta.title}`, body, {
+  return makeInfoCard(`${meta.emoji} ${meta.title}`, [{ rows }], {
     breadcrumbs: ["Temp VC", state.channelName, meta.title],
     footer: meta.footer,
     separatorAboveActionRows: true,
@@ -297,31 +296,24 @@ export function memberActionCard(
 }
 
 export function deleteConfirmCard(state: ControlPanelState): CardReply {
-  return makeWarningCard(
-    "Delete Channel",
+  const connected =
+    state.memberCount === 1
+      ? "1 member is connected and will be disconnected."
+      : `${state.memberCount} members are connected and will be disconnected.`;
+  return confirmCard(
+    "Delete channel",
     [
-      `Delete **${state.channelName}** and disconnect everyone inside?`,
+      `You are about to delete **${state.channelName}**.`,
+      connected,
       "This cannot be undone.",
     ],
     {
-      breadcrumbs: ["Temp VC", state.channelName, "Delete"],
+      confirmId: TempVcIds.delete(state.channelId),
+      cancelId: TempVcIds.refresh(state.channelId),
+      confirmLabel: "Delete channel",
+      cancelLabel: "Cancel",
+      danger: true,
       footer: "Only the owner or a member with Manage Channels can delete",
-      separatorAboveActionRows: true,
-      actionRows: [
-        row(
-          createActionButton({
-            customId: TempVcIds.delete(state.channelId),
-            label: "Delete Channel",
-            emoji: "🗑️",
-            style: ButtonStyle.Danger,
-          }),
-          createActionButton({
-            customId: TempVcIds.refresh(state.channelId),
-            label: "Cancel",
-            style: ButtonStyle.Secondary,
-          }),
-        ),
-      ],
     },
   );
 }

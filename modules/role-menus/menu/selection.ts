@@ -16,6 +16,8 @@ export interface SelectionRequest {
   readonly requestedRoleIds: readonly string[];
 }
 
+export type SelectionMode = "toggle" | "replace";
+
 export type SelectionFailureCode =
   "max-selections" | "require-one" | "no-options";
 
@@ -44,15 +46,33 @@ function selectionLimit(rules: RoleMenuRules): number | null {
     : null;
 }
 
+function noOptionsFailure(): SelectionResult {
+  return {
+    ok: false,
+    code: "no-options",
+    message: "This role menu has no options.",
+  };
+}
+
+function limitFailure(limit: number): SelectionResult {
+  return {
+    ok: false,
+    code: "max-selections",
+    message: `This role menu allows at most ${limit} selection${limit === 1 ? "" : "s"}.`,
+  };
+}
+
+function requireOneFailure(): SelectionResult {
+  return {
+    ok: false,
+    code: "require-one",
+    message: "You must keep at least one role from this menu.",
+  };
+}
+
 export function planSelection(input: SelectionRequest): SelectionResult {
   const options = new Set(input.rules.optionRoleIds);
-  if (options.size === 0) {
-    return {
-      ok: false,
-      code: "no-options",
-      message: "This role menu has no options.",
-    };
-  }
+  if (options.size === 0) return noOptionsFailure();
 
   const current = new Set(
     unique(input.currentRoleIds).filter((roleId) => options.has(roleId)),
@@ -86,20 +106,12 @@ export function planSelection(input: SelectionRequest): SelectionResult {
 
     const limit = selectionLimit(input.rules);
     if (limit !== null && selected.size > limit) {
-      return {
-        ok: false,
-        code: "max-selections",
-        message: `This role menu allows at most ${limit} selection${limit === 1 ? "" : "s"}.`,
-      };
+      return limitFailure(limit);
     }
   }
 
   if (input.rules.requireOne && selected.size === 0) {
-    return {
-      ok: false,
-      code: "require-one",
-      message: "You must keep at least one role from this menu.",
-    };
+    return requireOneFailure();
   }
 
   const addRoleIds = [...selected].filter((roleId) => !current.has(roleId));
@@ -114,39 +126,30 @@ export function planSelection(input: SelectionRequest): SelectionResult {
   };
 }
 
-export function planForcedRemoval(
-  rules: RoleMenuRules,
-  currentRoleIds: readonly string[],
-  roleId: string,
-): SelectionResult {
-  const options = new Set(rules.optionRoleIds);
-  const current = new Set(currentRoleIds.filter((id) => options.has(id)));
-  if (!current.has(roleId)) {
-    return {
-      ok: true,
-      addRoleIds: [],
-      removeRoleIds: [],
-      selectedRoleIds: [...current],
-      changed: false,
-    };
-  }
+export function planReplace(input: SelectionRequest): SelectionResult {
+  const options = new Set(input.rules.optionRoleIds);
+  if (options.size === 0) return noOptionsFailure();
 
-  const selected = new Set(current);
-  selected.delete(roleId);
-  if (rules.requireOne && selected.size === 0) {
-    return {
-      ok: false,
-      code: "require-one",
-      message: "You must keep at least one role from this menu.",
-    };
-  }
+  const current = new Set(
+    unique(input.currentRoleIds).filter((roleId) => options.has(roleId)),
+  );
+  const selected = new Set(
+    unique(input.requestedRoleIds).filter((roleId) => options.has(roleId)),
+  );
+
+  const limit = selectionLimit(input.rules);
+  if (limit !== null && selected.size > limit) return limitFailure(limit);
+  if (input.rules.requireOne && selected.size === 0) return requireOneFailure();
+
+  const addRoleIds = [...selected].filter((roleId) => !current.has(roleId));
+  const removeRoleIds = [...current].filter((roleId) => !selected.has(roleId));
 
   return {
     ok: true,
-    addRoleIds: [],
-    removeRoleIds: [roleId],
+    addRoleIds,
+    removeRoleIds,
     selectedRoleIds: [...selected],
-    changed: true,
+    changed: addRoleIds.length > 0 || removeRoleIds.length > 0,
   };
 }
 

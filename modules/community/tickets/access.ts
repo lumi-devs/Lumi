@@ -1,9 +1,13 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import {
-  type APIInteractionGuildMember,
-  type Guild,
-  type GuildMember,
-  PermissionFlagsBits,
+  hasPermitAccess,
+  type PermitPermissionSet,
+  roleIdsFrom,
+} from "@lumi/permits";
+import type {
+  APIInteractionGuildMember,
+  Guild,
+  GuildMember,
 } from "discord.js";
 import type { TicketsConfig } from "./config.js";
 
@@ -15,7 +19,7 @@ export interface AccessContext {
   userId: string;
   roleIds: string[];
   channelId?: string | null;
-  permissions?: readonly string[] | null;
+  memberPermissions?: PermitPermissionSet | null;
 }
 
 export interface TicketAccess {
@@ -23,44 +27,74 @@ export interface TicketAccess {
   isAdmin: boolean;
 }
 
-export function roleIdsOf(member: AnyMember): string[] {
-  if (!member) return [];
-  const roles: unknown = member.roles;
-  if (Array.isArray(roles)) {
-    return roles.filter((role): role is string => typeof role === "string");
+/** Upper bound on staff users added as members of one ticket thread. */
+export const MaxThreadStaffMembers = 25;
+
+const MemberScanPageSize = 100;
+const MemberScanPages = 3;
+
+/**
+ * Resolves the members of the configured staff roles so they can be added to a
+ * private ticket thread. Bounded to `limit` users: the role cache is consulted
+ * first, then a capped guild member scan for cold caches.
+ */
+export async function resolveStaffThreadMemberIds(
+  guild: Guild,
+  roleIds: readonly string[],
+  limit = MaxThreadStaffMembers,
+): Promise<string[]> {
+  const wanted = new Set(roleIds);
+  if (wanted.size === 0 || limit <= 0) return [];
+
+  const ids = new Set<string>();
+  const addMembers = (members: Iterable<GuildMember>) => {
+    for (const member of members) {
+      if (ids.size >= limit) return;
+      if (member.user.bot) continue;
+      if (!member.roles.cache.some((role) => wanted.has(role.id))) continue;
+      ids.add(member.id);
+    }
+  };
+
+  for (const roleId of wanted) {
+    if (ids.size >= limit) break;
+    const role =
+      guild.roles.cache.get(roleId) ??
+      (await guild.roles.fetch(roleId).catch(() => null));
+    if (!role) continue;
+    addMembers(role.members.values());
   }
-  const cache = (roles as { cache?: Map<string, unknown> } | undefined)?.cache;
-  return cache ? [...cache.keys()] : [];
+  if (ids.size > 0) return [...ids].slice(0, limit);
+
+  // Cold member cache: scan a bounded number of guild member pages instead of
+  // fetching the whole roster.
+  let after: string | undefined;
+  for (let page = 0; page < MemberScanPages && ids.size < limit; page += 1) {
+    const batch = await guild.members
+      .fetch({
+        limit: MemberScanPageSize,
+        ...(after ? { after } : {}),
+      })
+      .catch(() => null);
+    if (!batch || batch.size === 0) break;
+    const members = [...batch.values()];
+    addMembers(members);
+    after = members[members.length - 1]?.id;
+    if (!after || members.length < MemberScanPageSize) break;
+  }
+  return [...ids].slice(0, limit);
 }
 
-async function hasPermit(
-  services: ModuleServices,
-  context: AccessContext,
-  node: string,
-): Promise<boolean> {
-  try {
-    const result = await services.permits.explainPermit(
-      {
-        guildId: context.guildId,
-        userId: context.userId,
-        roleIds: context.roleIds,
-        ...(context.channelId ? { channelId: context.channelId } : {}),
-        ...(context.guildOwnerId ? { guildOwnerId: context.guildOwnerId } : {}),
-        permitNode: node,
-      },
-      services.client,
-    );
-    return result?.allowed === true;
-  } catch (error) {
-    services.observability?.logger?.warn?.("tickets permit check failed", {
-      guildId: context.guildId,
-      userId: context.userId,
-      node,
-      error,
-    });
-    return false;
-  }
+export function roleIdsOf(member: AnyMember): string[] {
+  return roleIdsFrom(member as GuildMember | null | undefined, "");
 }
+
+function permissionSet(value: unknown): PermitPermissionSet | null {
+  return value && typeof value === "object" && "has" in value
+    ? (value as PermitPermissionSet)
+    : null;
+}
+
 
 export function accessContextFromInteraction(interaction: {
   guildId?: string | null;
@@ -68,50 +102,38 @@ export function accessContextFromInteraction(interaction: {
   user: { id: string };
   member?: AnyMember;
   channelId?: string | null;
-  memberPermissions?: { has(permission: bigint): boolean } | null;
+  memberPermissions?: PermitPermissionSet | null;
 }): AccessContext | null {
   if (!interaction.guildId) return null;
   const member = interaction.member as AnyMember;
-  const permissionNames: string[] = [];
-  const permissions = interaction.memberPermissions ?? member?.permissions;
-  if (permissions && typeof permissions !== "string") {
-    if (permissions.has(PermissionFlagsBits.Administrator)) {
-      permissionNames.push("Administrator");
-    }
-    if (permissions.has(PermissionFlagsBits.ManageGuild)) {
-      permissionNames.push("ManageGuild");
-    }
-  }
   return {
     guildId: interaction.guildId,
     guildOwnerId: interaction.guild?.ownerId ?? null,
     userId: interaction.user.id,
     roleIds: roleIdsOf(member),
     channelId: interaction.channelId ?? null,
-    permissions: permissionNames,
+    memberPermissions: permissionSet(
+      interaction.memberPermissions ?? member?.permissions,
+    ),
   };
-}
-
-function hasPermission(ctx: AccessContext, permission: string): boolean {
-  return ctx.permissions?.includes(permission) === true;
-}
-
-function isOwner(ctx: AccessContext): boolean {
-  return Boolean(ctx.guildOwnerId && ctx.guildOwnerId === ctx.userId);
 }
 
 export async function isTicketAdmin(
   services: ModuleServices,
   context: AccessContext,
 ): Promise<boolean> {
-  if (isOwner(context)) return true;
-  if (
-    hasPermission(context, "Administrator") ||
-    hasPermission(context, "ManageGuild")
-  ) {
-    return true;
-  }
-  return hasPermit(services, context, "tickets.admin");
+  return hasPermitAccess(
+    services,
+    {
+      guildId: context.guildId,
+      userId: context.userId,
+      roleIds: context.roleIds,
+      channelId: context.channelId ?? null,
+      guildOwnerId: context.guildOwnerId ?? null,
+    },
+    "tickets.admin",
+    { memberPermissions: context.memberPermissions ?? null },
+  );
 }
 
 export async function isTicketStaff(
@@ -124,7 +146,18 @@ export async function isTicketStaff(
   const roleSet = new Set(context.roleIds);
   if (config.staffRoleIds.some((roleId) => roleSet.has(roleId))) return true;
   if (categoryStaffRoleIds.some((roleId) => roleSet.has(roleId))) return true;
-  return hasPermit(services, context, "tickets.manage");
+  return hasPermitAccess(
+    services,
+    {
+      guildId: context.guildId,
+      userId: context.userId,
+      roleIds: context.roleIds,
+      channelId: context.channelId ?? null,
+      guildOwnerId: context.guildOwnerId ?? null,
+    },
+    "tickets.manage",
+    { memberPermissions: context.memberPermissions ?? null },
+  );
 }
 
 export async function ticketAccess(

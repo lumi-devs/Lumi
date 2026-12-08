@@ -1,5 +1,10 @@
-import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  type ListenerDefinition,
+  type ModuleServices,
+  mapWithConcurrency,
+} from "@lumi/module-kit";
 import type { GuildMember, Message, VoiceState } from "discord.js";
+import { createDeltaSink, type DeltaSink } from "../../shared/delta-sink.js";
 import {
   getStatsConfig,
   isIgnoredChannel,
@@ -9,14 +14,37 @@ import {
 import { MessageBucketMinutes, StatsModuleName } from "./constants.js";
 import { bucketStart, splitMinutesBetween } from "./ranges.js";
 
+interface CounterDelta {
+  guildId: string;
+  channelId: string;
+  userId: string;
+  bucketStart: number;
+  amount: number;
+}
+
+interface StatsCounterSinks {
+  messages: DeltaSink<CounterDelta>;
+  voice: DeltaSink<CounterDelta>;
+}
+
 interface VoiceSession {
   guildId: string;
   channelId: string;
   userId: string;
   startedAt: number;
+  lastEnabledAt: number;
+}
+
+export interface VoiceFlushOptions {
+  guildId?: string;
+  userId?: string;
+  close?: boolean;
 }
 
 const voiceSessions = new Map<string, VoiceSession>();
+let counterSinks: StatsCounterSinks | null = null;
+
+const VoiceFlushConcurrency = 8;
 
 function sessionKey(guildId: string, userId: string): string {
   return `${guildId}:${userId}`;
@@ -29,27 +57,92 @@ function canTrackMember(
   return Boolean(member && !isIgnoredMember(config, member));
 }
 
-async function closeVoiceSession(
+function createCounterSink(
+  services: ModuleServices,
+  apply: (entries: readonly CounterDelta[]) => Promise<void>,
+): DeltaSink<CounterDelta> {
+  return createDeltaSink<CounterDelta>({
+    label: "stats",
+    keyOf: (entry) =>
+      `${entry.guildId}\0${entry.channelId}\0${entry.userId}\0${entry.bucketStart}`,
+    merge: (current, next) => ({
+      ...current,
+      amount: current.amount + next.amount,
+    }),
+    apply,
+    logger: services.observability.logger,
+  });
+}
+
+function sinks(services: ModuleServices): StatsCounterSinks {
+  counterSinks ??= {
+    messages: createCounterSink(services, (entries) =>
+      services.db.stats.addMessageCounts(
+        entries.map((entry) => ({
+          guildId: entry.guildId,
+          channelId: entry.channelId,
+          userId: entry.userId,
+          bucketStart: new Date(entry.bucketStart),
+          count: entry.amount,
+        })),
+      ),
+    ),
+    voice: createCounterSink(services, (entries) =>
+      services.db.stats.addVoiceSeconds(
+        entries.map((entry) => ({
+          guildId: entry.guildId,
+          channelId: entry.channelId,
+          userId: entry.userId,
+          bucketStart: new Date(entry.bucketStart),
+          seconds: entry.amount,
+        })),
+      ),
+    ),
+  };
+  return counterSinks;
+}
+
+function writeSessionSlice(
+  services: ModuleServices,
+  session: VoiceSession,
+  fromMs: number,
+  toMs: number,
+): void {
+  for (const slice of splitMinutesBetween(fromMs, toMs)) {
+    sinks(services).voice.add({
+      guildId: session.guildId,
+      channelId: session.channelId,
+      userId: session.userId,
+      bucketStart: slice.bucketStart.getTime(),
+      amount: slice.seconds,
+    });
+  }
+}
+
+function closeVoiceSession(
   services: ModuleServices,
   key: string,
   session: VoiceSession,
-  now: number,
-): Promise<void> {
+  untilMs: number,
+): void {
   voiceSessions.delete(key);
-  const slices = splitMinutesBetween(session.startedAt, now);
-  if (slices.length === 0) return;
-
-  await Promise.all(
-    slices.map((slice) =>
-      services.helpers.stats.upsertVoiceBucket(
-        session.guildId,
-        session.channelId,
-        session.userId,
-        slice.bucketStart,
-        slice.seconds,
-      ),
-    ),
+  writeSessionSlice(
+    services,
+    session,
+    session.startedAt,
+    Math.max(session.startedAt, untilMs),
   );
+}
+
+function advanceVoiceSession(
+  services: ModuleServices,
+  session: VoiceSession,
+  nowMs: number,
+): void {
+  if (nowMs <= session.startedAt) return;
+  writeSessionSlice(services, session, session.startedAt, nowMs);
+  session.startedAt = nowMs;
+  session.lastEnabledAt = nowMs;
 }
 
 export async function handleVoiceStateUpdate(
@@ -60,15 +153,20 @@ export async function handleVoiceStateUpdate(
 ): Promise<void> {
   const guild = newState.guild ?? oldState.guild;
   if (!guild) return;
-  if (!services.modules.isEnabled(guild.id, StatsModuleName)) return;
-
   const member = newState.member ?? oldState.member;
   if (!member || member.user.bot) return;
 
-  const config = await getStatsConfig(services, guild.id);
   const key = sessionKey(guild.id, member.id);
   const existing = voiceSessions.get(key);
 
+  if (!services.modules.isEnabled(guild.id, StatsModuleName)) {
+    if (existing) {
+      closeVoiceSession(services, key, existing, existing.lastEnabledAt);
+    }
+    return;
+  }
+
+  const config = await getStatsConfig(services, guild.id);
   const newChannelId = newState.channelId;
   const shouldTrackNew =
     canTrackMember(config, member) &&
@@ -76,10 +174,9 @@ export async function handleVoiceStateUpdate(
     !isIgnoredChannel(config, newChannelId);
 
   if (existing) {
+    existing.lastEnabledAt = now;
     const continues = shouldTrackNew && existing.channelId === newChannelId;
-    if (!continues) {
-      await closeVoiceSession(services, key, existing, now);
-    }
+    if (!continues) closeVoiceSession(services, key, existing, now);
   }
 
   if (shouldTrackNew && newChannelId) {
@@ -90,6 +187,7 @@ export async function handleVoiceStateUpdate(
         channelId: newChannelId,
         userId: member.id,
         startedAt: now,
+        lastEnabledAt: now,
       });
     }
   }
@@ -98,22 +196,58 @@ export async function handleVoiceStateUpdate(
 export async function flushVoiceSessions(
   services: ModuleServices,
   now: number = Date.now(),
-  guildId?: string,
-  userId?: string,
+  options: VoiceFlushOptions = {},
 ): Promise<void> {
-  const keys = Array.from(voiceSessions.keys()).filter((key) => {
-    const session = voiceSessions.get(key);
-    if (!session) return false;
-    if (guildId && session.guildId !== guildId) return false;
-    if (userId && session.userId !== userId) return false;
-    return true;
-  });
-
-  for (const key of keys) {
-    const session = voiceSessions.get(key);
-    if (!session) continue;
-    await closeVoiceSession(services, key, session, now);
+  const keys: string[] = [];
+  for (const [key, session] of voiceSessions) {
+    if (options.guildId && session.guildId !== options.guildId) continue;
+    if (options.userId && session.userId !== options.userId) continue;
+    keys.push(key);
   }
+
+  await mapWithConcurrency(keys, VoiceFlushConcurrency, async (key) => {
+    const session = voiceSessions.get(key);
+    if (!session) return;
+
+    if (options.close) {
+      closeVoiceSession(services, key, session, now);
+      return;
+    }
+    if (!services.modules.isEnabled(session.guildId, StatsModuleName)) {
+      closeVoiceSession(services, key, session, session.lastEnabledAt);
+      return;
+    }
+    advanceVoiceSession(services, session, now);
+  });
+}
+
+export async function flushStatsCounters(): Promise<void> {
+  if (!counterSinks) return;
+  await Promise.all([
+    counterSinks.messages.flush(),
+    counterSinks.voice.flush(),
+  ]);
+}
+
+export function discardPendingCounters(guildId: string, userId: string): number {
+  if (!counterSinks) return 0;
+  const matches = (entry: CounterDelta) =>
+    entry.guildId === guildId && entry.userId === userId;
+  return (
+    counterSinks.messages.discard(matches) +
+    counterSinks.voice.discard(matches)
+  );
+}
+
+export async function shutdownStatsTracking(
+  services: ModuleServices,
+  now: number = Date.now(),
+): Promise<void> {
+  await flushVoiceSessions(services, now, { close: true });
+  const current = counterSinks;
+  counterSinks = null;
+  if (!current) return;
+  await Promise.all([current.messages.stop(), current.voice.stop()]);
 }
 
 async function recordEvent(
@@ -123,7 +257,7 @@ async function recordEvent(
   userId?: string,
   metadata?: unknown,
 ): Promise<void> {
-  await services.helpers.stats.createEvent(guildId, type, userId, metadata);
+  await services.db.stats.createEvent(guildId, type, userId, metadata);
 }
 
 const messageListener: ListenerDefinition = {
@@ -136,13 +270,13 @@ const messageListener: ListenerDefinition = {
     if (isIgnoredChannel(config, message.channelId)) return;
     if (message.member && isIgnoredMember(config, message.member)) return;
 
-    const bucket = bucketStart(new Date(), MessageBucketMinutes);
-    await services.helpers.stats.upsertMessageBucket(
-      message.guildId,
-      message.channelId,
-      message.author.id,
-      bucket,
-    );
+    sinks(services).messages.add({
+      guildId: message.guildId,
+      channelId: message.channelId,
+      userId: message.author.id,
+      bucketStart: bucketStart(new Date(), MessageBucketMinutes).getTime(),
+      amount: 1,
+    });
   },
 };
 
@@ -169,7 +303,11 @@ const memberRemoveListener: ListenerDefinition = {
   event: "guildMemberRemove",
   async handler(member: GuildMember, services: ModuleServices) {
     if (!services.modules.isEnabled(member.guild.id, StatsModuleName)) return;
-    await flushVoiceSessions(services, Date.now(), member.guild.id, member.id);
+    await flushVoiceSessions(services, Date.now(), {
+      guildId: member.guild.id,
+      userId: member.id,
+      close: true,
+    });
     await recordEvent(services, member.guild.id, "leave", member.id);
   },
 };
@@ -197,10 +335,19 @@ const memberUpdateListener: ListenerDefinition = {
   },
 };
 
+const shardDisconnectListener: ListenerDefinition = {
+  event: "shardDisconnect",
+  async handler(_event: unknown, _shardId: unknown, services: ModuleServices) {
+    await flushVoiceSessions(services);
+    await flushStatsCounters();
+  },
+};
+
 export const statsListeners: ListenerDefinition[] = [
   messageListener,
   voiceListener,
   memberAddListener,
   memberRemoveListener,
   memberUpdateListener,
+  shardDisconnectListener,
 ];

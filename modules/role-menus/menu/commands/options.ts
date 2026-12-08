@@ -11,6 +11,7 @@ import {
 } from "../../../shared/roles.js";
 import type { RoleMenusConfig } from "../config.js";
 import { type GroupRecord, invalidateGroupCache } from "../service.js";
+import { commandPrefix } from "./shared.js";
 
 export async function addOption(
   interaction: ChatInputCommandInteraction,
@@ -22,7 +23,7 @@ export async function addOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Option Limit Reached",
+          "Option limit reached",
           `This server allows at most ${config.maxOptionsPerGroup} options per group.`,
         ),
       ),
@@ -35,7 +36,7 @@ export async function addOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Invalid Role",
+          "That role cannot be an option",
           "The @everyone role cannot be a menu option.",
         ),
       ),
@@ -46,7 +47,7 @@ export async function addOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Managed Role",
+          "Managed role",
           "Integration-managed roles cannot be assigned by role menus.",
         ),
       ),
@@ -67,7 +68,7 @@ export async function addOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Role Too High",
+          "Role too high",
           "That role is above or equal to my highest role.",
         ),
       ),
@@ -82,7 +83,7 @@ export async function addOption(
   const actorDecision = canActorManageGuildRole(guild, actor, role);
   if (!actorDecision.allowed) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Role Too High", actorDecision.reason)),
+      ephemeralCard(makeErrorCard("Role too high", actorDecision.reason)),
     );
     return;
   }
@@ -90,7 +91,7 @@ export async function addOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Missing Permissions",
+          "Missing permissions",
           "I need the **Manage Roles** permission to assign menu roles.",
         ),
       ),
@@ -103,7 +104,7 @@ export async function addOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Already Added",
+          "Already added",
           `That role is already an option in **${group.name}**.`,
         ),
       ),
@@ -121,7 +122,7 @@ export async function addOption(
       -1,
     ) + 1;
 
-  await services.helpers.roleMenus.createOption({
+  await services.db.roleMenus.createOption({
     groupId: group.id,
     roleId: role.id,
     label: label.slice(0, 80),
@@ -131,11 +132,20 @@ export async function addOption(
   });
   await invalidateGroupCache(services, group.guildId, group.id);
 
+  const prefix = await commandPrefix(interaction, services, group.guildId);
   await interaction.reply(
     ephemeralCard(
       makeSuccessCard(`🎭 ${group.name}`, [
-        `Added ${role} as **${label}**.`,
-        "Run `/rolemenu refresh` to update posted menus.",
+        {
+          label: "Role",
+          value: `<@&${role.id}>`,
+        },
+        { label: "Button label", value: label },
+        { label: "Options now", value: `${group.options.length + 1}` },
+        {
+          label: "Next",
+          value: `Run ${prefix}role-menu refresh to update posted menus.`,
+        },
       ]),
     ),
   );
@@ -152,7 +162,7 @@ export async function removeOption(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Not Found",
+          "Not found",
           `That role is not an option in **${group.name}**.`,
         ),
       ),
@@ -160,17 +170,29 @@ export async function removeOption(
     return;
   }
 
-  await services.helpers.roleMenus.deleteOption(option.id);
+  await services.db.roleMenus.deleteOption(option.id);
   await invalidateGroupCache(services, group.guildId, group.id);
-  await services.helpers.roleMenus
+  await services.db.roleMenus
     .deleteTempRolesForRole(group.guildId, option.roleId)
     .catch(() => undefined);
 
+  const prefix = await commandPrefix(interaction, services, group.guildId);
   await interaction.reply(
     ephemeralCard(
       makeSuccessCard(`🎭 ${group.name}`, [
-        `Removed ${role} from the menu.`,
-        "Run `/rolemenu refresh` to update posted menus.",
+        { label: "Removed", value: `<@&${role.id}>` },
+        {
+          label: "Options now",
+          value: `${Math.max(0, group.options.length - 1)}`,
+        },
+        {
+          label: "Temporary roles",
+          value: "Holders of this role are cleared on the next sweep.",
+        },
+        {
+          label: "Next",
+          value: `Run ${prefix}role-menu refresh to update posted menus.`,
+        },
       ]),
     ),
   );

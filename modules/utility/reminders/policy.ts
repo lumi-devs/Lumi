@@ -1,9 +1,13 @@
+import { isValidCron, nextCronOccurrence } from "@lumi/cron";
+
 export const TerminalStatuses = ["delivered", "cancelled", "failed"] as const;
 
 export const MaxDeliveryAttempts = 3;
 export const RetryBaseDelayMs = 5 * 60 * 1_000;
 export const MaxRetryDelayMs = 60 * 60 * 1_000;
 export const StaleClaimMs = 15 * 60 * 1_000;
+export const DefaultRetentionDays = 30;
+export const CronLookaheadDays = 366;
 
 export interface ReminderTiming {
   readonly id: string;
@@ -96,6 +100,11 @@ export function canCreateReminder(
   return activeCount < maxPerUser;
 }
 
+export function isSchedulableCron(cron: string, from: Date): boolean {
+  if (!isValidCron(cron)) return false;
+  return nextCronOccurrence(cron, from, CronLookaheadDays) !== null;
+}
+
 export function retentionCutoff(now: Date, retentionDays: number): Date {
   const days = Math.max(1, Math.floor(retentionDays));
   return new Date(now.getTime() - days * 86_400_000);
@@ -103,7 +112,7 @@ export function retentionCutoff(now: Date, retentionDays: number): Date {
 
 export function buildRetentionWhere(
   now: Date,
-  retentionDays: number,
+  retentionDays = DefaultRetentionDays,
   guildId?: string,
 ): RetentionWhere {
   const cutoff = retentionCutoff(now, retentionDays);

@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, TTL } from "@lumi/module-kit";
 import {
   type TempVcConfig,
   TempVcConfigSchema,
@@ -7,7 +7,6 @@ import {
 
 export const TempVcModuleName = "tempvc";
 
-const ConfigCacheTtlMs = 15_000;
 const ConfigCacheMaxEntries = 2_000;
 
 export interface CachedTempVcConfig {
@@ -38,7 +37,7 @@ function setCachedConfig(guildId: string, value: CachedTempVcConfig): void {
   configCache.delete(guildId);
   configCache.set(guildId, {
     value,
-    expiresAtMs: Date.now() + ConfigCacheTtlMs,
+    expiresAtMs: Date.now() + TTL.moduleConfig,
   });
 }
 

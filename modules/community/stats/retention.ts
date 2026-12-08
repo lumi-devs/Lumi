@@ -3,7 +3,7 @@ import { RetentionDays } from "./constants.js";
 import { retentionCutoff } from "./ranges.js";
 
 interface RetentionServices {
-  helpers: Pick<ModuleServices["helpers"], "stats">;
+  db: Pick<ModuleServices["db"], "stats">;
 }
 
 export interface RetentionResult {
@@ -18,5 +18,5 @@ export async function purgeOldStats(
   now: number = Date.now(),
 ): Promise<RetentionResult> {
   const cutoff = retentionCutoff(now, RetentionDays);
-  return services.helpers.stats.purgeBefore(cutoff);
+  return services.db.stats.purgeBefore(cutoff);
 }

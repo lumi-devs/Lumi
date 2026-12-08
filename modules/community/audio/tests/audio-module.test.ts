@@ -1,4 +1,3 @@
-import { AudioQueue, type AudioQueueStats, FilterPresets } from "@lumi/audio";
 import { describe, expect, it } from "vitest";
 import {
   audioCommands,
@@ -14,6 +13,9 @@ import {
 } from "../commands.js";
 import { DefaultAudioConfig } from "../config.js";
 import { isLavalinkAvailable } from "../lavalink.js";
+import { FilterPresets } from "../lib/filters.js";
+import { AudioQueue } from "../lib/queue.js";
+import type { AudioQueueStats } from "../lib/types.js";
 import { fetchLyrics } from "../lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "../permissions.js";
 import {
@@ -305,7 +307,7 @@ describe("Audio Commands", () => {
 
     expect(jsonOff).toContain('"custom_id":"audio:autoplay","style":2');
     expect(jsonOn).toContain('"custom_id":"audio:autoplay","style":3');
-    expect(jsonOn).toContain("Autoplay: ON");
+    expect(jsonOn).toContain("Autoplay on");
     expect(jsonOff).toContain("audio:autoplay");
   });
 

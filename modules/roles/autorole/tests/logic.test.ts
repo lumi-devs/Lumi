@@ -3,15 +3,15 @@ import {
   type AutoroleFilterSettings,
   choosePendingAssignAt,
   evaluateAutoroleCandidate,
-  isPendingDue,
   mergePendingRoleIds,
+  nextRetryAt,
   resolveAssignAt,
-  selectDuePending,
+  retryDelayMs,
   selectRolesToAssign,
+  shouldDropPending,
 } from "../logic.js";
 
 const base: AutoroleFilterSettings = {
-  enabled: true,
   paused: false,
   roleIds: ["role-a"],
   minAccountAgeHours: 0,
@@ -124,17 +124,13 @@ describe("autorole filters", () => {
     ).toBe(true);
   });
 
-  it("rejects disabled, paused, and unconfigured states", () => {
+  it("rejects paused and unconfigured states", () => {
     const candidate = {
       isBot: false,
       accountAgeMs: 30 * dayMs,
       roleIds: [],
       isJoin: true,
     };
-    expect(
-      evaluateAutoroleCandidate(candidate, { ...base, enabled: false })
-        .eligible,
-    ).toBe(false);
     expect(
       evaluateAutoroleCandidate(candidate, { ...base, paused: true }).eligible,
     ).toBe(false);
@@ -151,18 +147,15 @@ describe("autorole delay and pending selection", () => {
     expect(resolveAssignAt(1_000, -5).getTime()).toBe(1_000);
   });
 
-  it("selects only pending rows whose assignment time has arrived", () => {
-    const rows = [
-      { id: "a", assignAt: new Date(1_000) },
-      { id: "b", assignAt: new Date(5_000) },
-      { id: "c", assignAt: "1970-01-01T00:00:00.500Z" },
-    ];
-    expect(isPendingDue(rows[0]!.assignAt, 2_000)).toBe(true);
-    expect(isPendingDue(rows[1]!.assignAt, 2_000)).toBe(false);
-    expect(selectDuePending(rows, 2_000).map((row) => row.id)).toEqual([
-      "a",
-      "c",
-    ]);
+  it("backs off exponentially and drops the row after five failures", () => {
+    expect(retryDelayMs(1)).toBe(60_000);
+    expect(retryDelayMs(2)).toBe(300_000);
+    expect(retryDelayMs(3)).toBe(3_600_000);
+    expect(retryDelayMs(4)).toBe(86_400_000);
+    expect(retryDelayMs(9)).toBe(86_400_000);
+    expect(nextRetryAt(1_000, 2).getTime()).toBe(301_000);
+    expect(shouldDropPending(4)).toBe(false);
+    expect(shouldDropPending(5)).toBe(true);
   });
 
   it("merges queued roles and keeps the earliest assignment time", () => {

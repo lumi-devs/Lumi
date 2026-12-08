@@ -1,162 +1,166 @@
 import {
   type CommandDefinition,
+  type Disposer,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
   type TaskDefinition,
 } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
-  cardCreateOptions,
+  confirmCard,
   ephemeralCard,
+  formatTimestamp,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
+  makeWarningCard,
+  settingsCard,
 } from "@lumi/ui";
-import {
-  AuditLogEvent,
-  type Guild,
-  type GuildAuditLogsEntry,
-  SlashCommandBuilder,
-} from "discord.js";
+import { type ButtonInteraction, type Guild, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
 import { requireGuild } from "../../shared/guards.js";
 import {
   deleteStored,
   getStoredJson,
-  incrementWindow,
+  LockdownCapability,
+  type LockdownCapabilityApi,
+  notifyGuildOwner,
   readModuleConfig,
   securityCard,
   securityKey,
   sendSecurityLog,
   setStoredJson,
 } from "../../shared/security.js";
-import {
-  endPanic,
-  expirePanic,
-  getPanic,
-  panicKey,
-  startPanic,
-} from "./state.js";
+import { durationLabel } from "../../shared/ui-text.js";
+import { PanicRoutes } from "./dashboard.js";
+import { endLockdown, engageLockdown, expireIfDue, readLockdown } from "./state.js";
 
 const ModuleName = "panic";
+const ModuleNamePattern = /^[a-z][a-z0-9-]*$/;
+const ConfirmPrefix = "lumi:panic";
+const ConfirmTtlSeconds = 300;
 
 const PanicConfigSchema = z.object({
-  enabled: z.boolean().default(false),
-  burstLimit: z.number().int().min(1).max(20).default(3),
-  burstWindowSeconds: z.number().int().min(1).max(10).default(2),
   durationMinutes: z.number().int().min(1).max(1440).default(30),
   notifyOwners: z.boolean().default(true),
-  lockModCommands: z.boolean().default(false),
+  lockedModules: z.array(z.string().regex(ModuleNamePattern)).max(20).default([
+    "mod",
+  ]),
 });
 
 type PanicConfig = z.infer<typeof PanicConfigSchema>;
 
-const DestructiveActions = new Set<AuditLogEvent>([
-  AuditLogEvent.MemberBanAdd,
-  AuditLogEvent.MemberKick,
-  AuditLogEvent.ChannelDelete,
-  AuditLogEvent.RoleDelete,
-]);
-
-async function notifyOwner(
-  services: ModuleServices,
-  guild: Guild,
-  lines: string[],
-): Promise<void> {
-  const owner = await services.client.users
-    .fetch(guild.ownerId)
-    .catch(() => null);
-  if (!owner) return;
-  await owner
-    .send(cardCreateOptions(securityCard("🚨 Panic Mode", lines)))
-    .catch(() => undefined);
+interface PendingConfirmation {
+  readonly minutes: number;
+  readonly reason: string;
+  readonly expiresAt: number;
 }
 
-async function triggerPanic(
+function confirmationKey(guildId: string, userId: string): string {
+  return securityKey("panic", "confirm", guildId, userId);
+}
+
+async function startLockdown(
   services: ModuleServices,
   guild: Guild,
   config: PanicConfig,
+  minutes: number,
   reason: string,
   by: string,
 ): Promise<boolean> {
-  const lockKey = securityKey("panic", "lock", guild.id);
-  const acquired = await services.helpers.cache.setNx(lockKey, "1", 10_000);
-  if (!acquired) return false;
-  try {
-    if (await getPanic(services, guild.id)) return false;
-    const state = await startPanic(
-      services,
-      guild.id,
-      config.durationMinutes,
-      reason,
-      by,
-      config.lockModCommands,
-    );
-    await setStoredJson(
-      services,
-      securityKey("recovery", guild.id),
-      { reason: "panic", at: Date.now() },
-      config.durationMinutes * 60,
-    );
-    await sendSecurityLog(
-      services,
-      guild.id,
-      securityCard("🚨 Panic Mode Engaged", [
-        `**Reason**\n${reason}`,
-        `**By**\n${by}`,
-        `**Until**\n<t:${Math.floor(state.until / 1000)}:R>`,
-        `**Mod commands**\n${config.lockModCommands ? "Locked" : "Unlocked"}`,
-      ]),
-    );
-    if (config.notifyOwners) {
-      await notifyOwner(services, guild, [
-        `**Server**\n${guild.name}`,
-        `**Reason**\n${reason}`,
-        `**Until**\n<t:${Math.floor(state.until / 1000)}:R>`,
-      ]);
-    }
-    return true;
-  } finally {
-    await deleteStored(services, lockKey).catch(() => undefined);
-  }
-}
-
-const onAuditLogListener: ListenerDefinition = {
-  event: "guildAuditLogEntryCreate",
-  async handler(
-    entry: GuildAuditLogsEntry,
-    guild: Guild,
-    services: ModuleServices,
-  ) {
-    if (!services.modules.isEnabled(guild.id, ModuleName)) return;
-    if (entry.executorId === services.client.user?.id) return;
-    if (!DestructiveActions.has(entry.action)) return;
-    const config = await readModuleConfig(
-      services,
-      guild.id,
-      ModuleName,
-      PanicConfigSchema,
-      ModuleName,
-    );
-    if (!config.enabled) return;
-
-    const count = await incrementWindow(
-      services,
-      securityKey("panic", "burst", guild.id),
-      config.burstWindowSeconds,
-    );
-    if (count < config.burstLimit) return;
-
-    await triggerPanic(
+  const state = await engageLockdown(services, guild.id, {
+    minutes,
+    reason,
+    by,
+    lockedModules: config.lockedModules,
+  });
+  if (!state) return false;
+  await sendSecurityLog(
+    services,
+    guild.id,
+    securityCard(
+      "Panic mode engaged",
+      [
+        {
+          rows: [
+            { label: "Reason", value: reason },
+            { label: "Started by", value: by },
+            { label: "Until", value: formatTimestamp(new Date(state.until), "R") },
+            {
+              label: "Locked modules",
+              value: state.lockedModules.join(", ") || "None",
+            },
+          ],
+        },
+      ],
+      { accent: "danger" },
+    ),
+  );
+  if (config.notifyOwners) {
+    await notifyGuildOwner(
       services,
       guild,
-      config,
-      `Threat velocity: ${count} destructive actions in ${config.burstWindowSeconds}s`,
-      services.client.user?.id ?? "panic",
+      [
+        { label: "Server", value: guild.name },
+        { label: "Reason", value: reason },
+        { label: "Until", value: formatTimestamp(new Date(state.until), "R") },
+        {
+          label: "Locked modules",
+          value: state.lockedModules.join(", ") || "None",
+        },
+      ],
+      "Panic mode engaged",
+      { accent: "danger" },
     );
-  },
-};
+  }
+  return true;
+}
+
+function confirmStartCard(
+  guild: Guild,
+  config: PanicConfig,
+  userId: string,
+  minutes: number,
+  reason: string,
+) {
+  return confirmCard(
+    "Start lockdown?",
+    [
+      {
+        label: "This will",
+        rows: [
+          {
+            label: "Stop",
+            value:
+              "Every mutating command for everyone except the server owner.",
+          },
+          { label: "Duration", value: durationLabel(minutes) },
+          {
+            label: "Locked modules",
+            value: config.lockedModules.join(", ") || "None",
+          },
+        ],
+      },
+      {
+        label: "Reason",
+        rows: [reason],
+      },
+      {
+        rows: [
+          "-# Ends automatically, or earlier with `/panic end`. Nothing changes until you confirm.",
+        ],
+      },
+    ],
+    {
+      confirmId: `${ConfirmPrefix}:confirm:${guild.id}:${userId}`,
+      cancelId: `${ConfirmPrefix}:cancel:${guild.id}:${userId}`,
+      danger: true,
+      confirmLabel: "Start lockdown",
+      cancelLabel: "Cancel",
+    },
+  );
+}
 
 const panicExpiryTask: TaskDefinition = {
   name: "panic-expiry",
@@ -164,12 +168,17 @@ const panicExpiryTask: TaskDefinition = {
   async handler(services) {
     for (const guild of services.client.guilds.cache.values()) {
       if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-      const state = await getStoredJson<{ until: number }>(
+      const expired = await expireIfDue(services, guild.id);
+      if (!expired) continue;
+      await sendSecurityLog(
         services,
-        panicKey(guild.id),
+        guild.id,
+        securityCard(
+          "Panic mode lifted",
+          [{ rows: [{ label: "Reason", value: "Timer expired" }] }],
+          { accent: "success" },
+        ),
       );
-      if (!state || state.until > Date.now()) continue;
-      await expirePanic(services, guild.id);
     }
   },
 };
@@ -177,15 +186,15 @@ const panicExpiryTask: TaskDefinition = {
 const panicCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("panic")
-    .setDescription("Control server panic mode")
+    .setDescription("Control server lockdown")
     .addSubcommand((sub) =>
       sub
         .setName("start")
-        .setDescription("Engage panic mode")
+        .setDescription("Engage lockdown")
         .addStringOption((option) =>
           option
             .setName("reason")
-            .setDescription("Why panic mode is starting")
+            .setDescription("Why lockdown is starting")
             .setRequired(false),
         )
         .addIntegerOption((option) =>
@@ -198,79 +207,135 @@ const panicCommand: CommandDefinition = {
         ),
     )
     .addSubcommand((sub) =>
-      sub.setName("end").setDescription("Lift panic mode"),
+      sub.setName("end").setDescription("Lift lockdown"),
     )
     .addSubcommand((sub) =>
-      sub.setName("status").setDescription("Show panic mode status"),
+      sub.setName("status").setDescription("Show lockdown status"),
     ),
   requiredPermit: "admin.config",
   async execute(interaction, services) {
-    const guild = await requireGuild(
-      interaction,
-      "Panic mode runs per server.",
-    );
+    const guild = await requireGuild(interaction, "Panic mode runs per server.");
     if (!guild) return;
-    const config = await readModuleConfig(
+    const read = await readModuleConfig(
       services,
       guild.id,
       ModuleName,
       PanicConfigSchema,
       ModuleName,
     );
+    if (!read.ok) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Panic mode unavailable", [
+            {
+              label: "Why",
+              value: "I could not read this server's panic settings.",
+            },
+            {
+              label: "Next",
+              value: "Try again in a moment, then check `/lumi`.",
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+    const config = read.config;
     const sub = interaction.options.getSubcommand();
 
     if (sub === "status") {
-      const state = await getPanic(services, guild.id);
+      const state = await readLockdown(services, guild.id);
+      const enabled = services.modules.isEnabled(guild.id, ModuleName);
+      const lockedModules = state?.lockedModules ?? config.lockedModules;
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard("🚨 Panic Mode", [
-            `**Status**\n${state ? "Active" : "Inactive"}`,
-            `**Reason**\n${state?.reason ?? "None"}`,
-            `**Until**\n${state ? `<t:${Math.floor(state.until / 1000)}:R>` : "—"}`,
-            `**Mod commands**\n${config.lockModCommands ? "Locked during panic" : "Unlocked"}`,
-          ]),
+          settingsCard(
+            "Panic mode",
+            state
+              ? "Lockdown holds every mutating command until the timer ends"
+              : "No lockdown is running · start one with `/panic start`",
+            [
+              {
+                label: "Lockdown",
+                rows: state
+                  ? [
+                      {
+                        label: "Until",
+                        value: formatTimestamp(new Date(state.until), "R"),
+                      },
+                      {
+                        label: "Started",
+                        value: formatTimestamp(new Date(state.startedAt), "f"),
+                      },
+                      { label: "Started by", value: state.by },
+                      { label: "Reason", value: state.reason },
+                    ]
+                  : ["No lockdown is active. `/panic start` begins one."],
+              },
+              {
+                label: "When it starts",
+                rows: [
+                  {
+                    label: "Duration",
+                    value: durationLabel(config.durationMinutes),
+                  },
+                  {
+                    label: "Locked modules",
+                    value: lockedModules.join(", ") || "None",
+                  },
+                  {
+                    label: "Owner DM",
+                    value: config.notifyOwners
+                      ? "Sent when lockdown starts"
+                      : "Off",
+                  },
+                ],
+              },
+            ],
+            [],
+            {
+              accent: state ? "danger" : "info",
+              statusBadge: {
+                status: state ? "online" : "paused",
+                label: state ? "Active" : "Inactive",
+              },
+              thumbnailUrl: interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+              footer: enabled
+                ? undefined
+                : "Panic mode is disabled for this server, so lockdown cannot start.",
+            },
+          ),
         ),
       );
       return;
     }
 
     if (sub === "end") {
-      await endPanic(services, guild.id);
+      await endLockdown(services, guild.id);
       await sendSecurityLog(
         services,
         guild.id,
-        securityCard("🚨 Panic Mode Lifted", [
-          `**By**\n<@${interaction.user.id}>`,
-        ]),
-      );
-      await interaction.reply(
-        ephemeralCard(
-          makeSuccessCard("Panic Mode Lifted", "Normal operations resumed."),
+        securityCard(
+          "Panic mode lifted",
+          [
+            {
+              rows: [
+                { label: "Lifted by", value: `<@${interaction.user.id}>` },
+                { label: "Effect", value: "Mutating commands resumed" },
+              ],
+            },
+          ],
+          { accent: "success" },
         ),
       );
-      return;
-    }
-
-    if (!config.enabled) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Panic Disabled",
-            "Enable the panic module in the security panel first.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const existing = await getPanic(services, guild.id);
-    if (existing) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Panic Already Active",
-            `Panic mode is already active until <t:${Math.floor(existing.until / 1000)}:R> (${existing.reason}).`,
-          ),
+          makeSuccessCard("Lockdown lifted", [
+            {
+              label: "Effect",
+              value: "Mutating commands work again for every member.",
+            },
+          ]),
         ),
       );
       return;
@@ -280,37 +345,213 @@ const panicCommand: CommandDefinition = {
       interaction.options.getInteger("minutes") ?? config.durationMinutes;
     const reason =
       interaction.options.getString("reason") ?? "Manual activation";
-    const engaged = await triggerPanic(
-      services,
-      guild,
-      { ...config, durationMinutes: minutes },
-      reason,
-      `<@${interaction.user.id}>`,
-    );
-    if (!engaged) {
-      const current = await getPanic(services, guild.id);
+    const current = await readLockdown(services, guild.id);
+    if (current) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Panic Already Active",
-            current
-              ? `Panic mode is already active until <t:${Math.floor(current.until / 1000)}:R> (${current.reason}).`
-              : "Panic mode is already active.",
-          ),
+          makeErrorCard("Lockdown already active", [
+            {
+              label: "Until",
+              value: formatTimestamp(new Date(current.until), "R"),
+            },
+            { label: "Reason", value: current.reason },
+            { label: "Next", value: "Run `/panic end` to lift it early." },
+          ]),
         ),
       );
       return;
     }
-    const remaining = await getStoredJson<{ until: number }>(
+
+    await setStoredJson(
       services,
-      panicKey(guild.id),
+      confirmationKey(guild.id, interaction.user.id),
+      {
+        minutes,
+        reason,
+        expiresAt: Date.now() + ConfirmTtlSeconds * 1000,
+      } satisfies PendingConfirmation,
+      ConfirmTtlSeconds,
     );
     await interaction.reply(
       ephemeralCard(
-        makeSuccessCard("Panic Mode Engaged", [
-          `**Reason**\n${reason}`,
-          `**Until**\n${remaining ? `<t:${Math.floor(remaining.until / 1000)}:R>` : `${minutes}m`}`,
-          `**Mod commands**\n${config.lockModCommands ? "Locked" : "Unlocked"}`,
+        confirmStartCard(guild, config, interaction.user.id, minutes, reason),
+      ),
+    );
+  },
+};
+
+const confirmListener: ListenerDefinition = {
+  event: "interactionCreate",
+  async handler(interaction: ButtonInteraction, services: ModuleServices) {
+    if (!interaction.isButton()) return;
+    if (!interaction.customId.startsWith(`${ConfirmPrefix}:`)) return;
+    const [, , action, guildId, userId] = interaction.customId.split(":");
+    if (!action || !guildId || !userId) return;
+    if (interaction.user.id !== userId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeWarningCard("Not your confirmation", [
+            {
+              label: "Next",
+              value: "Run `/panic start` yourself to get your own prompt.",
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const guild = interaction.guild ?? services.client.guilds.cache.get(guildId);
+    if (!guild) return;
+
+    if (action !== "confirm") {
+      await deleteStored(services, confirmationKey(guildId, userId)).catch(
+        () => undefined,
+      );
+      await interaction.update(
+        ephemeralCard(
+          makeWarningCard("Lockdown cancelled", [
+            { label: "Effect", value: "Nothing changed." },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const pending = await getStoredJson<PendingConfirmation>(
+      services,
+      confirmationKey(guildId, userId),
+    );
+    if (!pending || pending.expiresAt <= Date.now()) {
+      await interaction.update(
+        ephemeralCard(
+          makeWarningCard("This prompt expired", [
+            {
+              label: "Next",
+              value: "Run `/panic start` again to get a fresh confirmation.",
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const member = await guild.members
+      .fetch(interaction.user.id)
+      .catch(() => null);
+    const permitted =
+      member !== null &&
+      (await hasPermitAccess(
+        services,
+        permitActorFromInteraction({
+          guildId,
+          guild,
+          channelId: interaction.channelId,
+          user: interaction.user,
+          member,
+        }),
+        "admin.config",
+        { memberPermissions: member.permissions },
+      ));
+    if (!permitted) {
+      await interaction.update(
+        ephemeralCard(
+          makeErrorCard("You cannot start lockdown", [
+            {
+              label: "Why",
+              value: "You no longer have the `admin.config` permit.",
+            },
+            { label: "Next", value: "Ask an admin to start it for you." },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await interaction.update(
+        ephemeralCard(
+          makeWarningCard("Panic mode is off", [
+            {
+              label: "Next",
+              value: "Enable the panic module in `/lumi`, then try again.",
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const read = await readModuleConfig(
+      services,
+      guildId,
+      ModuleName,
+      PanicConfigSchema,
+      ModuleName,
+    );
+    if (!read.ok) {
+      await interaction.update(
+        ephemeralCard(
+          makeErrorCard("Panic mode unavailable", [
+            {
+              label: "Why",
+              value: "I could not read this server's panic settings.",
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    await deleteStored(services, confirmationKey(guildId, userId)).catch(
+      () => undefined,
+    );
+
+    const engaged = await startLockdown(
+      services,
+      guild,
+      read.config,
+      pending.minutes,
+      pending.reason,
+      `<@${interaction.user.id}>`,
+    );
+    if (!engaged) {
+      const active = await readLockdown(services, guildId);
+      await interaction.update(
+        ephemeralCard(
+          makeErrorCard("Lockdown already active", [
+            ...(active
+              ? [
+                  {
+                    label: "Until",
+                    value: formatTimestamp(new Date(active.until), "R"),
+                  },
+                  { label: "Reason", value: active.reason },
+                ]
+              : []),
+            { label: "Next", value: "Run `/panic end` to lift it." },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    await interaction.update(
+      ephemeralCard(
+        makeSuccessCard("Lockdown engaged", [
+          { label: "Duration", value: durationLabel(pending.minutes) },
+          { label: "Reason", value: pending.reason },
+          {
+            label: "Locked modules",
+            value: read.config.lockedModules.join(", ") || "None",
+          },
+          {
+            label: "Until",
+            value: formatTimestamp(
+              new Date(Date.now() + pending.minutes * 60_000),
+              "R",
+            ),
+          },
         ]),
       ),
     );
@@ -321,15 +562,49 @@ const panicModule: ModuleDefinition = defineModule({
   name: ModuleName,
   displayName: "Panic Mode",
   emoji: "🚨",
-  description: "Automated server lockdown on threat velocity spikes",
+  description:
+    "Guild lockdown: freezes mutating commands for non-owners and locks the configured modules",
   version: "2.0.0",
   config: PanicConfigSchema,
   commands: [panicCommand],
-  listeners: [onAuditLogListener],
+  listeners: [confirmListener],
   tasks: [panicExpiryTask],
   async onLoad(services) {
+    const disposers: Disposer[] = [];
+    const capabilities = services.capabilities;
+    if (capabilities) {
+      const api: LockdownCapabilityApi = {
+        async engage(guildId, reason) {
+          if (!services.modules.isEnabled(guildId, ModuleName)) return false;
+          const read = await readModuleConfig(
+            services,
+            guildId,
+            ModuleName,
+            PanicConfigSchema,
+            ModuleName,
+          );
+          if (!read.ok) return false;
+          const guild = services.client.guilds.cache.get(guildId);
+          if (!guild) return false;
+          return startLockdown(
+            services,
+            guild,
+            read.config,
+            read.config.durationMinutes,
+            reason,
+            "anti-nuke",
+          );
+        },
+      };
+      disposers.push(capabilities.provide(LockdownCapability, api, "1.0.0"));
+    }
     services.observability.logger.info(`[${ModuleName}] Module loaded`);
-    return [];
+    if (services.rpc) {
+      for (const route of PanicRoutes) {
+        disposers.push(services.rpc.registerRoute(route));
+      }
+    }
+    return disposers;
   },
   async onUnload(services) {
     services.observability.logger.info(`[${ModuleName}] Module unloaded`);

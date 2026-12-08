@@ -1,5 +1,4 @@
 export interface AutoroleFilterSettings {
-  readonly enabled: boolean;
   readonly paused: boolean;
   readonly roleIds: readonly string[];
   readonly minAccountAgeHours: number;
@@ -34,9 +33,6 @@ export function evaluateAutoroleCandidate(
   candidate: AutoroleCandidate,
   settings: AutoroleFilterSettings,
 ): AutoroleDecision {
-  if (!settings.enabled) {
-    return { eligible: false, reason: "autorole is disabled" };
-  }
   if (settings.paused) {
     return { eligible: false, reason: "autorole is paused" };
   }
@@ -75,23 +71,21 @@ export function resolveAssignAt(nowMs: number, delaySeconds: number): Date {
   return new Date(nowMs + Math.max(0, delaySeconds) * 1000);
 }
 
-export function isPendingDue(
-  assignAt: Date | string | number,
-  nowMs: number,
-): boolean {
-  const value =
-    assignAt instanceof Date
-      ? assignAt.getTime()
-      : typeof assignAt === "number"
-        ? assignAt
-        : new Date(assignAt).getTime();
-  return Number.isFinite(value) && value <= nowMs;
+export const MaxAutoroleAttempts = 5;
+
+const RetryBackoffMs = [60_000, 300_000, 3_600_000, 86_400_000] as const;
+
+export function retryDelayMs(attempts: number): number {
+  const index = Math.min(Math.max(0, attempts - 1), RetryBackoffMs.length - 1);
+  return RetryBackoffMs[index] ?? 86_400_000;
 }
 
-export function selectDuePending<
-  T extends { assignAt: Date | string | number },
->(pending: readonly T[], nowMs: number): T[] {
-  return pending.filter((row) => isPendingDue(row.assignAt, nowMs));
+export function nextRetryAt(nowMs: number, attempts: number): Date {
+  return new Date(nowMs + retryDelayMs(attempts));
+}
+
+export function shouldDropPending(attempts: number): boolean {
+  return attempts >= MaxAutoroleAttempts;
 }
 
 export function mergePendingRoleIds(

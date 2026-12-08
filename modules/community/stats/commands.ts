@@ -3,12 +3,11 @@ import type {
   ListenerDefinition,
   ModuleServices,
 } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import {
   type ButtonInteraction,
   type ChatInputCommandInteraction,
-  type Guild,
-  type GuildMember,
   type Interaction,
   SlashCommandBuilder,
   type SlashCommandSubcommandBuilder,
@@ -117,7 +116,10 @@ export const statsCommand: CommandDefinition = {
     if (!guild || !interaction.guildId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Server Only", "Stats can only be used in a server."),
+          makeErrorCard(
+            "Server only",
+            "Stats can only be used in a server. Run the command in a server channel.",
+          ),
         ),
       );
       return;
@@ -126,8 +128,8 @@ export const statsCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Stats Disabled",
-            "Enable the Stats module with `/lumi` first.",
+            "Stats disabled",
+            "The Stats module is off on this server. An administrator can enable it with `/lumi`.",
           ),
         ),
       );
@@ -135,12 +137,12 @@ export const statsCommand: CommandDefinition = {
     }
 
     const config = await getStatsConfig(services, guild.id);
-    if (!(await canViewStats(interaction, services, guild, config))) {
+    if (!(await canViewStats(interaction, services, config))) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Permit Required",
-            `This server restricts stats to the **${StatsPermitNode}** permit.`,
+            "Permit required",
+            `This server restricts stats to the **${StatsPermitNode}** permit. Ask an administrator for access.`,
           ),
         ),
       );
@@ -174,51 +176,18 @@ export const statsCommand: CommandDefinition = {
   },
 };
 
-function memberRoleIds(
-  member: GuildMember | { roles?: unknown } | null,
-): string[] {
-  if (!member) return [];
-  const roles = (member as GuildMember).roles;
-  if (Array.isArray(roles)) {
-    return roles.filter(
-      (roleId): roleId is string => typeof roleId === "string",
-    );
-  }
-  const cache = (roles as { cache?: Map<string, unknown> } | undefined)?.cache;
-  return cache ? [...cache.keys()] : [];
-}
-
-async function canViewStats(
+export async function canViewStats(
   interaction: ChatInputCommandInteraction | ButtonInteraction,
   services: ModuleServices,
-  guild: Guild,
   config: StatsConfig,
 ): Promise<boolean> {
   if (config.public) return true;
-  try {
-    const result = await services.permits.explainPermit(
-      {
-        guildId: guild.id,
-        userId: interaction.user.id,
-        roleIds: memberRoleIds(interaction.member),
-        channelId: interaction.channelId,
-        guildOwnerId: guild.ownerId,
-        permitNode: StatsPermitNode,
-      },
-      services.client,
-    );
-    return result?.allowed === true;
-  } catch (error) {
-    const logger = (
-      services as {
-        observability?: {
-          logger?: { warn?: (message: string, meta?: unknown) => void };
-        };
-      }
-    ).observability?.logger;
-    logger?.warn?.("[stats] permit check failed", { error });
-    return false;
-  }
+  return hasPermitAccess(
+    services,
+    permitActorFromInteraction(interaction),
+    StatsPermitNode,
+    { memberPermissions: interaction.memberPermissions ?? null },
+  );
 }
 
 async function handleStatsButton(
@@ -233,8 +202,8 @@ async function handleStatsButton(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Not Your Panel",
-          "Run `/stats` to open your own statistics card.",
+          "Not your panel",
+          "This statistics panel belongs to another member. Run `/stats` to open your own.",
         ),
       ),
     );
@@ -243,19 +212,22 @@ async function handleStatsButton(
   if (!services.modules.isEnabled(interaction.guild.id, StatsModuleName)) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Stats Disabled", "The Stats module is disabled."),
+        makeErrorCard(
+          "Stats disabled",
+          "The Stats module is off on this server. An administrator can enable it with `/lumi`.",
+        ),
       ),
     );
     return;
   }
 
   const config = await getStatsConfig(services, interaction.guild.id);
-  if (!(await canViewStats(interaction, services, interaction.guild, config))) {
+  if (!(await canViewStats(interaction, services, config))) {
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Permit Required",
-          `This server restricts stats to the **${StatsPermitNode}** permit.`,
+          "Permit required",
+          `This server restricts stats to the **${StatsPermitNode}** permit. Ask an administrator for access.`,
         ),
       ),
     );
@@ -277,8 +249,8 @@ async function handleStatsButton(
     await interaction
       .editReply(
         makeErrorCard(
-          "Stats Unavailable",
-          "Stats could not be rendered. Try refreshing in a moment.",
+          "Stats unavailable",
+          "The chart could not be generated. Press Refresh; if it keeps failing, ask an administrator to check the bot logs.",
         ),
       )
       .catch(() => undefined);

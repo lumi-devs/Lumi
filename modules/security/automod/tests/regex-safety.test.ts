@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
 import {
   compileSafeRegex,
   RegexMaxLength,
   safeRegexTest,
-} from "../../../shared/regex.js";
+} from "@lumi/module-kit";
+import { describe, expect, it } from "vitest";
 
 describe("safe regular expressions", () => {
   it("compiles ordinary patterns", () => {

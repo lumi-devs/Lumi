@@ -1,7 +1,5 @@
-import type { FilterPresetName, LoopMode } from "@lumi/audio";
-import { formatDuration } from "@lumi/audio";
-import { requireGuildId } from "@lumi/foundation";
 import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
+import { requireGuildId } from "@lumi/module-kit";
 import {
   ephemeralCard,
   makeEmptyCard,
@@ -19,6 +17,9 @@ import {
 import { getSuggestedBitrate } from "./bitrate.js";
 import { AudioModuleName } from "./constants.js";
 import { getShoukakuPlayer, isLavalinkAvailable } from "./lavalink.js";
+import type { FilterPresetName } from "./lib/filters.js";
+import { formatDuration } from "./lib/format.js";
+import type { LoopMode } from "./lib/types.js";
 import { fetchLyrics } from "./lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import { resolveTrackOnline } from "./search.js";
@@ -30,8 +31,8 @@ import {
   saveGuildConfig,
 } from "./service.js";
 import {
-  createLyricsCard,
   createBitratePromptCard,
+  createLyricsCard,
   createNowPlayingCard,
   createQueueCard,
   createTrackEnqueuedCard,
@@ -47,7 +48,7 @@ async function getMemberAndVoice(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Server Only",
+          "Server only",
           "Music commands can only be used in a server.",
         ),
       ),
@@ -59,7 +60,7 @@ async function getMemberAndVoice(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Module Disabled",
+          "Module disabled",
           "The Audio module is disabled in this server.",
         ),
       ),
@@ -77,7 +78,7 @@ async function getMemberAndVoice(
   if (!member) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Member Error", "Could not resolve server member."),
+        makeErrorCard("Member error", "Could not resolve server member."),
       ),
     );
     return null;
@@ -88,7 +89,7 @@ async function getMemberAndVoice(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Voice Error",
+          "Voice error",
           voiceCheck.reason ?? "Voice check failed.",
         ),
       ),
@@ -119,7 +120,7 @@ export const playCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Audio Server Starting",
+            "Audio server starting",
             "The music server is still starting up. Please try again in a few seconds.",
           ),
         ),
@@ -209,7 +210,7 @@ export const pauseCommand: CommandDefinition = {
     if (queue?.state !== "playing") {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Not Playing", "Audio is not currently playing."),
+          makeErrorCard("Not playing", "Audio is not currently playing."),
         ),
       );
       return;
@@ -239,7 +240,7 @@ export const resumeCommand: CommandDefinition = {
     if (queue?.state !== "paused") {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Not Paused", "Audio is not currently paused."),
+          makeErrorCard("Not paused", "Audio is not currently paused."),
         ),
       );
       return;
@@ -277,7 +278,7 @@ export const skipCommand: CommandDefinition = {
     if (!queue || (!queue.currentTrack && queue.tracks.length === 0)) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("No Audio", "There are no songs in the queue to skip."),
+          makeErrorCard("No audio", "There are no songs in the queue to skip."),
         ),
       );
       return;
@@ -294,7 +295,7 @@ export const skipCommand: CommandDefinition = {
     } else {
       voicePlayer.stop();
       await interaction.reply(
-        makeSuccessCard("Queue Finished", "Skipped to the end of the queue."),
+        makeSuccessCard("Queue finished", "Skipped to the end of the queue."),
       );
     }
   },
@@ -314,7 +315,7 @@ export const stopCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Permission Denied",
+            "Permission denied",
             "Only DJs or Admins can stop the music.",
           ),
         ),
@@ -347,7 +348,7 @@ export const nowPlayingCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Nothing Playing",
+            "Nothing playing",
             "No music is currently playing in this server.",
           ),
         ),
@@ -383,7 +384,7 @@ export const queueCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "No Queue",
+            "No queue",
             "There is no active music queue in this server.",
           ),
         ),
@@ -422,14 +423,14 @@ export const loopCommand: CommandDefinition = {
     queue.setLoopMode(mode);
 
     const modeNames: Record<LoopMode, string> = {
-      off: "Disabled",
-      track: "Current Track",
-      queue: "Entire Queue",
+      off: "Off",
+      track: "Current track",
+      queue: "Entire queue",
     };
 
     await interaction.reply(
       makeSuccessCard(
-        "Loop Mode Set",
+        "Loop mode set",
         `Looping is now set to \`${modeNames[mode]}\`.`,
       ),
     );
@@ -451,7 +452,7 @@ export const shuffleCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Cannot Shuffle",
+            "Cannot shuffle",
             "Need at least 2 songs in the queue to shuffle.",
           ),
         ),
@@ -462,7 +463,7 @@ export const shuffleCommand: CommandDefinition = {
     queue.shuffle();
     await interaction.reply(
       makeSuccessCard(
-        "Queue Shuffled",
+        "Queue shuffled",
         `Shuffled ${queue.tracks.length} tracks.`,
       ),
     );
@@ -483,7 +484,7 @@ export const clearCommand: CommandDefinition = {
     if (!queue || queue.tracks.length === 0) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Queue Empty", "There are no upcoming songs to clear."),
+          makeErrorCard("Queue empty", "There are no upcoming songs to clear."),
         ),
       );
       return;
@@ -493,7 +494,7 @@ export const clearCommand: CommandDefinition = {
     queue.clear();
     await interaction.reply(
       makeSuccessCard(
-        "Queue Cleared",
+        "Queue cleared",
         `Removed ${clearedCount} songs from the queue.`,
       ),
     );
@@ -521,7 +522,7 @@ export const skiptoCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Empty Queue",
+            "Queue empty",
             "There are no upcoming songs in the queue.",
           ),
         ),
@@ -534,7 +535,7 @@ export const skiptoCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Invalid Position",
+            "Invalid position",
             `Please specify a position between 1 and ${queue.tracks.length}.`,
           ),
         ),
@@ -551,7 +552,7 @@ export const skiptoCommand: CommandDefinition = {
     }
     await interaction.reply(
       makeSuccessCard(
-        "Skipped to Track",
+        "Skipped to track",
         nextTrack
           ? `Now playing **${nextTrack.title}** by ${nextTrack.author}`
           : "Queue ended.",
@@ -591,7 +592,7 @@ export const moveCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Queue Too Short",
+            "Queue too short",
             "Need at least 2 songs in queue to move.",
           ),
         ),
@@ -612,7 +613,7 @@ export const moveCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Invalid Move Positions",
+            "Invalid move positions",
             `Provide distinct positions between 1 and ${queue.tracks.length}.`,
           ),
         ),
@@ -625,13 +626,13 @@ export const moveCommand: CommandDefinition = {
       const movedTrack = queue.tracks[to - 1];
       await interaction.reply(
         makeSuccessCard(
-          "Song Moved",
+          "Song moved",
           `Moved **${movedTrack?.title ?? "song"}** from #${from} to #${to}.`,
         ),
       );
     } else {
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Move Failed", "Could not reorder queue.")),
+        ephemeralCard(makeErrorCard("Move failed", "Could not reorder queue.")),
       );
     }
   },
@@ -661,7 +662,7 @@ export const removeCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Empty Queue",
+            "Queue empty",
             "There are no songs in the queue to remove.",
           ),
         ),
@@ -679,7 +680,7 @@ export const removeCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Invalid Slots",
+            "Invalid slots",
             `Please specify valid slot numbers between 1 and ${queue.tracks.length}.`,
           ),
         ),
@@ -692,7 +693,7 @@ export const removeCommand: CommandDefinition = {
 
     await interaction.reply(
       makeSuccessCard(
-        "Songs Removed",
+        "Songs removed",
         removed.length === 1
           ? `Removed **${removed[0]?.title}** from the queue.`
           : `Removed **${removed.length} songs** from the queue.`,
@@ -741,7 +742,7 @@ export const filterCommand: CommandDefinition = {
 
     await interaction.reply(
       makeSuccessCard(
-        "Audio Filter Applied",
+        "Audio filter applied",
         `Applied audio filter: \`${preset}\``,
       ),
     );
@@ -779,8 +780,8 @@ export const autoplayCommand: CommandDefinition = {
     }
     await interaction.reply(
       makeSuccessCard(
-        "Autoplay Toggled",
-        `Smart Autoplay is now **${newState ? "Enabled 🟢" : "Disabled 🔴"}**. ${newState ? "Songs will continuously queue automatically." : ""}`,
+        "Autoplay toggled",
+        `Smart autoplay is now **${newState ? "on" : "off"}**. ${newState ? "Tracks queue automatically when the queue ends." : "The queue will stop when it ends."}`,
       ),
     );
   },
@@ -799,15 +800,15 @@ export const saveCommand: CommandDefinition = {
     if (!queue?.currentTrack) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Not Playing", "No song is currently playing to save."),
+          makeErrorCard("Not playing", "No song is currently playing to save."),
         ),
       );
       return;
     }
 
     const current = queue.currentTrack;
-    if (services.helpers.audio) {
-      await services.helpers.audio.saveTrack(interaction.user.id, current);
+    if (services.db.audio) {
+      await services.db.audio.saveTrack(interaction.user.id, current);
     }
 
     await interaction.reply({
@@ -829,7 +830,7 @@ export const savedCommand: CommandDefinition = {
     ),
   aliases: ["favorites", "likes"],
   async execute(interaction, services) {
-    if (!services.helpers.audio) {
+    if (!services.db.audio) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
@@ -842,7 +843,7 @@ export const savedCommand: CommandDefinition = {
     }
 
     const shouldPlay = interaction.options.getBoolean("play") ?? false;
-    const saved = await services.helpers.audio.getSavedTracks(
+    const saved = await services.db.audio.getSavedTracks(
       interaction.user.id,
       25,
     );
@@ -851,7 +852,7 @@ export const savedCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeInfoCard(
-            "Saved Tracks",
+            "Saved tracks",
             "You have no saved tracks yet.\nUse `/save` while a song is playing!",
           ),
         ),
@@ -892,8 +893,8 @@ export const savedCommand: CommandDefinition = {
 
       await interaction.reply(
         makeSuccessCard(
-          "Queueing Favorites",
-          `Enqueued **${saved.length} tracks** from your saved library!`,
+          "Queueing favorites",
+          `Enqueued **${saved.length} tracks** from your saved library.`,
         ),
       );
       return;
@@ -908,8 +909,9 @@ export const savedCommand: CommandDefinition = {
     );
 
     await interaction.reply(
-      makeListCard(`❤️ ${interaction.user.username}'s Saved Tracks`, items, {
-        footer: "Use `/saved play:true` to queue all your favorites",
+      makeListCard(`❤️ ${interaction.user.username}'s saved tracks`, items, {
+        subtitle: "Queue them all with `/saved play:true`",
+        footer: `${saved.length} saved track${saved.length === 1 ? "" : "s"}`,
       }),
     );
   },
@@ -923,7 +925,7 @@ export const historyCommand: CommandDefinition = {
     const guildId = requireGuildId(interaction.guildId);
     if (!guildId) return;
 
-    if (!services.helpers.audio) {
+    if (!services.db.audio) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Unavailable", "History database not initialized."),
@@ -932,11 +934,11 @@ export const historyCommand: CommandDefinition = {
       return;
     }
 
-    const history = await services.helpers.audio.getHistory(guildId, 15);
+    const history = await services.db.audio.getHistory(guildId, 15);
     if (history.length === 0) {
       await interaction.reply(
         ephemeralCard(
-          makeInfoCard("Audio History", "No tracks have been played yet."),
+          makeInfoCard("Audio history", "No tracks have been played yet."),
         ),
       );
       return;
@@ -947,7 +949,7 @@ export const historyCommand: CommandDefinition = {
         `\`${i + 1}.\` **[${h.title}](${h.uri})** by \`${h.author}\` • <t:${Math.floor(h.playedAt.getTime() / 1000)}:R>`,
     );
 
-    await interaction.reply(makeListCard("📜 Recently Played Tracks", items));
+    await interaction.reply(makeListCard("📜 Recently played tracks", items));
   },
 };
 export const lyricsCommand: CommandDefinition = {
@@ -982,7 +984,7 @@ export const lyricsCommand: CommandDefinition = {
         await interaction.editReply(
           ephemeralCard(
             makeEmptyCard(
-              "No Song Playing",
+              "No song playing",
               "Specify a song name to search lyrics for with `/lyrics query:<song>`.",
             ),
           ),
@@ -998,7 +1000,7 @@ export const lyricsCommand: CommandDefinition = {
       await interaction.editReply(
         ephemeralCard(
           makeEmptyCard(
-            "Lyrics Not Found",
+            "Lyrics not found",
             `Could not find lyrics for "${title}".`,
           ),
         ),

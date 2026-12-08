@@ -17,6 +17,10 @@ import {
   countRows,
   messageChart,
   rangeRows,
+  requireMessage,
+  requireSnapshot,
+  requireTotals,
+  requireVoice,
   topChannelItems,
   topUserItems,
   type ViewData,
@@ -24,7 +28,11 @@ import {
 } from "./shared.js";
 
 export function buildMembersPayload(data: ViewData): StatsCardPayload {
-  const { guild, lookback, view, totals, message, voice, snapshot } = data;
+  const { guild, lookback, view } = data;
+  const snapshot = requireSnapshot(data);
+  const totals = requireTotals(data);
+  const message = requireMessage(data);
+  const voice = requireVoice(data);
   const boxes: StatBox[] = [
     {
       title: "Members",
@@ -40,6 +48,20 @@ export function buildMembersPayload(data: ViewData): StatsCardPayload {
       title: "Left",
       icon: "−",
       rows: countRows(totals.leaves),
+    },
+    {
+      title: "Boosts",
+      icon: "★",
+      rows: [
+        {
+          label: "Boosted",
+          value: formatCount(totals.boosts[lookback]),
+        },
+        {
+          label: "Unboosted",
+          value: formatCount(totals.unboosts[lookback]),
+        },
+      ],
     },
   ];
   return {
@@ -97,7 +119,11 @@ export function buildMembersPayload(data: ViewData): StatsCardPayload {
 }
 
 export function buildChannelsPayload(data: ViewData): StatsCardPayload {
-  const { guild, lookback, view, totals, message, voice, snapshot } = data;
+  const { guild, lookback, view } = data;
+  const snapshot = requireSnapshot(data);
+  const totals = requireTotals(data);
+  const message = requireMessage(data);
+  const voice = requireVoice(data);
   const boxes: StatBox[] = [
     {
       title: "Messages",
@@ -163,9 +189,9 @@ export function buildChannelsPayload(data: ViewData): StatsCardPayload {
 }
 
 export function buildStatusPayload(data: ViewData): StatsCardPayload {
-  const { guild, lookback, view, snapshot } = data;
-  const latest = snapshot.latest;
-  const boxes: StatBox[] = [
+  const { guild, lookback, view } = data;
+  const snapshot = requireSnapshot(data);
+  const latest = snapshot.latest;  const boxes: StatBox[] = [
     {
       title: "Members",
       icon: "◆",

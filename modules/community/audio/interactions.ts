@@ -1,11 +1,5 @@
-import {
-  type AudioQueue,
-  type AudioTrack,
-  type FilterPresetName,
-  FilterPresets,
-} from "@lumi/audio";
-import { requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { requireGuildId } from "@lumi/module-kit";
 import {
   type CardReply,
   ephemeralCard,
@@ -24,6 +18,9 @@ import {
 import { botMember } from "../../shared/roles.js";
 import { parseBitrateBoostCustomId } from "./bitrate.js";
 import { AudioCustomIds, AudioModuleName } from "./constants.js";
+import { type FilterPresetName, FilterPresets } from "./lib/filters.js";
+import type { AudioQueue } from "./lib/queue.js";
+import type { AudioTrack } from "./lib/types.js";
 import { fetchLyrics } from "./lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import type { GuildVoicePlayer } from "./player.js";
@@ -67,12 +64,7 @@ async function replyEphemeral(
     await interaction.editReply(card).catch(() => undefined);
     return;
   }
-  await interaction
-    .reply({
-      ...card,
-      flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
-    })
-    .catch(() => undefined);
+  await interaction.reply(ephemeralCard(card)).catch(() => undefined);
 }
 
 function replyError(
@@ -141,7 +133,7 @@ async function handleLyricsAction(
   if (!track) {
     await replyEmpty(
       interaction,
-      "No Track",
+      "No track",
       "No track found for this player card.",
     );
     return;
@@ -157,7 +149,7 @@ async function handleLyricsAction(
 
   await replyEmpty(
     interaction,
-    "Lyrics Not Found",
+    "Lyrics not found",
     `Could not find lyrics for "${track.title}" by ${track.author}.`,
   );
 }
@@ -171,7 +163,7 @@ async function handleSimilarAction(
   if (!current) {
     await replyEmpty(
       interaction,
-      "No Track Playing",
+      "No track playing",
       "There is no song currently playing to find recommendations for.",
     );
     return;
@@ -201,7 +193,7 @@ async function handleSimilarAction(
     if (candidates.length === 0) {
       await replyEmpty(
         interaction,
-        "No Similar Tracks",
+        "No similar tracks",
         "Couldn't find matching tracks for this song.",
       );
       return;
@@ -211,10 +203,10 @@ async function handleSimilarAction(
     for (const track of candidates) {
       if (queue.enqueue(track)) added++;
     }
-    const label = mode === "artist" ? current.author : "Related Mix";
+    const label = mode === "artist" ? current.author : "Related mix";
     await replySuccess(
       interaction,
-      "Queued Recommendations",
+      "Recommendations queued",
       `Added **${added}** track(s) matching **${label}** to the queue.`,
     );
 
@@ -228,7 +220,7 @@ async function handleSimilarAction(
   } catch {
     await replyError(
       interaction,
-      "Recommendation Error",
+      "Recommendation error",
       "Failed to fetch similar recommendations. Please try again.",
     );
   }
@@ -272,7 +264,7 @@ async function handleBitrateAction(
   if (!parsed || !guild) {
     await replyError(
       interaction,
-      "Invalid Action",
+      "Invalid action",
       "Could not parse the voice channel bitrate request.",
     );
     return;
@@ -282,7 +274,7 @@ async function handleBitrateAction(
   if (!channel?.isVoiceBased()) {
     await replyError(
       interaction,
-      "Channel Not Found",
+      "Channel not found",
       "That voice channel no longer exists.",
     );
     return;
@@ -291,7 +283,7 @@ async function handleBitrateAction(
   if (!member.permissionsIn(channel).has(PermissionFlagsBits.ManageChannels)) {
     await replyError(
       interaction,
-      "Permission Required",
+      "Permission required",
       "You need **Manage Channels** permission in that voice channel to change its bitrate.",
     );
     return;
@@ -301,7 +293,7 @@ async function handleBitrateAction(
   if (!me?.permissionsIn(channel).has(PermissionFlagsBits.ManageChannels)) {
     await replyError(
       interaction,
-      "Missing Bot Permission",
+      "Missing bot permission",
       "I need **Manage Channels** permission in that voice channel to update its bitrate.",
     );
     return;
@@ -316,7 +308,7 @@ async function handleBitrateAction(
     "Voice Bitrate Updated",
     `Increased <#${channel.id}> bitrate to **${Math.round(clampedBitrate / 1000)} kbps**.`,
   );
-  await interaction.update({ ...card, allowedMentions: { parse: [] } });
+  await interaction.update(card);
 }
 
 export async function handleAudioInteraction(
@@ -334,7 +326,7 @@ export async function handleAudioInteraction(
   if (!services.modules.isEnabled(guildId, AudioModuleName)) {
     await replyError(
       interaction,
-      "Module Disabled",
+      "Module disabled",
       "The Audio module is disabled in this server.",
     );
     return true;
@@ -362,7 +354,7 @@ export async function handleAudioInteraction(
   if (!voiceCheck.allowed) {
     await replyError(
       interaction,
-      "Voice Error",
+      "Voice error",
       voiceCheck.reason ?? "Voice check failed.",
     );
     return true;
@@ -372,7 +364,7 @@ export async function handleAudioInteraction(
   if (!canControlAudio(member, config)) {
     await replyError(
       interaction,
-      "Access Denied",
+      "Access denied",
       "You do not have the DJ role required to control audio playback.",
     );
     return true;
@@ -382,7 +374,7 @@ export async function handleAudioInteraction(
   if (!queue) {
     await replyError(
       interaction,
-      "No Audio",
+      "No audio",
       "There is no active music queue in this server.",
     );
     return true;
@@ -447,7 +439,7 @@ export async function handleAudioInteraction(
       if (!preset || !(preset in FilterPresets)) {
         await replyError(
           interaction,
-          "Invalid Profile",
+          "Invalid profile",
           "Unknown audio profile.",
         );
         return true;
@@ -458,7 +450,7 @@ export async function handleAudioInteraction(
         await replySuccess(
           interaction,
           preset === "clear"
-            ? "Audio Profile Cleared"
+            ? "Audio profile cleared"
             : "Audio Profile Applied",
           preset === "clear"
             ? "Cleared all active DSP audio filters."
@@ -467,7 +459,7 @@ export async function handleAudioInteraction(
       } catch (err) {
         await replyError(
           interaction,
-          "Profile Error",
+          "Profile error",
           `Failed to apply **${preset}**: ${(err as Error).message}`,
         );
       }
@@ -492,17 +484,17 @@ export async function handleAudioInteraction(
       if (!current) {
         await replyEmpty(
           interaction,
-          "No Track",
+          "No track",
           "Nothing is currently playing.",
         );
         return true;
       }
-      if (services.helpers.audio) {
-        await services.helpers.audio.saveTrack(interaction.user.id, current);
+      if (services.db.audio) {
+        await services.db.audio.saveTrack(interaction.user.id, current);
       }
       await replySuccess(
         interaction,
-        "Saved Track",
+        "Track saved",
         `Saved **${current.title}** to your favorites.`,
       );
       return true;
@@ -520,13 +512,13 @@ export async function handleAudioInteraction(
         queue.remove(queue.tracks.length - 1);
         await replySuccess(
           interaction,
-          "Removed Track",
+          "Track removed",
           "Removed the track from the queue.",
         );
       } else {
         await replyEmpty(
           interaction,
-          "Empty Queue",
+          "Queue empty",
           "No up-next tracks to remove.",
         );
       }

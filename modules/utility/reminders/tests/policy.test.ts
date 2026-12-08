@@ -3,12 +3,16 @@ import {
   buildDueWhere,
   buildRetentionWhere,
   canCreateReminder,
+  DefaultRetentionDays,
   isDue,
+  isSchedulableCron,
   nextRetry,
   retentionCutoff,
   retryCount,
   retryDelayMs,
+  StaleClaimMs,
   selectDueReminders,
+  staleClaimBefore,
 } from "../policy.js";
 
 const now = new Date("2026-06-15T12:00:00.000Z");
@@ -132,5 +136,42 @@ describe("per-user limit", () => {
     expect(canCreateReminder(24, 25)).toBe(true);
     expect(canCreateReminder(25, 25)).toBe(false);
     expect(canCreateReminder(30, 25)).toBe(false);
+  });
+});
+
+describe("cron schedulability", () => {
+  it("accepts schedules that fire within the lookahead", () => {
+    expect(isSchedulableCron("0 9 * * 1-5", now)).toBe(true);
+    expect(isSchedulableCron("*/15 * * * *", now)).toBe(true);
+  });
+
+  it("rejects impossible or out-of-horizon schedules", () => {
+    expect(isSchedulableCron("0 0 31 2 *", now)).toBe(false);
+    expect(isSchedulableCron("0 0 29 2 *", now)).toBe(false);
+    expect(isSchedulableCron("not a cron", now)).toBe(false);
+  });
+});
+
+describe("claim staleness", () => {
+  it("measures staleness from the claim time", () => {
+    const staleBefore = staleClaimBefore(now);
+    expect(now.getTime() - staleBefore.getTime()).toBe(StaleClaimMs);
+  });
+});
+
+describe("global retention", () => {
+  it("defaults to the fixed retention window without a guild filter", () => {
+    const where = buildRetentionWhere(now);
+    expect(where.guildId).toBeUndefined();
+    expect(where.OR).toEqual([
+      {
+        status: "delivered",
+        deliveredAt: { lte: retentionCutoff(now, DefaultRetentionDays) },
+      },
+      {
+        status: { in: ["cancelled", "failed"] },
+        createdAt: { lte: retentionCutoff(now, DefaultRetentionDays) },
+      },
+    ]);
   });
 });

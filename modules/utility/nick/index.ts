@@ -4,10 +4,10 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
+import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
 import {
   type APIInteractionGuildMember,
-  type ChatInputCommandInteraction,
   type Guild,
   type GuildMember,
   PermissionFlagsBits,
@@ -48,33 +48,6 @@ function topRolePosition(guild: Guild, member: AnyGuildMember): number {
   }, 0);
 }
 
-async function hasNickPermit(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-): Promise<boolean> {
-  if (!interaction.guildId) return false;
-  try {
-    const result = await services.permits.explainPermit(
-      {
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        roleIds: roleIdsOf(interaction.member),
-        channelId: interaction.channelId ?? undefined,
-        guildOwnerId: interaction.guild?.ownerId,
-        permitNode: "mod.nick",
-      },
-      services.client,
-    );
-    return result.allowed === true;
-  } catch (error) {
-    services.observability?.logger?.warn?.("nick permit check failed", {
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      error,
-    });
-    return false;
-  }
-}
 
 const nickDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -99,7 +72,7 @@ const nickDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Server Only",
+            "Server only",
             "Nicknames can only be changed in a server.",
           ),
         ),
@@ -116,18 +89,25 @@ const nickDef: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(
-              "Self Nicknames Disabled",
+              "Self nicknames disabled",
               "Changing your own nickname is disabled on this server.",
             ),
           ),
         );
         return;
       }
-    } else if (!(await hasNickPermit(interaction, services))) {
+    } else if (
+      !(await hasPermitAccess(
+        services,
+        permitActorFromInteraction(interaction),
+        "mod.nick",
+        { memberPermissions: interaction.memberPermissions ?? null },
+      ))
+    ) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Missing Permit",
+            "Missing permit",
             "You need the `mod.nick` permit to change nicknames of other users.",
           ),
         ),
@@ -142,7 +122,7 @@ const nickDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Nickname Too Long",
+            "Nickname too long",
             `Nicknames can be at most ${config.maxLength} characters.`,
           ),
         ),
@@ -159,7 +139,7 @@ const nickDef: CommandDefinition = {
       if (!self) {
         await interaction.reply(
           ephemeralCard(
-            makeErrorCard("Not Found", "Could not load your member record."),
+            makeErrorCard("Member not found", "Could not load your member record."),
           ),
         );
         return;
@@ -171,7 +151,7 @@ const nickDef: CommandDefinition = {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(
-              "Cannot Change",
+              "Cannot change",
               "Discord did not allow that nickname change.",
             ),
           ),
@@ -181,8 +161,15 @@ const nickDef: CommandDefinition = {
 
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Nickname Changed", [
-            `**Nickname**\n${nickname ? `\`${nickname}\`` : "*Reset*"}`,
+          makeSuccessCard("Nickname changed", [
+            {
+              rows: [
+                {
+                  label: "Nickname",
+                  value: nickname ? `\`${nickname}\`` : "Reset to username",
+                },
+              ],
+            },
           ]),
         ),
       );
@@ -195,7 +182,7 @@ const nickDef: CommandDefinition = {
     if (!target) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Not Found", "That user is not in this server."),
+          makeErrorCard("Member not found", "That user is not in this server."),
         ),
       );
       return;
@@ -204,7 +191,7 @@ const nickDef: CommandDefinition = {
     if (target.id === (interaction.client?.user?.id ?? guild.members.me?.id)) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Cannot Change", "I cannot change my own nickname."),
+          makeErrorCard("Cannot change", "I cannot change my own nickname."),
         ),
       );
       return;
@@ -219,7 +206,7 @@ const nickDef: CommandDefinition = {
 
     if (!decision.allowed) {
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Cannot Change", decision.reason)),
+        ephemeralCard(makeErrorCard("Cannot change", decision.reason)),
       );
       return;
     }
@@ -229,7 +216,7 @@ const nickDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Cannot Verify",
+            "Cannot verify",
             "Could not load my server member record.",
           ),
         ),
@@ -241,7 +228,7 @@ const nickDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Missing Permission",
+            "Permission missing",
             "I need the **Manage Nicknames** permission.",
           ),
         ),
@@ -260,7 +247,7 @@ const nickDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Cannot Change",
+            "Cannot change",
             "That member's highest role is above mine.",
           ),
         ),
@@ -277,7 +264,7 @@ const nickDef: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Cannot Change",
+            "Cannot change",
             "Discord did not allow that nickname change.",
           ),
         ),
@@ -287,9 +274,16 @@ const nickDef: CommandDefinition = {
 
     await interaction.reply(
       ephemeralCard(
-        makeSuccessCard("Nickname Changed", [
-          `**Member**\n<@${target.id}> (\`${target.id}\`)`,
-          `**Nickname**\n${nickname ? `\`${nickname}\`` : "*Reset*"}`,
+        makeSuccessCard("Nickname changed", [
+          {
+            rows: [
+              { label: "Member", value: `<@${target.id}>` },
+              {
+                label: "Nickname",
+                value: nickname ? `\`${nickname}\`` : "Reset to username",
+              },
+            ],
+          },
         ]),
       ),
     );
@@ -306,6 +300,7 @@ const nickModule: ModuleDefinition = defineModule({
   config: NickConfigSchema,
   commands: [nickDef],
   listeners: [],
+  permitNodes: ["mod.nick"],
   tasks: [],
   async onLoad(services) {
     services.observability.logger.info("[nick] Module loaded");

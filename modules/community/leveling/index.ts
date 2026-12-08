@@ -1,21 +1,23 @@
 import {
   type CommandDefinition,
+  claimCooldown,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
 import {
-  AccentColors,
   type CardReply,
-  createPaginationRow,
+  type CardSection,
   ephemeralCard,
-  formatPageFooter,
   makeCard,
   makeEmptyCard,
+  mediaCard,
+  type RenderedImage,
+  renderAttachment,
+  renderImage,
 } from "@lumi/ui";
 import {
-  AttachmentBuilder,
   type ChatInputCommandInteraction,
   Events,
   type Guild,
@@ -27,15 +29,26 @@ import {
 } from "discord.js";
 import { requireGuildId } from "../../shared/guards.js";
 import {
+  buildLeaderboardCard,
+  leaderboardPage,
+  resolveLeaderboardNames,
+} from "../../shared/leaderboard.js";
+import {
   channelEarnsXp,
   clearLevelingConfigCache,
   getLevelingConfig,
   type LevelingConfig,
+  LevelingConfigSchema,
   rolesEarnXp,
 } from "./config.js";
 import { LevelingModuleName } from "./constants.js";
 import { levelForTotalXp, levelProgress } from "./formulas.js";
-import { applyRewardRoles, grantVoiceXp, grantXp } from "./level-up.js";
+import {
+  applyRewardRoles,
+  grantVoiceXp,
+  grantXp,
+  stopXpSink,
+} from "./level-up.js";
 import {
   clearVoiceSessions,
   flushSoloChannelSession,
@@ -64,7 +77,7 @@ const rankDef: CommandDefinition = {
     const guildId = await requireGuildIdLocal(interaction);
     if (!guildId) return;
 
-    const user = await services.helpers.leveling.findUser(guildId, target.id);
+    const user = await services.db.leveling.findUser(guildId, target.id);
 
     if (!user) {
       await interaction.reply(
@@ -82,8 +95,8 @@ const rankDef: CommandDefinition = {
     const config = await getLevelingConfig(services, guildId);
 
     const [ahead, totalUsers] = await Promise.all([
-      services.helpers.leveling.rank(guildId, user.totalXp),
-      services.helpers.leveling.count(guildId),
+      services.db.leveling.rank(guildId, user.totalXp),
+      services.db.leveling.count(guildId),
     ]);
     const rank = ahead + 1;
 
@@ -92,26 +105,88 @@ const rankDef: CommandDefinition = {
     const progress = levelProgress(config.levelFormula, totalXp, level);
     const filled = Math.round(progress.progress * 10);
     const bar = `${"█".repeat(filled)}${"░".repeat(10 - filled)}`;
+    const maxLevel = progress.xpForNext === 0;
+    const nextReward =
+      config.roleRewards.find((reward) => reward.level > progress.level) ??
+      null;
+    const earnedRewards = config.roleRewards.filter(
+      (reward) => reward.level <= progress.level,
+    ).length;
 
-    const body = [
-      `**Level** — ${progress.level}\n**Rank** — #${rank} / ${totalUsers}\n**XP** — ${totalXp}`,
-      `${bar} ${Math.round(progress.progress * 100)}%`,
-      progress.xpForNext === 0
-        ? "**Max level reached**"
-        : `**To next level** — ${progress.xpForNext} XP`,
+    const progressRows = [
+      { label: "Level", value: String(progress.level) },
+      { label: "Rank", value: `#${rank} of ${totalUsers}` },
+      ...(maxLevel
+        ? [
+            {
+              label: "XP",
+              value: `${totalXp.toLocaleString("en-US")} · max level reached`,
+            },
+          ]
+        : [
+            {
+              label: "XP into level",
+              value: `${progress.xpIntoLevel.toLocaleString("en-US")} of ${(progress.xpIntoLevel + progress.xpForNext).toLocaleString("en-US")}`,
+            },
+            {
+              label: "Progress",
+              value: `${bar} ${Math.round(progress.progress * 100)}%`,
+            },
+            {
+              label: "To next level",
+              value: `${progress.xpForNext.toLocaleString("en-US")} XP`,
+            },
+          ]),
     ];
 
-    const footer = `${config.xpPerMessage} XP per message · ${config.voiceXpPerMinute} XP per VC minute`;
+    const rewardRows =
+      config.roleRewards.length === 0
+        ? [
+            "No role rewards are configured. An administrator can add them under Leveling in `/lumi`.",
+          ]
+        : [
+            ...(nextReward
+              ? [
+                  {
+                    label: `Level ${nextReward.level}`,
+                    value: `<@&${nextReward.roleId}>`,
+                  },
+                ]
+              : []),
+            {
+              label: "Earned",
+              value: `${earnedRewards} of ${config.roleRewards.length} reward roles`,
+            },
+          ];
+
+    const sections: CardSection[] = [
+      { label: "Progress", rows: progressRows },
+      { label: "Rewards", rows: rewardRows },
+      {
+        label: "Earning",
+        rows: [
+          { label: "Per message", value: `${config.xpPerMessage} XP` },
+          {
+            label: "Per voice minute",
+            value: config.voiceEnabled
+              ? `${config.voiceXpPerMinute} XP`
+              : "Voice XP is off",
+          },
+          { label: "Cooldown", value: `${config.cooldownSeconds}s` },
+        ],
+      },
+    ];
+
+    const subtitle = `${target.username} · ${interaction.guild?.name ?? "This server"}`;
     const options = {
-      subtitle: "Rank card",
+      subtitle,
       thumbnailUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
-      footer,
     };
 
-    let attachment: AttachmentBuilder | null = null;
+    let rendered: RenderedImage | null = null;
     try {
       const { generateRankCard } = await import("./rankCard.js");
-      attachment = new AttachmentBuilder(
+      rendered = await renderImage(
         await generateRankCard({
           username: target.username,
           avatarUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
@@ -122,7 +197,7 @@ const rankDef: CommandDefinition = {
           totalUsers,
           guildName: interaction.guild?.name,
         }),
-        { name: "rank.png" },
+        { name: "rank" },
       );
     } catch (error) {
       services.observability?.logger?.warn?.(
@@ -131,24 +206,21 @@ const rankDef: CommandDefinition = {
       );
     }
 
-    if (attachment) {
+    if (rendered) {
       await interaction.reply({
         ...ephemeralCard(
-          makeCard(undefined, "", "", {
-            headerImages: ["attachment://rank.png"],
-            footer,
-            noAccent: true,
+          mediaCard("Rank", [sections[1]!], rendered.reference, [], {
+            ...options,
+            accent: "info",
           }),
         ),
-        files: [attachment],
+        files: [renderAttachment(rendered)],
       });
       return;
     }
 
     await interaction.reply(
-      ephemeralCard(
-        makeCard(AccentColors.purple, target.username, body, options),
-      ),
+      ephemeralCard(makeCard("info", "Rank", sections, options)),
     );
   },
 };
@@ -170,58 +242,61 @@ async function renderLeaderboard(
   boardType: LeaderboardType = "overall",
 ): Promise<CardReply> {
   const perPage = 10;
-
   const isVoice = boardType === "voice";
 
-  const total = await services.helpers.leveling.count(guildId);
-  const totalPages = Math.max(1, Math.ceil(total / perPage));
-  const page = Math.min(Math.max(1, requestedPage), totalPages);
+  const total = await services.db.leveling.count(guildId);
+  const { page, totalPages, offset } = leaderboardPage(
+    requestedPage,
+    total,
+    perPage,
+  );
 
-  const users = await services.helpers.leveling.leaderboard(
+  const users = await services.db.leveling.leaderboard(
     guildId,
     isVoice ? "voiceMinutes" : "xp",
     perPage,
-    (page - 1) * perPage,
+    offset,
   );
   if (users.length === 0) {
     return makeEmptyCard(
       "No XP yet",
       "Nobody has earned XP in this server.",
-      "Send a message or join a voice channel to start earning XP.",
+      "Send a message or join a voice channel to start the board.",
     );
   }
+
+  const names = guild
+    ? await resolveLeaderboardNames(
+        guild,
+        users.map((user: { userId: string }) => user.userId),
+      )
+    : new Map<string, string>();
 
   const lines = users.map(
     (
       u: { userId: string; totalXp: bigint; voiceMinutes: number },
       i: number,
     ) => {
-      const member = guild?.members.cache.get(u.userId);
-      const name = member?.user.tag ?? `Unknown (${u.userId})`;
+      const name = names.get(u.userId) ?? "Former member";
       if (boardType === "voice") {
-        return `**#${(page - 1) * perPage + i + 1}** ${name} — ${u.voiceMinutes} voice minutes`;
+        return `**#${offset + i + 1}** ${name} — ${u.voiceMinutes.toLocaleString("en-US")} voice minutes`;
       }
       const totalXp = Number(u.totalXp);
       const { level } = levelForTotalXp(config.levelFormula, totalXp);
       const progress = levelProgress(config.levelFormula, totalXp, level);
-      return `**#${(page - 1) * perPage + i + 1}** ${name} — Level ${progress.level} · ${totalXp} XP (${progress.xpForNext} to next)`;
+      return `**#${offset + i + 1}** ${name} — Level ${progress.level} · ${totalXp.toLocaleString("en-US")} XP (${progress.xpForNext.toLocaleString("en-US")} to next)`;
     },
   );
 
-  const title =
-    boardType === "voice" ? "🎙️ Voice Leaderboard" : "🏆 XP Leaderboard";
-  const color = boardType === "voice" ? AccentColors.cyan : AccentColors.gold;
-
-  return makeCard(color, title, lines, {
+  return buildLeaderboardCard({
+    title: boardType === "voice" ? "Voice leaderboard" : "XP leaderboard",
     subtitle: guild?.name,
-    footer: formatPageFooter(page - 1, totalPages, total),
-    actionRows: [
-      createPaginationRow({
-        customIdPrefix: `leveling:lb:${boardType}`,
-        currentPage: page - 1,
-        totalPages,
-      }),
-    ],
+    accent: "info",
+    lines,
+    page,
+    totalPages,
+    total,
+    customIdPrefix: `leveling:lb:${boardType}`,
   });
 }
 
@@ -347,26 +422,20 @@ const onMessageListener: ListenerDefinition = {
       return;
     }
 
-    const now = Date.now();
-    const user = await services.helpers.leveling.findUser(
-      guildId,
-      message.author.id,
-    );
-
-    if (
-      user?.lastXpAt &&
-      now - new Date(user.lastXpAt).getTime() < config.cooldownSeconds * 1000
-    ) {
-      return;
-    }
-
     const multiplier = member
       ? getXpMultiplier(member, config, message.channelId)
       : config.globalMultiplier;
     const xp = Math.floor(config.xpPerMessage * multiplier);
     if (xp <= 0) return;
 
-    await grantXp(services, config, {
+    const claim = await claimCooldown(
+      services,
+      `leveling:xp:${guildId}:${message.author.id}`,
+      config.cooldownSeconds * 1000,
+    );
+    if (!claim.ok) return;
+
+    grantXp(services, config, {
       guildId,
       userId: message.author.id,
       amount: xp,
@@ -437,7 +506,7 @@ const onMemberRemoveListener: ListenerDefinition = {
     const config = await getLevelingConfig(services, guildId);
     if (config.keepXpOnLeave) return;
 
-    await services.helpers.leveling
+    await services.db.leveling
       .deleteUser(guildId, member.id)
       .catch((error: unknown) =>
         services.observability?.logger?.warn?.(
@@ -455,7 +524,7 @@ const onMemberAddListener: ListenerDefinition = {
     if (!services.modules.isEnabled(guildId, LevelingModuleName)) return;
     const config = await getLevelingConfig(services, guildId);
     if (!config.keepXpOnLeave) return;
-    const user = await services.helpers.leveling.findUser(guildId, member.id);
+    const user = await services.db.leveling.findUser(guildId, member.id);
     if (!user) return;
 
     const { level } = levelForTotalXp(
@@ -475,10 +544,10 @@ const levelingModule: ModuleDefinition = defineModule({
   description:
     "XP, levels, role rewards, and leaderboards with voice XP support",
   version: "2.1.0",
-  config: {},
+  config: LevelingConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      const user = await services.helpers.leveling.findUser(guildId, userId);
+      const user = await services.db.leveling.findUser(guildId, userId);
       if (!user) return null;
       return {
         guildId: user.guildId,
@@ -493,7 +562,7 @@ const levelingModule: ModuleDefinition = defineModule({
       };
     },
     async deleteUserData(services, guildId, userId) {
-      const deleted = await services.helpers.leveling.deleteUser(
+      const deleted = await services.db.leveling.deleteUser(
         guildId,
         userId,
       );
@@ -516,6 +585,7 @@ const levelingModule: ModuleDefinition = defineModule({
   async onUnload(services) {
     clearVoiceSessions();
     clearLevelingConfigCache();
+    await stopXpSink();
     services.observability.logger.info("[leveling] Module unloaded");
   },
 });

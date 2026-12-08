@@ -1,5 +1,8 @@
 import {
   type CardReply,
+  type CardRow,
+  formatTimestamp,
+  makeEmptyCard,
   makeInfoCard,
   makeListCard,
   makeSuccessCard,
@@ -12,14 +15,6 @@ function cut(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
 
-function timestamp(date: Date): string {
-  return `<t:${Math.floor(date.getTime() / 1_000)}:F>`;
-}
-
-function relative(date: Date): string {
-  return `<t:${Math.floor(date.getTime() / 1_000)}:R>`;
-}
-
 export function shortReminderId(id: string): string {
   return id.slice(0, 8);
 }
@@ -28,19 +23,25 @@ export function truncateReminderMessage(message: string): string {
   return cut(message, TextLimit);
 }
 
+const scheduledAt = (date: Date): string =>
+  `${formatTimestamp(date, "F")} (${formatTimestamp(date, "R")})`;
+
+function repeatRow(reminder: ReminderRecord): CardRow[] {
+  return reminder.recurringCron
+    ? [{ label: "Repeats", value: `\`${reminder.recurringCron}\` (UTC)` }]
+    : [];
+}
+
 export function reminderDeliveryCard(
   reminder: ReminderRecord,
   viaChannel: boolean,
 ): CardReply {
-  const body = [cut(reminder.message, TextLimit)];
-  if (viaChannel) {
-    body.push(`**Reminder for** <@${reminder.userId}>`);
-  }
-  if (reminder.recurringCron) {
-    body.push(`**Repeats** \`${reminder.recurringCron}\` (UTC)`);
-  }
-  return makeInfoCard("⏰ Reminder", body, {
-    subtitle: `Scheduled ${relative(reminder.createdAt)}`,
+  const rows: (string | CardRow)[] = [cut(reminder.message, TextLimit)];
+  if (viaChannel) rows.push({ label: "For", value: `<@${reminder.userId}>` });
+  rows.push(...repeatRow(reminder));
+
+  return makeInfoCard("⏰ Reminder", [{ rows }], {
+    subtitle: `Scheduled ${formatTimestamp(reminder.createdAt, "R")}`,
     footer: `Reminder ${shortReminderId(reminder.id)}`,
   });
 }
@@ -49,45 +50,61 @@ export function reminderCreatedCard(
   reminder: ReminderRecord,
   nextAt: Date,
 ): CardReply {
-  const body = [
-    `**When** ${timestamp(nextAt)} (${relative(nextAt)})`,
-    `**Message**\n${cut(reminder.message, TextLimit)}`,
+  const rows: (string | CardRow)[] = [
+    { label: "When", value: scheduledAt(nextAt) },
+    { label: "Message", value: cut(reminder.message, TextLimit) },
+    ...repeatRow(reminder),
   ];
-  if (reminder.recurringCron) {
-    body.push(`**Repeats** \`${reminder.recurringCron}\` (UTC)`);
-  }
   if (reminder.channelId) {
-    body.push(`**Fallback channel** <#${reminder.channelId}>`);
+    rows.push({ label: "Fallback channel", value: `<#${reminder.channelId}>` });
   }
-  return makeSuccessCard("Reminder Set", body, {
-    footer: `Use /remind cancel id:${shortReminderId(reminder.id)} to cancel`,
+  rows.push({
+    label: "Cancel",
+    value: `\`/remind cancel id:${shortReminderId(reminder.id)}\``,
+  });
+
+  return makeSuccessCard("Reminder set", [{ rows }], {
+    footer: `Reminder ${shortReminderId(reminder.id)}`,
   });
 }
 
 export function reminderListCard(reminders: ReminderRecord[]): CardReply {
+  if (reminders.length === 0) {
+    return makeEmptyCard(
+      "⏰ Your reminders",
+      "No active reminders.",
+      "Create one with `/remind create`.",
+    );
+  }
+
   const items = reminders.map((reminder) => {
     const repeat = reminder.recurringCron
       ? ` · repeats \`${reminder.recurringCron}\``
       : "";
     const status = reminder.status === "pending" ? "" : ` · ${reminder.status}`;
-    return `\`${shortReminderId(reminder.id)}\` · ${relative(reminder.remindAt)} · ${cut(reminder.message, 120)}${repeat}${status}`;
+    return `\`${shortReminderId(reminder.id)}\` · ${formatTimestamp(reminder.remindAt, "R")} · ${cut(reminder.message, 120)}${repeat}${status}`;
   });
-  return makeListCard("⏰ Your Reminders", items, {
+
+  return makeListCard("⏰ Your reminders", items, {
     subtitle: "Soonest first",
-    footer: "Use /remind cancel or /remind snooze with a reminder ID",
+    footer: `${reminders.length} active reminder${reminders.length === 1 ? "" : "s"}`,
   });
 }
 
 export function reminderCancelledCard(reminder: ReminderRecord): CardReply {
-  return makeSuccessCard("Reminder Cancelled", [
-    `**Reminder** \`${shortReminderId(reminder.id)}\``,
-    `**Message**\n${cut(reminder.message, TextLimit)}`,
+  return makeSuccessCard("Reminder cancelled", [
+    {
+      rows: [
+        { label: "Reminder", value: `\`${shortReminderId(reminder.id)}\`` },
+        { label: "Message", value: cut(reminder.message, TextLimit) },
+      ],
+    },
   ]);
 }
 
 export function reminderClearedCard(count: number): CardReply {
   return makeSuccessCard(
-    "Reminders Cleared",
+    "Reminders cleared",
     count === 1
       ? "Cancelled 1 active reminder."
       : `Cancelled ${count} active reminders.`,
@@ -98,9 +115,13 @@ export function reminderSnoozedCard(
   reminder: ReminderRecord,
   nextAt: Date,
 ): CardReply {
-  return makeSuccessCard("Reminder Snoozed", [
-    `**Reminder** \`${shortReminderId(reminder.id)}\``,
-    `**When** ${timestamp(nextAt)} (${relative(nextAt)})`,
-    `**Message**\n${cut(reminder.message, TextLimit)}`,
+  return makeSuccessCard("Reminder snoozed", [
+    {
+      rows: [
+        { label: "Reminder", value: `\`${shortReminderId(reminder.id)}\`` },
+        { label: "When", value: scheduledAt(nextAt) },
+        { label: "Message", value: cut(reminder.message, TextLimit) },
+      ],
+    },
   ]);
 }

@@ -1,10 +1,7 @@
-import {
-  type FilterPresetName,
-  FilterPresets,
-  resolveAudioEnv,
-} from "@lumi/audio";
 import type { Client } from "discord.js";
 import { Connectors, type Node, type Player, Shoukaku } from "shoukaku";
+import { resolveAudioEnv } from "./lib/env.js";
+import { type FilterPresetName, FilterPresets } from "./lib/filters.js";
 
 let shoukakuInstance: Shoukaku | null = null;
 

@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
 import { MessageFlags } from "discord.js";
 import type { Player } from "shoukaku";
+import { describe, expect, it, vi } from "vitest";
 import { getSuggestedBitrate, parseBitrateBoostCustomId } from "../bitrate.js";
 import { AudioCustomIds } from "../constants.js";
 import { applyPlayerFilter } from "../lavalink.js";

@@ -136,12 +136,3 @@ export function selectBulkRoleChanges<T extends BulkCandidate>(
   }
   return changes;
 }
-
-export function countBulkRoleChanges(
-  candidates: readonly BulkCandidate[],
-  filter: BulkRoleFilter,
-  action: BulkRoleAction,
-  roleId: string,
-): number {
-  return selectBulkRoleChanges(candidates, filter, action, roleId).length;
-}

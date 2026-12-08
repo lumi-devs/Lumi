@@ -126,6 +126,14 @@ function emptyTotals(): TotalsByLookback {
   return { "1d": 0, "7d": 0, "30d": 0, "60d": 0 };
 }
 
+function totalsByWindows(values: readonly number[]): TotalsByLookback {
+  const totals = emptyTotals();
+  LookbackValues.forEach((lookback, index) => {
+    totals[lookback] = values[index] ?? 0;
+  });
+  return totals;
+}
+
 function asNumber(value: unknown): number {
   if (typeof value === "bigint") return Number(value);
   if (typeof value === "number") return value;
@@ -147,45 +155,18 @@ export async function loadGuildTotals(
   guildId: string,
   nowMs: number = Date.now(),
 ): Promise<GuildTotals> {
-  const { stats } = services.helpers;
-  const totals: GuildTotals = {
-    messages: emptyTotals(),
-    voice: emptyTotals(),
-    contributors: emptyTotals(),
-    joins: emptyTotals(),
-    leaves: emptyTotals(),
-    boosts: emptyTotals(),
-    unboosts: emptyTotals(),
+  const starts = LookbackValues.map((lookback) => rangeStart(lookback, nowMs));
+  const totals = await services.db.stats.periodTotals(guildId, starts);
+
+  return {
+    messages: totalsByWindows(totals.messages),
+    voice: totalsByWindows(totals.voice),
+    contributors: totalsByWindows(totals.contributors),
+    joins: totalsByWindows(totals.joins),
+    leaves: totalsByWindows(totals.leaves),
+    boosts: totalsByWindows(totals.boosts),
+    unboosts: totalsByWindows(totals.unboosts),
   };
-
-  const eventRows = await stats.listEvents(guildId, rangeStart("60d", nowMs));
-
-  await Promise.all(
-    LookbackValues.map(async (lookback) => {
-      const since = rangeStart(lookback, nowMs);
-      const [messages, voice, contributors] = await Promise.all([
-        stats.sumMessages(guildId, since),
-        stats.sumVoiceSeconds(guildId, since),
-        stats.messageTotalsByUser(guildId, since),
-      ]);
-      totals.messages[lookback] = messages;
-      totals.voice[lookback] = voice;
-      totals.contributors[lookback] = contributors.size;
-
-      const startMs = since.getTime();
-      const endMs = nowMs;
-      for (const event of eventRows) {
-        const at = new Date(event.createdAt).getTime();
-        if (at < startMs || at >= endMs) continue;
-        if (event.type === "join") totals.joins[lookback]++;
-        else if (event.type === "leave") totals.leaves[lookback]++;
-        else if (event.type === "boost") totals.boosts[lookback]++;
-        else if (event.type === "unboost") totals.unboosts[lookback]++;
-      }
-    }),
-  );
-
-  return totals;
 }
 
 export async function loadMessageStats(
@@ -194,7 +175,7 @@ export async function loadMessageStats(
   lookback: Lookback,
   nowMs: number = Date.now(),
 ): Promise<MessageStats> {
-  const { stats } = services.helpers;
+  const { stats } = services.db;
   const start = rangeStart(lookback, nowMs);
   const end = new Date(nowMs);
   const bucketMs = chartBucketMs(lookback);
@@ -224,7 +205,7 @@ export async function loadVoiceStats(
   lookback: Lookback,
   nowMs: number = Date.now(),
 ): Promise<VoiceStats> {
-  const { stats } = services.helpers;
+  const { stats } = services.db;
   const start = rangeStart(lookback, nowMs);
   const end = new Date(nowMs);
   const bucketMs = chartBucketMs(lookback);
@@ -248,38 +229,24 @@ export async function loadVoiceStats(
   };
 }
 
-function averageInWindow(
-  rows: ReadonlyArray<{ capturedAt: Date | string }>,
-  key: string,
-  startMs: number,
-  endMs: number,
-): number {
-  let total = 0;
-  let count = 0;
-  for (const row of rows) {
-    const at = new Date(row.capturedAt).getTime();
-    if (at < startMs || at >= endMs) continue;
-    total += asNumber((row as Record<string, unknown>)[key]);
-    count++;
-  }
-  return count > 0 ? total / count : 0;
-}
-
 export async function loadSnapshotStats(
   services: ModuleServices,
   guildId: string,
   lookback: Lookback,
   nowMs: number = Date.now(),
 ): Promise<SnapshotStats> {
-  const { stats } = services.helpers;
+  const { stats } = services.db;
   const start = rangeStart(lookback, nowMs);
   const end = new Date(nowMs);
   const bucketMs = chartBucketMs(lookback);
 
-  const [latest, rows, allRows] = await Promise.all([
+  const [latest, rows, averagesByWindow] = await Promise.all([
     stats.findLatestSnapshot(guildId),
     stats.findSnapshotsSince(guildId, start),
-    stats.findSnapshotSummarySince(guildId, rangeStart("60d", nowMs)),
+    stats.snapshotAverages(
+      guildId,
+      LookbackValues.map((item) => rangeStart(item, nowMs)),
+    ),
   ]);
 
   const series = (key: string): number[] =>
@@ -292,42 +259,6 @@ export async function loadSnapshotStats(
       nowMs,
       bucketMs,
     );
-
-  const averages = {
-    members: emptyTotals(),
-    online: emptyTotals(),
-    voice: emptyTotals(),
-    channels: emptyTotals(),
-    boosts: emptyTotals(),
-  };
-  for (const item of LookbackValues) {
-    const since = rangeStart(item, nowMs).getTime();
-    averages.members[item] = averageInWindow(
-      allRows,
-      "memberCount",
-      since,
-      nowMs,
-    );
-    averages.online[item] = averageInWindow(
-      allRows,
-      "onlineCount",
-      since,
-      nowMs,
-    );
-    averages.voice[item] = averageInWindow(allRows, "voiceCount", since, nowMs);
-    averages.channels[item] = averageInWindow(
-      allRows,
-      "channelCount",
-      since,
-      nowMs,
-    );
-    averages.boosts[item] = averageInWindow(
-      allRows,
-      "boostCount",
-      since,
-      nowMs,
-    );
-  }
 
   return {
     latest: latest
@@ -355,7 +286,13 @@ export async function loadSnapshotStats(
     bucketMs,
     start,
     end,
-    averages,
+    averages: {
+      members: totalsByWindows(averagesByWindow.members),
+      online: totalsByWindows(averagesByWindow.online),
+      voice: totalsByWindows(averagesByWindow.voice),
+      channels: totalsByWindows(averagesByWindow.channels),
+      boosts: totalsByWindows(averagesByWindow.boosts),
+    },
   };
 }
 
@@ -398,7 +335,7 @@ export async function loadUserStats(
   lookback: Lookback,
   nowMs: number = Date.now(),
 ): Promise<UserStats> {
-  const { stats } = services.helpers;
+  const { stats } = services.db;
   const start60 = rangeStart("60d", nowMs);
   const start = rangeStart(lookback, nowMs);
   const bucketMs = chartBucketMs(lookback);
@@ -458,22 +395,13 @@ export async function loadUserStats(
   };
 }
 
-export async function loadTopStats(
-  services: ModuleServices,
-  guildId: string,
+export function loadTopStats(
   type: TopType,
-  lookback: Lookback,
+  stats: MessageStats | VoiceStats,
   page: number,
-  nowMs: number = Date.now(),
-): Promise<TopStats> {
-  const isMessage = type.startsWith("message");
+): TopStats {
   const isUser = type.endsWith("users");
-  const stats = isMessage
-    ? await loadMessageStats(services, guildId, lookback, nowMs)
-    : await loadVoiceStats(services, guildId, lookback, nowMs);
-  const source = isUser
-    ? (stats as MessageStats | VoiceStats).byUser
-    : (stats as MessageStats | VoiceStats).byChannel;
+  const source = isUser ? stats.byUser : stats.byChannel;
   const allEntries = topEntries(source, source.size);
   const perPage = 10;
   const totalPages = Math.max(1, Math.ceil(allEntries.length / perPage));
@@ -490,9 +418,7 @@ export async function loadTopStats(
     page: currentPage,
     totalPages,
     total: allEntries.length,
-    series: isMessage
-      ? (stats as MessageStats).series
-      : (stats as VoiceStats).series,
+    series: stats.series,
     bucketMs: stats.bucketMs,
     start: stats.start,
     end: stats.end,

@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { AudioEngine } from "@lumi/audio";
+import type { AudioEngine } from "./lib/env.js";
 
 interface AudioServerManagerOptions {
   engine: AudioEngine;
@@ -158,11 +158,18 @@ export class AudioServerManager {
         `password: ${JSON.stringify(this.options.password)}`,
       )
       .replace(/useBunServer:\s*true/, "useBunServer: false")
-      .replace(
-        /processingMode:\s*['"]legacy['"]/,
-        "processingMode: 'protected'",
-      )
       .replace(/opusComplexity:\s*\d+/, "opusComplexity: 10");
+
+    const withProcessingMode = cfg.replace(
+      /processingMode:\s*['"][^'"]+['"]/g,
+      "processingMode: 'protected'",
+    );
+    if (!withProcessingMode.includes("processingMode: 'protected'")) {
+      throw new Error(
+        "NodeLink config.default.ts does not declare processingMode; refusing to start in an unknown mode.",
+      );
+    }
+    cfg = withProcessingMode;
 
     if (!this.options.nodelinkCluster) {
       cfg = cfg

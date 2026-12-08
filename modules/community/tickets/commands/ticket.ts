@@ -1,18 +1,80 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { makeInfoCard, makeSuccessCard } from "@lumi/ui";
-import { type ChatInputCommandInteraction, MessageFlags } from "discord.js";
+import { cardCreateOptions, makeInfoCard, makeSuccessCard } from "@lumi/ui";
+import {
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  MessageFlags,
+} from "discord.js";
 import { PriorityEmoji } from "../constants.js";
+import {
+  closeCancelledCard,
+  closeConfirmCard,
+  ticketClosedCard,
+} from "../panel.js";
 import { claimingEnabledFor } from "../policy.js";
-import { invalidateTicketChannelCache } from "../repository.js";
+import {
+  invalidateTicketChannelCache,
+  type TicketRecord,
+} from "../repository.js";
 import { closeTicket, resolveThread } from "../ticket-service.js";
 import { canCloseTicket, isPriority } from "../validation.js";
 import { replyCard, replyError, requireTicketAccess } from "./shared.js";
+
+async function finishClose(
+  interaction: ChatInputCommandInteraction | ButtonInteraction,
+  services: ModuleServices,
+  ticket: TicketRecord,
+  actorId: string,
+  reason: string | null,
+): Promise<void> {
+  try {
+    const result = await closeTicket(
+      services,
+      interaction.guild,
+      ticket,
+      actorId,
+      reason,
+    );
+    if (!result.closed) {
+      await replyCard(
+        interaction as ChatInputCommandInteraction,
+        makeInfoCard(
+          "Ticket already closed",
+          "Someone closed this ticket first. Nothing else changed.",
+        ),
+      );
+      return;
+    }
+    await replyCard(
+      interaction as ChatInputCommandInteraction,
+      ticketClosedCard(result, actorId),
+    );
+  } catch (error) {
+    services.observability?.logger?.error?.("tickets close failed", {
+      guildId: ticket.guildId,
+      ticketId: ticket.id,
+      error,
+    });
+    await replyError(
+      interaction,
+      "Close failed",
+      "The ticket could not be fully closed. Check that I can manage this thread and write to the transcript channel, then run `/ticket close` again.",
+    );
+  }
+}
 
 export async function closeCurrentTicket(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
 ): Promise<void> {
-  const context = await requireTicketAccess(interaction, services);
+  const targetId = interaction.options.getString("ticket")?.trim() || undefined;
+  const context = await requireTicketAccess(
+    interaction,
+    services,
+    // Closing by id also covers orphaned tickets whose thread is gone, so it is
+    // a staff-only lookup rather than a thread-context command.
+    targetId ? { staffOnly: true, ticketId: targetId } : {},
+  );
   if (!context) return;
   const validation = canCloseTicket(
     context.ticket,
@@ -20,39 +82,62 @@ export async function closeCurrentTicket(
     context.access.isStaff,
   );
   if (!validation.ok) {
-    await replyError(interaction, "Cannot Close Ticket", validation.reason);
+    await replyError(interaction, "Cannot close ticket", validation.reason);
+    return;
+  }
+
+  const reason = interaction.options.getString("reason")?.trim() || null;
+  if (!reason) {
+    await replyCard(interaction, closeConfirmCard(context.ticket));
     return;
   }
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  try {
-    const result = await closeTicket(
-      services,
-      interaction.guild,
-      context.ticket,
-      interaction.user.id,
-      interaction.options.getString("reason"),
-    );
-    await replyCard(
-      interaction,
-      makeSuccessCard("Ticket Closed", [
-        `Ticket \`${result.ticket.id}\` is now closed.`,
-        `**Transcript** ${result.transcriptUrl}`,
-        "The thread has been locked and archived.",
-      ]),
-    );
-  } catch (error) {
-    services.observability?.logger?.error?.("tickets close failed", {
-      guildId: context.ticket.guildId,
-      ticketId: context.ticket.id,
-      error,
-    });
-    await replyError(
-      interaction,
-      "Close Failed",
-      "The ticket could not be fully closed. Check the transcript channel permissions and try again.",
-    );
+  await finishClose(
+    interaction,
+    services,
+    context.ticket,
+    interaction.user.id,
+    reason,
+  );
+}
+
+export async function confirmCloseTicket(
+  interaction: ButtonInteraction,
+  services: ModuleServices,
+  ticketId: string,
+): Promise<void> {
+  const context = await requireTicketAccess(
+    interaction as unknown as ChatInputCommandInteraction,
+    services,
+    { ticketId },
+  );
+  if (!context) return;
+  const validation = canCloseTicket(
+    context.ticket,
+    interaction.user.id,
+    context.access.isStaff,
+  );
+  if (!validation.ok) {
+    await replyError(interaction, "Cannot close ticket", validation.reason);
+    return;
   }
+  await interaction.deferUpdate();
+  await finishClose(
+    interaction,
+    services,
+    context.ticket,
+    interaction.user.id,
+    null,
+  );
+}
+
+export async function cancelCloseTicket(
+  interaction: ButtonInteraction,
+): Promise<void> {
+  await interaction
+    .update(cardCreateOptions(closeCancelledCard()) as never)
+    .catch(() => undefined);
 }
 
 export async function claimTicket(
@@ -77,14 +162,14 @@ export async function claimTicket(
     if (current !== interaction.user.id && !context.access.isAdmin) {
       await replyError(
         interaction,
-        "Claimed By Someone Else",
+        "Claimed by someone else",
         `Only <@${current}> or an admin can unclaim this ticket.`,
       );
       return;
     }
     const released = context.access.isAdmin
-      ? await services.helpers.tickets.releaseTicketIfClaimed(context.ticket.id)
-      : await services.helpers.tickets.releaseTicketIfClaimedBy(
+      ? await services.db.tickets.releaseTicketIfClaimed(context.ticket.id)
+      : await services.db.tickets.releaseTicketIfClaimedBy(
           context.ticket.id,
           interaction.user.id,
         );
@@ -109,8 +194,8 @@ export async function claimTicket(
   if (!claimingEnabledFor(context.ticket.category)) {
     await replyError(
       interaction,
-      "Claiming Disabled",
-      "Claiming is disabled for this category.",
+      "Claiming disabled",
+      "Claiming is disabled for this category. An administrator can enable it with `/ticket category edit`.",
     );
     return;
   }
@@ -118,25 +203,25 @@ export async function claimTicket(
   if (current === interaction.user.id) {
     await replyCard(
       interaction,
-      makeInfoCard("Already Claimed", "You already claimed this ticket."),
+      makeInfoCard("Already claimed", "You already claimed this ticket."),
     );
     return;
   }
   if (current && !context.access.isAdmin) {
     await replyError(
       interaction,
-      "Already Claimed",
+      "Already claimed",
       `This ticket is already claimed by <@${current}>.`,
     );
     return;
   }
   const claimed = context.access.isAdmin
-    ? await services.helpers.tickets.claimTicketAsAdmin(
+    ? await services.db.tickets.claimTicketAsAdmin(
         context.ticket.id,
         interaction.user.id,
         new Date(),
       )
-    : await services.helpers.tickets.claimTicketIfUnclaimed(
+    : await services.db.tickets.claimTicketIfUnclaimed(
         context.ticket.id,
         interaction.user.id,
         new Date(),
@@ -144,8 +229,8 @@ export async function claimTicket(
   if (claimed.count === 0) {
     await replyError(
       interaction,
-      "Already Claimed",
-      "This ticket was claimed by someone else. Try again.",
+      "Already claimed",
+      "This ticket was claimed by someone else. Refresh the thread and try again.",
     );
     return;
   }
@@ -169,12 +254,12 @@ export async function setPriority(
   if (!isPriority(value)) {
     await replyError(
       interaction,
-      "Invalid Priority",
+      "Invalid priority",
       "Choose low, normal, high, or urgent.",
     );
     return;
   }
-  await services.helpers.tickets.updateTicket(context.ticket.id, {
+  await services.db.tickets.updateTicket(context.ticket.id, {
     priority: value,
   });
   await invalidateTicketChannelCache(services, context.ticket.channelId);
@@ -199,12 +284,12 @@ export async function addNote(
   if (!content) {
     await replyError(
       interaction,
-      "Empty Note",
+      "Empty note",
       "Write a note before saving it.",
     );
     return;
   }
-  await services.helpers.tickets.createNote({
+  await services.db.tickets.createNote({
     ticketId: context.ticket.id,
     authorId: interaction.user.id,
     content: content.slice(0, 2000),
@@ -232,7 +317,7 @@ export async function changeMember(
   if (!add && target.id === context.ticket.userId) {
     await replyError(
       interaction,
-      "Cannot Remove Opener",
+      "Cannot remove the opener",
       "The ticket opener cannot be removed from their own ticket.",
     );
     return;
@@ -242,8 +327,8 @@ export async function changeMember(
   if (!thread) {
     await replyError(
       interaction,
-      "Thread Missing",
-      "The ticket thread no longer exists.",
+      "Thread missing",
+      "The ticket thread no longer exists. Close the ticket row with `/ticket close ticket:<id>`.",
     );
     return;
   }

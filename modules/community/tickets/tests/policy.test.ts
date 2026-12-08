@@ -60,7 +60,7 @@ function services(input: {
       read: async () => input.config ?? {},
     },
     observability: { logger: { warn: () => undefined } },
-    helpers: {
+    db: {
       tickets: {
         findPanel: async () =>
           input.panel === undefined ? panel : input.panel,
@@ -118,7 +118,7 @@ describe("ticket open policy", () => {
       openInput,
     );
     expect(blockedRole.ok).toBe(false);
-    if (!blockedRole.ok) expect(blockedRole.title).toBe("Role Required");
+    if (!blockedRole.ok) expect(blockedRole.title).toBe("Role required");
 
     const allowedRole = await validateTicketOpen(
       services({ category: { ...category, requiredRoleIds: ["role-1"] } }),
@@ -159,7 +159,7 @@ describe("ticket open policy", () => {
       { ...openInput, now },
     );
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.title).toBe("Cooldown Active");
+    if (!result.ok) expect(result.title).toBe("Cooldown active");
 
     const expired = await validateTicketOpen(
       services({

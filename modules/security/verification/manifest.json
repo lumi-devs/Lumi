@@ -2,20 +2,12 @@
   "apiVersion": 2,
   "name": "verification",
   "displayName": "Verification",
-  "emoji": "✅",
-  "description": "Member verification with emoji captcha, web verification, pending/verified roles, and timeout sweep",
+  "emoji": "\u2705",
+  "description": "Member verification with a typed challenge, pending/verified roles, DM-or-channel delivery, and timeout sweep",
   "version": "2.0.0",
   "category": "Security",
   "entry": "index.ts",
   "configFields": [
-    {
-      "key": "enabled",
-      "label": "Verification Enabled",
-      "type": "boolean",
-      "description": "Require members to verify via panel",
-      "default": false,
-      "category": "Setup"
-    },
     {
       "key": "verifiedRoleId",
       "label": "Verified Role",
@@ -28,6 +20,13 @@
       "label": "Pending Role",
       "type": "role",
       "description": "Role assigned on join and removed once verified (optional)",
+      "category": "Setup"
+    },
+    {
+      "key": "verificationChannelId",
+      "label": "Fallback Prompt Channel",
+      "type": "channel",
+      "description": "Channel used when the verification DM cannot be delivered (falls back to the guild system channel)",
       "category": "Setup"
     },
     {
@@ -44,7 +43,7 @@
       "key": "kickOnTimeout",
       "label": "Kick on Timeout",
       "type": "boolean",
-      "description": "Kick members who don't verify before timeout",
+      "description": "Kick members who don't verify before timeout (only when the prompt was actually delivered)",
       "default": false,
       "category": "Timeouts"
     },
@@ -52,9 +51,13 @@
       "key": "mode",
       "label": "Verification Mode",
       "type": "select",
-      "description": "How members prove they're human",
+      "description": "Inline typed challenge, auto-grant, or browser verification",
       "default": "emoji",
-      "choices": ["emoji", "none", "web"],
+      "choices": [
+        "emoji",
+        "none",
+        "web"
+      ],
       "category": "Setup"
     },
     {
@@ -70,18 +73,20 @@
       "type": "select",
       "description": "Require verification from everyone or only suspicious accounts",
       "default": "everyone",
-      "choices": ["everyone", "suspicious"],
+      "choices": [
+        "everyone",
+        "suspicious"
+      ],
       "category": "Setup"
     }
   ],
-  "dependencies": {
-    "security": "^2.0.0"
-  },
   "capabilities": [
     {
       "name": "verification",
       "version": "2.0.0",
-      "provides": ["security.verification"]
+      "provides": [
+        "security.verification"
+      ]
     }
   ],
   "conflicts": [],

@@ -1,16 +1,76 @@
-import type { CommandDefinition } from "@lumi/module-kit";
+import type {
+  CommandDefinition,
+  ComponentHandlerDefinition,
+} from "@lumi/module-kit";
 import {
-  AccentColors,
+  type CardReply,
   ephemeralCard,
-  formatPageFooter,
-  makeCard,
   makeEmptyCard,
 } from "@lumi/ui";
-import { SlashCommandBuilder } from "discord.js";
+import { type Guild, SlashCommandBuilder } from "discord.js";
+import {
+  buildLeaderboardCard,
+  leaderboardPage,
+  parseLeaderboardButton,
+  resolveLeaderboardNames,
+} from "../../../shared/leaderboard.js";
 import { getEconomyConfig } from "../config.js";
-import { requireGuild } from "../format.js";
+import { formatMoney, requireGuild } from "../format.js";
 
 const PerPage = 10;
+export const BaltopPrefix = "economy:baltop";
+
+export async function renderBaltop(
+  services: Parameters<CommandDefinition["execute"]>[1],
+  guild: Guild,
+  requestedPage: number,
+): Promise<CardReply> {
+  const guildId = guild.id;
+  const config = await getEconomyConfig(services, guildId);
+  const symbol = config.currencySymbol;
+
+  const total = await services.db.economy.count(guildId);
+  const { page, totalPages, offset } = leaderboardPage(
+    requestedPage,
+    total,
+    PerPage,
+  );
+
+  const users = await services.db.economy.leaderboard(
+    guildId,
+    PerPage,
+    offset,
+  );
+  if (users.length === 0) {
+    return makeEmptyCard(
+      "Leaderboard is empty",
+      "Nobody has earned currency in this server yet.",
+      "Run `/daily` or `/work` to start the board.",
+    );
+  }
+
+  const names = await resolveLeaderboardNames(
+    guild,
+    users.map((user: { userId: string }) => user.userId),
+  );
+  const lines = users.map(
+    (user: { userId: string; balance: bigint }, index: number) =>
+      `**#${offset + index + 1}** ${
+        names.get(user.userId) ?? "Former member"
+      } — ${formatMoney(symbol, user.balance)}`,
+  );
+
+  return buildLeaderboardCard({
+    title: "Richest users",
+    subtitle: guild.name,
+    accent: "info",
+    lines,
+    page,
+    totalPages,
+    total,
+    customIdPrefix: BaltopPrefix,
+  });
+}
 
 export const leaderboardDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -28,48 +88,24 @@ export const leaderboardDef: CommandDefinition = {
     if (!guild) return;
 
     const requestedPage = interaction.options.getInteger("page") ?? 1;
-    const guildId = guild.id;
-    const config = await getEconomyConfig(services, guildId);
-    const symbol = config.currencySymbol;
+    const card = await renderBaltop(services, guild, requestedPage);
+    await interaction.reply(ephemeralCard(card));
+  },
+};
 
-    const total = await services.helpers.economy.count(guildId);
-    const totalPages = Math.max(1, Math.ceil(total / PerPage));
-    const page = Math.min(Math.max(1, requestedPage), totalPages);
+export const baltopComponent: ComponentHandlerDefinition = {
+  customIdPrefix: BaltopPrefix,
+  async handler(interaction, services) {
+    if (!interaction.isButton()) return;
+    const parsed = parseLeaderboardButton(interaction.customId, BaltopPrefix);
+    if (!parsed || !interaction.guild) return;
 
-    const users = await services.helpers.economy.leaderboard(
-      guildId,
-      PerPage,
-      (page - 1) * PerPage,
+    await interaction.deferUpdate();
+    const card = await renderBaltop(
+      services,
+      interaction.guild,
+      parsed.page + 1,
     );
-
-    if (users.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeEmptyCard(
-            "No economy data",
-            "Nobody has earned currency in this server yet.",
-            "Use `/daily` or `/work` to get started.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const lines = users.map(
-      (user: { userId: string; balance: bigint }, index: number) => {
-        const member = guild.members.cache.get(user.userId);
-        const name = member?.user.tag ?? `Unknown (${user.userId})`;
-        return `**#${(page - 1) * PerPage + index + 1}** ${name} — ${symbol} ${user.balance}`;
-      },
-    );
-
-    await interaction.reply(
-      ephemeralCard(
-        makeCard(AccentColors.gold, "🏆 Richest Users", lines, {
-          subtitle: guild.name,
-          footer: formatPageFooter(page - 1, totalPages, total),
-        }),
-      ),
-    );
+    await interaction.editReply(card);
   },
 };

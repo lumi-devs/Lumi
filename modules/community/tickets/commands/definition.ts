@@ -1,5 +1,5 @@
-import { requireGuildId } from "@lumi/foundation";
 import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
+import { requireGuildId } from "@lumi/module-kit";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { SlashCommandBuilder } from "discord.js";
 import { Priorities } from "../constants.js";
@@ -338,6 +338,15 @@ const Command = new SlashCommandBuilder()
           .setDescription("Close reason")
           .setRequired(false)
           .setMaxLength(1000),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("ticket")
+          .setDescription(
+            "Ticket ID to close by staff, including orphaned tickets whose thread is gone",
+          )
+          .setRequired(false)
+          .setMaxLength(64),
       ),
   )
   .addSubcommand((sub) =>
@@ -647,7 +656,6 @@ async function execute(
 
 export const ticketCommand: CommandDefinition = {
   data: Command,
-  requiredPermit: "tickets.manage",
   async execute(interaction, services) {
     await execute(interaction, services);
   },

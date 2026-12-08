@@ -1,5 +1,5 @@
-import { errorMessage, requireGuildId } from "@lumi/foundation";
 import type { ModuleServices } from "@lumi/module-kit";
+import { errorMessage, requireGuildId } from "@lumi/module-kit";
 import {
   cardCreateOptions,
   makeInfoCard,
@@ -88,7 +88,7 @@ export async function setupPanel(
   ).slice(0, 2000);
   let panel: TicketPanelRecord;
   try {
-    panel = await services.helpers.tickets.createPanel({
+    panel = await services.db.tickets.createPanel({
       guildId,
       channelId: channel.id,
       title,
@@ -111,7 +111,7 @@ export async function setupPanel(
   const card = panelCard(panel, selected);
   const message = await channel.send(cardCreateOptions(card)).catch(() => null);
   if (!message) {
-    await services.helpers.tickets.deletePanel(panel.id).catch(() => undefined);
+    await services.db.tickets.deletePanel(panel.id).catch(() => undefined);
     await replyError(
       interaction,
       "Panel Not Posted",
@@ -119,7 +119,7 @@ export async function setupPanel(
     );
     return;
   }
-  await services.helpers.tickets
+  await services.db.tickets
     .updatePanel(panel.id, { messageId: message.id })
     .catch(() => undefined);
 
@@ -157,11 +157,11 @@ export async function categoryAdd(
     return;
   }
   const defaultPriority = interaction.options.getString("default_priority");
-  const position = await services.helpers.tickets
+  const position = await services.db.tickets
     .countCategories(guildId)
     .catch(() => 0);
   try {
-    const category = await services.helpers.tickets.createCategory({
+    const category = await services.db.tickets.createCategory({
       guildId,
       name,
       emoji: interaction.options.getString("emoji")?.slice(0, 64) ?? null,
@@ -231,7 +231,7 @@ export async function categoryEdit(
   }
 
   const data: Parameters<
-    ModuleServices["helpers"]["tickets"]["updateCategory"]
+    ModuleServices["db"]["tickets"]["updateCategory"]
   >[1] = {};
   const newName = interaction.options.getString("new_name");
   if (newName) data.name = newName.trim().slice(0, CategoryNameLimit);
@@ -292,7 +292,7 @@ export async function categoryEdit(
   }
 
   try {
-    const updated = await services.helpers.tickets.updateCategory(
+    const updated = await services.db.tickets.updateCategory(
       current.id,
       data,
     );
@@ -322,7 +322,7 @@ async function findCategoryByName(
   name: string,
 ): Promise<TicketCategoryRecord | null> {
   try {
-    return (await services.helpers.tickets.findCategoryByName(
+    return (await services.db.tickets.findCategoryByName(
       guildId,
       name,
     )) as TicketCategoryRecord | null;
@@ -351,12 +351,12 @@ export async function categoryRemove(
     return;
   }
 
-  const panels = (await services.helpers.tickets
+  const panels = (await services.db.tickets
     .listPanelsByCategory(guildId, category.id)
     .catch(() => [])) as Array<{ id: string; categoryIds: string[] }>;
-  await services.helpers.tickets.deleteCategory(category.id);
+  await services.db.tickets.deleteCategory(category.id);
   for (const panel of panels) {
-    await services.helpers.tickets
+    await services.db.tickets
       .updatePanel(panel.id, {
         categoryIds: panel.categoryIds.filter((id) => id !== category.id),
       })

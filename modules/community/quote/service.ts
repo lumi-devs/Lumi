@@ -6,11 +6,13 @@ import {
   makeCard,
   makeErrorCard,
   makeSuccessCard,
+  type RenderedImage,
+  renderAttachment,
+  renderImage,
   row,
 } from "@lumi/ui";
 import type { ButtonInteraction } from "discord.js";
 import {
-  AttachmentBuilder,
   ButtonStyle,
   type ChatInputCommandInteraction,
   type Guild,
@@ -21,7 +23,7 @@ import {
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
 import { getQuoteConfig, type QuoteConfig } from "./config.js";
-import { QuoteAttachmentName, QuoteModuleName } from "./constants.js";
+import { QuoteModuleName } from "./constants.js";
 import {
   extractQuoteText,
   parseMessageReference,
@@ -129,8 +131,8 @@ async function fetchMessage(
 function missingTextRequest(): QuoteRequest {
   return {
     ok: false,
-    title: "Nothing to Quote",
-    body: "That message has no text, attachments, or embed text to quote.",
+    title: "Nothing to quote",
+    body: "That message has no text, attachments, or embed text to quote. Reply to a message with text or add text after the command.",
   };
 }
 
@@ -144,15 +146,15 @@ async function resolveSlashRequest(
     if (!reference) {
       return {
         ok: false,
-        title: "Invalid Message",
-        body: "Provide a Discord message link or message ID.",
+        title: "Invalid message",
+        body: "Provide a Discord message link or message ID, for example `/quote message: <link>`.",
       };
     }
     if (reference.guildId && reference.guildId !== interaction.guildId) {
       return {
         ok: false,
-        title: "Wrong Server",
-        body: "That message link points to another server.",
+        title: "Wrong server",
+        body: "That message link points to another server. Run the command in that server, or link a message from this one.",
       };
     }
 
@@ -160,8 +162,8 @@ async function resolveSlashRequest(
     if (!message) {
       return {
         ok: false,
-        title: "Message Not Found",
-        body: "I couldn't fetch that message. Check the link and try again.",
+        title: "Message not found",
+        body: "I could not fetch that message. Check that the link is correct and that I can read that channel, then try again.",
       };
     }
 
@@ -173,8 +175,8 @@ async function resolveSlashRequest(
   if (!text) {
     return {
       ok: false,
-      title: "Nothing to Quote",
-      body: "Provide a message link or ID, or add text to quote.",
+      title: "Nothing to quote",
+      body: "Provide a message link or ID, or add text to quote, for example `/quote text: hello`.",
     };
   }
 
@@ -211,7 +213,7 @@ async function resolvePrefixRequest(
   if (!body) {
     return {
       ok: false,
-      title: "Nothing to Quote",
+      title: "Nothing to quote",
       body: "Reply to a message, link a message, or add text after the command.",
     };
   }
@@ -221,8 +223,8 @@ async function resolvePrefixRequest(
     if (reference.guildId && reference.guildId !== source.guildId) {
       return {
         ok: false,
-        title: "Wrong Server",
-        body: "That message link points to another server.",
+        title: "Wrong server",
+        body: "That message link points to another server. Run the command in that server, or link a message from this one.",
       };
     }
 
@@ -230,8 +232,8 @@ async function resolvePrefixRequest(
     if (!message) {
       return {
         ok: false,
-        title: "Message Not Found",
-        body: "I couldn't fetch that message. Check the link and try again.",
+        title: "Message not found",
+        body: "I could not fetch that message. Check that the link is correct and that I can read that channel, then try again.",
       };
     }
 
@@ -274,7 +276,11 @@ async function acknowledge(
   }
 
   await interaction.reply(
-    ephemeralCard(makeSuccessCard("Quote Posted", `Sent to <#${target.id}>.`)),
+    ephemeralCard(
+      makeSuccessCard("Quote posted", [
+        { rows: [{ label: "Channel", value: `<#${target.id}>` }] },
+      ]),
+    ),
   );
 }
 
@@ -282,7 +288,7 @@ async function deliverQuote(
   interaction: PrefixAwareInteraction,
   config: QuoteConfig,
   card: CardReply,
-  attachment: AttachmentBuilder,
+  image: RenderedImage,
   services: ModuleServices,
   quotedAuthorId?: string,
   originalMessage?: Message,
@@ -298,19 +304,19 @@ async function deliverQuote(
     : undefined;
 
   const link = originalMessage
-    ? `\n\n🔗 [Source message](https://discord.com/channels/${originalMessage.guildId}/${originalMessage.channelId}/${originalMessage.id})`
+    ? `\n\n[Source message](https://discord.com/channels/${originalMessage.guildId}/${originalMessage.channelId}/${originalMessage.id})`
     : "";
 
   const cardWithButton = removeButton
     ? makeCard(undefined, "", link, {
-        headerImages: [`attachment://${QuoteAttachmentName}`],
+        headerImages: [image.reference],
         hideTitle: true,
         noAccent: true,
         actionRows: [removeButton],
       })
     : link.length > 0
       ? makeCard(undefined, "", link, {
-          headerImages: [`attachment://${QuoteAttachmentName}`],
+          headerImages: [image.reference],
           hideTitle: true,
           noAccent: true,
         })
@@ -318,7 +324,7 @@ async function deliverQuote(
 
   const payload = {
     ...cardWithButton,
-    files: [attachment],
+    files: [renderAttachment(image)],
   };
 
   const target = await resolveTargetChannel(interaction, config);
@@ -354,8 +360,8 @@ export async function executeQuote(options: {
   if (!guildId) {
     await replyError(
       interaction,
-      "Server Only",
-      "Quotes can only be generated inside a server.",
+      "Server only",
+      "Quotes can only be generated inside a server. Run the command in a server channel.",
     );
     return;
   }
@@ -363,8 +369,8 @@ export async function executeQuote(options: {
   if (!services.modules.isEnabled(guildId, QuoteModuleName)) {
     await replyError(
       interaction,
-      "Module Disabled",
-      "The Quotes module is disabled on this server.",
+      "Quotes disabled",
+      "The Quotes module is off on this server. An administrator can enable it with `/lumi`.",
     );
     return;
   }
@@ -389,16 +395,14 @@ export async function executeQuote(options: {
     });
     await replyError(
       interaction,
-      "Quote Failed",
-      "The quote image could not be generated. The renderer may be unavailable; try again later.",
+      "Quote failed",
+      "The quote image could not be generated. Try again in a moment; if it keeps failing, ask an administrator to check the bot logs.",
     );
     return;
   }
-  const attachment = new AttachmentBuilder(buffer, {
-    name: QuoteAttachmentName,
-  });
+  const rendered = await renderImage(buffer, { name: "quote" });
   const card = makeCard(undefined, "", "", {
-    headerImages: [`attachment://${QuoteAttachmentName}`],
+    headerImages: [rendered.reference],
     hideTitle: true,
     noAccent: true,
   });
@@ -414,7 +418,7 @@ export async function executeQuote(options: {
     interaction,
     config,
     card,
-    attachment,
+    rendered,
     services,
     quotedAuthorId,
     originalMessage,
@@ -434,8 +438,8 @@ export const quoteRemoveListener: ListenerDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Not Your Quote",
-            "Only the original quoted user can remove this quote.",
+            "Not your quote",
+            "Only the member who is quoted can remove this quote. Ask a moderator to delete it.",
           ),
         ),
       );
@@ -446,7 +450,10 @@ export const quoteRemoveListener: ListenerDefinition = {
     if (quoteMessage.author.id !== interaction.client.user?.id) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Invalid", "That message is not a bot quote."),
+          makeErrorCard(
+            "Not a quote",
+            "That message is not a bot quote. Use the button attached to a quote message.",
+          ),
         ),
       );
       return;

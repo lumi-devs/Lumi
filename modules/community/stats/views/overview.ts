@@ -4,6 +4,10 @@ import {
   basePayload,
   countRows,
   messageChart,
+  requireMessage,
+  requireSnapshot,
+  requireTotals,
+  requireVoice,
   serverBadges,
   topChannelItems,
   topUserItems,
@@ -13,7 +17,11 @@ import {
 } from "./shared.js";
 
 export function buildServerPayload(data: ViewData): StatsCardPayload {
-  const { guild, lookback, view, totals, message, voice, snapshot } = data;
+  const { guild, lookback, view } = data;
+  const snapshot = requireSnapshot(data);
+  const totals = requireTotals(data);
+  const message = requireMessage(data);
+  const voice = requireVoice(data);
   const boxes: StatBox[] = [
     {
       title: "Messages",
@@ -66,7 +74,10 @@ export function buildServerPayload(data: ViewData): StatsCardPayload {
 }
 
 export function buildMessagesPayload(data: ViewData): StatsCardPayload {
-  const { guild, lookback, view, totals, message, snapshot } = data;
+  const { guild, lookback, view } = data;
+  const snapshot = requireSnapshot(data);
+  const totals = requireTotals(data);
+  const message = requireMessage(data);
   const boxes: StatBox[] = [
     {
       title: "Server Lookback",
@@ -121,7 +132,10 @@ export function buildMessagesPayload(data: ViewData): StatsCardPayload {
 }
 
 export function buildVoicePayload(data: ViewData): StatsCardPayload {
-  const { guild, lookback, view, totals, voice, snapshot } = data;
+  const { guild, lookback, view } = data;
+  const snapshot = requireSnapshot(data);
+  const totals = requireTotals(data);
+  const voice = requireVoice(data);
   const boxes: StatBox[] = [
     {
       title: "Server Lookback",

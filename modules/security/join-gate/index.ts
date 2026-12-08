@@ -1,16 +1,21 @@
-import { findInvites, findLinks } from "@lumi/foundation";
 import {
   type CommandDefinition,
   defineModule,
+  findInvites,
+  findLinks,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  safeRegexTest,
 } from "@lumi/module-kit";
-import { ephemeralCard, makeInfoCard } from "@lumi/ui";
+import {
+  ephemeralCard,
+  makeErrorCard,
+  settingsCard,
+} from "@lumi/ui";
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
 import { requireGuildId } from "../../shared/guards.js";
-import { safeRegexTest } from "../../shared/regex.js";
 import { warnInvalidRegexPatterns } from "../../shared/regex-warnings.js";
 import {
   applyJoinAction,
@@ -19,15 +24,25 @@ import {
   type JoinAction,
   readModuleConfig,
   securityCard,
+  securityCounterStoreHealthy,
   securityKey,
   sendSecurityLog,
 } from "../../shared/security.js";
-import { getSecurityConfig } from "../core/config.js";
+import { getSecurityConfig } from "../../shared/security-config.js";
+import {
+  counterStoreLabel,
+  gateLabel,
+  joinActionLabel,
+} from "../../shared/security-ui.js";
+import {
+  countLabel,
+  knownRoleMentions,
+  windowLabel,
+} from "../../shared/ui-text.js";
 
 const ModuleName = "join-gate";
 
 const JoinGateConfigSchema = z.object({
-  enabled: z.boolean().default(false),
   minAccountAgeHours: z.number().int().min(0).max(8760).default(0),
   raidJoinCount: z.number().int().min(3).max(100).default(10),
   raidWindowSeconds: z.number().int().min(5).max(300).default(30),
@@ -103,14 +118,15 @@ const onMemberAddListener: ListenerDefinition = {
   async handler(member: GuildMember, services: ModuleServices) {
     const guild = member.guild;
     if (!services.modules.isEnabled(guild.id, ModuleName)) return;
-    const config = await readModuleConfig(
+    const read = await readModuleConfig(
       services,
       guild.id,
       ModuleName,
       JoinGateConfigSchema,
       ModuleName,
     );
-    if (!config.enabled) return;
+    if (!read.ok) return;
+    const config = read.config;
     warnInvalidRegexPatterns(
       services,
       "join-gate",
@@ -120,6 +136,7 @@ const onMemberAddListener: ListenerDefinition = {
     );
 
     const security = await getSecurityConfig(services, guild.id);
+    if (!security) return;
     if (isTrusted(member, guild, security)) return;
 
     const joins = await incrementWindow(
@@ -196,13 +213,26 @@ const onMemberAddListener: ListenerDefinition = {
     await sendSecurityLog(
       services,
       guild.id,
-      securityCard("🚪 Join Gate", [
-        `**Member**\n<@${member.id}> (\`${member.id}\`)`,
-        `**Account age**\n${accountAgeHours(member).toFixed(1)}h`,
-        `**Reasons**\n${reasons.join(", ")}`,
-        `**Action**\n${outcome}`,
-        ...(warns ? [`**Notify**\n${warns}`] : []),
-      ]),
+      securityCard(
+        "Join gate stopped a member",
+        [
+          {
+            rows: [
+              { label: "Member", value: `<@${member.id}>` },
+              {
+                label: "Account age",
+                value: `${accountAgeHours(member).toFixed(1)} hours`,
+              },
+              { label: "Reasons", value: reasons.join(", ") },
+              { label: "Action", value: outcome },
+            ],
+          },
+          ...(warns
+            ? [{ label: "Alerted", rows: [warns] }]
+            : []),
+        ],
+        { accent: outcome === "logged" ? "warning" : "danger", footer: `Member ID ${member.id}` },
+      ),
     );
   },
 };
@@ -218,25 +248,115 @@ const joinGateCommand: CommandDefinition = {
       "Join gate runs per server.",
     );
     if (!guildId) return;
-    const config = await readModuleConfig(
+    const read = await readModuleConfig(
       services,
       guildId,
       ModuleName,
       JoinGateConfigSchema,
       ModuleName,
     );
+    if (!read.ok) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Join gate unavailable", [
+            {
+              label: "Why",
+              value: "I could not read this server's join gate settings.",
+            },
+            { label: "Next", value: "Try again, then check `/lumi`." },
+          ]),
+        ),
+      );
+      return;
+    }
+    const config = read.config;
+    const enabled = services.modules.isEnabled(guildId, ModuleName);
+    const healthy = securityCounterStoreHealthy(services);
+    const filterRow = (on: boolean, action: JoinAction) =>
+      gateLabel(on, joinActionLabel(action));
+
     await interaction.reply(
       ephemeralCard(
-        makeInfoCard("🚪 Join Gate", [
-          `**Status**\n${config.enabled ? "Enabled" : "Disabled"}`,
-          `**Raid trigger**\n${config.raidJoinCount} joins / ${config.raidWindowSeconds}s → ${config.raidAction}`,
-          `**Raid account types**\n${config.raidAccountType}`,
-          `**No avatar**\n${config.filterNoAvatarEnabled ? config.filterNoAvatarAction : "off"}`,
-          `**Min age**\n${config.filterMinAgeEnabled ? `${config.filterMinAgeHours}h → ${config.filterMinAgeAction}` : "off"}`,
-          `**Unverified bots**\n${config.filterUnverifiedBotEnabled ? config.filterUnverifiedBotAction : "off"}`,
-          `**Username patterns**\n${config.filterUsernamePatternEnabled ? config.filterUsernamePatternAction : "off"}`,
-          `**Advertising**\n${config.filterAdvertisingEnabled ? config.filterAdvertisingAction : "off"}`,
-        ]),
+        settingsCard(
+          "Join gate",
+          "Checks run the moment a member joins, before they reach a channel · settings in `/lumi`",
+          [
+            {
+              label: "Raid detection",
+              rows: [
+                {
+                  label: "Trigger",
+                  value: `${config.raidJoinCount} joins per ${windowLabel(config.raidWindowSeconds)}`,
+                },
+                { label: "Action", value: joinActionLabel(config.raidAction) },
+                {
+                  label: "Accounts",
+                  value:
+                    config.raidAccountType === "all"
+                      ? "Every account"
+                      : "Suspicious accounts only",
+                },
+                {
+                  label: "Alert roles",
+                  value:
+                    config.raidWarnRoleIds.length > 0
+                      ? knownRoleMentions(config.raidWarnRoleIds)
+                      : "None",
+                },
+                { label: "Counter store", value: counterStoreLabel(healthy) },
+              ],
+            },
+            {
+              label: "Join filters",
+              rows: [
+                {
+                  label: "No avatar",
+                  value: filterRow(
+                    config.filterNoAvatarEnabled,
+                    config.filterNoAvatarAction,
+                  ),
+                },
+                {
+                  label: "Minimum age",
+                  value: config.filterMinAgeEnabled
+                    ? `${config.filterMinAgeHours} hours → ${joinActionLabel(config.filterMinAgeAction)}`
+                    : "Off",
+                },
+                {
+                  label: "Unverified bots",
+                  value: filterRow(
+                    config.filterUnverifiedBotEnabled,
+                    config.filterUnverifiedBotAction,
+                  ),
+                },
+                {
+                  label: "Username patterns",
+                  value: config.filterUsernamePatternEnabled
+                    ? `${countLabel(config.filterUsernamePatterns.length, "pattern")} → ${joinActionLabel(config.filterUsernamePatternAction)}`
+                    : "Off",
+                },
+                {
+                  label: "Advertising",
+                  value: filterRow(
+                    config.filterAdvertisingEnabled,
+                    config.filterAdvertisingAction,
+                  ),
+                },
+              ],
+            },
+          ],
+          [],
+          {
+            statusBadge: {
+              status: enabled ? "online" : "paused",
+              label: enabled ? "Active" : "Off",
+            },
+            thumbnailUrl: interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+            footer: healthy
+              ? undefined
+              : "Raid joins are counted in this process only until the counter store returns.",
+          },
+        ),
       ),
     );
   },

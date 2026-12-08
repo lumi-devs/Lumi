@@ -4,7 +4,7 @@ import {
   parseQuestionsInput,
   type TicketMenuQuestion,
 } from "../config.ts";
-import { escapeHtml, renderTranscript } from "../html.ts";
+import { escapeHtml, renderTranscript, transcriptChunks } from "../html.ts";
 import { selectInactiveTickets } from "../inactivity.ts";
 import {
   renderNamingTemplate,
@@ -84,10 +84,50 @@ describe("ticket HTML", () => {
   });
 });
 
+describe("ticket transcript size cap", () => {
+  const data = {
+    ticketId: "ticket-1",
+    guildId: "guild-1",
+    userId: "user-1",
+    status: "closed",
+    priority: "normal",
+    createdAt: new Date("2026-10-30T10:00:00Z"),
+    closedAt: new Date("2026-10-30T11:00:00Z"),
+    messages: Array.from({ length: 60 }, (_, index) => ({
+      authorId: "user-1",
+      authorName: "User",
+      content: `message ${index} ${"x".repeat(200)}`,
+      createdAt: new Date("2026-10-30T10:05:00Z"),
+    })),
+    notes: [],
+  };
+
+  it("renders every message when there is no cap", () => {
+    const chunks = transcriptChunks(data);
+    expect(chunks.truncated).toBe(false);
+    expect(chunks.renderedMessages).toBe(60);
+    expect(chunks.bytes).toBeGreaterThan(0);
+  });
+
+  it("stays within the byte cap and flags truncation", () => {
+    const cap = 8 * 1024;
+    const chunks = transcriptChunks(data, cap);
+    expect(chunks.truncated).toBe(true);
+    expect(chunks.renderedMessages).toBeLessThan(60);
+    expect(chunks.bytes).toBeLessThanOrEqual(cap);
+    expect(chunks.chunks.join("")).toContain("Transcript truncated at");
+  });
+});
+
 describe("ticket questions", () => {
-  it("normalizes legacy text questions and clamps lengths", () => {
+  it("clamps text question lengths", () => {
     const questions = normalizeQuestions([
-      { label: "  Describe the issue  ", style: "short", maxLength: 500 },
+      {
+        type: "text",
+        label: "  Describe the issue  ",
+        style: "short",
+        maxLength: 500,
+      },
     ]);
     expect(questions).toEqual([
       {
@@ -98,6 +138,12 @@ describe("ticket questions", () => {
         maxLength: 200,
       },
     ]);
+  });
+
+  it("rejects a question without an explicit type", () => {
+    expect(
+      normalizeQuestions([{ label: "Describe the issue", style: "short" }]),
+    ).toEqual([]);
   });
 
   it("normalizes menu bounds against the option count", () => {

@@ -8,6 +8,7 @@ import {
   claimReminder,
   findDueReminders,
   markDelivered,
+  markFailed,
   markRetry,
   reclaimStaleClaims,
 } from "./store.js";
@@ -88,24 +89,39 @@ async function deliverReminder(
     ? true
     : await deliverFallback(services, reminder, config);
 
-  if (delivered) {
-    const next =
-      reminder.recurringCron === null
-        ? undefined
-        : nextCronOccurrence(reminder.recurringCron, now);
-    await markDelivered(services, reminder, now, next);
+  if (!delivered) {
+    const retry = await markRetry(services, reminder, now);
+    services.observability?.logger?.warn?.("reminder delivery failed", {
+      guildId: reminder.guildId,
+      userId: reminder.userId,
+      reminderId: reminder.id,
+      attempt: retry.attempt,
+      final: retry.failed,
+    });
+    return false;
+  }
+
+  if (reminder.recurringCron === null) {
+    await markDelivered(services, reminder, now);
     return true;
   }
 
-  const retry = await markRetry(services, reminder, now);
-  services.observability?.logger?.warn?.("reminder delivery failed", {
-    guildId: reminder.guildId,
-    userId: reminder.userId,
-    reminderId: reminder.id,
-    attempt: retry.attempt,
-    final: retry.failed,
-  });
-  return false;
+  const next = nextCronOccurrence(reminder.recurringCron, now);
+  if (next === null) {
+    await markFailed(services, reminder, now);
+    services.observability?.logger?.warn?.(
+      "reminder recurrence has no future occurrence",
+      {
+        guildId: reminder.guildId,
+        reminderId: reminder.id,
+        cron: reminder.recurringCron,
+      },
+    );
+    return true;
+  }
+
+  await markDelivered(services, reminder, now, next);
+  return true;
 }
 
 export async function deliverDueReminders(
@@ -127,9 +143,9 @@ export async function deliverDueReminders(
       config = await readReminderConfig(services, reminder.guildId);
       configs.set(reminder.guildId, config);
     }
-    if (!config?.enabled) continue;
+    if (!config) continue;
 
-    if (!(await claimReminder(services, reminder))) continue;
+    if (!(await claimReminder(services, reminder, now))) continue;
     processed += 1;
     if (await deliverReminder(services, reminder, config, now)) delivered += 1;
   }

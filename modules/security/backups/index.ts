@@ -1,32 +1,39 @@
-import { errorMessage } from "@lumi/foundation";
 import {
   type CommandDefinition,
   type Disposer,
   defineModule,
+  errorMessage,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleRpcContext,
   type ModuleServices,
   type TaskDefinition,
+  withKeyLock,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import {
-  createActionButton,
+  hasPermitAccess,
+  roleIdsFrom,
+} from "@lumi/permits";
+import {
+  type CardSection,
+  confirmCard,
   ephemeralCard,
-  fitLines,
+  formatTimestamp,
+  makeEmptyCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
-  row,
+  settingsCard,
 } from "@lumi/ui";
 import {
   type ButtonInteraction,
-  ButtonStyle,
   MessageFlags,
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
 import {
+  type BackupChange,
   type BackupDiff,
   type BackupRecord,
   backupById,
@@ -38,20 +45,19 @@ import {
   pruneBackups,
   restoreBackup,
 } from "../../shared/backup-store/index.js";
-import { tryWithLock } from "../../shared/lock.js";
 import {
-  hasPermit,
   readModuleConfig,
   securityCard,
   securityKey,
   sendSecurityLog,
 } from "../../shared/security.js";
+import { countLabel, durationLabel } from "../../shared/ui-text.js";
+import { handleBackupDelete } from "./dashboard.js";
 
 const ModuleName = "backups";
 const ButtonPrefix = "lumi:backup";
 
 const BackupsConfigSchema = z.object({
-  enabled: z.boolean().default(false),
   intervalHours: z.number().int().min(1).max(168).default(3),
   keepCount: z.number().int().min(1).max(50).default(10),
 });
@@ -84,16 +90,17 @@ const backupTask: TaskDefinition = {
     for (const guild of services.client.guilds.cache.values()) {
       try {
         if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-        const config = await readModuleConfig(
+        const read = await readModuleConfig(
           services,
           guild.id,
           ModuleName,
           BackupsConfigSchema,
           ModuleName,
         );
-        if (!config.enabled) continue;
+        if (!read.ok) continue;
+        const config = read.config;
 
-        await tryWithLock(
+        await withTryKeyLock(
           services,
           securityKey("backups", "backup-lock", guild.id),
           60_000,
@@ -109,14 +116,24 @@ const backupTask: TaskDefinition = {
             await sendSecurityLog(
               services,
               guild.id,
-              securityCard("💾 Backup Created", [
-                `**Reason**\nScheduled (${config.intervalHours}h interval)`,
-                `**Backup**\n\`${created.id}\``,
-                `**Contents**\n${statsLine(created)}`,
-              ]),
+              securityCard(
+                "Scheduled backup created",
+                [
+                  {
+                    rows: [
+                      { label: "ID", value: `\`${created.id}\`` },
+                      {
+                        label: "Schedule",
+                        value: `Every ${durationLabel(config.intervalHours * 60)} · newest ${countLabel(config.keepCount, "backup")} kept`,
+                      },
+                      { label: "Contents", value: statsLine(created) },
+                    ],
+                  },
+                ],
+                { accent: "success" },
+              ),
             );
           },
-          0,
         );
       } catch (error) {
         services.observability?.logger?.warn?.(
@@ -135,67 +152,50 @@ async function performBackup(
 ): Promise<string | null> {
   const guild = services.client.guilds.cache.get(guildId);
   if (!guild) return null;
-  const config = await readModuleConfig(
+  const read = await readModuleConfig(
     services,
     guildId,
     ModuleName,
     BackupsConfigSchema,
     ModuleName,
   );
+  if (!read.ok) return null;
   const created = await createBackup(services, guild, reason);
   if (!created) return null;
-  await pruneBackups(services, guildId, config.keepCount);
+  await pruneBackups(services, guildId, read.config.keepCount);
   return created.id;
 }
 
-function diffLines(diff: BackupDiff): string {
-  const lines: string[] = [];
+function diffCounts(diff: BackupDiff): {
+  roleCreates: number;
+  roleUpdates: number;
+  channelCreates: number;
+  channelUpdates: number;
+} {
   const roleCreates = diff.roles.filter(
     (change) => change.action === "create",
   ).length;
-  const roleUpdates = diff.roles.length - roleCreates;
   const channelCreates = diff.channels.filter(
     (change) => change.action === "create",
   ).length;
-  const channelUpdates = diff.channels.length - channelCreates;
+  return {
+    roleCreates,
+    roleUpdates: diff.roles.length - roleCreates,
+    channelCreates,
+    channelUpdates: diff.channels.length - channelCreates,
+  };
+}
 
-  lines.push(
-    `**Roles**\n${roleCreates} create · ${roleUpdates} update · ${diff.unchangedRoles} unchanged`,
-  );
-  for (const change of diff.roles.slice(0, 10)) {
-    lines.push(
-      `• ${change.action === "create" ? "Create" : "Update"} **${change.name}**${change.fields.length > 0 ? ` (${change.fields.join(", ")})` : ""}`,
-    );
-  }
-  if (diff.roles.length > 10) {
-    lines.push(`-# ...and ${diff.roles.length - 10} more role change(s).`);
-  }
-
-  lines.push(
-    `**Channels**\n${channelCreates} create · ${channelUpdates} update · ${diff.unchangedChannels} unchanged`,
-  );
-  for (const change of diff.channels.slice(0, 10)) {
-    lines.push(
-      `• ${change.action === "create" ? "Create" : "Update"} **${change.name}**${change.fields.length > 0 ? ` (${change.fields.join(", ")})` : ""}`,
-    );
-  }
-  if (diff.channels.length > 10) {
-    lines.push(
-      `-# ...and ${diff.channels.length - 10} more channel change(s).`,
-    );
-  }
-
-  if (diff.warnings.length > 0) {
-    lines.push(`**Warnings**`);
-    for (const warning of diff.warnings.slice(0, 5)) {
-      lines.push(`-# ${warning}`);
-    }
-    if (diff.warnings.length > 5) {
-      lines.push(`-# ...and ${diff.warnings.length - 5} more warning(s).`);
-    }
-  }
-
-  return fitLines(lines, 3000);
+function namesFor(
+  changes: readonly BackupChange[],
+  action: BackupChange["action"],
+  limit = 8,
+): string {
+  return changes
+    .filter((change) => change.action === action)
+    .slice(0, limit)
+    .map((change) => change.name)
+    .join(", ");
 }
 
 function restorePreviewCard(
@@ -203,29 +203,79 @@ function restorePreviewCard(
   diff: BackupDiff,
   userId: string,
 ) {
-  return makeWarningCard(
-    "💾 Restore Preview",
+  const counts = diffCounts(diff);
+  const creating = namesFor(diff.roles, "create");
+  const updating = namesFor(diff.roles, "update");
+  const channelCreating = namesFor(diff.channels, "create");
+  const channelUpdating = namesFor(diff.channels, "update");
+  const sections = [
+    {
+      label: "Backup",
+      rows: [
+        { label: "ID", value: `\`${backup.id}\`` },
+        {
+          label: "Created",
+          value: formatTimestamp(backup.createdAt, "R"),
+        },
+        { label: "Contents", value: statsLine(backup) },
+      ],
+    },
+    {
+      label: "Changes",
+      rows: [
+        {
+          label: "Roles",
+          value: `${counts.roleCreates} new · ${counts.roleUpdates} updated · ${diff.unchangedRoles} unchanged`,
+        },
+        {
+          label: "Channels",
+          value: `${counts.channelCreates} new · ${counts.channelUpdates} updated · ${diff.unchangedChannels} unchanged`,
+        },
+        ...(creating ? [{ label: "Role creates", value: creating }] : []),
+        ...(updating ? [{ label: "Role updates", value: updating }] : []),
+        ...(channelCreating
+          ? [{ label: "Channel creates", value: channelCreating }]
+          : []),
+        ...(channelUpdating
+          ? [{ label: "Channel updates", value: channelUpdating }]
+          : []),
+      ].slice(0, 5),
+    },
+    ...(diff.warnings.length > 0
+      ? [
+          {
+            label: "Warnings",
+            rows: [
+              ...diff.warnings.slice(0, 4),
+              ...(diff.warnings.length > 4
+                ? [`-# ${diff.warnings.length - 4} more warnings.`]
+                : []),
+            ],
+          },
+        ]
+      : []),
+  ];
+
+  return confirmCard(
+    "Restore this backup?",
     [
-      `**Backup**\n\`${backup.id}\` · <t:${Math.floor(backup.createdAt.getTime() / 1000)}:R>`,
-      `**Contents**\n${statsLine(backup)}`,
-      diffLines(diff),
-      "-# Existing roles and channels are updated in place. Nothing is deleted.",
+      ...sections,
+      {
+        rows: [
+          {
+            label: "Effect",
+            value:
+              "Roles and channels are created or updated in place. Nothing is deleted.",
+          },
+        ],
+      },
     ],
     {
-      actionRows: [
-        row(
-          createActionButton({
-            customId: `${ButtonPrefix}:confirm:${backup.id}:${userId}`,
-            label: "Confirm Restore",
-            style: ButtonStyle.Danger,
-          }),
-          createActionButton({
-            customId: `${ButtonPrefix}:cancel:${backup.id}:${userId}`,
-            label: "Reject",
-            style: ButtonStyle.Secondary,
-          }),
-        ),
-      ],
+      confirmId: `${ButtonPrefix}:confirm:${backup.id}:${userId}`,
+      cancelId: `${ButtonPrefix}:cancel:${backup.id}:${userId}`,
+      danger: true,
+      confirmLabel: "Restore backup",
+      cancelLabel: "Cancel",
     },
   );
 }
@@ -255,7 +305,15 @@ const backupCommand: CommandDefinition = {
   async execute(interaction, services) {
     if (!interaction.guildId) {
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Server Only", "Backups are per server.")),
+        ephemeralCard(
+          makeErrorCard("Server only", [
+            {
+              label: "Why",
+              value: "Backups snapshot one server's roles and channels.",
+            },
+            { label: "Next", value: "Run this command inside a server." },
+          ]),
+        ),
       );
       return;
     }
@@ -269,31 +327,118 @@ const backupCommand: CommandDefinition = {
         guildId,
         `manual:${interaction.user.id}`,
       );
+      if (!id) {
+        await interaction.editReply(
+          ephemeralCard(
+            makeErrorCard("Backup failed", [
+              {
+                label: "Why",
+                value: "The snapshot could not be stored.",
+              },
+              {
+                label: "Next",
+                value: "Check database access, then run `/backup create` again.",
+              },
+            ]),
+          ),
+        );
+        return;
+      }
+      const stored = await listBackups(services, guildId, 1);
+      const config = await readModuleConfig(
+        services,
+        guildId,
+        ModuleName,
+        BackupsConfigSchema,
+        ModuleName,
+      );
+      const latest = stored[0];
       await interaction.editReply(
-        id
-          ? ephemeralCard(
-              makeSuccessCard("Backup Created", `Backup ID: \`${id}\``),
-            )
-          : ephemeralCard(
-              makeErrorCard(
-                "Backup Failed",
-                "The backup could not be stored. Check database access.",
-              ),
-            ),
+        ephemeralCard(
+          makeSuccessCard("Backup created", [
+            { label: "ID", value: `\`${id}\`` },
+            ...(latest ? [{ label: "Contents", value: statsLine(latest) }] : []),
+            ...(config.ok
+              ? [
+                  {
+                    label: "Retention",
+                    value: `Newest ${countLabel(config.config.keepCount, "backup")} kept · every ${durationLabel(config.config.intervalHours * 60)}`,
+                  },
+                ]
+              : []),
+          ]),
+        ),
       );
       return;
     }
 
     if (sub === "list") {
-      const backups = await listBackups(services, guildId, 10);
-      const lines =
-        backups.length === 0
-          ? ["No backups stored yet."]
-          : backups.map(
-              (backup) =>
-                `• \`${backup.id}\` — <t:${Math.floor(backup.createdAt.getTime() / 1000)}:R> (${backup.reason})\n-# ${statsLine(backup)}`,
-            );
-      await interaction.reply(ephemeralCard(makeInfoCard("💾 Backups", lines)));
+      const read = await readModuleConfig(
+        services,
+        guildId,
+        ModuleName,
+        BackupsConfigSchema,
+        ModuleName,
+      );
+      const backups = await listBackups(services, guildId, 5);
+      if (backups.length === 0) {
+        await interaction.reply(
+          ephemeralCard(
+            makeEmptyCard(
+              "No backups yet",
+              read.ok
+                ? `The first scheduled snapshot runs within ${durationLabel(read.config.intervalHours * 60)}.`
+                : "Scheduled snapshots are not configured for this server.",
+              "Run `/backup create` to take one now.",
+            ),
+          ),
+        );
+        return;
+      }
+      const latest = backups[0]!;
+      await interaction.reply(
+        ephemeralCard(
+          settingsCard(
+            "Backups",
+            "Server structure snapshots you can restore or let auto recovery use",
+            [
+              {
+                label: "Schedule",
+                rows: [
+                  {
+                    label: "Interval",
+                    value: read.ok
+                      ? durationLabel(read.config.intervalHours * 60)
+                      : "Unavailable · check `/lumi`",
+                  },
+                  {
+                    label: "Retention",
+                    value: read.ok
+                      ? countLabel(read.config.keepCount, "backup")
+                      : "Unavailable · check `/lumi`",
+                  },
+                  {
+                    label: "Latest",
+                    value: `${formatTimestamp(latest.createdAt, "R")} · ${latest.reason}`,
+                  },
+                ],
+              },
+              {
+                label: "Stored",
+                rows: backups.map(
+                  (backup) =>
+                    `• ${formatTimestamp(backup.createdAt, "R")} — \`${backup.id}\` · ${backup.reason}\n-# ${statsLine(backup)}`,
+                ),
+              },
+            ],
+            [],
+            {
+              thumbnailUrl: interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+              footer: "Restore with `/backup restore` and the backup ID.",
+            },
+          ),
+        ),
+      );
       return;
     }
 
@@ -306,12 +451,19 @@ const backupCommand: CommandDefinition = {
     if (!backup) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "No Backup",
-            requestedId
-              ? `No backup with ID \`${requestedId}\` exists for this server.`
-              : "There is no backup to restore. Create one first.",
-          ),
+          requestedId
+            ? makeErrorCard("Backup not found", [
+                { label: "ID", value: `\`${requestedId}\`` },
+                {
+                  label: "Next",
+                  value: "Pick an ID from `/backup list` and try again.",
+                },
+              ])
+            : makeEmptyCard(
+                "No backup to restore",
+                "This server has no snapshot stored yet.",
+                "Run `/backup create` first.",
+              ),
         ),
       );
       return;
@@ -324,24 +476,46 @@ const backupCommand: CommandDefinition = {
   },
 };
 
-function formatRestoreSummary(
+function restoreSummarySections(
   backupId: string,
   result: Awaited<ReturnType<typeof restoreBackup>>,
-): string[] {
-  const lines = [
-    `**Backup**\n\`${backupId}\``,
-    `**Roles**\n${result.rolesCreated} created · ${result.rolesUpdated} updated`,
-    `**Channels**\n${result.channelsCreated} created · ${result.channelsUpdated} updated`,
-  ];
-  if (result.warnings.length > 0) {
-    lines.push(
-      `**Warnings**\n${fitLines(
-        result.warnings.map((warning) => `-# ${warning}`),
-        1500,
-      )}`,
-    );
-  }
-  return lines;
+  by?: string,
+): CardSection[] {
+  return [
+    {
+      label: "Backup",
+      rows: [
+        ...(by ? [{ label: "Restored by", value: by }] : []),
+        { label: "ID", value: `\`${backupId}\`` },
+      ],
+    },
+    {
+      label: "Applied",
+      rows: [
+        {
+          label: "Roles",
+          value: `${result.rolesCreated} created · ${result.rolesUpdated} updated`,
+        },
+        {
+          label: "Channels",
+          value: `${result.channelsCreated} created · ${result.channelsUpdated} updated`,
+        },
+      ],
+    },
+    ...(result.warnings.length > 0
+      ? [
+          {
+            label: "Warnings",
+            rows: [
+              ...result.warnings.slice(0, 4),
+              ...(result.warnings.length > 4
+                ? [`-# ${result.warnings.length - 4} more warnings.`]
+                : []),
+            ],
+          },
+        ]
+      : []),
+  ] satisfies CardSection[];
 }
 
 const restoreButtonListener: ListenerDefinition = {
@@ -356,10 +530,12 @@ const restoreButtonListener: ListenerDefinition = {
     if (interaction.user.id !== userId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Not Your Preview",
-            "Run `/backup restore` to preview and restore this backup.",
-          ),
+          makeWarningCard("Not your preview", [
+            {
+              label: "Next",
+              value: "Run `/backup restore` to preview and restore this backup.",
+            },
+          ]),
         ),
       );
       return;
@@ -372,10 +548,9 @@ const restoreButtonListener: ListenerDefinition = {
     if (action === "cancel") {
       await interaction.update(
         ephemeralCard(
-          makeWarningCard(
-            "Restore Rejected",
-            "No roles or channels were changed.",
-          ),
+          makeWarningCard("Restore cancelled", [
+            { label: "Effect", value: "No roles or channels were changed." },
+          ]),
         ),
       );
       return;
@@ -386,10 +561,12 @@ const restoreButtonListener: ListenerDefinition = {
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Backups Disabled",
-            "The backups module is not enabled for this server.",
-          ),
+          makeErrorCard("Backups are off", [
+            {
+              label: "Next",
+              value: "Enable the backups module in `/lumi`, then restore again.",
+            },
+          ]),
         ),
       );
       return;
@@ -400,14 +577,27 @@ const restoreButtonListener: ListenerDefinition = {
       .catch(() => null);
     if (
       !member ||
-      !(await hasPermit(services, guild, member, "admin.config"))
+      !(await hasPermitAccess(
+        services,
+        {
+          guildId: guild.id,
+          userId: member.id,
+          roleIds: roleIdsFrom(member, guild.id),
+          guildOwnerId: guild.ownerId,
+        },
+        "admin.config",
+        { memberPermissions: member.permissions },
+      ))
     ) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard(
-            "Missing Permission",
-            "You no longer have permission to restore backups.",
-          ),
+          makeErrorCard("You cannot restore backups", [
+            {
+              label: "Why",
+              value: "You no longer hold the `admin.config` permit.",
+            },
+            { label: "Next", value: "Ask an admin to restore it for you." },
+          ]),
         ),
       );
       return;
@@ -415,11 +605,12 @@ const restoreButtonListener: ListenerDefinition = {
 
     await interaction.deferUpdate();
     try {
-      const locked = await tryWithLock(
+      let acquired = false;
+      const locked = await withKeyLock(
         services,
         securityKey("backups", "restore-lock", guildId),
-        60_000,
         async () => {
+          acquired = true;
           const backup = await backupById(services, guildId, backupId);
           if (!backup) {
             return {
@@ -433,43 +624,51 @@ const restoreButtonListener: ListenerDefinition = {
             result,
           };
         },
-        5_000,
-      );
+        { lockTtlMs: 60_000, deadlineMs: 5_000 },
+      ).catch((error) => {
+        if (acquired) throw error;
+        return null;
+      });
 
-      if (!locked.ok) {
+      if (!locked) {
         await interaction.editReply(
           ephemeralCard(
-            makeWarningCard(
-              "Restore Busy",
-              "Another restore is already in progress for this server.",
-            ),
+            makeWarningCard("Another restore is running", [
+              {
+                label: "Next",
+                value: "Wait for it to finish, then restore again.",
+              },
+            ]),
           ),
         );
         return;
       }
 
-      if (locked.value.kind === "missing") {
+      if (locked.kind === "missing") {
         await interaction.editReply(
           ephemeralCard(
-            makeErrorCard(
-              "Backup Missing",
-              `No backup with ID \`${backupId}\`.`,
-            ),
+            makeErrorCard("Backup not found", [
+              { label: "ID", value: `\`${backupId}\`` },
+              {
+                label: "Next",
+                value: "Pick an ID from `/backup list` and try again.",
+              },
+            ]),
           ),
         );
         return;
       }
 
-      const { backup, result } = locked.value;
-      const lines = formatRestoreSummary(backup.id, result);
+      const { backup, result } = locked;
+      const sections = restoreSummarySections(backup.id, result);
 
       await interaction.editReply(
         ephemeralCard(
           result.aborted
-            ? makeErrorCard("Backup Restore Aborted", lines)
+            ? makeErrorCard("Backup restore stopped", sections)
             : result.warnings.length > 0
-              ? makeWarningCard("Backup Restored with Warnings", lines)
-              : makeSuccessCard("Backup Restored", lines),
+              ? makeWarningCard("Backup restored with warnings", sections)
+              : makeSuccessCard("Backup restored", sections),
         ),
       );
       await sendSecurityLog(
@@ -477,11 +676,18 @@ const restoreButtonListener: ListenerDefinition = {
         guildId,
         securityCard(
           result.aborted
-            ? "💾 Backup Restore Aborted"
+            ? "Backup restore stopped"
             : result.warnings.length > 0
-              ? "💾 Backup Restored with Warnings"
-              : "💾 Backup Restored",
-          [`**By**\n<@${interaction.user.id}>`, ...lines],
+              ? "Backup restored with warnings"
+              : "Backup restored",
+          restoreSummarySections(backup.id, result, `<@${interaction.user.id}>`),
+          {
+            accent: result.aborted
+              ? "danger"
+              : result.warnings.length > 0
+                ? "warning"
+                : "success",
+          },
         ),
       );
     } catch (error) {
@@ -493,7 +699,18 @@ const restoreButtonListener: ListenerDefinition = {
       await interaction
         .editReply(
           ephemeralCard(
-            makeErrorCard("Backup Restore Failed", errorMessage(error)),
+            makeErrorCard("Backup restore failed", [
+              { label: "ID", value: `\`${backupId}\`` },
+              {
+                label: "Why",
+                value: "I hit an internal error partway through the restore.",
+              },
+              {
+                label: "Next",
+                value:
+                  "Check my **Manage Roles** and **Manage Channels** permissions, then try again.",
+              },
+            ]),
           ),
         )
         .catch(() => undefined);
@@ -547,10 +764,6 @@ async function handleBackupRpc(
 
   try {
     const result = await restoreBackup(services, guild, backup.data);
-    if (!result.aborted) {
-      await services.invalidation?.invalidate("config", [guildId]);
-      await services.invalidation?.invalidate("modules", [guildId]);
-    }
     ctx.finish(200, { backup: summary, result });
   } catch {
     ctx.finish(500, { error: "restore_failed" });
@@ -581,6 +794,11 @@ const backupsModule: ModuleDefinition = defineModule({
           path: "/api/v1/guilds/:guildId/backups/:backupId/restore",
           method: "POST",
           handler: (ctx, svc) => handleBackupRpc("restore", ctx, svc),
+        }),
+        services.rpc.registerRoute({
+          path: "/api/v1/guilds/:guildId/backups/:backupId",
+          method: "DELETE",
+          handler: handleBackupDelete,
         }),
       );
     }

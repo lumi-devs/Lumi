@@ -1,6 +1,6 @@
-import { errorMessage } from "@lumi/foundation";
 import type { CommandDefinition } from "@lumi/module-kit";
-import { ephemeralCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
+import { errorMessage } from "@lumi/module-kit";
+import { ephemeralCard, makeEmptyCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 
@@ -74,9 +74,10 @@ export const purgeDef: CommandDefinition = {
       if (toDelete.size === 0) {
         await interaction.reply(
           ephemeralCard(
-            makeInfoCard(
+            makeEmptyCard(
               "Nothing to delete",
               "No messages matched those filters.",
+              "Loosen the filters or delete messages individually.",
             ),
           ),
         );
@@ -88,9 +89,10 @@ export const purgeDef: CommandDefinition = {
       if (deleted.size === 0) {
         await interaction.reply(
           ephemeralCard(
-            makeInfoCard(
+            makeEmptyCard(
               "Nothing deleted",
-              "No messages were deleted (matched messages may be older than 14 days).",
+              "No messages were deleted. Matched messages may be older than 14 days.",
+              "Purge fewer messages, or delete older ones individually.",
             ),
           ),
         );
@@ -99,9 +101,16 @@ export const purgeDef: CommandDefinition = {
 
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Purged", [
-            `**Deleted**\n${deleted.size} message${deleted.size === 1 ? "" : "s"}`,
-            `**Channel**\n${channel}`,
+          makeSuccessCard("Messages purged", [
+            {
+              rows: [
+                {
+                  label: "Deleted",
+                  value: `${deleted.size} message${deleted.size === 1 ? "" : "s"}`,
+                },
+                { label: "Channel", value: `<#${channel.id}>` },
+              ],
+            },
           ]),
         ),
       );

@@ -54,12 +54,12 @@ export const ChartPointCount = 42;
 
 export function displayUser(guild: Guild, userId: string): string {
   const member = guild.members.cache.get(userId);
-  return member?.displayName ?? member?.user.username ?? `User ${userId}`;
+  if (member) return member.displayName || member.user.username;
+  return guild.client?.users.cache.get(userId)?.username ?? "Former member";
 }
 
 export function displayChannel(guild: Guild, channelId: string): string {
-  const channel = guild.channels.cache.get(channelId);
-  return channel?.name ?? `Channel ${channelId}`;
+  return guild.channels.cache.get(channelId)?.name ?? "Deleted channel";
 }
 
 export function chartLabels(
@@ -195,10 +195,30 @@ export interface ViewData {
   guild: Guild;
   lookback: Lookback;
   view: "overview" | "chart";
-  totals: GuildTotals;
-  message: MessageStats;
-  voice: VoiceStats;
-  snapshot: SnapshotStats;
+  totals?: GuildTotals;
+  message?: MessageStats;
+  voice?: VoiceStats;
+  snapshot?: SnapshotStats;
+}
+
+export function requireTotals(data: ViewData): GuildTotals {
+  if (!data.totals) throw new Error("stats view requires guild totals");
+  return data.totals;
+}
+
+export function requireMessage(data: ViewData): MessageStats {
+  if (!data.message) throw new Error("stats view requires message stats");
+  return data.message;
+}
+
+export function requireVoice(data: ViewData): VoiceStats {
+  if (!data.voice) throw new Error("stats view requires voice stats");
+  return data.voice;
+}
+
+export function requireSnapshot(data: ViewData): SnapshotStats {
+  if (!data.snapshot) throw new Error("stats view requires snapshot stats");
+  return data.snapshot;
 }
 
 export function serverBadges(

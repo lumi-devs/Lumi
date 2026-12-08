@@ -1,5 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import type { VoiceState } from "discord.js";
+import type { Guild, VoiceState } from "discord.js";
 import {
   addMemberRoles,
   fetchMember,
@@ -8,10 +8,13 @@ import {
 import { getVoiceRolesConfig, VoiceRolesModuleName } from "./config.js";
 import { resolveGraceUntil, selectVoiceRoleMapping } from "./logic.js";
 import {
+  deleteMappingRecord,
   deleteVoiceSession,
+  findChannelVoiceSessions,
   findVoiceSessions,
   getVoiceRoleMapping,
   listExpiredVoiceSessions,
+  listGuildVoiceSessions,
   listVoiceRoleMappings,
   markVoiceSessionGrace,
   upsertVoiceSession,
@@ -20,6 +23,7 @@ import {
 
 const graceExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const MaxTimerDelayMs = 2_147_483_647;
+const ReconcileSessionLimit = 1_000;
 
 /** Cancels any pending in-memory grace expiry timer for the given session. */
 export function cancelGraceExpiry(sessionId: string): void {
@@ -96,7 +100,6 @@ export async function handleVoiceStateUpdate(
   if (!guild) return;
   if (!services.modules.isEnabled(guild.id, VoiceRolesModuleName)) return;
   const config = await getVoiceRolesConfig(services, guild.id);
-  if (!config.enabled) return;
 
   const userId = newState.id;
   const nowMs = Date.now();
@@ -206,4 +209,120 @@ export async function expireVoiceGraceSessions(
     }
   }
   return { removed, failed };
+}
+
+function activeChannelId(guild: Guild, userId: string): string | null {
+  return guild.voiceStates.cache.get(userId)?.channelId ?? null;
+}
+
+async function stripSessionRole(
+  services: ModuleServices,
+  guild: Guild | null,
+  session: VoiceSession,
+  reason: string,
+): Promise<boolean> {
+  if (!guild) return false;
+  if (!guild.roles.cache.has(session.roleId)) return true;
+  const member = await (guild.members.cache.get(session.userId) ??
+    fetchMember(guild, session.userId));
+  if (!member) return true;
+  const result = await removeMemberRoles(
+    services,
+    guild,
+    member,
+    [session.roleId],
+    reason,
+  );
+  return result.failed.length === 0;
+}
+
+export async function deleteVoiceRoleMapping(
+  services: ModuleServices,
+  guildId: string,
+  channelId: string,
+): Promise<boolean> {
+  const guild = services.client.guilds.cache.get(guildId) ?? null;
+  const sessions = await findChannelVoiceSessions(services, guildId, channelId);
+  for (const session of sessions) {
+    cancelGraceExpiry(session.id);
+    const done = await stripSessionRole(
+      services,
+      guild,
+      session,
+      "Voice role mapping removed",
+    );
+    if (done) await deleteVoiceSession(services, session.id);
+  }
+  return deleteMappingRecord(services, guildId, channelId);
+}
+
+export interface VoiceReconcileResult {
+  readonly removed: number;
+  readonly kept: number;
+}
+
+export async function reconcileVoiceSessions(
+  services: ModuleServices,
+  nowMs = Date.now(),
+): Promise<VoiceReconcileResult> {
+  let removed = 0;
+  let kept = 0;
+  for (const guild of services.client.guilds.cache.values()) {
+    if (!services.modules.isEnabled(guild.id, VoiceRolesModuleName)) continue;
+    const sessions = await listGuildVoiceSessions(
+      services,
+      guild.id,
+      ReconcileSessionLimit,
+    );
+    if (sessions.length >= ReconcileSessionLimit) {
+      services.observability.logger.warn(
+        "[voiceroles] reconcile pass hit the session cap",
+        { guildId: guild.id, cap: ReconcileSessionLimit },
+      );
+    }
+    const byUser = new Map<string, VoiceSession[]>();
+    for (const session of sessions) {
+      const list = byUser.get(session.userId);
+      if (list) list.push(session);
+      else byUser.set(session.userId, [session]);
+    }
+
+    for (const session of sessions) {
+      if (session.graceUntil !== null && session.graceUntil.getTime() > nowMs) {
+        kept += 1;
+        continue;
+      }
+      const channelId = activeChannelId(guild, session.userId);
+      if (channelId === session.channelId) {
+        kept += 1;
+        continue;
+      }
+      const stillGrantedElsewhere = (byUser.get(session.userId) ?? []).some(
+        (other) =>
+          other.id !== session.id &&
+          other.channelId === channelId &&
+          other.roleId === session.roleId,
+      );
+      if (stillGrantedElsewhere) {
+        cancelGraceExpiry(session.id);
+        await deleteVoiceSession(services, session.id);
+        removed += 1;
+        continue;
+      }
+      cancelGraceExpiry(session.id);
+      const done = await stripSessionRole(
+        services,
+        guild,
+        session,
+        "Voice role reconciled",
+      );
+      if (!done) {
+        kept += 1;
+        continue;
+      }
+      await deleteVoiceSession(services, session.id);
+      removed += 1;
+    }
+  }
+  return { removed, kept };
 }

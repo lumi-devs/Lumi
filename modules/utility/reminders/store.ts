@@ -17,6 +17,7 @@ export interface ReminderRecord {
   deliveredAt: Date | null;
   status: string;
   recurringCron: string | null;
+  claimedAt: Date | null;
   createdAt: Date;
 }
 
@@ -31,7 +32,7 @@ export async function listActiveReminders(
   userId: string,
   limit = 25,
 ): Promise<ReminderRecord[]> {
-  return services.helpers.utility.reminders.listActive(guildId, userId, limit);
+  return services.db.utility.reminders.listActive(guildId, userId, limit);
 }
 
 export async function countActiveReminders(
@@ -39,7 +40,7 @@ export async function countActiveReminders(
   guildId: string,
   userId: string,
 ): Promise<number> {
-  return services.helpers.utility.reminders.countActive(guildId, userId);
+  return services.db.utility.reminders.countActive(guildId, userId);
 }
 
 export async function resolveUserReminder(
@@ -51,7 +52,7 @@ export async function resolveUserReminder(
   const id = rawId.trim();
   if (id.length === 0) return { kind: "missing" };
 
-  const exact = await services.helpers.utility.reminders.findExact(
+  const exact = await services.db.utility.reminders.findExact(
     id,
     guildId,
     userId,
@@ -64,7 +65,7 @@ export async function resolveUserReminder(
 
   if (id.length < 4) return { kind: "missing" };
 
-  const matches = await services.helpers.utility.reminders.findPrefixMatches(
+  const matches = await services.db.utility.reminders.findPrefixMatches(
     guildId,
     userId,
     id,
@@ -85,14 +86,14 @@ export async function createReminder(
     recurringCron: string | null;
   },
 ): Promise<ReminderRecord> {
-  return services.helpers.utility.reminders.create(input);
+  return services.db.utility.reminders.create(input);
 }
 
 export async function cancelUserReminder(
   services: ModuleServices,
   reminder: ReminderRecord,
 ): Promise<boolean> {
-  const result = await services.helpers.utility.reminders.cancel(reminder);
+  const result = await services.db.utility.reminders.cancel(reminder);
   return result.count > 0;
 }
 
@@ -101,7 +102,7 @@ export async function clearUserReminders(
   guildId: string,
   userId: string,
 ): Promise<number> {
-  const result = await services.helpers.utility.reminders.clear(
+  const result = await services.db.utility.reminders.clear(
     guildId,
     userId,
   );
@@ -113,7 +114,7 @@ export async function snoozeUserReminder(
   reminder: ReminderRecord,
   remindAt: Date,
 ): Promise<boolean> {
-  const result = await services.helpers.utility.reminders.snooze(
+  const result = await services.db.utility.reminders.snooze(
     reminder,
     remindAt,
   );
@@ -124,7 +125,7 @@ export async function reclaimStaleClaims(
   services: ModuleServices,
   now: Date,
 ): Promise<number> {
-  const result = await services.helpers.utility.reminders.reclaimStale(
+  const result = await services.db.utility.reminders.reclaimStale(
     staleClaimBefore(now),
   );
   return result.count;
@@ -135,16 +136,18 @@ export async function findDueReminders(
   now: Date,
   limit = 100,
 ): Promise<ReminderRecord[]> {
-  return services.helpers.utility.reminders.findDue(buildDueWhere(now), limit);
+  return services.db.utility.reminders.findDue(buildDueWhere(now), limit);
 }
 
 export async function claimReminder(
   services: ModuleServices,
   reminder: ReminderRecord,
+  claimedAt: Date,
 ): Promise<boolean> {
-  const result = await services.helpers.utility.reminders.claim(
+  const result = await services.db.utility.reminders.claim(
     reminder.id,
     reminder.status,
+    claimedAt,
   );
   return result.count === 1;
 }
@@ -155,10 +158,21 @@ export async function markDelivered(
   deliveredAt: Date,
   nextRemindAt?: Date | null,
 ): Promise<void> {
-  await services.helpers.utility.reminders.markDelivered(
+  await services.db.utility.reminders.markDelivered(
     reminder.id,
     deliveredAt,
     nextRemindAt,
+  );
+}
+
+export async function markFailed(
+  services: ModuleServices,
+  reminder: ReminderRecord,
+  deliveredAt?: Date | null,
+): Promise<void> {
+  await services.db.utility.reminders.markFailed(
+    reminder.id,
+    deliveredAt ?? null,
   );
 }
 
@@ -172,7 +186,7 @@ export async function markRetry(
     ? reminder.remindAt
     : new Date(now.getTime() + retryDelayMs(plan.attempt));
 
-  await services.helpers.utility.reminders.markRetry(
+  await services.db.utility.reminders.markRetry(
     reminder.id,
     plan.failed ? { status: plan.status } : { status: plan.status, remindAt },
   );

@@ -1,7 +1,8 @@
-import { AudioManager, type AudioQueue } from "@lumi/audio";
 import type { ModuleServices } from "@lumi/module-kit";
 import type { AudioConfig } from "./config.js";
 import { DefaultAudioConfig } from "./config.js";
+import { AudioManager } from "./lib/manager.js";
+import type { AudioQueue } from "./lib/queue.js";
 import { type GuildVoicePlayer, getGuildVoicePlayer } from "./player.js";
 
 const moduleAudioManager = new AudioManager();
@@ -14,13 +15,13 @@ interface AudioDatabaseHelper {
 function getAudioHelper(services: ModuleServices): AudioDatabaseHelper | null {
   if (
     "helpers" in services &&
-    services.helpers &&
-    typeof services.helpers === "object" &&
-    "audio" in services.helpers &&
-    services.helpers.audio &&
-    typeof services.helpers.audio === "object"
+    services.db &&
+    typeof services.db === "object" &&
+    "audio" in services.db &&
+    services.db.audio &&
+    typeof services.db.audio === "object"
   ) {
-    return services.helpers.audio as unknown as AudioDatabaseHelper;
+    return services.db.audio as unknown as AudioDatabaseHelper;
   }
   return null;
 }

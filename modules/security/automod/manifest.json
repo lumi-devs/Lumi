@@ -2,20 +2,12 @@
   "apiVersion": 2,
   "name": "automod",
   "displayName": "Automod",
-  "emoji": "🤖",
+  "emoji": "\ud83e\udd16",
   "description": "Heat-based automod with 13 filters, escalating punishments, and permit-based immunity",
   "version": "2.0.0",
   "category": "Security",
   "entry": "index.ts",
   "configFields": [
-    {
-      "key": "enabled",
-      "label": "Automod Enabled",
-      "type": "boolean",
-      "description": "Enable automod system",
-      "default": false,
-      "category": "Heat"
-    },
     {
       "key": "perMessage",
       "label": "Heat per Message",
@@ -338,19 +330,22 @@
       "label": "Log Channel",
       "type": "channel",
       "description": "Channel for filter hit logs",
-      "channelTypes": [0],
+      "channelTypes": [
+        0
+      ],
       "category": "Logging"
     }
   ],
   "dependencies": {
-    "security": "^2.0.0",
     "panic": "^2.0.0"
   },
   "capabilities": [
     {
       "name": "automod",
       "version": "2.0.0",
-      "provides": ["security.automod"]
+      "provides": [
+        "security.automod"
+      ]
     }
   ],
   "conflicts": [],

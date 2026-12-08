@@ -1,44 +1,183 @@
-import { errorMessage } from "@lumi/foundation";
-import type { CommandDefinition } from "@lumi/module-kit";
-import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
+import {
+  type CommandDefinition,
+  errorMessage,
+  type ModuleServices,
+  withKeyLock,
+} from "@lumi/module-kit";
+import {
+  ephemeralCard,
+  makeSuccessCard,
+} from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { tryWithLock } from "../../../shared/lock.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
-import {
-  applyQuarantine,
-  getCaseLink,
-  getReason,
-  resolveModerationTarget,
-} from "../helpers.js";
+import { applyWarnEscalation, escalationFailure } from "../escalation.js";
+import { getCaseLink, getReason, resolveModerationTarget } from "../helpers.js";
+
+type ModerationCaseRow = Awaited<
+  ReturnType<ModuleServices["db"]["moderation"]["findByNumber"]>
+>;
+
+async function closeWarning(
+  interaction: Parameters<CommandDefinition["execute"]>[0],
+  services: ModuleServices,
+  guildId: string,
+  modCase: NonNullable<ModerationCaseRow>,
+): Promise<void> {
+  if (!modCase.active) {
+    await replyError(
+      interaction,
+      "Already closed",
+      `Case #${modCase.caseNumber} is already closed.`,
+    );
+    return;
+  }
+
+  await services.db.moderation.close(modCase.id);
+  const remaining = await services.db.moderation.countActive(
+    guildId,
+    "warn",
+    modCase.targetId,
+  );
+
+  await interaction.reply(
+    ephemeralCard(
+      makeSuccessCard("Warning removed", [
+        {
+          rows: [
+            { label: "Case", value: `#${modCase.caseNumber}` },
+            { label: "User", value: `<@${modCase.targetId}>` },
+            { label: "Remaining warnings", value: String(remaining) },
+            ...(modCase.reason
+              ? [{ label: "Reason", value: modCase.reason }]
+              : []),
+          ],
+        },
+      ]),
+    ),
+  );
+}
+
+async function removeWarning(
+  interaction: Parameters<CommandDefinition["execute"]>[0],
+  services: ModuleServices,
+  guildId: string,
+): Promise<void> {
+  const caseId = interaction.options.getInteger("id");
+  const user = interaction.options.getUser("user");
+  if ((caseId === null) === (user === null)) {
+    await replyError(
+      interaction,
+      "Choose one",
+      "Provide either a case ID or a user.",
+    );
+    return;
+  }
+
+  if (caseId !== null) {
+    const found = await services.db.moderation.findByNumber(
+      guildId,
+      caseId,
+    );
+    if (found?.type !== "WARN") {
+      await replyError(
+        interaction,
+        "Not a warning",
+        `Case #${caseId} is not a warning.`,
+      );
+      return;
+    }
+    await closeWarning(interaction, services, guildId, found);
+    return;
+  }
+
+  if (!user) return;
+  const active = await services.db.moderation.findActive(
+    guildId,
+    "warn",
+    user.id,
+  );
+  if (!active) {
+    await replyError(
+      interaction,
+      "No active warning",
+      `${user.tag} has no active warning.`,
+    );
+    return;
+  }
+  await closeWarning(interaction, services, guildId, active);
+}
 
 export const warnDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("warn")
-    .setDescription("Warn a user")
+    .setDescription("Warn a user or remove an active warning")
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-    .addUserOption((o) =>
-      o.setName("user").setDescription("User to warn").setRequired(true),
+    .addSubcommand((sub) =>
+      sub
+        .setName("add")
+        .setDescription("Warn a user")
+        .addUserOption((o) =>
+          o.setName("user").setDescription("User to warn").setRequired(true),
+        )
+        .addStringOption((o) =>
+          o
+            .setName("reason")
+            .setDescription("Reason for warning")
+            .setMaxLength(512)
+            .setRequired(false)
+            .setAutocomplete(true),
+        )
+        .addStringOption((o) =>
+          o
+            .setName("message_id")
+            .setDescription("Message ID to link to this case")
+            .setRequired(false),
+        ),
     )
-    .addStringOption((o) =>
-      o
-        .setName("reason")
-        .setDescription("Reason for warning")
-        .setMaxLength(512)
-        .setRequired(false)
-        .setAutocomplete(true),
-    )
-    .addStringOption((o) =>
-      o
-        .setName("message_id")
-        .setDescription("Message ID to link to this case")
-        .setRequired(false),
+    .addSubcommand((sub) =>
+      sub
+        .setName("remove")
+        .setDescription("Close an active warning")
+        .addIntegerOption((o) =>
+          o
+            .setName("id")
+            .setDescription("Case ID to close")
+            .setMinValue(1)
+            .setRequired(false),
+        )
+        .addUserOption((o) =>
+          o
+            .setName("user")
+            .setDescription("Close the newest active warning for this user")
+            .setRequired(false),
+        ),
     ),
   requiredPermit: "mod.warn",
   async execute(interaction, services) {
+    const guild = interaction.guild!;
+    const sub = interaction.options.getSubcommand();
+
+    if (sub !== "add" && sub !== "remove") {
+      await replyError(
+        interaction,
+        "Usage",
+        "Use `/warn add` or `/warn remove`.",
+      );
+      return;
+    }
+
+    if (sub === "remove") {
+      try {
+        await removeWarning(interaction, services, guild.id);
+      } catch (e) {
+        await replyError(interaction, "Remove failed", errorMessage(e));
+      }
+      return;
+    }
+
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
-    const guild = interaction.guild!;
 
     try {
       const config = await getModerationConfig(services, guild.id);
@@ -53,12 +192,13 @@ export const warnDef: CommandDefinition = {
       const { member } = resolved;
 
       const lockKey = `lumi:mod:warn:${guild.id}:${target.id}`;
-      const locked = await tryWithLock(
+      let acquired = false;
+      const locked = await withKeyLock(
         services,
         lockKey,
-        15_000,
         async () => {
-          await services.helpers.moderation.create({
+          acquired = true;
+          await services.db.moderation.create({
             guildId: guild.id,
             kind: "warn",
             targetId: target.id,
@@ -67,7 +207,7 @@ export const warnDef: CommandDefinition = {
             ...getCaseLink(interaction),
           });
 
-          const warnCount = await services.helpers.moderation.countActive(
+          const warnCount = await services.db.moderation.countActive(
             guild.id,
             "warn",
             target.id,
@@ -77,101 +217,30 @@ export const warnDef: CommandDefinition = {
 
           if (member && threshold) {
             try {
-              if (threshold.action === "quarantine") {
-                const roleId = config.quarantineRoleId;
-                if (!roleId) {
-                  autoAction =
-                    "quarantine skipped - set the Quarantine Role in /lumi → Moderation";
-                } else {
-                  const role =
-                    guild.roles.cache.get(roleId) ??
-                    (await guild.roles.fetch(roleId).catch(() => null));
-                  if (!role) {
-                    autoAction =
-                      "quarantine skipped - the configured Quarantine Role no longer exists";
-                  } else if (!member.manageable) {
-                    autoAction = "quarantine failed - my role is too low";
-                  } else {
-                    const qResult = await applyQuarantine({
-                      services,
-                      guild,
-                      member,
-                      quarantineRole: role,
-                      reason: `Automatic action after ${warnCount} warnings`,
-                      moderatorId: interaction.client.user!.id,
-                      caseLink: getCaseLink(interaction),
-                      metadata: { automatic: true, warnCount },
-                    });
-                    autoAction = qResult.ok
-                      ? "quarantine"
-                      : "quarantine skipped - user is already quarantined";
-                  }
-                }
-              } else if (threshold.action === "timeout") {
-                if (!member.moderatable) {
-                  autoAction = "timeout failed - my role is too low";
-                } else {
-                  await member.timeout(
-                    (threshold.duration ?? 60) * 1000,
-                    `Warn threshold (${warnCount} warnings)`,
-                  );
-                  await services.helpers.moderation.create({
-                    guildId: guild.id,
-                    kind: "timeout",
-                    targetId: target.id,
-                    moderatorId: interaction.client.user!.id,
-                    reason: `Automatic action after ${warnCount} warnings`,
-                    ...getCaseLink(interaction),
-                    metadata: { automatic: true, warnCount },
-                  });
-                  autoAction = "timeout";
-                }
-              } else if (threshold.action === "kick") {
-                if (!member.kickable) {
-                  autoAction = "kick failed - my role is too low";
-                } else {
-                  await member.kick(`Warn threshold (${warnCount} warnings)`);
-                  await services.helpers.moderation.create({
-                    guildId: guild.id,
-                    kind: "kick",
-                    targetId: target.id,
-                    moderatorId: interaction.client.user!.id,
-                    reason: `Automatic action after ${warnCount} warnings`,
-                    ...getCaseLink(interaction),
-                    metadata: { automatic: true, warnCount },
-                  });
-                  autoAction = "kick";
-                }
-              } else {
-                if (!member.bannable) {
-                  autoAction = "ban failed - my role is too low";
-                } else {
-                  await guild.members.ban(member, {
-                    reason: `Warn threshold (${warnCount} warnings)`,
-                  });
-                  await services.helpers.moderation.create({
-                    guildId: guild.id,
-                    kind: "ban",
-                    targetId: target.id,
-                    moderatorId: interaction.client.user!.id,
-                    reason: `Automatic action after ${warnCount} warnings`,
-                    ...getCaseLink(interaction),
-                    metadata: { automatic: true, warnCount },
-                  });
-                  autoAction = "ban";
-                }
-              }
+              autoAction = await applyWarnEscalation({
+                services,
+                guild,
+                member,
+                threshold,
+                warnCount,
+                config,
+                botId: interaction.client.user!.id,
+                caseLink: getCaseLink(interaction),
+              });
             } catch (error) {
-              autoAction = `failed: ${errorMessage(error)}`;
+              autoAction = escalationFailure(error);
             }
           }
 
           return { warnCount, autoAction };
         },
-        5_000,
-      );
+        { lockTtlMs: 15_000, deadlineMs: 5_000 },
+      ).catch((error) => {
+        if (acquired) throw error;
+        return null;
+      });
 
-      if (!locked.ok) {
+      if (!locked) {
         await replyError(
           interaction,
           "Busy",
@@ -180,15 +249,25 @@ export const warnDef: CommandDefinition = {
         return;
       }
 
-      const { warnCount, autoAction } = locked.value;
+      const { warnCount, autoAction } = locked;
       await interaction.reply(
         ephemeralCard(
-          makeSuccessCard("Warned", [
-            `**User**\n${target.tag} (\`${target.id}\`)`,
-            `**Warnings**\n${warnCount}`,
-            `**Reason**\n${reason}`,
-            ...(autoAction ? [`**Automatic action**\n${autoAction}`] : []),
-          ]),
+          makeSuccessCard(
+            "Warning added",
+            [
+              {
+                rows: [
+                  { label: "User", value: target.tag },
+                  { label: "Warnings", value: `${warnCount} active` },
+                  { label: "Reason", value: reason },
+                  ...(autoAction
+                    ? [{ label: "Automatic action", value: autoAction }]
+                    : []),
+                ],
+              },
+            ],
+            { thumbnailUrl: target.displayAvatarURL({ size: 128 }) },
+          ),
         ),
       );
     } catch (e) {

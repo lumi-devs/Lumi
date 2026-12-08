@@ -148,10 +148,11 @@ export interface TopViewData {
   totals: GuildTotals;
   top: TopStats;
   snapshot: SnapshotStats;
+  names?: ReadonlyMap<string, string> | undefined;
 }
 
 export function buildTopPayload(data: TopViewData): StatsCardPayload {
-  const { guild, lookback, view, totals, top, snapshot } = data;
+  const { guild, lookback, view, totals, top, snapshot, names } = data;
   const isMessage = top.type.startsWith("message");
   const isUser = top.type.endsWith("users");
   const formatValue = isMessage
@@ -160,7 +161,9 @@ export function buildTopPayload(data: TopViewData): StatsCardPayload {
   const items: ListItem[] = top.entries.map((entry, index) => ({
     icon: isUser ? "◆" : "#",
     label: `${(top.page - 1) * 10 + index + 1}. ${
-      isUser ? displayUser(guild, entry.key) : displayChannel(guild, entry.key)
+      isUser
+        ? (names?.get(entry.key) ?? displayUser(guild, entry.key))
+        : displayChannel(guild, entry.key)
     }`,
     value: formatValue(entry.value),
   }));

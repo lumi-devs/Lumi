@@ -3,13 +3,12 @@ import { z } from "zod";
 import { EconomyConfigKey } from "./constants.js";
 
 export const ShopItemSchema = z.object({
-  id: z.string(),
-  name: z.string(),
+  id: z.string().min(1),
+  name: z.string().min(1),
   description: z.string(),
   price: z.coerce.number().int().min(1),
-  type: z.enum(["role", "item", "custom"]),
-  roleId: z.string().optional(),
-  customData: z.record(z.string(), z.unknown()).optional(),
+  type: z.literal("role"),
+  roleId: z.string().min(1),
 });
 
 export const EconomyConfigSchema = z.object({

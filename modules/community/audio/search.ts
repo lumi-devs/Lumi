@@ -1,11 +1,8 @@
-import {
-  type AudioTrack,
-  calculateTitleSimilarity,
-  normalizeTitle,
-} from "@lumi/audio";
 import type { Track } from "shoukaku";
 import { DefaultAlbumArtwork } from "./constants.js";
 import { getShoukakuNode, isLavalinkAvailable } from "./lavalink.js";
+import { calculateTitleSimilarity, normalizeTitle } from "./lib/dsp.js";
+import type { AudioTrack } from "./lib/types.js";
 
 const recCache = new Map<string, { queries: string[]; expiresAt: number }>();
 const REC_CACHE_TTL_MS = 15 * 60 * 1000;
