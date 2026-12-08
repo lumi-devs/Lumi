@@ -63,56 +63,43 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     modules: readonly ModuleSeed[],
   ): Promise<void> {
     const moduleNames = modules.map((module) => module.name);
-    const disabledByDefault = modules.filter(
-      (module) => module.defaultEnabled === false,
-    );
-    const [guilds, guildsWithRows, disabledRows] = await Promise.all([
+    const [guilds, existing] = await Promise.all([
       prisma.guild.findMany({
         where: { leftAt: null },
         select: { id: true },
       }),
       prisma.guildModule.findMany({
-        select: { guildId: true },
-        distinct: ["guildId"],
-      }),
-      prisma.guildModule.findMany({
-        where: { enabled: false },
         select: { guildId: true, module: true },
       }),
     ]);
 
-    const seeded = new Set(guildsWithRows.map((row) => row.guildId));
-    const missing = guilds
-      .map((guild) => guild.id)
-      .filter((guildId) => !seeded.has(guildId));
-    if (missing.length > 0 && moduleNames.length > 0) {
+    const present = new Set(
+      existing.map((row) => `${row.guildId}\0${row.module}`),
+    );
+    const missing = guilds.flatMap((guild) =>
+      modules
+        .filter((module) => !present.has(`${guild.id}\0${module.name}`))
+        .map((module) => ({
+          guildId: guild.id,
+          module: module.name,
+          enabled: module.defaultEnabled !== false,
+        })),
+    );
+    if (missing.length > 0) {
       await prisma.guildModule.createMany({
-        data: missing.flatMap((guildId) =>
-          modules.map((module) => ({
-            guildId,
-            module: module.name,
-            enabled: module.defaultEnabled !== false,
-          })),
-        ),
+        data: missing,
         skipDuplicates: true,
       });
     }
 
+    const disabledRows = await prisma.guildModule.findMany({
+      where: { enabled: false },
+      select: { guildId: true, module: true },
+    });
     moduleLoader.seedEnablement({
       moduleNames,
       guildIds: guilds.map((guild) => guild.id),
-      disabled: [
-        ...disabledRows.map((row) => ({
-          guildId: row.guildId,
-          module: row.module,
-        })),
-        ...missing.flatMap((guildId) =>
-          disabledByDefault.map((module) => ({
-            guildId,
-            module: module.name,
-          })),
-        ),
-      ],
+      disabled: disabledRows,
     });
   }
 

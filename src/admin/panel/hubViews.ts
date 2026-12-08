@@ -2,6 +2,7 @@ import { DefaultPrefix } from "@lumi/module-kit";
 import {
   type CardReply,
   createActionButton,
+  createBackButton,
   makeCard,
   makeEmptyCard,
   row,
@@ -117,6 +118,7 @@ export async function renderSettings(
 
   const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [
     row(
+      createBackButton("lumi:home", "Back"),
       createActionButton({
         customId: "lumi:setreset",
         label: "Reset Prefix",

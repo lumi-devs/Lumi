@@ -161,7 +161,6 @@ function findingsByName(
 }
 
 async function renderHome(
-  interaction: HubInteraction,
   services: BotServices,
   notice?: string,
 ): Promise<CardReply> {
@@ -172,50 +171,56 @@ async function renderHome(
     services.addons.listFindings(),
   ]);
   const health = findingsByName(findings);
-  const sections = [
-    settingRow(`**Repositories:** ${repos.length}`, {
+  const installedRows = installed.slice(0, 5).map((addon) =>
+    settingRow(
+      [
+        `${healthGlyph(health.get(addon.name))} **${addon.name}** \`${addon.version ?? "unknown"}\``,
+        `-# from ${addon.repoName}${addon.pinned ? " · pinned" : ""}`,
+      ],
+      {
+        customId: `lumi:addon:manageone:${addon.name}`,
+        label: "Open",
+        style: ButtonStyle.Secondary,
+      },
+    ),
+  );
+  const summary = [
+    `**${repos.length}** ${repos.length === 1 ? "repository" : "repositories"}`,
+    `**${installed.length}** installed`,
+    `auto-update ${auto.enabled ? formatInterval(auto.intervalMinutes) : "off"}`,
+  ].join(" · ");
+  const actions = row(
+    createActionButton({
       customId: "lumi:addon:repos",
       label: "Repositories",
       emoji: "🔗",
-      style: ButtonStyle.Primary,
+      style: ButtonStyle.Secondary,
     }),
-    settingRow(`**Installed:** ${installed.length}`, {
+    createActionButton({
       customId: "lumi:addon:installed",
       label: "Installed",
       emoji: "📦",
-      style: ButtonStyle.Primary,
+      style: ButtonStyle.Secondary,
     }),
-    settingRow(
-      `**Auto-update:** ${auto.enabled ? `every ${formatInterval(auto.intervalMinutes)}` : "disabled"}`,
-      {
-        customId: "lumi:addon:auto",
-        label: "Auto-update",
-        emoji: "🔄",
-        style: ButtonStyle.Primary,
-      },
-    ),
-    ...installed.slice(0, 5).map((addon) =>
-      settingRow(
-        [
-          `${healthGlyph(health.get(addon.name))} **${addon.name}** \`${addon.version ?? "unknown"}\``,
-          `-# from ${addon.repoName}${addon.pinned ? " · pinned" : ""}`,
-        ],
-        {
-          customId: `lumi:addon:manageone:${addon.name}`,
-          label: "Open",
-          style: ButtonStyle.Primary,
-        },
-      ),
-    ),
-  ];
+    createActionButton({
+      customId: "lumi:addon:auto",
+      label: "Auto-update",
+      emoji: "🔄",
+      style: auto.enabled ? ButtonStyle.Success : ButtonStyle.Secondary,
+    }),
+  );
 
-  return makeCard(undefined, "📦 Add-ons", notice ? [`✅ ${notice}`] : [], {
-    blocks: sections,
-    breadcrumbs: ["Hub", "Add-ons"],
-    thumbnailUrl: guildIcon(interaction),
-    actionRows: [navigationRow("addons")],
-    separatorAboveActionRows: true,
-  });
+  return makeCard(
+    undefined,
+    "📦 Add-ons",
+    [...(notice ? [`✅ ${notice}`] : []), summary],
+    {
+      blocks: installedRows,
+      breadcrumbs: ["Hub", "Add-ons"],
+      actionRows: [actions, navigationRow("addons")],
+      separatorAboveActionRows: true,
+    },
+  );
 }
 
 async function renderRepos(
@@ -701,6 +706,6 @@ export async function renderAddonPanel(
     case "auto":
       return renderAutoUpdate(interaction, services, notice);
     default:
-      return renderHome(interaction, services, notice);
+      return renderHome(services, notice);
   }
 }

@@ -85,9 +85,9 @@ describe("module enablement is GuildModule or off", () => {
     expect(modules.isEnabled("guild-1", ModuleName)).toBe(true);
   });
 
-  it("seeds guilds with zero rows enabled in one batched insert", async () => {
+  it("seeds missing module rows without duplicating existing rows", async () => {
     const modules = loader();
-    const createMany = vi.fn(async () => ({ count: 2 }));
+    const createMany = vi.fn(async () => ({ count: 3 }));
     const { sync } = guildSync({
       loader: modules,
       modules: ["demo", "other"],
@@ -101,6 +101,7 @@ describe("module enablement is GuildModule or off", () => {
     expect(createMany).toHaveBeenCalledTimes(1);
     expect(createMany).toHaveBeenCalledWith({
       data: [
+        { guildId: "guild-1", module: "other", enabled: true },
         { guildId: "guild-2", module: "demo", enabled: true },
         { guildId: "guild-2", module: "other", enabled: true },
       ],

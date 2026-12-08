@@ -121,8 +121,8 @@ describe("add-on cards", () => {
     );
     const text = textOf(card);
 
-    expect(text).toContain("**Repositories:** 0");
-    expect(text).toContain("**Installed:** 1");
+    expect(text).toContain("**0** repositories");
+    expect(text).toContain("**1** installed");
     expect(text).toContain("! **status** `1.2.0`");
     expect(buttons(card).map((button) => button.label)).toContain("Open");
   });
