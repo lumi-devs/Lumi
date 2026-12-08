@@ -8,10 +8,6 @@ const consumers = [
   "../../../src/core/services.ts",
   "../../../src/core/health.ts",
   "../../../packages/db/src/community/moduleData.ts",
-  "../../../modules/community/leveling/config.ts",
-  "../../../modules/logging/logs/config.ts",
-  "../../../modules/roles/voiceroles/config.ts",
-  "../../../modules/utility/tempvc/config.ts",
   "../../../modules/utility/afk/index.ts",
 ];
 
