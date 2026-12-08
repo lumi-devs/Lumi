@@ -32,6 +32,7 @@ RUN apk add --no-cache \
     pango \
     giflib \
     librsvg \
+    libjpeg-turbo \
     font-dejavu \
     tini
 
