@@ -1,15 +1,9 @@
-export const AccentColors = {
-  success: 0x12b886,
-  warning: 0xf59f00,
-  error: 0xfa5252,
+export type CardAccent = "info" | "success" | "warning" | "danger" | "muted";
 
-  gold: 0xffd43b,
-  purple: 0x9775fa,
-  cyan: 0x22b8cf,
-} as const;
-
-export type CardColorKey = keyof typeof AccentColors;
-
-export function resolveCardColor(key: CardColorKey): number {
-  return AccentColors[key];
-}
+export const CardAccents: Record<CardAccent, number> = {
+  info: 0x5865f2,
+  success: 0x3ba55d,
+  warning: 0xfaa61a,
+  danger: 0xed4245,
+  muted: 0x4e5058,
+};

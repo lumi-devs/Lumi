@@ -1,5 +1,5 @@
 import { matchesCron, parseCron } from "@lumi/cron";
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import { DistributedLock, type Redis } from "@lumi/redis";
 
 export interface ScheduledJob {
@@ -18,8 +18,21 @@ function minuteKey(date: Date): number {
   return Math.floor(date.getTime() / TickMs);
 }
 
+export function resolveClusterId(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.CLUSTER_ID ?? env.LUMI_CLUSTER_ID ?? "0";
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+/**
+ * Contract: every replica runs every due job, so jobs cover their own shard set.
+ * The job name and the distributed lock are both scoped to the cluster id, which
+ * turns the lock into a per-replica re-entrancy guard rather than a global
+ * "one replica wins" gate.
+ */
 export class DistributedScheduler {
   private readonly redis: Redis;
+  private readonly clusterId: number;
   private readonly jobs = new Map<string, ScheduledJob>();
   private readonly lastRunMinute = new Map<string, number>();
   private readonly running = new Set<string>();
@@ -28,8 +41,29 @@ export class DistributedScheduler {
   private alignTimer: NodeJS.Timeout | null = null;
   private started = false;
 
-  constructor(redis: Redis) {
+  constructor(redis: Redis, clusterId = 0) {
     this.redis = redis;
+    this.clusterId = clusterId;
+  }
+
+  scopedName(name: string): string {
+    return `${this.clusterId}:${name}`;
+  }
+
+  jobNames(): string[] {
+    return Array.from(this.jobs.keys());
+  }
+
+  status(): { started: boolean; jobs: number; running: number } {
+    return {
+      started: this.started,
+      jobs: this.jobs.size,
+      running: this.running.size,
+    };
+  }
+
+  lockKey(name: string): string {
+    return `scheduler:${this.scopedName(name)}`;
   }
 
   register(job: ScheduledJob): void {
@@ -46,13 +80,15 @@ export class DistributedScheduler {
       return;
     }
 
-    this.jobs.set(job.name, job);
+    const scoped = this.scopedName(job.name);
+    this.jobs.set(scoped, { ...job, name: scoped });
   }
 
   unregister(name: string): void {
-    this.jobs.delete(name);
-    this.lastRunMinute.delete(name);
-    this.running.delete(name);
+    const scoped = this.scopedName(name);
+    this.jobs.delete(scoped);
+    this.lastRunMinute.delete(scoped);
+    this.running.delete(scoped);
   }
 
   async start(): Promise<void> {
@@ -116,7 +152,7 @@ export class DistributedScheduler {
     this.running.add(job.name);
     const task = (async () => {
       try {
-        const lock = new DistributedLock(this.redis, `scheduler:${job.name}`, {
+        const lock = new DistributedLock(this.redis, this.lockKey(job.name), {
           ttlMs: job.lockTtlMs ?? 60_000,
           maxRetries: 1,
         });

@@ -25,11 +25,7 @@ export const BuiltinPermits: readonly BuiltinPermitDefinition[] = [
     number: 2,
     position: 2,
     nodes: ["admin.*"],
-    whitelistScopes: [
-      "security.total",
-      "security.antinuke",
-      "security.automod",
-    ],
+    whitelistScopes: [],
   },
 ];
 
@@ -72,4 +68,27 @@ export function matchesWhitelistScope(
     );
   }
   return false;
+}
+
+export function whitelistScopeForNode(node: string): WhitelistScope | null {
+  switch (node) {
+    case "security.antinuke.bypass":
+      return "security.antinuke";
+    case "security.automod.bypass":
+    case "automod.bypass":
+      return "security.automod";
+    case "security.total":
+      return "security.total";
+    default:
+      return null;
+  }
+}
+
+export interface PrivilegedPermitShape {
+  readonly nodes: readonly string[];
+  readonly whitelistScopes: readonly string[];
+}
+
+export function requiresBotOwner(permit: PrivilegedPermitShape): boolean {
+  return permit.nodes.includes("*") || permit.whitelistScopes.length > 0;
 }

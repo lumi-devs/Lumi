@@ -1,33 +1,43 @@
-export type {
-  PermitAuditLogEntry,
-  PermitAuditLogInput,
-  PermitAuditLogQuery,
-} from "./audit.js";
+export {
+  hasAdminAccess,
+  hasPermitAccess,
+  type MemberRoles,
+  type PermitAccessConfig,
+  type PermitAccessDeps,
+  type PermitAccessLogger,
+  type PermitAccessOptions,
+  type PermitActor,
+  type PermitInteractionLike,
+  permitActorFromInteraction,
+  permitEnforcementEnabled,
+  roleIdsFrom,
+} from "./access.js";
 export {
   type BuiltinPermitDefinition,
   BuiltinPermits,
   isWhitelistScope,
   MinCustomPermitNumber,
   matchesWhitelistScope,
+  type PrivilegedPermitShape,
+  requiresBotOwner,
   type WhitelistScope,
   WhitelistScopes,
+  whitelistScopeForNode,
   whitelistScopeLabel,
 } from "./constants.js";
 export {
   evaluateNodeMatch,
   evaluatePermit,
   isBotOwner,
-  isGuildOwner,
   ownerIds,
-  PermitResolver,
   setApplicationOwnerIds,
 } from "./evaluator.js";
-export { PermitRepository } from "./repository.js";
-export type {
-  PermitExportData,
-  PermitImportOptions,
-  PermitImportResult,
-} from "./transfer.js";
+export {
+  type PermitChainCache,
+  PermitRepository,
+  type PermitUpdate,
+  type PrivilegedOptions,
+} from "./repository.js";
 export type {
   EvaluatedPermit,
   EvaluatePermitOptions,
@@ -38,6 +48,7 @@ export type {
   PermitChainTarget,
   PermitConditions,
   PermitContainer,
+  PermitPermissionSet,
   PermitTargetType,
   PermitTierExplanation,
   PermitWithAssignments,

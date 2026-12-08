@@ -1,4 +1,4 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import type Redis from "ioredis";
 import { createKeys, TTL } from "./keys.js";
 

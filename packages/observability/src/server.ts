@@ -1,4 +1,4 @@
-import type { Logger } from "@lumi/foundation";
+import type { Logger } from "./logger.js";
 import { registry } from "./metrics.js";
 
 export interface MetricsServerOptions {

@@ -247,7 +247,7 @@ describe("@lumi/scheduler — DistributedScheduler", () => {
       handler: vi.fn(),
     });
     consoleError.mockRestore();
-    expect(internal.jobs.has("bad-job")).toBe(false);
+    expect(scheduler.jobNames()).toEqual([]);
   });
 
   it("allows re-registering after unregister", () => {
@@ -262,6 +262,6 @@ describe("@lumi/scheduler — DistributedScheduler", () => {
       cron: "0 * * * *",
       handler: vi.fn(),
     });
-    expect(internal.jobs.has("job")).toBe(true);
+    expect(scheduler.jobNames()).toEqual(["0:job"]);
   });
 });

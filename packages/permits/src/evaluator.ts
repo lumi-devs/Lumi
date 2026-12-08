@@ -1,5 +1,4 @@
 import { matchesCron, zonedTimeParts } from "@lumi/cron";
-import type { Client } from "discord.js";
 import { PermissionFlagsBits } from "discord.js";
 import type {
   EvaluatedPermit,
@@ -12,21 +11,36 @@ import type {
   PermitTierExplanation,
 } from "./types.js";
 
+function buildOwnerIds(
+  rawEnv: string | undefined,
+  application: readonly string[],
+): string[] {
+  const envIds = (rawEnv ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
+  return Array.from(new Set([...envIds, ...application]));
+}
+
 let applicationOwnerIds: string[] = [];
+let envSnapshot: string | undefined = process.env.OWNER_IDS;
+let cachedOwnerIds: string[] = buildOwnerIds(envSnapshot, applicationOwnerIds);
 
 export function setApplicationOwnerIds(ids: readonly string[]): void {
   applicationOwnerIds = Array.from(
     new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
   );
+  envSnapshot = process.env.OWNER_IDS;
+  cachedOwnerIds = buildOwnerIds(envSnapshot, applicationOwnerIds);
 }
 
 export function ownerIds(): string[] {
-  const envIds = (process.env.OWNER_IDS ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0);
-  if (applicationOwnerIds.length === 0) return envIds;
-  return Array.from(new Set([...envIds, ...applicationOwnerIds]));
+  const rawEnv = process.env.OWNER_IDS;
+  if (rawEnv !== envSnapshot) {
+    envSnapshot = rawEnv;
+    cachedOwnerIds = buildOwnerIds(rawEnv, applicationOwnerIds);
+  }
+  return cachedOwnerIds;
 }
 
 export function evaluateNodeMatch(
@@ -107,7 +121,7 @@ function parseClock(value: unknown): number | null {
 
 export function matchesConditions(
   conditions: PermitConditions | null,
-  options: EvaluatePermitOptions,
+  options: Pick<EvaluatePermitOptions, "channelId" | "roleIds" | "at">,
   fallbackTimezone?: string,
 ): boolean {
   if (!conditions) return true;
@@ -185,9 +199,8 @@ export function isPermitValid(
 
 function privilegedResult(
   options: EvaluatePermitOptions,
-  client?: Client,
 ): EvaluatedPermit | null {
-  const { guildId, userId, guildOwnerId } = options;
+  const { userId, guildOwnerId } = options;
 
   if (isBotOwner(userId)) {
     return {
@@ -205,9 +218,7 @@ function privilegedResult(
 
   if (options.managerBypass === false) return null;
 
-  const permissions =
-    options.memberPermissions ??
-    client?.guilds.cache.get(guildId)?.members.cache.get(userId)?.permissions;
+  const permissions = options.memberPermissions;
   const manager = Boolean(
     permissions?.has(PermissionFlagsBits.Administrator) ||
     permissions?.has(PermissionFlagsBits.ManageGuild),
@@ -231,11 +242,10 @@ function privilegedResult(
 export function evaluatePermitWithChain(
   options: EvaluatePermitOptions,
   chainResult: PermitChainResult,
-  client?: Client,
 ): EvaluatedPermit {
   const { roleIds = [], channelId, permitNode } = options;
 
-  const privileged = privilegedResult(options, client);
+  const privileged = privilegedResult(options);
   if (privileged) return privileged;
 
   const rows: PermitTierExplanation[] = [
@@ -284,7 +294,7 @@ export async function evaluatePermit(
 ): Promise<EvaluatedPermit> {
   const { guildId, userId, roleIds = [] } = options;
 
-  const privileged = privilegedResult(options, container.client);
+  const privileged = privilegedResult(options);
   if (privileged) return privileged;
 
   const chainResult = await container.db.permits.getPermitChain(
@@ -293,42 +303,10 @@ export async function evaluatePermit(
     buildPermitChain(userId, options.channelId, roleIds),
   );
 
-  return evaluatePermitWithChain(options, chainResult, container.client);
+  return evaluatePermitWithChain(options, chainResult);
 }
 
 export function isBotOwner(userId?: string | null): boolean {
   if (!userId) return false;
   return ownerIds().includes(userId);
-}
-
-export function isGuildOwner(
-  guildOwnerId: string | null | undefined,
-  userId: string,
-): boolean {
-  return Boolean(guildOwnerId && guildOwnerId === userId);
-}
-
-export class PermitResolver {
-  evaluateNodeMatch(grantedNode: string, requiredNode: string): boolean {
-    return evaluateNodeMatch(grantedNode, requiredNode);
-  }
-
-  async hasPermit(
-    options: EvaluatePermitOptions,
-    container: PermitContainer,
-  ): Promise<boolean> {
-    return (await evaluatePermit(options, container)).allowed;
-  }
-
-  async assertPermit(
-    options: EvaluatePermitOptions,
-    container: PermitContainer,
-  ): Promise<void> {
-    const allowed = await this.hasPermit(options, container);
-    if (!allowed) {
-      throw new Error(
-        `Permission denied: missing permit \`${options.permitNode}\``,
-      );
-    }
-  }
 }

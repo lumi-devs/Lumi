@@ -6,11 +6,9 @@ import {
   ButtonStyle,
   type MessageActionRowComponentBuilder,
   SectionBuilder,
-  type StringSelectMenuBuilder,
   TextDisplayBuilder,
 } from "discord.js";
-import { componentEmoji, setEmojiIfPresent } from "./emoji.js";
-import { createStringSelectMenu } from "./selects.js";
+import { setEmojiIfPresent } from "./emoji.js";
 
 export type Row = ActionRowBuilder<MessageActionRowComponentBuilder>;
 
@@ -90,8 +88,7 @@ export function createPaginationRow(
 
   const prevBtn = new ButtonBuilder()
     .setCustomId(`${customIdPrefix}:prev:${Math.max(0, safeCurrentPage - 1)}`)
-    .setLabel("Prev")
-    .setEmoji(componentEmoji("⬅️"))
+    .setLabel("Previous")
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(disabled || isFirstPage);
 
@@ -104,7 +101,6 @@ export function createPaginationRow(
   const nextBtn = new ButtonBuilder()
     .setCustomId(`${customIdPrefix}:next:${safeCurrentPage + 1}`)
     .setLabel("Next")
-    .setEmoji(componentEmoji("➡️"))
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(disabled || isLastPage);
 
@@ -115,26 +111,25 @@ export function createPaginationRow(
   );
 }
 
+export const MaxActionRows = 5;
+export const MaxRowComponents = 5;
+
 export function buildSafeActionRows<
   T extends AnyComponentBuilder = MessageActionRowComponentBuilder,
->(rows: readonly (ActionRowBuilder<T> | unknown)[]): ActionRowBuilder<T>[] {
-  const MaxRows = 5;
-  const MaxComponents = 5;
-
-  if (!Array.isArray(rows)) return [];
-  const validRows = rows.filter(
-    (r): r is ActionRowBuilder<T> => r instanceof ActionRowBuilder,
-  );
-  const finalRows = validRows.slice(0, MaxRows);
-
-  return finalRows.map((row) => {
-    if (row.components.length > MaxComponents) {
-      return new ActionRowBuilder<T>().addComponents(
-        row.components.slice(0, MaxComponents),
+>(rows: readonly ActionRowBuilder<T>[]): ActionRowBuilder<T>[] {
+  if (rows.length > MaxActionRows) {
+    throw new RangeError(
+      `Card has ${rows.length} action rows; Discord allows ${MaxActionRows}.`,
+    );
+  }
+  for (const row of rows) {
+    if (row.components.length > MaxRowComponents) {
+      throw new RangeError(
+        `Action row has ${row.components.length} components; Discord allows ${MaxRowComponents}.`,
       );
     }
-    return row;
-  });
+  }
+  return [...rows];
 }
 
 export interface Tab {
@@ -149,7 +144,7 @@ export function tabRow(
   activeId: string,
 ): ActionRowBuilder<ButtonBuilder> {
   const row = new ActionRowBuilder<ButtonBuilder>();
-  for (const tab of tabs.slice(0, 5)) {
+  for (const tab of tabs.slice(0, MaxRowComponents)) {
     const active = tab.id === activeId;
     row.addComponents(
       createActionButton({
@@ -201,13 +196,13 @@ export function confirmRow(
 ): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     toButton({
+      customId: options.cancelId,
+      label: options.cancelLabel ?? "Cancel",
+    }),
+    toButton({
       customId: options.confirmId,
       label: options.confirmLabel ?? "Confirm",
       style: options.confirmStyle ?? ButtonStyle.Danger,
-    }),
-    toButton({
-      customId: options.cancelId,
-      label: options.cancelLabel ?? "Cancel",
     }),
   );
 }
@@ -218,75 +213,4 @@ export interface ConfirmRowOptions {
   readonly confirmLabel?: string;
   readonly cancelLabel?: string;
   readonly confirmStyle?: ButtonStyle;
-}
-
-export interface CategoryTab {
-  readonly id: string;
-  readonly label: string;
-  readonly emoji?: string;
-  readonly count?: number;
-  readonly description?: string;
-}
-
-export function createCategorySubmenuRow(
-  customId: string,
-  categories: readonly CategoryTab[],
-  activeCategoryId?: string,
-  placeholder = "Select Category...",
-): ActionRowBuilder<StringSelectMenuBuilder> {
-  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-    createStringSelectMenu({
-      customId,
-      placeholder,
-      options: categories.map((category) => ({
-        label:
-          category.count !== undefined
-            ? `${category.label} (${category.count})`
-            : category.label,
-        value: category.id,
-        description: category.description,
-        emoji: category.emoji,
-        default: category.id === activeCategoryId,
-      })),
-    }),
-  );
-}
-
-export interface NavAction {
-  readonly customId: string;
-  readonly label: string;
-  readonly style?: ButtonStyle;
-  readonly emoji?: string | APIMessageComponentEmoji;
-  readonly disabled?: boolean;
-}
-
-export interface NavRowOptions {
-  readonly backId: string;
-  readonly backLabel?: string;
-  readonly action: NavAction;
-}
-
-export function backRow(
-  customId: string,
-  label = "← Back",
-): ActionRowBuilder<ButtonBuilder> {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    createBackButton(customId, label),
-  );
-}
-
-export function navRow(
-  options: NavRowOptions,
-): ActionRowBuilder<ButtonBuilder> {
-  const action = createActionButton({
-    customId: options.action.customId,
-    label: options.action.label,
-    style: options.action.style,
-    emoji: options.action.emoji,
-    disabled: options.action.disabled,
-  });
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    createBackButton(options.backId, options.backLabel ?? "← Back"),
-    action,
-  );
 }

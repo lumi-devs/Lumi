@@ -1,5 +1,3 @@
-import type { Client } from "discord.js";
-
 export type Polarity = "Grant" | "Deny";
 export type PermitTargetType = "USER" | "ROLE" | "CHANNEL";
 
@@ -48,6 +46,10 @@ export interface PermitConditions {
   readonly timezone?: string;
 }
 
+export interface PermitPermissionSet {
+  has(permission: bigint): boolean;
+}
+
 export interface EvaluatePermitOptions {
   readonly guildId: string;
   readonly userId: string;
@@ -57,7 +59,7 @@ export interface EvaluatePermitOptions {
   readonly permitNode: string;
   readonly at?: Date;
   readonly managerBypass?: boolean;
-  readonly memberPermissions?: { has(permission: bigint): boolean } | null;
+  readonly memberPermissions: PermitPermissionSet | null;
 }
 
 export interface PermitChainTarget {
@@ -87,7 +89,6 @@ export interface PermitChainStore {
 
 export interface PermitContainer {
   readonly db: { readonly permits: PermitChainStore };
-  readonly client?: Client;
 }
 
 export interface PermitTierExplanation {

@@ -3,8 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateNodeMatch,
   isBotOwner,
-  isGuildOwner,
-  PermitResolver,
+  isPermitValid,
   setApplicationOwnerIds,
 } from "../src/evaluator.js";
 
@@ -54,16 +53,6 @@ describe("Permit Evaluator", () => {
     });
   });
 
-  describe("isGuildOwner", () => {
-    it("should return true for guild owner", () => {
-      expect(isGuildOwner("123", "123")).toBe(true);
-    });
-
-    it("should return false for non-owner", () => {
-      expect(isGuildOwner("123", "456")).toBe(false);
-    });
-  });
-
   describe("Schedule/Cron", () => {
     it("should parse cron expressions", () => {
       const parsed = parseCron("0 9 * * 1-5");
@@ -85,32 +74,41 @@ describe("Permit Evaluator", () => {
     });
   });
 
-  describe("Expiry Logic", () => {
-    it("should reject expired permits", () => {
-      const past = new Date(Date.now() - 1000);
-      const expired = past < new Date();
-      expect(expired).toBe(true);
+  describe("isPermitValid", () => {
+    const permit = (overrides: Record<string, unknown> = {}) => ({
+      expiresAt: null,
+      schedule: null,
+      timezone: null,
+      ...overrides,
     });
 
-    it("should accept valid permits", () => {
-      const future = new Date(Date.now() + 1000);
-      const expired = future < new Date();
-      expect(expired).toBe(false);
+    it("rejects expired permits", () => {
+      expect(
+        isPermitValid(
+          permit({ expiresAt: new Date(Date.now() - 1000) }),
+          new Date(),
+        ),
+      ).toBe(false);
     });
 
-    it("should accept permits without expiry (null)", () => {
-      const checkExpiry = (expiry: Date | null) =>
-        expiry !== null && expiry < new Date();
-      expect(checkExpiry(null)).toBe(false);
-      expect(checkExpiry(new Date(Date.now() + 1000))).toBe(false);
-      expect(checkExpiry(new Date(Date.now() - 1000))).toBe(true);
+    it("accepts permits without expiry", () => {
+      expect(isPermitValid(permit(), new Date())).toBe(true);
     });
-  });
 
-  describe("PermitResolver", () => {
-    it("should be instantiable", () => {
-      const resolver = new PermitResolver();
-      expect(resolver).toBeInstanceOf(PermitResolver);
+    it("enforces the cron schedule", () => {
+      const at = new Date("2026-01-01T10:00:00Z");
+      expect(
+        isPermitValid(
+          permit({ schedule: "0 9 * * *", timezone: "UTC" }),
+          at,
+        ),
+      ).toBe(false);
+      expect(
+        isPermitValid(
+          permit({ schedule: "0 10 * * *", timezone: "UTC" }),
+          at,
+        ),
+      ).toBe(true);
     });
   });
 });

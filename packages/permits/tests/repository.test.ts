@@ -212,23 +212,23 @@ describe("PermitRepository.movePermit", () => {
         builtin: false,
         position: 3,
       });
-    const update = vi.fn(async () => ({}));
+    const updateMany = vi.fn(async () => ({ count: 1 }));
     const prisma = makePrisma({
       permit: {
         findFirst,
-        update,
+        updateMany,
       },
-      $transaction: vi.fn(async (fn: any) => fn({ permit: { update } })),
+      $transaction: vi.fn(async (fn: any) => fn({ permit: { updateMany } })),
     });
     const repo = new PermitRepository(prisma as any, {} as any);
 
     await expect(repo.movePermit("guild", 2, "down")).resolves.toBe(true);
-    expect(update).toHaveBeenNthCalledWith(1, {
-      where: { id: 2 },
+    expect(updateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: 2, guildId: "guild" },
       data: { position: 3 },
     });
-    expect(update).toHaveBeenNthCalledWith(2, {
-      where: { id: 3 },
+    expect(updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: 3, guildId: "guild" },
       data: { position: 2 },
     });
   });
@@ -240,26 +240,24 @@ describe("PermitRepository.seedBuiltinPermits", () => {
       { id: 5, name: "Extra Owner", number: 1 },
       { id: 6, name: "Trusted Admin", number: 2 },
     ]);
-    const update = vi.fn(async () => ({}));
+    const updateMany = vi.fn(async () => ({ count: 1 }));
     const create = vi.fn(async ({ data }: any) => ({
       id: 7,
       ...data,
       assignments: [],
     }));
     const prisma = makePrisma({
-      permit: { findMany, update, create },
+      permit: { findMany, updateMany, create },
       $transaction: vi.fn(async (fn: any) =>
-        fn({ permit: { update, create } }),
+        fn({ permit: { updateMany, create } }),
       ),
     });
     const repo = new PermitRepository(prisma as any, {} as any);
 
     await repo.seedBuiltinPermits("guild");
 
-    // No moves needed when already correct, so no transaction
     expect(prisma.$transaction).not.toHaveBeenCalled();
-    // But update is called to ensure builtin: true and whitelistScopes
-    expect(update).toHaveBeenCalledTimes(2);
+    expect(updateMany).toHaveBeenCalledTimes(2);
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -270,15 +268,15 @@ describe("PermitRepository.seedBuiltinPermits", () => {
       ...data,
       assignments: [],
     }));
+    const updateMany = vi.fn(async () => ({ count: 0 }));
     const prisma = makePrisma({
-      permit: { findMany, create },
+      permit: { findMany, create, updateMany },
       $transaction: vi.fn(async (fn: any) => fn({ permit: { create } })),
     });
     const repo = new PermitRepository(prisma as any, {} as any);
 
     await repo.seedBuiltinPermits("guild");
 
-    // No moves needed, so no transaction
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(create).toHaveBeenCalledTimes(2);
     expect(create).toHaveBeenNthCalledWith(
@@ -298,88 +296,10 @@ describe("PermitRepository.seedBuiltinPermits", () => {
           name: "Trusted Admin",
           number: 2,
           builtin: true,
+          whitelistScopes: [],
         }),
       }),
     );
-  });
-});
-
-describe("PermitRepository.hasGrantNode", () => {
-  const makeRepo = () =>
-    new PermitRepository({} as any, { get: vi.fn(async () => null) } as any);
-
-  it("grants only when a custom permit contains the exact node", async () => {
-    const repo = makeRepo();
-    vi.spyOn(repo, "getPermitChain").mockResolvedValue({
-      tiers: [{ custom: { grant: ["*"], deny: [] } }],
-      isQuarantined: false,
-    });
-
-    await expect(
-      repo.hasGrantNode({
-        guildId: "guild",
-        userId: "owner",
-        permitNode: "*",
-      }),
-    ).resolves.toBe(true);
-    await expect(
-      repo.hasGrantNode({
-        guildId: "guild",
-        userId: "owner",
-        permitNode: "admin.*",
-      }),
-    ).resolves.toBe(true);
-  });
-
-  it("does not treat admin.* as an Extra Owner grant", async () => {
-    const repo = makeRepo();
-    vi.spyOn(repo, "getPermitChain").mockResolvedValue({
-      tiers: [{ custom: { grant: ["admin.*"], deny: [] } }],
-      isQuarantined: false,
-    });
-
-    await expect(
-      repo.hasGrantNode({
-        guildId: "guild",
-        userId: "admin",
-        permitNode: "*",
-      }),
-    ).resolves.toBe(false);
-  });
-
-  it("lets a deny in the first tier win", async () => {
-    const repo = makeRepo();
-    vi.spyOn(repo, "getPermitChain").mockResolvedValue({
-      tiers: [
-        { custom: { grant: ["*"], deny: ["*"] } },
-        { custom: { grant: ["*"], deny: [] } },
-      ],
-      isQuarantined: false,
-    });
-
-    await expect(
-      repo.hasGrantNode({
-        guildId: "guild",
-        userId: "denied",
-        permitNode: "*",
-      }),
-    ).resolves.toBe(false);
-  });
-
-  it("ignores every grant while quarantined", async () => {
-    const repo = makeRepo();
-    vi.spyOn(repo, "getPermitChain").mockResolvedValue({
-      tiers: [{ custom: { grant: ["*"], deny: [] } }],
-      isQuarantined: true,
-    });
-
-    await expect(
-      repo.hasGrantNode({
-        guildId: "guild",
-        userId: "quarantined",
-        permitNode: "*",
-      }),
-    ).resolves.toBe(false);
   });
 });
 
@@ -405,7 +325,7 @@ describe("PermitRepository.hasWhitelistScope", () => {
 
     await expect(
       repo.hasWhitelistScope(
-        { guildId: "guild", userId: "user" },
+        { guildId: "guild", userId: "user", memberPermissions: null },
         "security.antinuke",
       ),
     ).resolves.toBe(true);
@@ -429,7 +349,7 @@ describe("PermitRepository.hasWhitelistScope", () => {
 
     await expect(
       repo.hasWhitelistScope(
-        { guildId: "guild", userId: "user" },
+        { guildId: "guild", userId: "user", memberPermissions: null },
         "security.automod",
       ),
     ).resolves.toBe(true);
@@ -453,7 +373,7 @@ describe("PermitRepository.hasWhitelistScope", () => {
 
     await expect(
       repo.hasWhitelistScope(
-        { guildId: "guild", userId: "user" },
+        { guildId: "guild", userId: "user", memberPermissions: null },
         "security.antinuke",
       ),
     ).resolves.toBe(false);
@@ -477,9 +397,268 @@ describe("PermitRepository.hasWhitelistScope", () => {
 
     await expect(
       repo.hasWhitelistScope(
-        { guildId: "guild", userId: "user" },
+        { guildId: "guild", userId: "user", memberPermissions: null },
         "security.antinuke",
       ),
     ).resolves.toBe(false);
+  });
+});
+
+describe("PermitRepository guild scoping", () => {
+  const makeScopedPrisma = () => {
+    const updateMany = vi.fn(async () => ({ count: 0 }));
+    const deleteMany = vi.fn(async () => ({ count: 0 }));
+    const assignmentDeleteMany = vi.fn(async () => ({ count: 0 }));
+    const assignmentCreate = vi.fn(async ({ data }: any) => data);
+    const findFirst = vi.fn(
+      async ({ where }: any) =>
+        where.guildId === "guild-a"
+          ? {
+              builtin: false,
+              nodes: ["mod.ban"],
+              whitelistScopes: [],
+            }
+          : null,
+    );
+    return {
+      findFirst,
+      updateMany,
+      deleteMany,
+      assignmentDeleteMany,
+      assignmentCreate,
+      prisma: makePrisma({
+        permit: {
+          findFirst,
+          updateMany,
+          deleteMany,
+        },
+        permitAssignment: {
+          deleteMany: assignmentDeleteMany,
+          create: assignmentCreate,
+        },
+      }),
+    };
+  };
+
+  it("refuses to update a permit owned by another guild", async () => {
+    const scoped = makeScopedPrisma();
+    const repo = new PermitRepository(scoped.prisma as any, {} as any);
+
+    await expect(
+      repo.updatePermit("guild-b", 1, { name: "Hijacked" }),
+    ).resolves.toBeNull();
+    expect(scoped.updateMany).not.toHaveBeenCalled();
+    expect(scoped.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 1, guildId: "guild-b" } }),
+    );
+  });
+
+  it("refuses to delete a permit owned by another guild", async () => {
+    const scoped = makeScopedPrisma();
+    const repo = new PermitRepository(scoped.prisma as any, {} as any);
+
+    await expect(repo.deletePermit("guild-b", 1)).resolves.toBe(false);
+    expect(scoped.deleteMany).toHaveBeenCalledWith({
+      where: { id: 1, guildId: "guild-b", builtin: false },
+    });
+  });
+
+  it("refuses to assign a permit owned by another guild", async () => {
+    const scoped = makeScopedPrisma();
+    const repo = new PermitRepository(scoped.prisma as any, {} as any);
+
+    await expect(
+      repo.assignPermit("guild-b", 1, "USER", "target", "actor"),
+    ).rejects.toThrow("Permit not found");
+    expect(scoped.assignmentCreate).not.toHaveBeenCalled();
+  });
+
+  it("scopes unassign by guild", async () => {
+    const scoped = makeScopedPrisma();
+    const repo = new PermitRepository(scoped.prisma as any, {} as any);
+
+    await expect(
+      repo.unassignPermit("guild-b", 1, "USER", "target"),
+    ).resolves.toBe(false);
+    expect(scoped.assignmentDeleteMany).toHaveBeenCalledWith({
+      where: {
+        permitId: 1,
+        guildId: "guild-b",
+        targetType: "USER",
+        targetId: "target",
+      },
+    });
+  });
+});
+
+describe("PermitRepository privileged permits", () => {
+  const makeRepo = () =>
+    new PermitRepository(
+      makePrisma({
+        permit: {
+          create: vi.fn(async ({ data }: any) => ({
+            id: 1,
+            ...data,
+            assignments: [],
+          })),
+          findFirst: vi.fn(async () => ({
+            builtin: false,
+            nodes: ["mod.ban"],
+            whitelistScopes: [],
+          })),
+          updateMany: vi.fn(async () => ({ count: 1 })),
+        },
+        permitAssignment: { create: vi.fn(async ({ data }: any) => data) },
+      }) as any,
+      {} as any,
+    );
+
+  const base = {
+    guildId: "guild",
+    name: "Staff",
+    polarity: "Grant" as const,
+    position: 0,
+  };
+
+  it("rejects the wildcard node without bot-owner privilege", async () => {
+    await expect(
+      makeRepo().createPermit({ ...base, nodes: ["*"] }),
+    ).rejects.toThrow("Only bot owners");
+  });
+
+  it("rejects security whitelist scopes without bot-owner privilege", async () => {
+    await expect(
+      makeRepo().createPermit({
+        ...base,
+        nodes: ["admin.*"],
+        whitelistScopes: ["security.total"],
+      }),
+    ).rejects.toThrow("Only bot owners");
+  });
+
+  it("rejects unknown whitelist scopes", async () => {
+    await expect(
+      makeRepo().createPermit({
+        ...base,
+        nodes: ["admin.*"],
+        whitelistScopes: ["security.everything"],
+        privileged: true,
+      }),
+    ).rejects.toThrow("not a known whitelist scope");
+  });
+
+  it("accepts privileged creation", async () => {
+    await expect(
+      makeRepo().createPermit({
+        ...base,
+        nodes: ["*"],
+        whitelistScopes: ["security.total"],
+        privileged: true,
+      }),
+    ).resolves.toMatchObject({ nodes: ["*"] });
+  });
+
+  it("rejects escalating an existing permit to the wildcard", async () => {
+    const repo = makeRepo();
+    await expect(
+      repo.updatePermit("guild", 1, { nodes: ["*"] }),
+    ).rejects.toThrow("Only bot owners");
+  });
+
+  it("rejects assigning a privileged permit without bot-owner privilege", async () => {
+    const repo = new PermitRepository(
+      makePrisma({
+        permit: {
+          findFirst: vi.fn(async () => ({
+            builtin: false,
+            nodes: ["*"],
+            whitelistScopes: [],
+          })),
+        },
+        permitAssignment: { create: vi.fn(async ({ data }: any) => data) },
+      }) as any,
+      {} as any,
+    );
+    await expect(
+      repo.assignPermit("guild", 1, "USER", "target", "actor"),
+    ).rejects.toThrow("Only bot owners");
+  });
+});
+
+describe("PermitRepository permit cache", () => {
+  function fakeCache() {
+    const stores = new Map<string, unknown>();
+    const deletes: string[] = [];
+    return {
+      deletes,
+      getOrLoad: vi.fn(async (key: string, _ttl: number, loader: any) => {
+        if (stores.has(key)) return stores.get(key);
+        const value = await loader();
+        stores.set(key, value);
+        return value;
+      }),
+      delete: vi.fn(async (...keys: string[]) => {
+        deletes.push(...keys);
+        for (const key of keys) stores.delete(key);
+      }),
+    };
+  }
+
+  it("loads a guild's permit chain once for repeated checks", async () => {
+    const findMany = vi.fn(async () => []);
+    const repo = new PermitRepository(
+      makePrisma({ permit: { findMany } }) as any,
+      { get: vi.fn(async () => null) } as any,
+      fakeCache() as any,
+    );
+
+    await repo.getPermitChain("guild", "user", [
+      { targetType: "USER", targetId: "user" },
+    ]);
+    await repo.getPermitChain("guild", "user", [
+      { targetType: "USER", targetId: "user" },
+    ]);
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys the cache per guild", async () => {
+    const findMany = vi.fn(async () => []);
+    const repo = new PermitRepository(
+      makePrisma({ permit: { findMany } }) as any,
+      { get: vi.fn(async () => null) } as any,
+      fakeCache() as any,
+    );
+
+    await repo.getPermitChain("guild-a", "user", [
+      { targetType: "USER", targetId: "user" },
+    ]);
+    await repo.getPermitChain("guild-b", "user", [
+      { targetType: "USER", targetId: "user" },
+    ]);
+
+    expect(findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates the exact guild key on mutation", async () => {
+    const cache = fakeCache();
+    const repo = new PermitRepository(
+      makePrisma({
+        permit: {
+          findMany: vi.fn(async () => []),
+          deleteMany: vi.fn(async () => ({ count: 1 })),
+        },
+      }) as any,
+      { get: vi.fn(async () => null) } as any,
+      cache as any,
+    );
+
+    await repo.getPermitChain("guild", "user", [
+      { targetType: "USER", targetId: "user" },
+    ]);
+    await repo.deletePermit("guild", 1);
+
+    expect(cache.delete).toHaveBeenCalledWith("guild:guild");
+    expect(cache.deletes).toEqual(["guild:guild"]);
   });
 });

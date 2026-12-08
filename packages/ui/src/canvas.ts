@@ -1,3 +1,6 @@
+import { createCanvas, type Image, loadImage } from "canvas";
+import { AttachmentBuilder } from "discord.js";
+
 export interface CanvasContext2D {
   beginPath(): void;
   moveTo(x: number, y: number): void;
@@ -25,4 +28,123 @@ export function roundRect(
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
+}
+
+const DefaultMaxBytes = 1_000_000;
+const DefaultQualities = [92, 80, 65] as const;
+const DefaultDownscale = 0.75;
+const NameBase = "image";
+const ExtensionPattern = /\.(?:png|jpe?g|webp|avif)$/i;
+
+export type RenderFormat = "png" | "jpeg";
+
+export interface RenderableSource {
+  toBuffer(): Buffer | Promise<Buffer>;
+}
+
+export interface RenderImageOptions {
+  readonly name?: string | undefined;
+  readonly maxBytes?: number | undefined;
+  readonly qualities?: readonly number[] | undefined;
+  readonly downscale?: number | undefined;
+}
+
+export interface RenderedImage {
+  readonly buffer: Buffer;
+  readonly name: string;
+  readonly contentType: "image/png" | "image/jpeg";
+  readonly reference: string;
+}
+
+export class ImageTooLargeError extends Error {
+  readonly code: "IMAGE_TOO_LARGE" = "IMAGE_TOO_LARGE";
+
+  constructor(
+    readonly imageName: string,
+    readonly bytes: number,
+    readonly maxBytes: number,
+  ) {
+    super(
+      `Rendered image "${imageName}" is ${bytes} bytes after re-encoding (limit ${maxBytes} bytes)`,
+    );
+    this.name = "ImageTooLargeError";
+  }
+}
+
+const normalizeStem = (name: string | undefined): string => {
+  const trimmed = (name ?? NameBase).trim();
+  const withoutExtension = trimmed.replace(ExtensionPattern, "");
+  return withoutExtension.length > 0 ? withoutExtension : NameBase;
+};
+
+const asPng = async (
+  source: RenderableSource | Uint8Array,
+): Promise<Buffer> => {
+  if (Buffer.isBuffer(source)) return source;
+  if (source instanceof Uint8Array) return Buffer.from(source);
+  return await source.toBuffer();
+};
+
+const encodeJpeg = (
+  image: Image,
+  width: number,
+  height: number,
+  quality: number,
+): Buffer => {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(image, 0, 0, width, height);
+  const ratio = Math.min(1, Math.max(0, quality / 100));
+  return canvas.toBuffer("image/jpeg", { quality: ratio });
+};
+
+const complete = (
+  buffer: Buffer,
+  stem: string,
+  format: RenderFormat,
+): RenderedImage => {
+  const name = `${stem}.${format === "png" ? "png" : "jpg"}`;
+  return {
+    buffer,
+    name,
+    contentType: format === "png" ? "image/png" : "image/jpeg",
+    reference: `attachment://${name}`,
+  };
+};
+
+export async function renderImage(
+  source: RenderableSource | Uint8Array,
+  options: RenderImageOptions = {},
+): Promise<RenderedImage> {
+  const stem = normalizeStem(options.name);
+  const maxBytes = options.maxBytes ?? DefaultMaxBytes;
+  const png = await asPng(source);
+
+  if (png.length <= maxBytes) return complete(png, stem, "png");
+
+  const image = await loadImage(png);
+  const qualities = options.qualities ?? DefaultQualities;
+  const factor = Math.min(1, Math.max(0.1, options.downscale ?? DefaultDownscale));
+  let smallest = png.length;
+
+  for (const quality of qualities) {
+    const jpeg = encodeJpeg(image, image.width, image.height, quality);
+    if (jpeg.length <= maxBytes) return complete(jpeg, stem, "jpeg");
+    smallest = Math.min(smallest, jpeg.length);
+  }
+
+  const width = Math.max(1, Math.floor(image.width * factor));
+  const height = Math.max(1, Math.floor(image.height * factor));
+
+  for (const quality of qualities) {
+    const jpeg = encodeJpeg(image, width, height, quality);
+    if (jpeg.length <= maxBytes) return complete(jpeg, stem, "jpeg");
+    smallest = Math.min(smallest, jpeg.length);
+  }
+
+  throw new ImageTooLargeError(`${stem}.jpg`, smallest, maxBytes);
+}
+
+export function renderAttachment(image: RenderedImage): AttachmentBuilder {
+  return new AttachmentBuilder(image.buffer, { name: image.name });
 }

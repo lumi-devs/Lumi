@@ -34,6 +34,7 @@ export function createKeys(namespace = "lumi") {
 
     quarantine: (guildId: string, userId: string) =>
       prefix(["mod", guildId, "quarantine", userId]),
+    panic: (guildId: string) => prefix(["security", "panic", guildId]),
     panelSession: (messageId: string) => prefix(["panel", messageId]),
     lock: (name: string) => `${prefix(["lock"])}:${name.length}:${name}`,
     moduleLock: (guildId: string, moduleName: string) =>

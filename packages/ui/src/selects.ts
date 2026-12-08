@@ -2,7 +2,7 @@ import {
   type APIMessageComponentEmoji,
   ChannelSelectMenuBuilder,
   type ChannelType,
-  MentionableSelectMenuBuilder,
+  type MentionableSelectMenuBuilder,
   RoleSelectMenuBuilder,
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
@@ -104,14 +104,6 @@ export function createChannelSelectMenu(
   return menu;
 }
 
-export function createMentionableSelectMenu(
-  options: CreateMentionableSelectMenuOptions,
-): MentionableSelectMenuBuilder {
-  const menu = new MentionableSelectMenuBuilder().setCustomId(options.customId);
-  applySelectMenuOptions(menu, options);
-  return menu;
-}
-
 function normalizeStringOption(
   input: StringSelectOptionInput | StringSelectMenuOptionBuilder,
 ): StringSelectMenuOptionBuilder | null {
@@ -160,18 +152,17 @@ export function createStringSelectMenu(
     if (formattedOptions.length === SelectOptionLimit) break;
   }
 
-  if (formattedOptions.length > 0) {
-    menu.addOptions(formattedOptions);
-    applySelectMenuOptions(menu, options, formattedOptions.length);
-  } else {
+  if (formattedOptions.length === 0) {
     menu.addOptions(
       new StringSelectMenuOptionBuilder()
-        .setLabel("No options available")
-        .setValue("none")
-        .setDescription("No options available"),
+        .setLabel("Nothing to choose")
+        .setValue("none"),
     );
     applySelectMenuOptions(menu, { ...options, disabled: true }, 1);
+    return menu;
   }
 
+  menu.addOptions(formattedOptions);
+  applySelectMenuOptions(menu, options, formattedOptions.length);
   return menu;
 }

@@ -1,11 +1,12 @@
+export { createLogger, type Logger, logger } from "./logger.js";
 export {
   type CacheMetrics,
   cacheEvictions,
   cacheFillDuration,
-  cacheHits,
   cacheInvalidations,
+  cacheL1Hits,
+  cacheL2Hits,
   cacheMisses,
-  cacheNegativeHits,
   cacheStaleWrites,
   cacheWrites,
   commandsExecuted,
@@ -45,6 +46,12 @@ export class HealthMonitor {
 
   register(check: HealthCheck): void {
     this.checks.push(check);
+  }
+
+  unregister(name: string): void {
+    for (let index = this.checks.length - 1; index >= 0; index--) {
+      if (this.checks[index]?.name === name) this.checks.splice(index, 1);
+    }
   }
 
   async runChecks(): Promise<HealthReport> {

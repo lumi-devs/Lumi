@@ -9,9 +9,16 @@ export const registry = new Registry();
 
 collectDefaultMetrics({ register: registry });
 
-export const cacheHits = new Counter({
-  name: "lumi_cache_hits_total",
-  help: "Cache reads served from memory or Redis.",
+export const cacheL1Hits = new Counter({
+  name: "lumi_cache_l1_hits_total",
+  help: "Cache reads served from the in-process L1.",
+  labelNames: ["cache"] as const,
+  registers: [registry],
+});
+
+export const cacheL2Hits = new Counter({
+  name: "lumi_cache_l2_hits_total",
+  help: "Cache reads served from Redis.",
   labelNames: ["cache"] as const,
   registers: [registry],
 });
@@ -19,13 +26,6 @@ export const cacheHits = new Counter({
 export const cacheMisses = new Counter({
   name: "lumi_cache_misses_total",
   help: "Cache reads that had to load from the source.",
-  labelNames: ["cache"] as const,
-  registers: [registry],
-});
-
-export const cacheNegativeHits = new Counter({
-  name: "lumi_cache_negative_hits_total",
-  help: "Cache reads that returned a cached null.",
   labelNames: ["cache"] as const,
   registers: [registry],
 });
@@ -96,9 +96,9 @@ export const httpRequestDuration = new Histogram({
 });
 
 export interface CacheMetrics {
-  recordHit(namespace: string): void;
+  recordL1Hit(namespace: string): void;
+  recordL2Hit(namespace: string): void;
   recordMiss(namespace: string): void;
-  recordNegativeHit(namespace: string): void;
   recordWrite(namespace: string): void;
   recordEviction(namespace: string): void;
   recordInvalidation(namespace: string): void;
@@ -107,10 +107,9 @@ export interface CacheMetrics {
 }
 
 export const prometheusCacheMetrics: CacheMetrics = {
-  recordHit: (namespace) => void cacheHits.inc({ cache: namespace }),
+  recordL1Hit: (namespace) => void cacheL1Hits.inc({ cache: namespace }),
+  recordL2Hit: (namespace) => void cacheL2Hits.inc({ cache: namespace }),
   recordMiss: (namespace) => void cacheMisses.inc({ cache: namespace }),
-  recordNegativeHit: (namespace) =>
-    void cacheNegativeHits.inc({ cache: namespace }),
   recordWrite: (namespace) => void cacheWrites.inc({ cache: namespace }),
   recordEviction: (namespace) => void cacheEvictions.inc({ cache: namespace }),
   recordInvalidation: (namespace) =>

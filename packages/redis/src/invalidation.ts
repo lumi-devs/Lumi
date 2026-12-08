@@ -1,21 +1,15 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import type Redis from "ioredis";
 
 export interface InvalidationMessage {
-  readonly namespace: string;
   readonly keys: string[];
   readonly timestamp: number;
 }
 
 function isInvalidationMessage(value: unknown): value is InvalidationMessage {
   if (typeof value !== "object" || value === null) return false;
-  const candidate = value as {
-    namespace?: unknown;
-    keys?: unknown;
-    timestamp?: unknown;
-  };
+  const candidate = value as { keys?: unknown; timestamp?: unknown };
   return (
-    typeof candidate.namespace === "string" &&
     Array.isArray(candidate.keys) &&
     candidate.keys.every((key) => typeof key === "string") &&
     typeof candidate.timestamp === "number"
@@ -25,10 +19,7 @@ function isInvalidationMessage(value: unknown): value is InvalidationMessage {
 export class InvalidationBus {
   private readonly subscriber: Redis;
   private readonly publisher: Redis;
-  private readonly localListeners = new Map<
-    string,
-    Set<(keys: string[]) => void>
-  >();
+  private readonly listeners = new Set<(keys: string[]) => void>();
   private readonly channel = "lumi:invalidation";
   private readonly resyncListeners: Set<() => void> = new Set();
   private hasConnected = false;
@@ -76,42 +67,25 @@ export class InvalidationBus {
   }
 
   private handleInvalidation(msg: InvalidationMessage): void {
-    const listeners = new Set<(keys: string[]) => void>([
-      ...(this.localListeners.get(msg.namespace) ?? []),
-
-      ...(this.localListeners.get("") ?? []),
-    ]);
-    for (const listener of listeners) {
+    for (const listener of [...this.listeners]) {
       try {
         listener(msg.keys);
       } catch (error) {
-        logger.error("invalidation listener failed", {
-          namespace: msg.namespace,
-          error,
-        });
+        logger.error("invalidation listener failed", { error });
       }
     }
   }
 
-  subscribe(namespace: string, listener: (keys: string[]) => void): () => void {
-    let listeners = this.localListeners.get(namespace);
-    if (!listeners) {
-      listeners = new Set();
-      this.localListeners.set(namespace, listeners);
-    }
-    listeners.add(listener);
+  subscribe(listener: (keys: string[]) => void): () => void {
+    this.listeners.add(listener);
 
     return () => {
-      listeners.delete(listener);
-      if (listeners.size === 0) {
-        this.localListeners.delete(namespace);
-      }
+      this.listeners.delete(listener);
     };
   }
 
-  async invalidate(namespace: string, keys: string[]): Promise<void> {
+  async invalidate(keys: string[]): Promise<void> {
     const message: InvalidationMessage = {
-      namespace,
       keys,
       timestamp: Date.now(),
     };

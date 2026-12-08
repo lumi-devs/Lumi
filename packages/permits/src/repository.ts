@@ -1,16 +1,13 @@
 import { createKeys, type Redis } from "@lumi/redis";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { Client } from "discord.js";
-import type {
-  PermitAuditLogEntry,
-  PermitAuditLogInput,
-  PermitAuditLogQuery,
-} from "./audit.js";
-import { createAuditLog, getAuditLogs } from "./audit.js";
-import { BuiltinPermits, matchesWhitelistScope } from "./constants.js";
+import {
+  BuiltinPermits,
+  isWhitelistScope,
+  matchesWhitelistScope,
+  requiresBotOwner,
+} from "./constants.js";
 import {
   buildPermitChain,
-  evaluateNodeMatch,
   evaluatePermit,
   evaluatePermitWithChain,
   isPermitValid,
@@ -18,16 +15,9 @@ import {
 } from "./evaluator.js";
 import {
   isPermitNumberConflict,
-  isRecordNotFoundError,
   isUniqueConstraintError,
   nextCustomPermitNumber,
 } from "./numbering.js";
-import type {
-  PermitExportData,
-  PermitImportOptions,
-  PermitImportResult,
-} from "./transfer.js";
-import { exportPermits, importPermits } from "./transfer.js";
 import type {
   EvaluatedPermit,
   EvaluatePermitOptions,
@@ -40,9 +30,6 @@ import type {
   Polarity,
 } from "./types.js";
 
-export type { PermitAuditLogEntry } from "./audit.js";
-export type { PermitExportData } from "./transfer.js";
-
 export interface PermitUpdate {
   readonly name?: string;
   readonly nodes?: readonly string[];
@@ -54,7 +41,42 @@ export interface PermitUpdate {
   readonly whitelistScopes?: readonly string[];
 }
 
+export interface PrivilegedOptions {
+  readonly privileged?: boolean;
+}
+
+export interface PermitChainCache {
+  getOrLoad<V>(
+    key: string,
+    ttlMs: number,
+    loader: () => Promise<V | null>,
+  ): Promise<V | null>;
+  delete(...keys: string[]): Promise<void>;
+}
+
+interface CachedAssignment {
+  readonly targetType: PermitTargetType;
+  readonly targetId: string;
+  readonly expiresAtMs: number | null;
+}
+
+interface CachedPermit {
+  readonly nodes: string[];
+  readonly polarity: Polarity;
+  readonly expiresAtMs: number | null;
+  readonly schedule: unknown;
+  readonly timezone: string | null;
+  readonly conditions: unknown;
+  readonly whitelistScopes: string[];
+  readonly assignments: CachedAssignment[];
+}
+
 const keys = createKeys();
+const PermitCacheTtlMs = 60_000;
+
+function cacheKey(guildId: string): string {
+  return `guild:${guildId}`;
+}
 
 function isQuarantinedValue(value: string | null): boolean {
   return value !== null && value !== "0";
@@ -64,10 +86,48 @@ function targetKey(target: PermitChainTarget): string {
   return `${target.targetType}:${target.targetId}`;
 }
 
+function uniqueValues(nodes: readonly string[]): string[] {
+  return Array.from(
+    new Set(nodes.map((node) => node.trim()).filter(Boolean)),
+  );
+}
+
+function toCachedPermit(row: {
+  nodes: string[];
+  polarity: Polarity;
+  expiresAt: Date | null;
+  schedule: unknown;
+  timezone: string | null;
+  conditions: unknown;
+  whitelistScopes: string[];
+  assignments: {
+    targetType: PermitTargetType;
+    targetId: string;
+    expiresAt: Date | null;
+  }[];
+}): CachedPermit {
+  return {
+    nodes: row.nodes,
+    polarity: row.polarity,
+    expiresAtMs: row.expiresAt === null ? null : row.expiresAt.getTime(),
+    schedule: row.schedule,
+    timezone: row.timezone,
+    conditions: row.conditions,
+    whitelistScopes: row.whitelistScopes,
+    assignments: row.assignments.map((assignment) => ({
+      targetType: assignment.targetType,
+      targetId: assignment.targetId,
+      expiresAtMs:
+        assignment.expiresAt === null ? null : assignment.expiresAt.getTime(),
+    })),
+  };
+}
+
 export class PermitRepository {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly redis: Redis,
+    private readonly cache?: PermitChainCache,
   ) {}
 
   async listPermits(guildId: string): Promise<PermitWithAssignments[]> {
@@ -88,33 +148,29 @@ export class PermitRepository {
     });
   }
 
-  async createPermit(data: {
-    guildId: string;
-    name: string;
-    nodes: readonly string[];
-    polarity: Polarity;
-    position: number;
-    number?: number;
-    builtin?: boolean;
-    expiresAt?: Date | null;
-    schedule?: Prisma.InputJsonValue | null;
-    timezone?: string | null;
-    conditions?: Prisma.InputJsonValue | null;
-    whitelistScopes?: readonly string[];
-  }): Promise<PermitWithAssignments> {
-    const nodes = Array.from(
-      new Set(data.nodes.map((node) => node.trim()).filter(Boolean)),
-    );
+  async createPermit(
+    data: {
+      guildId: string;
+      name: string;
+      nodes: readonly string[];
+      polarity: Polarity;
+      position: number;
+      number?: number;
+      builtin?: boolean;
+      expiresAt?: Date | null;
+      schedule?: Prisma.InputJsonValue | null;
+      timezone?: string | null;
+      conditions?: Prisma.InputJsonValue | null;
+      whitelistScopes?: readonly string[];
+    } & PrivilegedOptions,
+  ): Promise<PermitWithAssignments> {
+    const nodes = uniqueValues(data.nodes);
     if (nodes.length === 0) {
       throw new Error("A permit needs at least one node.");
     }
-    const whitelistScopes = Array.from(
-      new Set(
-        (data.whitelistScopes ?? [])
-          .map((scope) => scope.trim())
-          .filter(Boolean),
-      ),
-    );
+    const whitelistScopes = uniqueValues(data.whitelistScopes ?? []);
+    assertPrivileged({ nodes, whitelistScopes }, data.privileged);
+
     const payload = {
       guildId: data.guildId,
       name: data.name,
@@ -131,43 +187,57 @@ export class PermitRepository {
     if (data.builtin && data.number === undefined) {
       throw new Error("Built-in permits require a fixed number.");
     }
-    if (data.number !== undefined) {
-      return this.prisma.permit.create({
-        data: { ...payload, number: data.number },
-        include: { assignments: true },
-      });
-    }
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const number = await nextCustomPermitNumber(this.prisma, data.guildId);
-      try {
+    try {
+      if (data.number !== undefined) {
         return await this.prisma.permit.create({
-          data: { ...payload, number },
+          data: { ...payload, number: data.number },
           include: { assignments: true },
         });
-      } catch (error) {
-        if (!isPermitNumberConflict(error)) throw error;
       }
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const number = await nextCustomPermitNumber(this.prisma, data.guildId);
+        try {
+          return await this.prisma.permit.create({
+            data: { ...payload, number },
+            include: { assignments: true },
+          });
+        } catch (error) {
+          if (!isPermitNumberConflict(error)) throw error;
+        }
+      }
+      throw new Error("Could not allocate a permit number.");
+    } finally {
+      await this.invalidate(data.guildId);
     }
-    throw new Error("Could not allocate a permit number.");
   }
 
   async updatePermit(
+    guildId: string,
     permitId: number,
-    data: PermitUpdate,
+    data: PermitUpdate & PrivilegedOptions,
   ): Promise<PermitWithAssignments | null> {
-    const existing = await this.prisma.permit.findUnique({
-      where: { id: permitId },
-      select: { builtin: true },
+    const existing = await this.prisma.permit.findFirst({
+      where: { id: permitId, guildId },
+      select: { builtin: true, nodes: true, whitelistScopes: true },
     });
     if (!existing || existing.builtin) return null;
 
-    const update: Prisma.PermitUpdateInput = {};
+    const update: Prisma.PermitUpdateManyMutationInput = {};
     if (data.name !== undefined) update.name = data.name;
+    let nextNodes = existing.nodes;
     if (data.nodes !== undefined) {
-      update.nodes = Array.from(
-        new Set(data.nodes.map((node) => node.trim()).filter(Boolean)),
-      );
+      nextNodes = uniqueValues(data.nodes);
+      update.nodes = nextNodes;
     }
+    let nextScopes = existing.whitelistScopes;
+    if (data.whitelistScopes !== undefined) {
+      nextScopes = uniqueValues(data.whitelistScopes);
+      update.whitelistScopes = nextScopes;
+    }
+    assertPrivileged(
+      { nodes: nextNodes, whitelistScopes: nextScopes },
+      data.privileged,
+    );
     if (data.polarity !== undefined) update.polarity = data.polarity;
     if (data.schedule !== undefined) {
       update.schedule = data.schedule === null ? Prisma.DbNull : data.schedule;
@@ -178,37 +248,27 @@ export class PermitRepository {
       update.conditions =
         data.conditions === null ? Prisma.DbNull : data.conditions;
     }
-    if (data.whitelistScopes !== undefined) {
-      update.whitelistScopes = Array.from(
-        new Set(
-          data.whitelistScopes.map((scope) => scope.trim()).filter(Boolean),
-        ),
-      );
-    }
+
     try {
-      return await this.prisma.permit.update({
-        where: { id: permitId },
+      const result = await this.prisma.permit.updateMany({
+        where: { id: permitId, guildId, builtin: false },
         data: update,
-        include: { assignments: true },
       });
-    } catch (error) {
-      if (isRecordNotFoundError(error)) return null;
-      throw error;
+      if (result.count === 0) return null;
+      return await this.getPermit(guildId, permitId);
+    } finally {
+      await this.invalidate(guildId);
     }
   }
 
-  async deletePermit(permitId: number): Promise<boolean> {
-    const permit = await this.prisma.permit.findUnique({
-      where: { id: permitId },
-      select: { builtin: true },
-    });
-    if (permit?.builtin) return false;
+  async deletePermit(guildId: string, permitId: number): Promise<boolean> {
     try {
-      await this.prisma.permit.delete({ where: { id: permitId } });
-      return true;
-    } catch (error) {
-      if (isRecordNotFoundError(error)) return false;
-      throw error;
+      const result = await this.prisma.permit.deleteMany({
+        where: { id: permitId, guildId, builtin: false },
+      });
+      return result.count > 0;
+    } finally {
+      await this.invalidate(guildId);
     }
   }
 
@@ -236,66 +296,72 @@ export class PermitRepository {
 
     if (!adjacent) return false;
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.permit.update({
-        where: { id: permitId },
-        data: { position: adjacent.position },
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.permit.updateMany({
+          where: { id: permitId, guildId },
+          data: { position: adjacent.position },
+        });
+        await tx.permit.updateMany({
+          where: { id: adjacent.id, guildId },
+          data: { position: permit.position },
+        });
       });
-      await tx.permit.update({
-        where: { id: adjacent.id },
-        data: { position: permit.position },
-      });
-    });
+    } finally {
+      await this.invalidate(guildId);
+    }
 
     return true;
   }
 
   async assignPermit(
+    guildId: string,
     permitId: number,
     targetType: PermitTargetType,
     targetId: string,
     grantedBy: string,
     expiresAt?: Date | null,
+    options: PrivilegedOptions = {},
   ): Promise<PermitAssignment> {
-    const permit = await this.prisma.permit.findUnique({
-      where: { id: permitId },
-      select: { guildId: true, builtin: true },
+    const permit = await this.prisma.permit.findFirst({
+      where: { id: permitId, guildId },
+      select: { builtin: true, nodes: true, whitelistScopes: true },
     });
     if (!permit) throw new Error("Permit not found");
     if (permit.builtin && targetType !== "USER") {
       throw new Error("Built-in permits only accept user assignments.");
     }
-    return this.prisma.permitAssignment.create({
-      data: {
-        permitId,
-        guildId: permit.guildId,
-        targetType,
-        targetId,
-        grantedBy,
-        expiresAt: expiresAt ?? null,
-      },
-    });
+    assertPrivileged(permit, options.privileged);
+
+    try {
+      return await this.prisma.permitAssignment.create({
+        data: {
+          permitId,
+          guildId,
+          targetType,
+          targetId,
+          grantedBy,
+          expiresAt: expiresAt ?? null,
+        },
+      });
+    } finally {
+      await this.invalidate(guildId);
+    }
   }
 
   async unassignPermit(
+    guildId: string,
     permitId: number,
     targetType: PermitTargetType,
     targetId: string,
   ): Promise<boolean> {
     try {
-      await this.prisma.permitAssignment.delete({
-        where: {
-          permitId_targetType_targetId: {
-            permitId,
-            targetType,
-            targetId,
-          },
-        },
+      const result = await this.prisma.permitAssignment.deleteMany({
+        where: { permitId, guildId, targetType, targetId },
       });
-      return true;
-    } catch (error) {
-      if (isRecordNotFoundError(error)) return false;
-      throw error;
+      return result.count > 0;
+    } finally {
+      await this.invalidate(guildId);
     }
   }
 
@@ -305,39 +371,9 @@ export class PermitRepository {
     chain: readonly PermitChainTarget[],
   ): Promise<PermitChainResult> {
     const at = new Date();
-    const assignmentFilter = chain.map(({ targetType, targetId }) => ({
-      targetType,
-      targetId,
-    }));
-    const activeAssignment = {
-      AND: [
-        { OR: assignmentFilter },
-        { OR: [{ expiresAt: null }, { expiresAt: { gte: at } }] },
-      ],
-    };
-
+    const atMs = at.getTime();
     const [permits, quarantineValue] = await Promise.all([
-      this.prisma.permit.findMany({
-        where: {
-          guildId,
-          OR: [{ expiresAt: null }, { expiresAt: { gte: at } }],
-          assignments: { some: activeAssignment },
-        },
-        select: {
-          nodes: true,
-          polarity: true,
-          expiresAt: true,
-          schedule: true,
-          timezone: true,
-          conditions: true,
-          whitelistScopes: true,
-          assignments: {
-            where: activeAssignment,
-            select: { targetType: true, targetId: true },
-          },
-        },
-        orderBy: { position: "asc" },
-      }),
+      this.loadGuildPermits(guildId),
       this.redis.get(keys.quarantine(guildId, userId)),
     ]);
 
@@ -350,14 +386,7 @@ export class PermitRepository {
       else if (target.targetType === "ROLE") roleIds.push(target.targetId);
     }
 
-    const conditionContext: EvaluatePermitOptions = {
-      guildId,
-      userId,
-      roleIds,
-      channelId,
-      permitNode: "",
-      at,
-    };
+    const conditionContext = { roleIds, channelId, at };
 
     const buckets = new Map<
       string,
@@ -378,7 +407,19 @@ export class PermitRepository {
     }
 
     for (const permit of permits) {
-      if (!isPermitValid(permit, at)) continue;
+      if (
+        !isPermitValid(
+          {
+            expiresAt:
+              permit.expiresAtMs === null ? null : new Date(permit.expiresAtMs),
+            schedule: permit.schedule,
+            timezone: permit.timezone,
+          },
+          at,
+        )
+      ) {
+        continue;
+      }
       if (permit.conditions !== null) {
         if (
           typeof permit.conditions !== "object" ||
@@ -398,6 +439,9 @@ export class PermitRepository {
       }
 
       for (const assignment of permit.assignments) {
+        if (assignment.expiresAtMs !== null && assignment.expiresAtMs < atMs) {
+          continue;
+        }
         const bucket = buckets.get(
           targetKey({
             targetType: assignment.targetType,
@@ -407,10 +451,10 @@ export class PermitRepository {
         if (!bucket) continue;
         if (permit.polarity === "Grant") {
           bucket.grant.push(...permit.nodes);
-          bucket.scopes.push(...(permit.whitelistScopes ?? []));
+          bucket.scopes.push(...permit.whitelistScopes);
         } else {
           bucket.deny.push(...permit.nodes);
-          bucket.denyScopes.push(...(permit.whitelistScopes ?? []));
+          bucket.denyScopes.push(...permit.whitelistScopes);
         }
       }
     }
@@ -426,36 +470,6 @@ export class PermitRepository {
       })),
       isQuarantined,
     };
-  }
-
-  async hasGrantNode(options: EvaluatePermitOptions): Promise<boolean> {
-    const chainResult = await this.getPermitChain(
-      options.guildId,
-      options.userId,
-      buildPermitChain(
-        options.userId,
-        options.channelId,
-        options.roleIds ?? [],
-      ),
-    );
-    if (chainResult.isQuarantined) return false;
-    for (const tier of chainResult.tiers) {
-      if (
-        tier.custom.deny.some((node) =>
-          evaluateNodeMatch(node, options.permitNode),
-        )
-      ) {
-        return false;
-      }
-      if (
-        tier.custom.grant.some((node) =>
-          evaluateNodeMatch(node, options.permitNode),
-        )
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   async hasWhitelistScope(
@@ -493,15 +507,13 @@ export class PermitRepository {
 
   async explainPermit(
     options: EvaluatePermitOptions,
-    client?: Client,
   ): Promise<EvaluatedPermit> {
-    return evaluatePermit(options, { db: { permits: this }, client });
+    return evaluatePermit(options, { db: { permits: this } });
   }
 
   async explainPermitNodes(
     options: Omit<EvaluatePermitOptions, "permitNode">,
     nodes: readonly string[],
-    client?: Client,
   ): Promise<Map<string, EvaluatedPermit>> {
     const results = new Map<string, EvaluatedPermit>();
     if (nodes.length === 0) return results;
@@ -519,11 +531,7 @@ export class PermitRepository {
     for (const node of nodes) {
       results.set(
         node,
-        evaluatePermitWithChain(
-          { ...options, permitNode: node },
-          chainResult,
-          client,
-        ),
+        evaluatePermitWithChain({ ...options, permitNode: node }, chainResult),
       );
     }
 
@@ -546,80 +554,108 @@ export class PermitRepository {
       return [{ id: permit.id, number: desired.number }];
     });
 
-    if (moves.length > 0) {
-      await this.prisma
-        .$transaction(async (tx) => {
+    try {
+      if (moves.length > 0) {
+        await this.prisma.$transaction(async (tx) => {
           for (const move of moves) {
-            await tx.permit.update({
-              where: { id: move.id },
+            await tx.permit.updateMany({
+              where: { id: move.id, guildId },
               data: { number: -move.id },
             });
           }
           for (const move of moves) {
-            await tx.permit.update({
-              where: { id: move.id },
+            await tx.permit.updateMany({
+              where: { id: move.id, guildId },
               data: { number: move.number },
             });
           }
-        })
-        .catch(() => undefined);
-    }
+        });
+      }
 
-    for (const builtin of BuiltinPermits) {
-      const existing = byName.get(builtin.name);
-      if (existing !== undefined) {
-        await this.prisma.permit
-          .update({
-            where: { id: existing.id },
+      for (const builtin of BuiltinPermits) {
+        const existing = byName.get(builtin.name);
+        if (existing !== undefined) {
+          await this.prisma.permit.updateMany({
+            where: { id: existing.id, guildId },
             data: {
               builtin: true,
               whitelistScopes: [...builtin.whitelistScopes],
             },
-          })
-          .catch(() => undefined);
-        continue;
-      }
-      try {
-        await this.createPermit({
-          guildId,
-          name: builtin.name,
-          nodes: [...builtin.nodes],
-          polarity: "Grant",
-          position: builtin.position,
-          number: builtin.number,
-          builtin: true,
-          whitelistScopes: [...builtin.whitelistScopes],
-        });
-      } catch (error) {
-        if (!isUniqueConstraintError(error) && !isPermitNumberConflict(error)) {
-          throw error;
+          });
+          continue;
+        }
+        try {
+          await this.createPermit({
+            guildId,
+            name: builtin.name,
+            nodes: [...builtin.nodes],
+            polarity: "Grant",
+            position: builtin.position,
+            number: builtin.number,
+            builtin: true,
+            whitelistScopes: [...builtin.whitelistScopes],
+            privileged: true,
+          });
+        } catch (error) {
+          if (
+            !isUniqueConstraintError(error) &&
+            !isPermitNumberConflict(error)
+          ) {
+            throw error;
+          }
         }
       }
+    } finally {
+      await this.invalidate(guildId);
     }
   }
 
-  async createAuditLog(
-    data: PermitAuditLogInput,
-  ): Promise<PermitAuditLogEntry> {
-    return createAuditLog(this.prisma, data);
+  private async loadGuildPermits(guildId: string): Promise<CachedPermit[]> {
+    const load = (): Promise<CachedPermit[]> => this.fetchGuildPermits(guildId);
+    const cached = this.cache
+      ? await this.cache.getOrLoad(cacheKey(guildId), PermitCacheTtlMs, load)
+      : await load();
+    return cached ?? [];
   }
 
-  async getAuditLogs(
-    guildId: string,
-    options: PermitAuditLogQuery = {},
-  ): Promise<PermitAuditLogEntry[]> {
-    return getAuditLogs(this.prisma, guildId, options);
+  private async fetchGuildPermits(guildId: string): Promise<CachedPermit[]> {
+    const rows = await this.prisma.permit.findMany({
+      where: { guildId },
+      select: {
+        nodes: true,
+        polarity: true,
+        expiresAt: true,
+        schedule: true,
+        timezone: true,
+        conditions: true,
+        whitelistScopes: true,
+        assignments: {
+          select: { targetType: true, targetId: true, expiresAt: true },
+        },
+      },
+      orderBy: { position: "asc" },
+    });
+    return rows.map(toCachedPermit);
   }
 
-  async exportPermits(guildId: string): Promise<PermitExportData> {
-    return exportPermits(this.prisma, guildId);
+  private async invalidate(guildId: string): Promise<void> {
+    await this.cache?.delete(cacheKey(guildId));
   }
+}
 
-  async importPermits(
-    guildId: string,
-    data: PermitExportData,
-    options: PermitImportOptions = {},
-  ): Promise<PermitImportResult> {
-    return importPermits(this.prisma, guildId, data, options);
+function assertPrivileged(
+  permit: { nodes: readonly string[]; whitelistScopes: readonly string[] },
+  privileged: boolean | undefined,
+): void {
+  const unknownScope = permit.whitelistScopes.find(
+    (scope) => !isWhitelistScope(scope),
+  );
+  if (unknownScope !== undefined) {
+    throw new Error(`\`${unknownScope}\` is not a known whitelist scope.`);
+  }
+  if (requiresBotOwner(permit) && privileged !== true) {
+    throw new Error(
+      "Only bot owners can grant the `*` node or security whitelist scopes.",
+    );
   }
 }
