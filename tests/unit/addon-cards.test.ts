@@ -112,7 +112,7 @@ describe("add-on health", () => {
 });
 
 describe("add-on cards", () => {
-  it("summarises installer findings on the list", async () => {
+  it("summarises the add-on list", async () => {
     process.env.OWNER_IDS = "1";
     const card = await renderAddonPanel(
       interaction() as never,
@@ -121,11 +121,10 @@ describe("add-on cards", () => {
     );
     const text = textOf(card);
 
-    expect(text).toContain("0 repositories · 1 add-on installed");
-    expect(text).toContain("**Advisory** — 2 guideline findings");
-    expect(text).toContain("**Blocked** — none");
-    expect(text).toContain("! **status** · v1.2.0");
-    expect(buttons(card).map((button) => button.label)).toContain("Manage");
+    expect(text).toContain("**Repositories:** 0");
+    expect(text).toContain("**Installed:** 1");
+    expect(text).toContain("! **status** `1.2.0`");
+    expect(buttons(card).map((button) => button.label)).toContain("Open");
   });
 
   it("asks before uninstalling, with the action as the first button", async () => {

@@ -3,11 +3,10 @@ import {
   createPaginationRow,
   createStringSelectMenu,
   formatPageFooter,
+  makeCard,
   makeEmptyCard,
   row,
   settingRow,
-  settingsCard,
-  statusGlyph,
 } from "@lumi/ui";
 import {
   type ActionRowBuilder,
@@ -72,23 +71,21 @@ export async function renderModules(
 
   const sections = shown.map((module, index) => {
     const previous = shown[index - 1];
-    const startsCategory =
-      !previous || previous.category !== module.category;
-    const marker = module.enabled
-      ? module.emoji
-      : statusGlyph("disabled");
-    const heading = startsCategory ? `**${module.category}**\n` : "";
-    return settingRow(
-      [
-        `${heading}${marker} **${module.displayName}**`,
-        `-# ${cut(module.description || "No description", 90)}`,
-      ],
-      {
-        customId: `lumi:modopen:${module.name}:0`,
-        label: "Open",
-        style: ButtonStyle.Secondary,
-      },
-    );
+    const lines =
+      !previous || previous.category !== module.category
+        ? [
+            `**${module.category}**`,
+            `${module.emoji} **${module.displayName}** - ${module.enabled ? "Enabled" : "Disabled"}`,
+          ]
+        : [
+            `${module.emoji} **${module.displayName}** - ${module.enabled ? "Enabled" : "Disabled"}`,
+          ];
+    lines.push(`-# ${cut(module.description || "No description", 80)}`);
+    return settingRow(lines, {
+      customId: `lumi:modopen:${module.name}:0`,
+      label: "Open",
+      style: ButtonStyle.Primary,
+    });
   });
 
   const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [];
@@ -132,11 +129,10 @@ export async function renderModules(
 
   const enabledCount = modules.filter((module) => module.enabled).length;
 
-  return settingsCard(
-    "Modules",
-    "Each module can be turned on or off for this server.",
-    notice ? [{ rows: [notice] }] : [],
-    [navigationRow("modules"), ...rows],
+  return makeCard(
+    undefined,
+    "⚙️ Feature Modules",
+    notice ? [`**${notice}**`] : [],
     {
       breadcrumbs: ["Hub", "Modules"],
       thumbnailUrl: guildIcon(interaction),
@@ -146,6 +142,8 @@ export async function renderModules(
         `${enabledCount} of ${modules.length} enabled`,
       ),
       blocks: sections,
+      actionRows: [navigationRow("modules"), ...rows],
+      separatorAboveActionRows: true,
     },
   );
 }

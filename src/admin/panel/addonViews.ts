@@ -9,6 +9,7 @@ import {
   createPaginationRow,
   createStringSelectMenu,
   formatTimestamp,
+  makeCard,
   makeEmptyCard,
   row,
   settingRow,
@@ -23,7 +24,12 @@ import {
   TextInputStyle,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
-import { cut, guildIcon, type HubInteraction } from "./common.js";
+import {
+  cut,
+  guildIcon,
+  type HubInteraction,
+  navigationRow,
+} from "./common.js";
 import { isModuleFeatureEnabled } from "./moduleSettings.js";
 import { ModulesPerPage } from "./modules.js";
 import { paginate } from "./pages.js";
@@ -154,16 +160,6 @@ function findingsByName(
   return new Map(findings.map((entry) => [entry.name, entry]));
 }
 
-function totalsOf(findings: readonly AddonFindingSummary[]): {
-  blocked: number;
-  advisory: number;
-} {
-  return {
-    blocked: findings.reduce((sum, entry) => sum + entry.blocked, 0),
-    advisory: findings.reduce((sum, entry) => sum + entry.advisory, 0),
-  };
-}
-
 async function renderHome(
   interaction: HubInteraction,
   services: BotServices,
@@ -176,76 +172,50 @@ async function renderHome(
     services.addons.listFindings(),
   ]);
   const health = findingsByName(findings);
-  const totals = totalsOf(findings);
-
-  const sections = installed.slice(0, 5).map((addon) =>
-    settingRow(
-      [
-        `${healthGlyph(health.get(addon.name))} **${addon.name}** · v${addon.version ?? "unknown"}`,
-        `-# ${addon.repoName}${addon.pinned ? " · pinned" : ""}`,
-      ],
-      {
-        customId: `lumi:addon:manageone:${addon.name}`,
-        label: "Manage",
-        style: ButtonStyle.Secondary,
-      },
-    ),
-  );
-
-  const controls = row(
-    createActionButton({
+  const sections = [
+    settingRow(`**Repositories:** ${repos.length}`, {
       customId: "lumi:addon:repos",
       label: "Repositories",
-      style: ButtonStyle.Secondary,
+      emoji: "🔗",
+      style: ButtonStyle.Primary,
     }),
-    createActionButton({
+    settingRow(`**Installed:** ${installed.length}`, {
       customId: "lumi:addon:installed",
       label: "Installed",
-      style: ButtonStyle.Secondary,
+      emoji: "📦",
+      style: ButtonStyle.Primary,
     }),
-    createActionButton({
-      customId: "lumi:addon:auto",
-      label: "Auto-update",
-      style: auto.enabled ? ButtonStyle.Success : ButtonStyle.Secondary,
-    }),
-  );
+    settingRow(
+      `**Auto-update:** ${auto.enabled ? `every ${formatInterval(auto.intervalMinutes)}` : "disabled"}`,
+      {
+        customId: "lumi:addon:auto",
+        label: "Auto-update",
+        emoji: "🔄",
+        style: ButtonStyle.Primary,
+      },
+    ),
+    ...installed.slice(0, 5).map((addon) =>
+      settingRow(
+        [
+          `${healthGlyph(health.get(addon.name))} **${addon.name}** \`${addon.version ?? "unknown"}\``,
+          `-# from ${addon.repoName}${addon.pinned ? " · pinned" : ""}`,
+        ],
+        {
+          customId: `lumi:addon:manageone:${addon.name}`,
+          label: "Open",
+          style: ButtonStyle.Primary,
+        },
+      ),
+    ),
+  ];
 
-  const sectionsBody =
-    installed.length === 0
-      ? []
-      : [
-          {
-            label: "Checks",
-            rows: [
-              totals.blocked > 0
-                ? `**Blocked** — ${pluralUnit(totals.blocked, "finding")} stop ${totals.blocked === 1 ? "an add-on" : "add-ons"} from loading`
-                : "**Blocked** — none",
-              totals.advisory > 0
-                ? `**Advisory** — ${pluralUnit(totals.advisory, "guideline finding")}`
-                : "**Advisory** — none",
-            ],
-          },
-        ];
-
-  const autoLabel = auto.enabled
-    ? `auto-update every ${formatInterval(auto.intervalMinutes)}`
-    : "auto-update off";
-
-  return settingsCard(
-    "Add-ons",
-    `${pluralUnit(repos.length, "repository", "repositories")} · ${pluralUnit(installed.length, "add-on")} installed · ${autoLabel}`,
-    [...(notice ? [{ rows: [notice] }] : []), ...sectionsBody],
-    [controls],
-    {
-      breadcrumbs: ["Hub", "Add-ons"],
-      thumbnailUrl: guildIcon(interaction),
-      footer:
-        installed.length > 5
-          ? `${installed.length} installed · showing 5`
-          : undefined,
-      blocks: sections,
-    },
-  );
+  return makeCard(undefined, "📦 Add-ons", notice ? [`✅ ${notice}`] : [], {
+    blocks: sections,
+    breadcrumbs: ["Hub", "Add-ons"],
+    thumbnailUrl: guildIcon(interaction),
+    actionRows: [navigationRow("addons")],
+    separatorAboveActionRows: true,
+  });
 }
 
 async function renderRepos(
