@@ -7,6 +7,8 @@ features. It runs on Bun with PostgreSQL and Redis, and ships with an optional w
 
 - [Setup](../SETUP.md): install with Docker, configure `.env`, sign in to the dashboard, and fix
   common problems.
+- [Features and the shop](./guides/economy-shop.md): enable modules, open `/admin`, and set up shop
+  items, timed roles, sales, and perks.
 - [Architecture overview](./architecture/overview.md): how the pieces fit together.
 
 ## Writing extensions

@@ -334,6 +334,7 @@ and no raw logger. `prisma` and `redis` are never projected.
 | `locks` | `ModuleLockService` | Distributed lock and cooldown primitives used by `withKeyLock` and `claimCooldown`. |
 | `paths` | `ModulePaths` (optional) | `dataDir` = `data/modules/<name>`; `resolveData(...parts)` rejects traversal. |
 | `capabilities` | `ModuleCapabilityRegistry` (optional) | `provide`, `get`, `has`; entries are removed on unload. |
+| `shop` | `ModuleShopService` (optional) | Register perks the economy shop can sell. Entries are removed on unload. |
 | `modlog` | `ModuleModlogService` (optional) | `registerCaseType`, `createCase`. |
 | `rpc` | `ModuleRpcService` (optional) | `registerRoute` for imperative routes. |
 | `moduleName` | `string` (optional) | Set when the host acts on behalf of a module. |
@@ -355,6 +356,49 @@ const count = await store.incr("count", 1, { ttlMs: TTL.moduleData });
 Scopes: `guild`, `user`, `member`, `channel`, `role`, `global`, `custom(namespace, ...ids)`. Methods:
 `get`, `getMany`, `getOrDefault`, `set`, `delete`, `incr`, `incrBounded`, `take`, `takeIf`, `list`,
 `clear`, `withLock`. `defineSchema(accessor, defaults)` returns a typed store.
+
+### Selling a shop perk
+
+If your feature can be bought, register a perk instead of making economy import your module. The
+registry is core-owned, so load order does not matter, and the entry is removed when your module is
+unloaded.
+
+```ts
+import { defineModule, type ModuleServices, type ShopPerkDefinition } from "@lumi/module-kit";
+
+function xpBoost(services: ModuleServices): ShopPerkDefinition {
+  return {
+    key: "my-module.xp_boost",
+    name: "XP Boost",
+    description: "Extra XP for a while.",
+    defaultPrice: 500,
+    defaultDurationDays: 7,
+    async grant(purchase) {
+      await services.data
+        .member(purchase.guildId, purchase.userId)
+        .set(`boost:${purchase.purchaseId}`, { expiresAt: purchase.expiresAt });
+      return { ok: true };
+    },
+    async revoke(purchase) {
+      await services.data
+        .member(purchase.guildId, purchase.userId)
+        .delete(`boost:${purchase.purchaseId}`);
+    },
+  };
+}
+
+export default defineModule({
+  // ...
+  async onLoad(services) {
+    return services.shop ? [services.shop.register(xpBoost(services))] : [];
+  },
+});
+```
+
+Economy handles the price, debit, refund, stock, limits, sales, and the expiry sweep. `grant` gets
+`{ guildId, userId, purchaseId, expiresAt, quantity }`; return `{ ok: false, detail }` when you cannot
+deliver, and make `revoke` safe to call twice. Store your own state in `services.data`. Perks show up
+in `/shop-admin perks`; owners add them with `/shop-admin add kind:Perk perk:my-module.xp_boost`.
 
 ### Caching
 

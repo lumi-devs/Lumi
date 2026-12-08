@@ -43,6 +43,16 @@ pitch. It is available as both `/about` and `,about`.
 - an **Open** button swaps the message for that module's command card (5 per
   page, back button to the catalogue).
 
+`/admin` is the admin-only counterpart. It lists every gated command the caller
+can actually run: `requiresAdmin`, `requiredPermit`, and owner-only commands
+(for bot owners). It is not permission locked, so custom-permit holders can see
+their own commands, and it filters with the same permit checks as dispatch. Rows
+show the invocation, module, description, and the requirement. Owner commands
+are hidden from the slash list (`prefixOnly`) and appear only in `/admin` for
+bot owners, with their prefix invocation. Page ids are `admin:page:prev|next:<n>`;
+`handleAdminComponent` in `src/core/admin.ts` runs before module component
+handlers.
+
 Catalogue state lives in the custom ids: `help:page:<n>`,
 `help:page:prev|next:<n>`, `help:goto` (category select values are page
 indexes), `help:open:<module>:<cataloguePage>`, and

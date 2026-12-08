@@ -10,6 +10,7 @@ convention, workflow, and research note that is still current is indexed here.
 | Document | Purpose |
 | :--- | :--- |
 | [docs/README.md](../docs/README.md) | Public documentation index for operators and add-on authors. |
+| [guides/economy-shop.md](../docs/guides/economy-shop.md) | Operator guide for enabling modules, `/admin`, shop items, timed roles, sales, and perks. |
 | [overview.md](../docs/architecture/overview.md) | System architecture, Mermaid diagrams, 3-tier cache, and module DAG lifecycle. |
 | [reference-bots-map.md](../docs/architecture/reference-bots-map.md) | Structural map of the patterns borrowed from YAGPDB, Red-DiscordBot, and Skyra. |
 | [deployment.md](../docs/operations/deployment.md) | Production Compose, health probes, metrics, sharding, and dashboard deployment. |
@@ -47,6 +48,7 @@ convention, workflow, and research note that is still current is indexed here.
 | Document | Purpose |
 | :--- | :--- |
 | [role-automation.md](./domains/role-automation.md) | Autorole on join, voice channel roles, and resumable bulk role jobs. |
+| [economy.md](./domains/economy.md) | Currency, shop items, global catalogue, timed roles, and the perk registry contract. |
 | [role-menus.md](./domains/role-menus.md) | Button and select-menu role menus, including temporary roles. |
 | [reminders.md](./domains/reminders.md) | Reminder parsing, recurrence, delivery, and storage. |
 | [tickets.md](./domains/tickets.md) | Ticket panels, private threads, claim/close flows, and transcripts. |

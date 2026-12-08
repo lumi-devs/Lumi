@@ -14,16 +14,15 @@ them, or add compatibility re-exports.
 `redis`, `prisma`, `moduleLoader`, `moduleManager`, `addons`, `configService`.
 
 `ModuleServices` is the boundary. Its authoritative shape is the interface in
-`packages/module-kit/src/types.ts`; do not restate it from memory. Required members are `discord`,
-`permits`, `config` (a `ModuleConfigAccess`, not the internal `ConfigService`), `moduleConfig`, `ui`,
-`scheduler`, `observability` (`logger` plus optional `healthMonitor`), `client`, `modules`, and
-`helpers`. Optional members are `data` (`ScopedDataStore`), `cache` (`NamespacedCache` scoped to
-`mod:<name>`), `paths`, `capabilities`, `modlog`, `rpc`, and `moduleName`.
+`packages/module-contracts/src/types.ts`; do not restate it from memory. Required members are
+`discord`, `permits`, `config` (a `ModuleConfigAccess`, not the internal `ConfigService`),
+`moduleConfig`, `ui`, `scheduler`, `observability` (`logger` plus optional `healthMonitor`), `client`,
+`modules`, `db` (first-party only), `locks`, and `data` (`ScopedDataStore`). Optional members are
+`cache` (`NamespacedCache` scoped to `mod:<name>`), `paths`, `capabilities`, `shop`, `modlog`, `rpc`,
+and `moduleName`.
 
-`helpers` is `DbHelpers`: typed namespaces (`audio`, `economy`, `leveling`, `moderation`, `roleMenus`,
-`roles`, `security`, `stats`, `tickets`, `utility`, `verification`), plus `moduleData` and `cache`
-(`CacheFacade`). See [module-data.md](./module-data.md) before adding a new table for feature-local
-state.
+`services.db` is stripped to `{ cache }` for add-ons by `servicesForModule(..., "addon")`. Add-ons use
+`services.data`, `services.cache`, and `services.locks`.
 
 First-party modules cache through `services.db.cache` (not namespaced, prefix keys yourself).
 Add-ons use `services.cache` (already scoped to `mod:<name>`).
@@ -44,10 +43,12 @@ const view: ModuleServices = {
   observability,
   modules: services.modules,
   db: services.db,
+  locks,
   discord: services.discord,
   cache,
   paths,
   capabilities,
+  shop,
   modlog,
   ...(moduleName != null ? { moduleName } : {}),
 };
@@ -56,8 +57,10 @@ const view: ModuleServices = {
 `observability` is `services.observability` with the logger wrapped by `createModuleLogger`.
 `cache` is `services.cacheRoot` namespaced to `mod:` plus the module name. `paths` is
 `createModulePaths(moduleName)`. `capabilities` is `services.capabilities.forModule(moduleName)`.
-`data` is added afterwards via `createScopedDataStore(services.db.moduleData, moduleName, view)`,
-and `rpc` is added when `services.rpcRegistry` exists.
+`shop` is `services.shop.forModule(moduleName)`, a core-owned registry that lets modules and add-ons
+register shop perks without loading before economy. `data` is added afterwards via
+`createScopedDataStore(services.db.moduleData, moduleName, view)`, and `rpc` is added when
+`services.rpcRegistry` exists.
 
 Rules:
 

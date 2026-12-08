@@ -96,6 +96,7 @@ clear(): Promise<number>
 | `services.cache`        | `NamespacedCache<unknown>` | L1+L2 cache already scoped to `mod:<module>` (`getOrLoad`, `set`, `delete`, `namespace`, `close`). Add-ons use this; first-party modules use `services.db.cache`. |
 | `services.paths`        | `ModulePaths`              | Module-scoped filesystem paths (`dataDir`, optional `bundledDir`, `resolveData(...parts)`).                                                              |
 | `services.capabilities` | `ModuleCapabilityRegistry` | Cross-module registry (`provide<T>(name, api, version?): () => void`, `get<T>(name): T                                                                   | undefined`, `has(name): boolean`). Provided capabilities are auto-removed on unload. |
+| `services.shop`         | `ModuleShopService`        | Register `ShopPerkDefinition` entries the economy shop can sell (`register`, `get`, `list`). Entries are auto-removed on unload.                         |
 | `services.modlog`       | `ModuleModlogService`      | `registerCaseType(def)` and `createCase(input): Promise<ModlogCaseRecord                                                                                 | null>`.                                                                              |
 | `services.rpc`          | `ModuleRpcService`         | `registerRoute(route): () => void` for imperative HTTP RPC routes (auto-cleaned on unload), alongside declarative `rpcRoutes`.                           |
 
@@ -128,8 +129,8 @@ components: [
 ### Config
 
 Read guild-level settings through `services.config` (`get`, `getAll`, `set`, `update`, `reset`).
-Module config lives in `services.moduleConfig.read(guildId, moduleName, configKey)` and
-`services.moduleConfig.save(guildId, moduleName, configKey, value)`. The module owns its Zod schema;
+Module config lives in `services.moduleConfig.read(guildId, configKey)` and
+`services.moduleConfig.save(guildId, configKey, value)`. The module owns its Zod schema;
 the dashboard validates patches against `definition.config` before storing them, so `config` must be
 a Zod schema for the settings RPC to accept writes.
 

@@ -96,6 +96,7 @@ Accessor methods:
 - `ComponentRegistry` (`src/core/modules.ts`): `add(component)` (requires `customIdPrefix` or `customIdPattern`, sorted by specificity), `removeModule(name)`, `find(customId)`. Populated from `ModuleDefinition.components`.
 - `CapabilityRegistry` (`src/core/modules.ts`): `provide(name, api, version?, owner?)`, `get<T>(name)`, `has(name)`, `removeModule(name)`. Scoped to modules as `services.capabilities` (`ModuleCapabilityRegistry`).
 - `ModuleModlogService` (`packages/module-kit/src/types.ts`, `src/core/modules.ts`): `registerCaseType(def)` and `createCase(input)` via `services.modlog`, keeping modules decoupled from any specific modlog implementation.
+- `ShopPerkRegistry` (`src/core/shopPerks.ts`): `register`, `get`, `list`, `removeModule`; scoped to modules as `services.shop`. Modules and add-ons register `ShopPerkDefinition` handlers; the economy module owns pricing, charging, refunds, and the expiry sweep. Keys are unique and removed on unload.
 
 ---
 

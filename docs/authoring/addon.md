@@ -49,6 +49,7 @@ What an add-on can use:
 | `services.ui` | `@lumi/ui` card builders. |
 | `services.paths` | `dataDir`, `resolveData(...parts)`. |
 | `services.capabilities` | `provide`, `get`, `has`; removed on unload. |
+| `services.shop` | Register perks the economy shop can sell; removed on unload. |
 | `services.modlog` | `registerCaseType`, `createCase`. |
 | `services.rpc` | `registerRoute` for imperative routes; declarative `rpcRoutes` also work. |
 | `services.scheduler` | `DistributedScheduler` for dynamic jobs. |
@@ -64,7 +65,53 @@ ephemeral values. Do not import `@lumi/cache`, `@lumi/redis`, `@lumi/db`, `iored
 `@prisma/client`: Biome blocks those imports for `data/addons/**`.
 
 `@lumi/addon-kit` is the add-on SDK: `defineAddon`, `defineConfig`, `hasPermit`,
-`deleteGuildUserData`, `deleteUserData`.
+`deleteGuildUserData`, `deleteUserData`, and the shop perk types.
+
+### Selling a perk in the economy shop
+
+The economy module can sell a feature your add-on owns. Register a perk in `onLoad`; economy handles
+the price, charge, refund, stock, limits, and expiry sweep.
+
+```ts
+import {
+  type AddonServices,
+  defineAddon,
+  type ShopPerkDefinition,
+} from "@lumi/addon-kit";
+
+function slotPerk(services: AddonServices): ShopPerkDefinition {
+  return {
+    key: "confessions.anonymous_slot",
+    name: "Anonymous Slot",
+    description: "Post one confession without waiting.",
+    defaultPrice: 750,
+    defaultDurationDays: 3,
+    async grant(purchase) {
+      await services.data
+        .guild(purchase.guildId)
+        .set(`slot:${purchase.userId}`, { expiresAt: purchase.expiresAt });
+      return { ok: true };
+    },
+    async revoke(purchase) {
+      await services.data.guild(purchase.guildId).delete(`slot:${purchase.userId}`);
+    },
+  };
+}
+
+export default defineAddon({
+  // ...
+  async onLoad(services) {
+    return services.shop ? [services.shop.register(slotPerk(services))] : [];
+  },
+});
+```
+
+Keys look like `namespace.feature`. `grant` receives `{ guildId, userId, purchaseId, expiresAt,
+quantity }`; return `{ ok: false, detail }` when delivery is impossible, and make `revoke` safe to
+call twice. Keep the state in `services.data`, not in memory: a restart must not lose an active
+purchase. A disabled add-on is removed from the registry, so new purchases fail instead of charging
+for nothing.
+
 
 ---
 
