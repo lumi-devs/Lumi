@@ -182,6 +182,19 @@ describe("layout grammar", () => {
     expect(componentTexts(card)).toContain("kept");
   });
 
+  it("never renders two separators in a row", () => {
+    const types = containerJson(
+      mediaCard("Banner", [], "https://example.test/banner.png", [], {
+        footer: "footer",
+        actionRows: [row(new ButtonBuilder().setCustomId("x").setLabel("X"))],
+        separatorAboveActionRows: true,
+      }),
+    ).components.map((component) => component.type);
+    for (let index = 1; index < types.length; index += 1) {
+      expect(types[index] === 14 && types[index - 1] === 14).toBe(false);
+    }
+  });
+
   it("clips past three sections", () => {
     const card = settingsCard("Title", undefined, [
       { rows: ["a"] },

@@ -197,6 +197,14 @@ function appendText(c: ContainerBuilder, text: string): void {
   );
 }
 
+function addSeparator(c: ContainerBuilder, divider = true): void {
+  const last = c.components.at(-1) as { data?: { type?: number } } | undefined;
+  if (last?.data?.type === 14) return;
+  c.addSeparatorComponents((sep) =>
+    sep.setSpacing(1).setDivider(divider),
+  );
+}
+
 function appendSections(
   c: ContainerBuilder,
   sections: readonly CardSection[],
@@ -207,9 +215,7 @@ function appendSections(
     if (section.rows.length === 0) {
       if (section.label) {
         if (emitted > 0) {
-          c.addSeparatorComponents((sep) =>
-            sep.setSpacing(1).setDivider(dividerEnabled),
-          );
+          addSeparator(c, dividerEnabled);
         }
         appendText(c, `**${section.label}**`);
         emitted += 1;
@@ -218,9 +224,7 @@ function appendSections(
     }
     for (const [rowIndex, row] of section.rows.entries()) {
       if (emitted > 0) {
-        c.addSeparatorComponents((sep) =>
-          sep.setSpacing(1).setDivider(dividerEnabled),
-        );
+        addSeparator(c, dividerEnabled);
       }
       const text =
         rowIndex === 0 && section.label
@@ -276,9 +280,7 @@ function appendHeader(
     }
     c.addSectionComponents(headerSection);
     if (hasTitle) {
-      c.addSeparatorComponents((sep) =>
-        sep.setSpacing(1).setDivider(opts.divider ?? true),
-      );
+      addSeparator(c, opts.divider ?? true);
     }
     return;
   }
@@ -287,18 +289,13 @@ function appendHeader(
     c.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
   }
   if (hasTitle) {
-    c.addSeparatorComponents((sep) =>
-      sep.setSpacing(1).setDivider(opts.divider ?? true),
-    );
+    addSeparator(c, opts.divider ?? true);
   }
 }
 
 function appendMedia(c: ContainerBuilder, opts: CardOptions): void {
   const urls = (opts.headerImages ?? []).filter(isNonEmpty).slice(0, 1);
   if (urls.length > 0) {
-    if (c.components.length > 0) {
-      c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
-    }
     c.addMediaGalleryComponents(
       new MediaGalleryBuilder().addItems(
         ...urls.map((url) => new MediaGalleryItemBuilder({ media: { url } })),
