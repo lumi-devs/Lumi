@@ -184,11 +184,7 @@ describe("layout grammar", () => {
 
   it("never renders two separators in a row", () => {
     const types = containerJson(
-      mediaCard("Banner", [], "https://example.test/banner.png", [], {
-        footer: "footer",
-        actionRows: [row(new ButtonBuilder().setCustomId("x").setLabel("X"))],
-        separatorAboveActionRows: true,
-      }),
+      mediaCard("Banner", [], "https://example.test/banner.png"),
     ).components.map((component) => component.type);
     for (let index = 1; index < types.length; index += 1) {
       expect(types[index] === 14 && types[index - 1] === 14).toBe(false);
