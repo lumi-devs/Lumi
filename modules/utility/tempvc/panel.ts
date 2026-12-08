@@ -31,7 +31,6 @@ export const TempVcConfigSchema = z.object({
   maxPerUser: z.number().int().min(1).max(10).default(1),
   emptyTimeoutMs: z.number().int().min(1000).default(300000),
   createCooldownMs: z.number().int().min(0).max(300000).default(10000),
-  ownerLeaveDelete: z.boolean().default(true),
   generators: z.array(TempVcGeneratorSchema).default([]),
 });
 

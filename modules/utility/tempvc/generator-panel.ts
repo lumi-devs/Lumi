@@ -487,28 +487,6 @@ export async function handleAdminInteraction(
       return;
     }
     const config = await getTempVcConfig(services, guildId);
-    if (key === "ownerLeaveDelete") {
-      const next = { ...config, ownerLeaveDelete: !config.ownerLeaveDelete };
-      if (
-        !(await saveConfigOrReply(
-          interaction,
-          services,
-          guildId,
-          next,
-          "Could not save the setting.",
-        ))
-      ) {
-        return;
-      }
-      await showCard(
-        interaction,
-        configPanelCard(
-          next,
-          `Delete on owner leave ${config.ownerLeaveDelete ? "disabled" : "enabled"}.`,
-        ),
-      );
-      return;
-    }
     if (!interaction.isMessageComponent()) return;
     await openConfigModal(interaction, key, config);
     return;

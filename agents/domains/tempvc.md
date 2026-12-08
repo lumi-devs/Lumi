@@ -9,7 +9,7 @@ Join-to-create temporary voice channels with per-channel ownership controls, two
 ```
 modules/utility/tempvc/
 ├── index.ts          # defineModule("tempvc"), /tempvc command, listeners (voiceStateUpdate, interactionCreate, channelDelete, guildDelete), tempvc-sweep + tempvc-reconcile tasks
-├── voice.ts          # handleVoiceStateChange: join-to-create, owner-leave delete, empty-channel expiry, rejoin expiry cancel, panel refresh
+├── voice.ts          # handleVoiceStateChange: join-to-create, occupied-channel keep-alive, empty-channel expiry, rejoin expiry cancel, panel refresh
 ├── panel.ts          # Core lifecycle: TempVcConfigSchema, createTempVoiceChannel, transferOwnership, deleteTempVoiceChannel, expiration timers, sweepExpiredTempChannels, reconcileGuildTempChannels, refreshChannelPanel, controlState
 ├── reconcile.ts      # reconcileGuild / reconcileAllGuilds / cleanupGuild: per-guild drift repair and guildDelete cleanup
 ├── config.ts         # L1 guild config cache (15s TTL, 2k max) with O(1) generatorsByChannelId Map, getTempVcConfigWithGenerators, saveTempVcConfig
@@ -50,8 +50,7 @@ modules/utility/tempvc/
 - **`channelDelete` Cleanup (`index.ts`)**: `onChannelDeleteListener` cancels any pending in-memory expiration timer (`cancelChannelExpiration`) and deletes the DB/cache record if a managed temp VC is deleted externally.
 - **`guildDelete` Cleanup (`index.ts` → `reconcile.ts`)**: `cleanupGuild` deletes every `tempvc_channels` row for the guild (`deleteByGuild`) and cancels that guild's pending timers.
 - **Expiration never depends on `channels.cache` (`voice.ts`, `panel.ts`)**:
-  - On owner-leave with `ownerLeaveDelete`, the channel is deleted; if that fails, `expiresAt` is persisted and a timer armed.
-  - On any other leave the channel is re-resolved through `resolveGuildVoiceChannel` (cache **then** `fetch`). A channel that no longer exists means the row is stale and is deleted; a still-occupied channel only refreshes the panel; an empty channel gets `expiresAt = now + emptyTimeoutMs` **unconditionally**, so an uncached channel can no longer leak forever.
+  - A leave never deletes an occupied channel, including the owner's: the channel is re-resolved through `resolveGuildVoiceChannel` (cache **then** `fetch`). A channel that no longer exists means the row is stale and is deleted; a still-occupied channel only refreshes the panel; an empty channel gets `expiresAt = now + emptyTimeoutMs` **unconditionally**, so an uncached channel can no longer leak forever.
   - `tempvc-sweep` (`*/1 * * * *`) takes one `scheduler.scopedName("tempvc:sweep")` lock (one sweep per replica per tick, matching the scheduler contract that every replica runs the job for its own shard set), pages `listExpired()` with `take: 200` ordered by `expiresAt`, skips rows whose guild is not in this replica's `client.guilds.cache`, and for each remaining row re-acquires `tempvc:channel:<channelId>`, re-reads the record, re-fetches the channel with `force: true`, and aborts when `members.size > 0` before deleting. Deletes run with `mapWithConcurrency(…, 5)`. `tempvc_channels.expires_at` is indexed.
   - Exact `setTimeout` timers (`unref()`ed, capped at `MaxTimerDelayMs`) remain as a sub-minute accelerator; `expiresAt` in PostgreSQL is the source of truth.
   - A guild missing from `client.guilds.cache` is never treated as "channel gone": expiry and deletion paths return early instead of deleting another shard's rows.

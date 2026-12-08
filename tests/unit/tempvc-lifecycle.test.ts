@@ -256,7 +256,7 @@ describe("handleVoiceStateChange expiration", () => {
     const env = makeEnv({
       guildId,
       rows: [row({ guildId, channelId: "vc-leave", ownerId: "owner-1" })],
-      config: { ownerLeaveDelete: false, emptyTimeoutMs: 60_000 },
+      config: { emptyTimeoutMs: 60_000 },
     });
     const channel = makeVoiceChannel(
       env.guild,
@@ -280,6 +280,60 @@ describe("handleVoiceStateChange expiration", () => {
     expect(expiresAtMs).toBeGreaterThan(Date.now());
     expect(env.fetch).toHaveBeenCalledWith("vc-leave", undefined);
     expect(channel.delete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the channel when the owner leaves while members remain", async () => {
+    const guildId = "guild-owner-stays";
+    const env = makeEnv({
+      guildId,
+      rows: [row({ guildId, channelId: "vc-owner", ownerId: "owner-1" })],
+      config: { emptyTimeoutMs: 60_000 },
+    });
+    const members = new Map([["member-2", makeMember("member-2")]]);
+    const channel = makeVoiceChannel(
+      env.guild,
+      "vc-owner",
+      "Lounge",
+      env.remote,
+      () => "panel-owner",
+      members,
+    );
+
+    const owner = makeMember("owner-1");
+    await handleVoiceStateChange(
+      { channelId: "vc-owner", guild: env.guild, member: owner } as any,
+      { channelId: null, guild: env.guild, member: owner } as any,
+      env.services,
+    );
+
+    expect(channel.delete).not.toHaveBeenCalled();
+    expect(env.rows.get("vc-owner")?.expiresAt ?? null).toBeNull();
+  });
+
+  it("expires an owner-left channel only once it is empty", async () => {
+    const guildId = "guild-owner-empty";
+    const env = makeEnv({
+      guildId,
+      rows: [row({ guildId, channelId: "vc-owner-empty", ownerId: "owner-1" })],
+      config: { emptyTimeoutMs: 60_000 },
+    });
+    const channel = makeVoiceChannel(
+      env.guild,
+      "vc-owner-empty",
+      "Lounge",
+      env.remote,
+      () => "panel-empty",
+    );
+
+    const owner = makeMember("owner-1");
+    await handleVoiceStateChange(
+      { channelId: "vc-owner-empty", guild: env.guild, member: owner } as any,
+      { channelId: null, guild: env.guild, member: owner } as any,
+      env.services,
+    );
+
+    expect(channel.delete).not.toHaveBeenCalled();
+    expect(env.rows.get("vc-owner-empty")?.expiresAt).toBeInstanceOf(Date);
   });
 
   it("drops the record when the channel no longer exists at all", async () => {
@@ -515,7 +569,7 @@ describe("panel message reuse", () => {
       env.services,
       guildId,
       owner,
-      TempVcConfigSchema.parse({ createCooldownMs: 0, ownerLeaveDelete: false }),
+      TempVcConfigSchema.parse({ createCooldownMs: 0 }),
     );
     expect(channel).not.toBeNull();
 

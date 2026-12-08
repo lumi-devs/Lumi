@@ -4,13 +4,11 @@ import { getTempVcConfigWithGenerators, isModuleEnabled } from "./config.js";
 import {
   cancelChannelExpiration,
   createTempVoiceChannel,
-  deleteTempVoiceChannel,
   findTempChannel,
   refreshChannelPanel,
   resolveGuildVoiceChannel,
   scheduleChannelExpiration,
   type TempVcConfig,
-  type TempVcRecord,
   updateTempRecord,
 } from "./panel.js";
 
@@ -18,28 +16,17 @@ async function handleTempChannelLeave(
   services: ModuleServices,
   guildId: string,
   channelId: string,
-  record: TempVcRecord,
-  memberId: string | undefined,
   config: TempVcConfig,
 ): Promise<void> {
-  if (memberId === record.ownerId && config.ownerLeaveDelete) {
-    const deleted = await deleteTempVoiceChannel(services, guildId, channelId);
-    if (deleted) return;
-  } else {
-    const channel = await resolveGuildVoiceChannel(
-      services,
-      guildId,
-      channelId,
-    );
-    if (!channel) {
-      cancelChannelExpiration(channelId);
-      await services.db.utility.tempvc.delete(channelId);
-      return;
-    }
-    if (channel.members.size > 0) {
-      await refreshChannelPanel(services, guildId, channelId);
-      return;
-    }
+  const channel = await resolveGuildVoiceChannel(services, guildId, channelId);
+  if (!channel) {
+    cancelChannelExpiration(channelId);
+    await services.db.utility.tempvc.delete(channelId);
+    return;
+  }
+  if (channel.members.size > 0) {
+    await refreshChannelPanel(services, guildId, channelId);
+    return;
   }
 
   const expiresAtMs = Date.now() + config.emptyTimeoutMs;
@@ -90,8 +77,6 @@ export async function handleVoiceStateChange(
       services,
       guildId,
       oldState.channelId,
-      leftRecord,
-      oldState.member?.id,
       config,
     );
   }

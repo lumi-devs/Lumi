@@ -248,12 +248,6 @@ const configEditOptions = [
     emoji: "⏳",
     description: "Milliseconds between channel creations (0 = off)",
   },
-  {
-    label: "Delete on owner leave",
-    value: "ownerLeaveDelete",
-    emoji: "🚪",
-    description: "Delete the channel when its owner disconnects",
-  },
 ];
 
 export function configPanelCard(
@@ -288,10 +282,6 @@ export function configPanelCard(
         {
           label: "Create cooldown",
           value: `${Math.round(config.createCooldownMs / 1000)}s`,
-        },
-        {
-          label: "Delete on owner leave",
-          value: config.ownerLeaveDelete ? "On" : "Off",
         },
       ],
     },
