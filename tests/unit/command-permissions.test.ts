@@ -8,12 +8,16 @@ import { handleInteraction } from "../../src/core/dispatch.ts";
 import { CommandRegistry } from "../../src/core/modules.ts";
 import { handlePrefixMessage } from "../../src/core/prefix.ts";
 
-function makeDispatchContext(registry: CommandRegistry) {
+function makeDispatchContext(
+  registry: CommandRegistry,
+  cacheOverride: Record<string, unknown> = {},
+) {
   const prisma = {
     userBlacklist: { findUnique: async () => null },
     guildBlacklist: { findUnique: async () => null },
   };
   const cache = {
+    distributed: false,
     async getOrLoad<T>(
       _key: string,
       _ttlMs: number,
@@ -22,17 +26,20 @@ function makeDispatchContext(registry: CommandRegistry) {
       return (await loader()) ?? null;
     },
     incr: async () => 1,
+    incrBy: async () => 0,
+    del: async () => undefined,
     takeLock: async () => async () => undefined,
+    ...cacheOverride,
   };
   return {
     client: {},
     registry,
-    moduleLoader: { isActive: () => true },
+    moduleLoader: { isEnabled: () => true },
     services: {
       prisma,
       configService: { get: async () => false },
       permits: { explainPermit: async () => ({ allowed: false, rows: [] }) },
-      helpers: { cache },
+      db: { cache },
     } as never,
     logger: { error: vi.fn() },
     errorStore: { record: vi.fn(async () => ({ id: "trace" })) },
@@ -199,7 +206,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
     await handlePrefixMessage(missingUserMsg as never, {
       client: missingUserMsg.client as never,
       registry,
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},
@@ -218,7 +225,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
     await handlePrefixMessage(missingBotMsg as never, {
       client: missingBotMsg.client as never,
       registry,
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},
@@ -237,7 +244,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
     await handlePrefixMessage(validMsg as never, {
       client: validMsg.client as never,
       registry,
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},
@@ -245,5 +252,102 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       logger: { error: vi.fn() },
     });
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("module commands outside a guild", () => {
+  it("rejects a module command invoked in a DM as Server Only", async () => {
+    const execute = vi.fn(async () => undefined);
+    const registry = new CommandRegistry();
+    registry.add({
+      module: "economy",
+      data: new SlashCommandBuilder().setName("balance").setDescription("Bal"),
+      execute,
+    });
+
+    const interaction = {
+      ...makeSlashInteraction({
+        memberPerms: 0n,
+        appPerms: 0n,
+      }),
+      guildId: null,
+      guild: null,
+      channelId: null,
+      member: null,
+      commandName: "balance",
+    };
+    const context = makeDispatchContext(registry);
+    context.moduleLoader = { isEnabled: vi.fn(() => true) };
+
+    await handleInteraction(interaction as never, context as never);
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(JSON.stringify(interaction.reply.mock.calls[0])).toContain(
+      "Server Only",
+    );
+  });
+});
+
+describe("declarative concurrency", () => {
+  function concurrencyCommand(limit: number) {
+    return {
+      module: null,
+      concurrency: limit,
+      timeoutMs: 5_000,
+      data: new SlashCommandBuilder()
+        .setName("slow")
+        .setDescription("Slow command"),
+      execute: vi.fn(async () => undefined),
+    };
+  }
+
+  it("allows up to the declared number of concurrent runs", async () => {
+    const command = concurrencyCommand(2);
+    const registry = new CommandRegistry();
+    registry.add(command as never);
+
+    const running = vi.fn(async () => 1);
+    const context = makeDispatchContext(registry, {
+      distributed: true,
+      incr: running,
+    });
+    const interaction = {
+      ...makeSlashInteraction({ memberPerms: 0n, appPerms: 0n }),
+      commandName: "slow",
+    };
+
+    await handleInteraction(interaction as never, context as never);
+
+    expect(running).toHaveBeenCalledWith(
+      "command-running:guild:user:slow",
+      5_000,
+    );
+    expect(command.execute).toHaveBeenCalledTimes(1);
+    expect(interaction.reply).not.toHaveBeenCalled();
+  });
+
+  it("refuses a run over the limit and gives the slot back", async () => {
+    const command = concurrencyCommand(2);
+    const registry = new CommandRegistry();
+    registry.add(command as never);
+
+    const incrBy = vi.fn(async () => 2);
+    const context = makeDispatchContext(registry, {
+      distributed: true,
+      incr: vi.fn(async () => 3),
+      incrBy,
+    });
+    const interaction = {
+      ...makeSlashInteraction({ memberPerms: 0n, appPerms: 0n }),
+      commandName: "slow",
+    };
+
+    await handleInteraction(interaction as never, context as never);
+
+    expect(command.execute).not.toHaveBeenCalled();
+    expect(incrBy).toHaveBeenCalledWith("command-running:guild:user:slow", -1, 5_000);
+    expect(JSON.stringify(interaction.reply.mock.calls[0])).toContain(
+      "Already Running",
+    );
   });
 });

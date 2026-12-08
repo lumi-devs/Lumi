@@ -2,7 +2,11 @@ import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import type { LoadedModule } from "@lumi/module-runtime";
-import { PermissionFlagsBits, PermissionsBitField } from "discord.js";
+import {
+  PermissionFlagsBits,
+  PermissionsBitField,
+  SlashCommandBuilder,
+} from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import type { BotServices } from "../../src/core/contracts.js";
 import { createDataLifecycleService } from "../../src/core/dataLifecycle.js";
@@ -62,7 +66,7 @@ function baseBotServices(overrides: Record<string, unknown> = {}): BotServices {
     },
     redis: undefined,
     prisma: undefined,
-    helpers: {
+    db: {
       cache: {
         incr: vi.fn(async () => 1),
         takeLock: vi.fn(async () => async () => {}),
@@ -101,7 +105,7 @@ function baseBotServices(overrides: Record<string, unknown> = {}): BotServices {
       unregister: vi.fn(),
     },
     moduleLoader: {
-      isActive: vi.fn(() => true),
+      isEnabled: vi.fn(() => true),
       getModule: vi.fn(),
     },
     moduleManager: {},
@@ -163,6 +167,11 @@ describe("RpcRouteRegistry & createRpcRouter", () => {
       token: "secret",
       getSyncGuildCommands: () => undefined,
       configCache: { delete: async () => {} },
+      configService: {
+        get: async () => undefined,
+        set: async () => undefined,
+        reset: async () => undefined,
+      },
       rpcRegistry,
     });
 
@@ -206,7 +215,7 @@ describe("servicesForModule", () => {
       cacheRoot: { namespace: nsFn },
       capabilities,
       configService: {
-        getAll: vi.fn(async () => ({ modLogChannelId: "ch-1" })),
+        getAll: vi.fn(async () => ({ security: { logChannelId: "ch-1" } })),
       },
       client: {
         channels: {
@@ -251,6 +260,30 @@ describe("servicesForModule", () => {
     expect(services.observability.logger.info).toHaveBeenCalledWith(
       "[my-mod] hello",
       { module: "my-mod" },
+    );
+  });
+
+  it("keeps the case when the modlog channel cannot be read and warns with the guild id", async () => {
+    const services = baseBotServices({
+      configService: {
+        getAll: vi.fn(async () => {
+          throw new Error("config read failed");
+        }),
+      },
+    });
+
+    const modServices = servicesForModule(services, "my-mod");
+    const record = await modServices.modlog!.createCase({
+      guildId: "g1",
+      action: "warn",
+      targetId: "u1",
+      moderatorId: "m1",
+    });
+
+    expect(record?.caseNumber).toBe(1);
+    expect(services.observability.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("modlog"),
+      expect.objectContaining({ guildId: "g1" }),
     );
   });
 });
@@ -314,7 +347,6 @@ describe("ModuleHost lifecycle, async disposers, drain, and onReady", () => {
       },
       path: "/tmp/demo",
       origin: "bundled",
-      guildsDisabled: new Set(),
     };
 
     const clientEmitter = new EventEmitter() as EventEmitter & {
@@ -324,12 +356,13 @@ describe("ModuleHost lifecycle, async disposers, drain, and onReady", () => {
 
     const loader = {
       discover: vi.fn(async () => [mod]),
-      loadAll: vi.fn(async (mods: LoadedModule[]) => mods),
+      loadAll: vi.fn(async (mods: LoadedModule[]) => ({ loaded: mods, failed: [] })),
       loadOne: vi.fn(async (m: LoadedModule) => m),
       unload: vi.fn(async () => [mod]),
       getModule: vi.fn(() => mod),
-      isActive: vi.fn(() => true),
+      isEnabled: vi.fn(() => true),
       listAll: vi.fn(() => [mod]),
+      setAddonValidator: vi.fn(),
     };
 
     const host = new ModuleHost({
@@ -372,7 +405,9 @@ describe("ComponentRegistry & handleInteraction dispatch", () => {
     const registry = new CommandRegistry();
     registry.add({
       module: "tickets",
-      data: { name: "ticket", toJSON: () => ({ name: "ticket" }) as never },
+      data: new SlashCommandBuilder()
+        .setName("ticket")
+        .setDescription("Open a ticket"),
       execute: async () => {
         throw new Error("boom");
       },
@@ -381,7 +416,7 @@ describe("ComponentRegistry & handleInteraction dispatch", () => {
     const services = baseBotServices();
     const errorStore = { record: vi.fn(async () => ({ id: "err-1" })) };
     const moduleLoader = {
-      isActive: vi.fn(() => true),
+      isEnabled: vi.fn(() => true),
       getModule: vi.fn(() => ({
         definition: { onCommandError },
       })),

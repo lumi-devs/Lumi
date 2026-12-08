@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MaxTempDurationSeconds } from "../../modules/role-menus/menu/config.ts";
 import {
   isTempRoleExpired,
-  planForcedRemoval,
+  planReplace,
   planSelection,
   type RoleMenuRules,
   tempRoleExpiry,
@@ -156,18 +156,6 @@ describe("role menu selection", () => {
     });
   });
 
-  it("forces removal for reaction menus while honoring require-one", () => {
-    const removed = planForcedRemoval(rules(), ["a", "b"], "a");
-    expect(removed).toMatchObject({
-      ok: true,
-      removeRoleIds: ["a"],
-      selectedRoleIds: ["b"],
-    });
-
-    const rejected = planForcedRemoval(rules({ requireOne: true }), ["a"], "a");
-    expect(rejected).toMatchObject({ ok: false, code: "require-one" });
-  });
-
   it("computes temporary role expiry", () => {
     const now = new Date("2026-10-30T12:00:00.000Z");
     expect(tempRoleExpiry(now, 90)?.toISOString()).toBe(
@@ -193,5 +181,122 @@ describe("role menu selection", () => {
     expect(isTempRoleExpired(new Date("2026-10-30T12:00:01.000Z"), now)).toBe(
       false,
     );
+  });
+});
+
+describe("role menu select replacement", () => {
+  it("treats the submission as the absolute set of held roles", () => {
+    const result = planReplace({
+      rules: rules(),
+      currentRoleIds: ["a", "b"],
+      requestedRoleIds: ["b", "c"],
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      addRoleIds: ["c"],
+      removeRoleIds: ["a"],
+      selectedRoleIds: ["b", "c"],
+      changed: true,
+    });
+  });
+
+  it("adds a role that is already held instead of toggling it off", () => {
+    const result = planReplace({
+      rules: rules(),
+      currentRoleIds: ["a"],
+      requestedRoleIds: ["a"],
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      addRoleIds: [],
+      removeRoleIds: [],
+      selectedRoleIds: ["a"],
+      changed: false,
+    });
+  });
+
+  it("clears every role when the submitted set is empty", () => {
+    const result = planReplace({
+      rules: rules(),
+      currentRoleIds: ["a", "b"],
+      requestedRoleIds: [],
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      addRoleIds: [],
+      removeRoleIds: ["a", "b"],
+      selectedRoleIds: [],
+      changed: true,
+    });
+  });
+
+  it("rejects an empty selection when one role is required", () => {
+    const result = planReplace({
+      rules: rules({ requireOne: true }),
+      currentRoleIds: ["a"],
+      requestedRoleIds: [],
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      code: "require-one",
+      message: "You must keep at least one role from this menu.",
+    });
+  });
+
+  it("enforces the maximum and single mode", () => {
+    expect(
+      planReplace({
+        rules: rules({ maxSelections: 2 }),
+        currentRoleIds: [],
+        requestedRoleIds: ["a", "b", "c"],
+      }),
+    ).toEqual({
+      ok: false,
+      code: "max-selections",
+      message: "This role menu allows at most 2 selections.",
+    });
+
+    expect(
+      planReplace({
+        rules: rules({ mode: "single" }),
+        currentRoleIds: ["a"],
+        requestedRoleIds: ["b", "c"],
+      }),
+    ).toMatchObject({ ok: false, code: "max-selections" });
+  });
+
+  it("ignores role IDs outside the menu options", () => {
+    const result = planReplace({
+      rules: rules(),
+      currentRoleIds: ["a", "outside"],
+      requestedRoleIds: ["outside"],
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      addRoleIds: [],
+      removeRoleIds: ["a"],
+      selectedRoleIds: [],
+      changed: true,
+    });
+  });
+
+  it("replaces the held role in single mode", () => {
+    const result = planReplace({
+      rules: rules({ mode: "single" }),
+      currentRoleIds: ["a"],
+      requestedRoleIds: ["c"],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      addRoleIds: ["c"],
+      removeRoleIds: ["a"],
+      selectedRoleIds: ["c"],
+    });
   });
 });

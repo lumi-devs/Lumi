@@ -7,7 +7,7 @@ import {
 } from "../../src/core/ConfigService.js";
 
 describe("ConfigService", () => {
-  it("invalidates cache and emits pub/sub on mutate", async () => {
+  it("drops the cached guild on mutate (the cache publishes the invalidation)", async () => {
     const mockPrisma = {
       $transaction: vi
         .fn()
@@ -29,7 +29,6 @@ describe("ConfigService", () => {
     const mockCache = {
       delete: vi.fn().mockResolvedValue(undefined),
       getOrLoad: vi.fn(),
-      get: vi.fn(),
       set: vi.fn(),
     } as unknown as NamespacedCache<GuildSettings>;
 

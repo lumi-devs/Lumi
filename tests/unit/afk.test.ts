@@ -19,39 +19,40 @@ describe("afk cards", () => {
 
     expect(card.flags).toBe(MessageFlags.IsComponentsV2);
     expect(card).not.toHaveProperty("embeds");
-    expect(container.accent_color).toBeUndefined();
+    expect(container.accent_color).toBe(0x3ba55d);
     expect(
       container.components.map((component: any) => component.type),
-    ).toEqual([10, 14, 10]);
-    expect(container.components[0].content).toBe("**💤 AFK Set**");
-    expect(container.components[2].content).toBe("You are now AFK: **Lunch**");
+    ).toEqual([10, 10, 10]);
+    expect(container.components[0].content).toBe("## AFK set");
+    expect(container.components[1].content).toBe(
+      "-# Mentions will show this reason.",
+    );
+    expect(container.components[2].content).toBe("**Reason** — Lunch");
   });
 
   it("renders the updated status card", () => {
     const container = containerOf(buildAfkStatusCard("updated", "Dinner"));
 
-    expect(container.components[0].content).toBe("**✏️ AFK Updated**");
-    expect(container.components[2].content).toBe(
-      "AFK reason updated to: **Dinner**",
-    );
+    expect(container.accent_color).toBe(0x3ba55d);
+    expect(container.components[0].content).toBe("## AFK updated");
+    expect(container.components[2].content).toBe("**Reason** — Dinner");
   });
 
   it("renders the already-afk status card", () => {
     const container = containerOf(buildAfkStatusCard("already", "Lunch"));
 
-    expect(container.components[0].content).toBe("**💤 Already AFK**");
-    expect(container.components[2].content).toBe(
-      "You are already AFK with the reason: **Lunch**",
-    );
+    expect(container.accent_color).toBe(0x5865f2);
+    expect(container.components[0].content).toBe("## Already AFK");
+    expect(container.components[1].content).toBe("**Reason** — Lunch");
   });
 
   it("renders the welcome back card", () => {
     const container = containerOf(buildAfkRemovalCard("1h 2m"));
 
-    expect(container.components[0].content).toBe("**👋 Welcome Back!**");
-    expect(container.components[2].content).toBe(
-      "AFK removed.\nAFK for **1h 2m**.",
-    );
+    expect(container.accent_color).toBe(0x3ba55d);
+    expect(container.components[0].content).toBe("## Welcome back");
+    expect(container.components[1].content).toBe("-# AFK removed.");
+    expect(container.components[2].content).toBe("**Away for** — 1h 2m");
   });
 
   it("renders the who-mentioned card", () => {
@@ -61,11 +62,10 @@ describe("afk cards", () => {
     expect(card.flags).toBe(MessageFlags.IsComponentsV2);
     expect(card.allowedMentions).toEqual({ repliedUser: true });
     expect(card).not.toHaveProperty("embeds");
-    expect(container.accent_color).toBeUndefined();
+    expect(container.accent_color).toBe(0x5865f2);
     expect(container.components[0].content).toBe("## 💤 Alice is AFK");
-    expect(container.components[2].content).toBe(
-      "**Reason:** Lunch\n**AFK for:** 5m",
-    );
+    expect(container.components[1].content).toBe("**Reason** — Lunch");
+    expect(container.components[2].content).toBe("**Away for** — 5m");
   });
 
   it("formats AFK durations", () => {
@@ -111,7 +111,7 @@ describe("afk messageCreate listener", () => {
             mentionReply: options?.mentionReply ?? true,
           })),
         },
-        helpers: {
+        db: {
           utility: {
             afk: {
               listEntries,

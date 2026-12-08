@@ -58,12 +58,23 @@ function context(autocomplete: () => Promise<void>) {
   return {
     client: {},
     registry,
-    moduleLoader: { isActive: () => true },
+    moduleLoader: { isEnabled: () => true },
     services: {
       prisma,
       configService: { get: async () => false },
-      permits: { explainPermit: async () => ({ allowed: false, rows: [] }) },
-      helpers: { cache },
+      permits: {
+        explainPermit: async (request: {
+          managerBypass?: boolean;
+          memberPermissions?: { has(permission: bigint): boolean } | null;
+        }) => ({
+          allowed:
+            request.managerBypass !== false &&
+            request.memberPermissions?.has(0n) === true,
+          rows: [],
+        }),
+        hasWhitelistScope: async () => false,
+      },
+      db: { cache },
     } as never,
     logger: { error: vi.fn() },
     errorStore: { record: vi.fn(async () => ({ id: "trace" })) },

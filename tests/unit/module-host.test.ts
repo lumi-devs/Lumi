@@ -50,7 +50,6 @@ function loadedModule(
     definition: definition(name, options),
     path: `/tmp/${name}`,
     origin: "bundled",
-    guildsDisabled: new Set(),
   };
 }
 
@@ -61,7 +60,10 @@ function fakeLoader(initial: LoadedModule[]) {
 
   return {
     discover: vi.fn(async () => Array.from(modules.values())),
-    loadAll: vi.fn(async (targets: LoadedModule[]) => targets),
+    loadAll: vi.fn(async (targets: LoadedModule[]) => ({
+      loaded: targets,
+      failed: [],
+    })),
     loadOne: vi.fn(async (target: LoadedModule) => target),
     unload: vi.fn(async (name: string) => {
       const module = modules.get(name);
@@ -79,10 +81,8 @@ function fakeLoader(initial: LoadedModule[]) {
       }
     }),
     getModule: vi.fn((name: string) => modules.get(name)),
-    isActive: vi.fn((guildId: string, name: string) => {
-      const module = modules.get(name);
-      return Boolean(module && !module.guildsDisabled.has(guildId));
-    }),
+    isEnabled: vi.fn((_guildId: string, name: string) => modules.has(name)),
+    setAddonValidator: vi.fn(),
     listAll: vi.fn(() => Array.from(modules.values())),
   };
 }
@@ -94,6 +94,7 @@ function setup(initial: LoadedModule[]) {
     on: vi.fn(),
     once: vi.fn(),
     off: vi.fn(),
+    isReady: () => true,
   };
   const syncCommands = vi.fn(async () => {});
   const logger = {
@@ -184,8 +185,8 @@ describe("ModuleHost", () => {
     const demo = loadedModule("demo", { listeners: ["messageCreate"] });
     const handler = vi.fn(async () => {});
     demo.definition.listeners[0].handler = handler;
-    demo.guildsDisabled.add("guild");
     const { host, client, loader } = setup([demo]);
+    loader.isEnabled.mockReturnValue(false);
     await host.load([demo]);
 
     const listener = client.on.mock.calls.find(
@@ -193,7 +194,7 @@ describe("ModuleHost", () => {
     )?.[1] as (message: { guildId: string }) => void;
     listener({ guildId: "guild" });
 
-    expect(loader.isActive).toHaveBeenCalledWith("guild", "demo");
+    expect(loader.isEnabled).toHaveBeenCalledWith("guild", "demo");
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -218,7 +219,7 @@ describe("ModuleHost", () => {
     let handler: ((keys: string[]) => void) | undefined;
     const unsubscribe = vi.fn();
     const invalidation = {
-      subscribe: vi.fn((_ns: string, cb: (keys: string[]) => void) => {
+      subscribe: vi.fn((cb: (keys: string[]) => void) => {
         handler = cb;
         return unsubscribe;
       }),
@@ -233,11 +234,13 @@ describe("ModuleHost", () => {
       invalidation,
     });
 
-    expect(invalidation.subscribe).toHaveBeenCalledWith(
-      "modules",
-      expect.any(Function),
-    );
-    handler?.(["guild-1:demo:0", "guild-2:demo:1", "guild-only"]);
+    expect(invalidation.subscribe).toHaveBeenCalledWith(expect.any(Function));
+    handler?.([
+      "modules:guild-1:demo:0",
+      "modules:guild-2:demo:1",
+      "modules:guild-only",
+      "other:guild-3:demo:1",
+    ]);
 
     expect(loader.setEnabled).toHaveBeenCalledWith("demo", "guild-1", false);
     expect(loader.setEnabled).toHaveBeenCalledWith("demo", "guild-2", true);

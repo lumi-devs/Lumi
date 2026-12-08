@@ -154,7 +154,7 @@ const makeFixture = (guildId: string, userId: string) => {
         cache: new Map([[guildId, guild]]),
       },
     },
-    helpers: {
+    db: {
       cache,
       utility: {
         tempvc: {
@@ -335,7 +335,7 @@ describe("tempvc creation race handling", () => {
     expect(fixture.disconnect).toHaveBeenCalledTimes(1);
     expect(fixture.send).toHaveBeenCalledTimes(1);
     const card = JSON.stringify(fixture.send.mock.calls[0]![0]);
-    expect(card).toContain("Slow Down");
+    expect(card).toContain("Slow down");
     expect(card).toContain("Try again in 3s.");
   });
 

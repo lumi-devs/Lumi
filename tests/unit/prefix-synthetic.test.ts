@@ -57,7 +57,7 @@ describe("prefix synthetic interaction", () => {
       registry: {
         get: (name: string) => (name === "quote" ? command : undefined),
       },
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},
@@ -104,7 +104,7 @@ describe("prefix synthetic interaction", () => {
       registry: {
         get: (name: string) => (name === "test" ? command : undefined),
       },
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},
@@ -146,7 +146,7 @@ describe("prefix synthetic interaction", () => {
       registry: {
         get: (name: string) => (name === "test" ? command : undefined),
       },
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},
@@ -179,7 +179,7 @@ describe("prefix synthetic interaction", () => {
       registry: {
         get: (name: string) => (name === "play" ? command : undefined),
       },
-      moduleLoader: { isActive: () => true },
+      moduleLoader: { isEnabled: () => true },
       services: {
         configService: { get: async () => "," },
         permits: {},

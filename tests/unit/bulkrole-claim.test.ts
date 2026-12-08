@@ -14,7 +14,7 @@ describe("bulk role worker claim", () => {
     const claim = vi.fn(async () => ({ count: 0 }));
     const getGuild = vi.fn();
     const services = {
-      helpers: { roles: { bulkRole: { claim } } },
+      db: { roles: { bulkRole: { claim } } },
       client: { guilds: { cache: { get: getGuild } } },
     } as unknown as ModuleServices;
 

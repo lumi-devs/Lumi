@@ -22,7 +22,7 @@ describe("commandPayloadForGuild", () => {
     registry.add(command("afk", "afk"));
     registry.add(command("rank", "leveling"));
     const loader = {
-      isActive: (guildId: string, name: string) =>
+      isEnabled: (guildId: string, name: string) =>
         guildId !== "guild" || name !== "afk",
     };
 
@@ -40,7 +40,7 @@ describe("commandPayloadForGuild", () => {
       prefixOnly: true,
     });
     registry.add(command("bulkrole", "bulkrole"));
-    const loader = { isActive: () => true };
+    const loader = { isEnabled: () => true };
 
     expect(
       commandPayloadForGuild(registry, loader, "guild").map(
@@ -54,7 +54,7 @@ describe("commandPayloadForGuild", () => {
     const registry = new CommandRegistry();
     registry.add(command("ping", null));
     registry.add(command("afk", "afk"));
-    const loader = { isActive: () => true };
+    const loader = { isEnabled: () => true };
 
     expect(
       commandPayloadForGuild(registry, loader, "guild").map(

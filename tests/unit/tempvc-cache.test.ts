@@ -13,7 +13,7 @@ import {
   createCacheFacade,
   createTieredRecordCache,
 } from "../../packages/db/src/cache.ts";
-import { createUtilityHelpers } from "../../packages/db/src/helpers/utility.ts";
+import { createUtilityHelpers } from "../../packages/db/src/community/utility.ts";
 
 function makeRedisMock(store = new Map<string, string>()) {
   return {
@@ -189,7 +189,7 @@ function makeModuleServices(options: {
     moduleConfig: { read: moduleConfigRead },
     config: { set: vi.fn(async () => undefined) },
     client: { guilds: { cache: guildsCache } },
-    helpers: { utility, cache },
+    db: { utility, cache },
     observability: { logger: { warn: vi.fn(), error: vi.fn() } },
   };
 
@@ -657,7 +657,7 @@ describe("handleTempVcInteraction & configPanelCard", () => {
     );
     expect(lockIx.update).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(lockIx.update.mock.calls[0]?.[0])).toContain(
-      "🔒 Channel locked.",
+      "Channel locked.",
     );
 
     const hideIx = makeComponentInteraction(
@@ -672,7 +672,7 @@ describe("handleTempVcInteraction & configPanelCard", () => {
     );
     expect(hideIx.update).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(hideIx.update.mock.calls[0]?.[0])).toContain(
-      "🙈 Channel hidden.",
+      "Channel hidden.",
     );
 
     const renameIx = makeComponentInteraction(
@@ -721,7 +721,7 @@ describe("handleTempVcInteraction & configPanelCard", () => {
     expect(ctx.channel.setBitrate).toHaveBeenCalledWith(64000);
     expect(bitratePickIx.update).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(bitratePickIx.update.mock.calls[0]?.[0])).toContain(
-      "🎚️ Bitrate set to 64 kbps.",
+      "Bitrate set to 64 kbps.",
     );
 
     const badBitrateIx = makeComponentInteraction(
@@ -735,7 +735,7 @@ describe("handleTempVcInteraction & configPanelCard", () => {
     );
     expect(badBitrateIx.reply).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(badBitrateIx.reply.mock.calls[0]?.[0])).toContain(
-      "Invalid Bitrate",
+      "Invalid bitrate",
     );
   });
 
@@ -754,9 +754,9 @@ describe("handleTempVcInteraction & configPanelCard", () => {
     expect(lockIx.update).not.toHaveBeenCalled();
     expect(lockIx.reply).toHaveBeenCalledTimes(1);
     const lockReply = JSON.stringify(lockIx.reply.mock.calls[0]?.[0]);
-    expect(lockReply).toContain("Action Failed");
+    expect(lockReply).toContain("Action failed");
     expect(lockReply).toContain("Could not lock the channel.");
-    expect(lockReply).not.toContain("🔒 Channel locked.");
+    expect(lockReply).not.toContain("Channel locked.");
 
     ctx.channel.setBitrate.mockRejectedValueOnce(new Error("Rate limited"));
     const bitrateIx = makeComponentInteraction(
@@ -769,13 +769,13 @@ describe("handleTempVcInteraction & configPanelCard", () => {
     expect(bitrateIx.update).not.toHaveBeenCalled();
     expect(bitrateIx.reply).toHaveBeenCalledTimes(1);
     const bitrateReply = JSON.stringify(bitrateIx.reply.mock.calls[0]?.[0]);
-    expect(bitrateReply).toContain("Action Failed");
+    expect(bitrateReply).toContain("Action failed");
     expect(bitrateReply).toContain("Could not update the channel bitrate.");
   });
 
   it("renders createCooldownMs in configPanelCard", () => {
     const config = TempVcConfigSchema.parse({ createCooldownMs: 15_000 });
     const card = configPanelCard(config);
-    expect(JSON.stringify(card)).toContain("**Create Cooldown** 15s");
+    expect(JSON.stringify(card)).toContain("**Create cooldown** — 15s");
   });
 });

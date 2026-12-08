@@ -82,6 +82,7 @@ function services(
     permits: {
       explainPermit: async () => ({ allowed: options.permitAllowed ?? true }),
     },
+    config: { get: async () => false },
   };
 }
 

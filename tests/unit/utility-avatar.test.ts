@@ -50,13 +50,18 @@ describe("avatar command", () => {
     const container = containerOf(card);
 
     expect(card.flags).toBe(MessageFlags.IsComponentsV2);
-    expect(container.components[0].content).toBe("## ReBiz's Avatar");
-    expect(container.components[2].type).toBe(12);
-    expect(container.components[2].items[0].media.url).toBe(
+    expect(container.components[0].content).toBe("## ReBiz's avatar");
+    const gallery = container.components.find(
+      (component: any) => component.type === 12,
+    );
+    expect(gallery.items[0].media.url).toBe(
       "https://cdn.discordapp.com/avatars/1/avatar-hash.png?size=4096",
     );
-    expect(container.components[3].components[0]).toMatchObject({
-      label: "Avatar Link",
+    const actionRow = container.components.find(
+      (component: any) => component.type === 1,
+    );
+    expect(actionRow.components[0]).toMatchObject({
+      label: "Avatar link",
       style: 5,
     });
   });
@@ -77,9 +82,12 @@ describe("avatar command", () => {
     expect(
       container.components.some((component: any) => component.type === 12),
     ).toBe(false);
-    expect(container.components[2].components[0]).toMatchObject({
+    const actionRow = container.components.find(
+      (component: any) => component.type === 1,
+    );
+    expect(actionRow.components[0]).toMatchObject({
       custom_id: "utility:avatar:view:2",
-      label: "View Avatar",
+      label: "View avatar",
       style: 1,
     });
   });
@@ -111,9 +119,14 @@ describe("avatar command", () => {
     expect(card.flags).toBe(
       MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
     );
-    expect(container.components[2].type).toBe(12);
-    expect(container.components[3].components[0]).toMatchObject({
-      label: "Avatar Link",
+    expect(
+      container.components.some((component: any) => component.type === 12),
+    ).toBe(true);
+    const actionRow = container.components.find(
+      (component: any) => component.type === 1,
+    );
+    expect(actionRow.components[0]).toMatchObject({
+      label: "Avatar link",
       style: 5,
     });
   });

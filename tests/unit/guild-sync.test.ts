@@ -32,14 +32,15 @@ describe("createGuildSync", () => {
     expect(seedBuiltinPermits).toHaveBeenCalledWith("guild");
   });
 
-  it("applies stored module state and defaults missing modules to enabled", async () => {
-    const setEnabled = vi.fn(async () => {});
+  it("inserts explicit enabled rows and applies stored disabled rows", async () => {
+    const createMany = vi.fn(async () => ({ count: 2 }));
+    const applyGuildEnablement = vi.fn();
     const sync = createGuildSync({
       prisma: {
         guildModule: {
           findMany: async () => [{ module: "disabled", enabled: false }],
+          createMany,
         },
-        guild: { findUnique: async () => ({ settings: {} }) },
       } as never,
       permits: {} as never,
       moduleLoader: {
@@ -47,19 +48,25 @@ describe("createGuildSync", () => {
           { manifest: { name: "disabled" } },
           { manifest: { name: "missing" } },
         ],
-        setEnabled,
+        applyGuildEnablement,
       } as never,
       logger: { warn: vi.fn() } as never,
     });
 
     await sync.syncModules("guild");
 
-    expect(setEnabled).toHaveBeenCalledWith("disabled", "guild", false);
-    expect(setEnabled).toHaveBeenCalledWith("missing", "guild", true);
+    expect(createMany).toHaveBeenCalledWith({
+      data: [
+        { guildId: "guild", module: "disabled", enabled: true },
+        { guildId: "guild", module: "missing", enabled: true },
+      ],
+      skipDuplicates: true,
+    });
+    expect(applyGuildEnablement).toHaveBeenCalledWith("guild", ["disabled"]);
   });
 
-  it("determines module enabled state from GuildModule rows", async () => {
-    const setEnabled = vi.fn(async () => {});
+  it("keeps an existing disabled row ahead of a new enabled row", async () => {
+    const applyGuildEnablement = vi.fn();
     const sync = createGuildSync({
       prisma: {
         guildModule: {
@@ -67,6 +74,7 @@ describe("createGuildSync", () => {
             { module: "disabledFeature", enabled: false },
             { module: "enabledFeature", enabled: true },
           ],
+          createMany: vi.fn(async () => ({ count: 0 })),
         },
       } as never,
       permits: {} as never,
@@ -76,16 +84,16 @@ describe("createGuildSync", () => {
           { manifest: { name: "enabledFeature" } },
           { manifest: { name: "defaultFeature" } },
         ],
-        setEnabled,
+        applyGuildEnablement,
       } as never,
       logger: { warn: vi.fn() } as never,
     });
 
     await sync.syncModules("guild");
 
-    expect(setEnabled).toHaveBeenCalledWith("disabledFeature", "guild", false);
-    expect(setEnabled).toHaveBeenCalledWith("enabledFeature", "guild", true);
-    expect(setEnabled).toHaveBeenCalledWith("defaultFeature", "guild", true);
+    expect(applyGuildEnablement).toHaveBeenCalledWith("guild", [
+      "disabledFeature",
+    ]);
   });
 
   it("marks guild as left by updating leftAt timestamp", async () => {
@@ -104,53 +112,5 @@ describe("createGuildSync", () => {
       where: { id: "guild-123" },
       data: { leftAt: expect.any(Date) },
     });
-  });
-
-  it("batches module warming across all guilds into one query", async () => {
-    const findMany = vi.fn(async () => [
-      { guildId: "g1", module: "afk" },
-      { guildId: "g2", module: "welcome" },
-    ]);
-    const setEnabled = vi.fn(async () => {});
-    const sync = createGuildSync({
-      prisma: { guildModule: { findMany } } as never,
-      permits: {} as never,
-      moduleLoader: {
-        listAll: () => [
-          { manifest: { name: "afk" } },
-          { manifest: { name: "welcome" } },
-        ],
-        setEnabled,
-      } as never,
-      logger: { warn: vi.fn() } as never,
-    });
-
-    await sync.syncAllModules(["g1", "g2", "g3"]);
-
-    expect(findMany).toHaveBeenCalledTimes(1);
-    expect(findMany).toHaveBeenCalledWith({
-      where: { guildId: { in: ["g1", "g2", "g3"] }, enabled: false },
-      select: { guildId: true, module: true },
-    });
-    expect(setEnabled).toHaveBeenCalledWith("afk", "g1", false);
-    expect(setEnabled).toHaveBeenCalledWith("welcome", "g1", true);
-    expect(setEnabled).toHaveBeenCalledWith("afk", "g2", true);
-    expect(setEnabled).toHaveBeenCalledWith("welcome", "g2", false);
-    expect(setEnabled).toHaveBeenCalledWith("afk", "g3", true);
-    expect(setEnabled).toHaveBeenCalledWith("welcome", "g3", true);
-  });
-
-  it("skips DB query in syncAllModules when guildIds is empty", async () => {
-    const findMany = vi.fn(async () => []);
-    const sync = createGuildSync({
-      prisma: { guildModule: { findMany } } as never,
-      permits: {} as never,
-      moduleLoader: { listAll: () => [], setEnabled: vi.fn() } as never,
-      logger: { warn: vi.fn() } as never,
-    });
-
-    await sync.syncAllModules([]);
-
-    expect(findMany).not.toHaveBeenCalled();
   });
 });

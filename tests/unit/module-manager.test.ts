@@ -48,11 +48,11 @@ describe("ModuleManager", () => {
     await manager.disable("guild-1", "afk");
     await manager.enable("guild-1", "afk");
 
-    expect(invalidation.invalidate).toHaveBeenNthCalledWith(1, "modules", [
-      "guild-1:afk:0",
+    expect(invalidation.invalidate).toHaveBeenNthCalledWith(1, [
+      "modules:guild-1:afk:0",
     ]);
-    expect(invalidation.invalidate).toHaveBeenNthCalledWith(2, "modules", [
-      "guild-1:afk:1",
+    expect(invalidation.invalidate).toHaveBeenNthCalledWith(2, [
+      "modules:guild-1:afk:1",
     ]);
   });
 });

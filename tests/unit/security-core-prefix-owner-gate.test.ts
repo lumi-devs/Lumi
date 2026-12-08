@@ -63,7 +63,7 @@ async function run(
   await handlePrefixMessage(source as never, {
     client: source.client as never,
     registry,
-    moduleLoader: { isActive: () => true },
+    moduleLoader: { isEnabled: () => true },
     services: {
       configService: { get: async () => "," },
       permits: {},

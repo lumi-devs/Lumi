@@ -4,154 +4,166 @@ import {
   hasAdminAccess,
   hasPermitAccess,
   roleIdsFrom,
-} from "../../src/core/access.ts";
+} from "../../packages/permits/src/access.ts";
 
-function permits(allowed: boolean) {
+function deps(allowed: boolean, enforcePermits = false) {
+  const explainPermit = vi.fn(async () => ({ allowed, rows: [] }));
   return {
-    explainPermit: vi.fn(async () => ({ allowed, rows: [] })),
-  } as any;
+    explainPermit,
+    deps: {
+      permits: { explainPermit, hasWhitelistScope: vi.fn(async () => false) },
+      config: { get: vi.fn(async () => enforcePermits) },
+    } as never,
+  };
 }
 
+const manageGuild = {
+  has: (permission: bigint) => permission === PermissionFlagsBits.ManageGuild,
+};
+const administrator = {
+  has: (permission: bigint) => permission === PermissionFlagsBits.Administrator,
+};
+const noPermissions = { has: () => false };
+
 describe("hasAdminAccess", () => {
-  it("allows a member with Manage Server", async () => {
-    const repo = permits(false);
+  it("allows a manager when permit enforcement is off", async () => {
+    const { deps: services, explainPermit } = deps(true);
 
     await expect(
-      hasAdminAccess({
-        guildId: "guild",
-        userId: "user",
-        roleIds: [],
-        memberPermissions: {
-          has: (permission) => permission === PermissionFlagsBits.ManageGuild,
-        },
-        permits: repo,
-      }),
+      hasAdminAccess(
+        services,
+        { guildId: "guild", userId: "user", roleIds: [] },
+        { memberPermissions: manageGuild },
+      ),
     ).resolves.toBe(true);
-    expect(repo.explainPermit).not.toHaveBeenCalled();
+    expect(explainPermit).toHaveBeenCalledWith(
+      expect.objectContaining({ managerBypass: true }),
+    );
   });
 
   it("requires a permit when enforcement is enabled", async () => {
-    const repo = permits(false);
+    const { deps: services, explainPermit } = deps(false, true);
 
     await expect(
-      hasAdminAccess({
-        guildId: "guild",
-        userId: "user",
-        roleIds: [],
-        enforcePermits: true,
-        memberPermissions: {
-          has: (permission) => permission === PermissionFlagsBits.ManageGuild,
-        },
-        permits: repo,
-      }),
+      hasAdminAccess(
+        services,
+        { guildId: "guild", userId: "user", roleIds: [] },
+        { memberPermissions: manageGuild },
+      ),
     ).resolves.toBe(false);
-    expect(repo.explainPermit).toHaveBeenCalledWith(
-      expect.objectContaining({ managerBypass: false }),
-      undefined,
+    expect(explainPermit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        managerBypass: false,
+        memberPermissions: manageGuild,
+        permitNode: "admin.*",
+      }),
     );
   });
 
   it("allows a member with an admin permit", async () => {
-    const repo = permits(true);
+    const { deps: services } = deps(true);
 
     await expect(
-      hasAdminAccess({
-        guildId: "guild",
-        userId: "user",
-        roleIds: ["role"],
-        guildOwnerId: "owner",
-        memberPermissions: { has: () => false },
-        client: { tag: "client" },
-        permits: repo,
-      }),
-    ).resolves.toBe(true);
-    expect(repo.explainPermit).toHaveBeenCalledWith(
-      {
-        guildId: "guild",
-        userId: "user",
-        roleIds: ["role"],
-        guildOwnerId: "owner",
-        permitNode: "admin.*",
-        memberPermissions: expect.objectContaining({
-          has: expect.any(Function),
-        }),
-      },
-      { tag: "client" },
-    );
-  });
-
-  it("denies a member without an admin permit", async () => {
-    const repo = permits(false);
-    await expect(
-      hasAdminAccess({
-        guildId: "guild",
-        userId: "user",
-        roleIds: [],
-        memberPermissions: { has: () => false },
-        permits: repo,
-      }),
-    ).resolves.toBe(false);
-  });
-});
-
-describe("hasPermitAccess", () => {
-  it("evaluates the requested permit node with channel context", async () => {
-    const repo = permits(true);
-
-    await expect(
-      hasPermitAccess(
+      hasAdminAccess(
+        services,
         {
           guildId: "guild",
           userId: "user",
           roleIds: ["role"],
-          channelId: "channel",
-          client: { tag: "client" },
-          permits: repo,
+          guildOwnerId: "owner",
         },
-        "mod.ban",
+        { memberPermissions: noPermissions },
       ),
     ).resolves.toBe(true);
-    expect(repo.explainPermit).toHaveBeenCalledWith(
-      {
-        guildId: "guild",
-        userId: "user",
-        roleIds: ["role"],
-        channelId: "channel",
-        guildOwnerId: undefined,
-        permitNode: "mod.ban",
-      },
-      { tag: "client" },
-    );
   });
+});
 
-  it("returns false when the permit is denied", async () => {
-    const repo = permits(false);
+describe("hasPermitAccess", () => {
+  it("passes the @everyone role out of the chain", async () => {
+    const { deps: services, explainPermit } = deps(true);
 
     await expect(
       hasPermitAccess(
-        { guildId: "guild", userId: "user", roleIds: [], permits: repo },
+        services,
+        {
+          guildId: "guild",
+          userId: "user",
+          roleIds: ["guild", "role"],
+          channelId: "channel",
+        },
         "mod.ban",
+        { memberPermissions: administrator },
+      ),
+    ).resolves.toBe(true);
+    expect(explainPermit).toHaveBeenCalledWith({
+      guildId: "guild",
+      userId: "user",
+      roleIds: ["role"],
+      channelId: "channel",
+      guildOwnerId: null,
+      permitNode: "mod.ban",
+      managerBypass: true,
+      memberPermissions: administrator,
+    });
+  });
+
+  it("denies outside a guild", async () => {
+    const { deps: services } = deps(true);
+    await expect(
+      hasPermitAccess(
+        services,
+        { guildId: null, userId: "user" },
+        "mod.ban",
+        { memberPermissions: administrator },
       ),
     ).resolves.toBe(false);
   });
 
-  it("disables the manager bypass when permits are enforced", async () => {
-    const repo = permits(false);
-    await hasPermitAccess(
-      {
-        guildId: "guild",
-        userId: "manager",
-        roleIds: [],
-        enforcePermits: true,
-        permits: repo,
+  it("falls back to a security whitelist scope", async () => {
+    const hasWhitelistScope = vi.fn(async () => true);
+    const services = {
+      permits: {
+        explainPermit: vi.fn(async () => ({ allowed: false, rows: [] })),
+        hasWhitelistScope,
       },
-      "mod.ban",
-    );
+      config: { get: vi.fn(async () => true) },
+    } as never;
 
-    expect(repo.explainPermit).toHaveBeenCalledWith(
-      expect.objectContaining({ managerBypass: false }),
-      undefined,
+    await expect(
+      hasPermitAccess(
+        services,
+        { guildId: "guild", userId: "user" },
+        "security.antinuke.bypass",
+        { memberPermissions: noPermissions },
+      ),
+    ).resolves.toBe(true);
+    expect(hasWhitelistScope).toHaveBeenCalledWith(
+      expect.objectContaining({ guildId: "guild", userId: "user" }),
+      "security.antinuke",
     );
+  });
+
+  it("denies and warns when the evaluator throws", async () => {
+    const warn = vi.fn();
+    const services = {
+      permits: {
+        explainPermit: vi.fn(async () => {
+          throw new Error("boom");
+        }),
+      },
+      config: { get: vi.fn(async () => false) },
+      observability: { logger: { warn } },
+    } as never;
+
+    await expect(
+      hasPermitAccess(
+        services,
+        { guildId: "guild", userId: "user" },
+        "unknown.node",
+        { memberPermissions: noPermissions },
+      ),
+    ).resolves.toBe(false);
+    expect(warn).toHaveBeenCalled();
   });
 });
 

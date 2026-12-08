@@ -3,6 +3,7 @@ import {
   createScopedDataStore,
   type UnderlyingDataHelper,
 } from "../../packages/module-kit/src/data.js";
+import { createMockModuleServices } from "../../packages/module-kit/src/testing.js";
 
 describe("ScopedDataStore", () => {
   function createMockHelper(): {
@@ -12,15 +13,15 @@ describe("ScopedDataStore", () => {
     const store = new Map<string, unknown>();
     const helper: UnderlyingDataHelper = {
       get: vi.fn(async (guildId, moduleName, targetId, key) => {
-        const fullKey = `${guildId}:${moduleName}:${targetId}:${key}`;
+        const fullKey = `${guildId ?? ""}:${moduleName}:${targetId}:${key}`;
         return (store.get(fullKey) as any) ?? null;
       }),
       set: vi.fn(async (guildId, moduleName, targetId, key, value) => {
-        const fullKey = `${guildId}:${moduleName}:${targetId}:${key}`;
+        const fullKey = `${guildId ?? ""}:${moduleName}:${targetId}:${key}`;
         store.set(fullKey, value);
       }),
       delete: vi.fn(async (guildId, moduleName, targetId, key) => {
-        const fullKey = `${guildId}:${moduleName}:${targetId}:${key}`;
+        const fullKey = `${guildId ?? ""}:${moduleName}:${targetId}:${key}`;
         const existed = store.has(fullKey);
         store.delete(fullKey);
         return existed ? 1 : 0;
@@ -31,7 +32,7 @@ describe("ScopedDataStore", () => {
 
   it("partitions keys across guild, user, member, and global scopes", async () => {
     const { helper } = createMockHelper();
-    const data = createScopedDataStore(helper, "economy");
+    const data = createScopedDataStore(helper, "economy", createMockModuleServices());
 
     await data.guild("g1").set("taxRate", 0.05);
     await data.user("u1").set("balance", 100);
@@ -52,7 +53,7 @@ describe("ScopedDataStore", () => {
       undefined,
     );
     expect(helper.set).toHaveBeenCalledWith(
-      "global",
+      null,
       "economy",
       "user:u1",
       "balance",
@@ -68,7 +69,7 @@ describe("ScopedDataStore", () => {
       undefined,
     );
     expect(helper.set).toHaveBeenCalledWith(
-      "global",
+      null,
       "economy",
       "global",
       "maintenance",
@@ -77,9 +78,29 @@ describe("ScopedDataStore", () => {
     );
   });
 
+  it("round-trips user() and global() writes and isolates guild() writes", async () => {
+    const { helper } = createMockHelper();
+    const data = createScopedDataStore(
+      helper,
+      "audio",
+      createMockModuleServices(),
+    );
+
+    await data.user("u1").set("session", { id: 1 });
+    await data.global().set("session", { id: 2 });
+    await data.guild("g1").set("session", { id: 3 });
+    await data.guild("g2").set("session", { id: 4 });
+
+    expect(await data.user("u1").get("session")).toEqual({ id: 1 });
+    expect(await data.user("u2").get("session")).toBeNull();
+    expect(await data.global().get("session")).toEqual({ id: 2 });
+    expect(await data.guild("g1").get("session")).toEqual({ id: 3 });
+    expect(await data.guild("g2").get("session")).toEqual({ id: 4 });
+  });
+
   it("returns default values when key is missing", async () => {
     const { helper } = createMockHelper();
-    const data = createScopedDataStore(helper, "trivia");
+    const data = createScopedDataStore(helper, "trivia", createMockModuleServices());
 
     const missingWithoutDefault = await data.guild("g1").get("streak");
     expect(missingWithoutDefault).toBeNull();
@@ -93,7 +114,7 @@ describe("ScopedDataStore", () => {
 
   it("handles delete properly and returns boolean", async () => {
     const { helper } = createMockHelper();
-    const data = createScopedDataStore(helper, "moderation");
+    const data = createScopedDataStore(helper, "moderation", createMockModuleServices());
 
     await data.guild("g1").set("rule", "no spam");
     const deleted = await data.guild("g1").delete("rule");

@@ -1,6 +1,6 @@
 import type { ModuleServices } from "@lumi/module-kit";
+import { invalidRegexPatterns } from "@lumi/module-kit";
 import { describe, expect, it, vi } from "vitest";
-import { invalidRegexPatterns } from "../../modules/shared/regex.js";
 import { warnInvalidRegexPatterns } from "../../modules/shared/regex-warnings.js";
 
 describe("stored regex validation", () => {

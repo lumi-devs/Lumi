@@ -21,7 +21,7 @@ describe("CommandRegistry", () => {
   it("registers commands and their aliases", () => {
     const registry = new CommandRegistry();
 
-    expect(registry.add(command("ping", ["p"]))).toBe(true);
+    registry.add(command("ping", ["p"]));
     expect(registry.get("ping")?.data.name).toBe("ping");
     expect(registry.get("PING")?.data.name).toBe("ping");
     expect(registry.get("p")?.data.name).toBe("ping");
@@ -32,19 +32,30 @@ describe("CommandRegistry", () => {
   it("normalizes command names when registering", () => {
     const registry = new CommandRegistry();
 
-    expect(registry.add(command("Ping"))).toBe(true);
+    registry.add(command("Ping"));
     expect(registry.get("ping")?.data.name).toBe("Ping");
     expect(registry.get("PING")?.data.name).toBe("Ping");
-    expect(registry.add(command("ping"))).toBe(false);
     expect(registry.size).toBe(1);
   });
 
-  it("ignores duplicate command names", () => {
+  it("throws when two modules claim the same top-level command name", () => {
     const registry = new CommandRegistry();
+    registry.add(command("work", [], "economy"));
 
-    registry.add(command("ping", [], "first"));
-    expect(registry.add(command("ping", [], "second"))).toBe(false);
-    expect(registry.get("ping")?.module).toBe("first");
+    expect(() => registry.add(command("work", [], "economy-games"))).toThrow(
+      /\/work.*module "economy".*module "economy-games"/,
+    );
+    expect(registry.get("work")?.module).toBe("economy");
+    expect(registry.size).toBe(1);
+  });
+
+  it("throws when a module command collides with a builtin command", () => {
+    const registry = new CommandRegistry();
+    registry.add(command("ping", [], null));
+
+    expect(() => registry.add(command("ping", [], "utility"))).toThrow(
+      /the bot core.*module "utility"/,
+    );
   });
 
   it("skips aliases that collide with commands or other aliases", () => {

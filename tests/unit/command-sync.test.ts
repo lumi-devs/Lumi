@@ -22,7 +22,7 @@ describe("CommandSync", () => {
     } as any;
 
     const registry = new CommandRegistry();
-    const loader = { isActive: () => true };
+    const loader = { isEnabled: () => true };
     const logger = {
       info: vi.fn(),
       error: vi.fn(),

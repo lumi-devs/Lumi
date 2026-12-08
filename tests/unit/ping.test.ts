@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createPingCommand,
   handlePingButton,
@@ -76,7 +76,7 @@ describe("ping panel", () => {
     expect(container.accent_color ?? null).toBeNull();
     expect(
       container.components.map((component: any) => component.type),
-    ).toEqual([10, 14, 10, 14, 10, 14, 10, 14, 1]);
+    ).toEqual([10, 10, 10, 10, 14, 1]);
     for (const separator of container.components.filter(
       (component: any) => component.type === 14,
     )) {
@@ -115,8 +115,8 @@ describe("ping panel", () => {
 
     const buttons = buttonsOf(cards[0]);
     expect(buttons.map((button: any) => button.custom_id)).toEqual([
-      "ping:p:-1:u1",
-      "ping:p:1:u1",
+      expect.stringMatching(/^ping:p:-1:\d+$/),
+      expect.stringMatching(/^ping:p:1:\d+$/),
     ]);
     expect(buttons[0]).toMatchObject({
       style: 2,
@@ -144,7 +144,7 @@ describe("ping panel", () => {
     expect(buttonsOf(cards[0]!)[1]!.disabled).toBe(false);
 
     const forward = await handlePingButton(
-      { ...interaction, customId: "ping:p:1:u2" } as any,
+      { ...interaction, customId: "ping:p:1:7" } as any,
       services as any,
     );
     expect(forward).toBe(true);
@@ -155,7 +155,7 @@ describe("ping panel", () => {
     expect(buttonsOf(cards[1]!)[1]!.disabled).toBe(true);
 
     const back = await handlePingButton(
-      { ...interaction, customId: "ping:p:-1:u2" } as any,
+      { ...interaction, customId: "ping:p:0:7" } as any,
       services as any,
     );
     expect(back).toBe(true);
@@ -163,21 +163,33 @@ describe("ping panel", () => {
     expect(shardHeaders(cards[2]!)[0]).toBe("__🟢 **Shard [0]:** __");
   });
 
-  it("blocks other users from paginating", async () => {
-    const { interaction, cards } = makeInteraction("owner");
-    await createPingCommand(makeServices() as any).execute(interaction as any);
+  it("never queries the database when paginating", async () => {
+    const services = makeServices({
+      shardPings: Array.from({ length: 15 }, (_, id) => 40 + id),
+    });
+    const query = vi.fn(async () => []);
+    const paginating = { ...services, prisma: { $queryRaw: query } };
+    const { interaction, cards } = makeInteraction("u3");
+    await createPingCommand(services as any).execute(interaction as any);
 
-    const denied = await handlePingButton(
-      {
-        ...interaction,
-        user: { id: "intruder" },
-        customId: "ping:p:1:owner",
-      } as any,
+    await handlePingButton(
+      { ...interaction, customId: "ping:p:1:12" } as any,
+      paginating as any,
+    );
+
+    expect(query).not.toHaveBeenCalled();
+    expect(displaysOf(cards[1]!).at(-1)).toContain("Database:** `12ms`");
+  });
+
+  it("ignores unrelated button custom IDs", async () => {
+    const { interaction, cards } = makeInteraction("u4");
+
+    const handled = await handlePingButton(
+      { ...interaction, customId: "lumi:home" } as any,
       makeServices() as any,
     );
 
-    expect(denied).toBe(true);
-    expect(cards).toHaveLength(2);
-    expect(JSON.stringify(cards[1])).toContain("belongs to another user");
+    expect(handled).toBe(false);
+    expect(cards).toHaveLength(0);
   });
 });

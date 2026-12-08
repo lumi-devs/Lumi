@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
-import { AudioManager } from "@lumi/audio";
 import { describe, expect, it } from "vitest";
+import { AudioManager } from "../../modules/community/audio/lib/manager.js";
 import { createAudioRpcRoutes } from "../../modules/community/audio/rpc.ts";
 import { createRpcRouter, RpcRouteRegistry } from "../../src/core/rpcRouter.ts";
 
@@ -39,6 +39,11 @@ function buildAudioRouter(audioManager: AudioManager, token?: string) {
     token,
     getSyncGuildCommands: () => undefined,
     configCache: { delete: async () => {} },
+    configService: {
+      get: async () => undefined,
+      set: async () => {},
+      reset: async () => {},
+    },
     rpcRegistry,
   });
 }

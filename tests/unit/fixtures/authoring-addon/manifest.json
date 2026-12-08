@@ -1,0 +1,23 @@
+{
+  "apiVersion": 2,
+  "name": "authoring-addon",
+  "displayName": "Authoring Add-on",
+  "emoji": "🔌",
+  "description": "Reference add-on embedded in docs/authoring/addon.md.",
+  "version": "1.0.0",
+  "category": "Example",
+  "entry": "index.ts",
+  "configKey": "authoring-addon",
+  "endUserDataStatement": "Stores a welcome timestamp per member and a per-guild greeting counter.",
+  "requirements": [],
+  "conflicts": [],
+  "configFields": [
+    {
+      "key": "greeting",
+      "label": "Greeting",
+      "type": "string",
+      "description": "Message shown by /addon-hello.",
+      "default": "Hello from an add-on."
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { createLevelingHelpers } from "../../packages/db/src/community/leveling.js";
 import type { DbContext } from "../../packages/db/src/context.js";
-import { createLevelingHelpers } from "../../packages/db/src/helpers/leveling.js";
-import { createRoleHelpers } from "../../packages/db/src/helpers/roles.js";
-import { createTicketsHelpers } from "../../packages/db/src/helpers/tickets.js";
+import { createRoleHelpers } from "../../packages/db/src/roles/roles.js";
+import { createTicketsHelpers } from "../../packages/db/src/tickets/index.js";
 
 function context(prisma: object): DbContext {
   return {
@@ -80,14 +80,28 @@ describe("conditional database updates", () => {
     const updateMany = vi.fn(async () => ({ count: 0 }));
     const helpers = createRoleHelpers(context({ bulkRoleJob: { updateMany } }));
 
-    await helpers.bulkRole.increment("job-1", 10, 0);
+    await helpers.bulkRole.recordProgress("job-1", {
+      status: "pending",
+      targetCursor: 10,
+      processed: 10,
+      failed: 0,
+      attempts: 0,
+      lastError: null,
+    });
 
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         id: "job-1",
         status: { notIn: ["completed", "cancelled", "failed"] },
       },
-      data: { processed: { increment: 10 } },
+      data: {
+        status: "pending",
+        targetCursor: 10,
+        processed: 10,
+        failed: 0,
+        attempts: 0,
+        lastError: null,
+      },
     });
   });
 });

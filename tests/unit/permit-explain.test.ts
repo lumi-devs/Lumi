@@ -42,12 +42,14 @@ describe("allExplanationCard", () => {
     });
     const text = cardText(card);
 
-    expect(text).toContain(
-      "✅ 1 allowed · ❌ 1 denied · ➡️ 1 no explicit permit",
-    );
-    expect(text).toContain("### ✅ Allowed\n`mod.ban`");
-    expect(text).toContain("### ❌ Denied\n`admin.config`");
-    expect(text).toContain("### ➡️ No explicit permit\n`mod.kick`");
+    expect(text).toContain("**Allowed** — 1");
+    expect(text).toContain("**Denied** — 1");
+    expect(text).toContain("**No explicit permit** — 1");
+    expect(text).toContain("**Denied nodes**");
+    expect(text).toContain("`admin.config`");
+    expect(text).toContain("**Allowed nodes**");
+    expect(text).toContain("`mod.ban`");
+    expect(text).toContain("1 passed without an explicit permit");
   });
 });
 
@@ -65,6 +67,7 @@ describe("PermitRepository.explainPermitNodes", () => {
         expiresAt: null,
         schedule: null,
         timezone: null,
+        whitelistScopes: [],
         builtin: false,
       },
     ]);
@@ -74,14 +77,42 @@ describe("PermitRepository.explainPermitNodes", () => {
     );
 
     const results = await repository.explainPermitNodes(
-      { guildId: "guild", userId: "target-user" },
+      {
+        guildId: "guild",
+        userId: "target-user",
+        memberPermissions: null,
+      },
       ["mod.ban", "mod.kick", "admin.config"],
-      undefined,
     );
 
     expect(findMany).toHaveBeenCalledTimes(1);
     expect(results.get("mod.ban")?.allowed).toBe(true);
     expect(results.get("mod.kick")?.allowed).toBe(true);
     expect(results.get("admin.config")?.allowed).toBe(false);
+  });
+
+  it("stops the manager bypass when enforcement is on", async () => {
+    const repository = new PermitRepository(
+      { permit: { findMany: vi.fn(async () => []) } } as any,
+      { get: vi.fn(async () => null) } as any,
+    );
+
+    const results = await repository.explainPermitNodes(
+      {
+        guildId: "guild",
+        userId: "manager",
+        memberPermissions: { has: () => true },
+        managerBypass: false,
+      },
+      ["mod.ban"],
+    );
+
+    const result = results.get("mod.ban");
+    expect(result?.allowed).toBe(false);
+    expect(
+      result?.rows.some(
+        (row) => row.tier === "manager" && row.verdict === "allow",
+      ),
+    ).toBe(false);
   });
 });

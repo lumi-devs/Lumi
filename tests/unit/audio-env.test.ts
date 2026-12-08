@@ -1,14 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  isMusicEnabled,
-  resolveAudioEnv,
-} from "../../packages/audio/src/env.js";
+import { resolveAudioEnv } from "../../modules/community/audio/lib/env.js";
 
 describe("audio environment configuration", () => {
-  it("defaults LUMI_MUSIC_ENABLED to false and AUDIO_ENGINE to nodelink", () => {
-    expect(isMusicEnabled({})).toBe(false);
+  it("defaults AUDIO_ENGINE to nodelink", () => {
     expect(resolveAudioEnv({})).toEqual({
-      enabled: false,
       engine: "nodelink",
       managed: false,
       host: "127.0.0.1",
@@ -28,9 +23,8 @@ describe("audio environment configuration", () => {
     });
   });
 
-  it("enables music and selects lavalink when explicitly configured", () => {
+  it("selects lavalink and managed mode when explicitly configured", () => {
     const cfg = resolveAudioEnv({
-      LUMI_MUSIC_ENABLED: "true",
       AUDIO_ENGINE: "lavalink",
       AUTO_START_LOCAL_AUDIO_SERVER: "1",
       LAVALINK_HOST: "10.0.0.5",
@@ -41,7 +35,6 @@ describe("audio environment configuration", () => {
     });
 
     expect(cfg).toEqual({
-      enabled: true,
       engine: "lavalink",
       managed: true,
       host: "10.0.0.5",
