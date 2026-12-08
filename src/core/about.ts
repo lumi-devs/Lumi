@@ -186,7 +186,6 @@ export function createAboutCommand(services: AboutServices) {
 
       const card = makeCard(undefined, "Lumi", body, {
         subtitle: `__v${pkg.version}__ · Modular Discord Platform`,
-        footer: "Lumi V2 — PostgreSQL + Redis + Components V2",
         thumbnailUrl: client.user?.displayAvatarURL({ size: 256 }),
         actionRows: buildSafeActionRows([linksRow]),
         separatorAboveActionRows: true,
