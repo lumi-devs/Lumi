@@ -49,11 +49,15 @@ export function formatCommit(commit: string | null): string {
   return commit ? `\`${commit.slice(0, 7)}\`` : "*unknown*";
 }
 
+function pluralUnit(count: number, unit: string): string {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 export function formatInterval(minutes: number): string {
-  if (minutes % 10080 === 0) return `${minutes / 10080} week(s)`;
-  if (minutes % 1440 === 0) return `${minutes / 1440} day(s)`;
-  if (minutes % 60 === 0) return `${minutes / 60} hour(s)`;
-  return `${minutes} minute(s)`;
+  if (minutes % 10080 === 0) return pluralUnit(minutes / 10080, "week");
+  if (minutes % 1440 === 0) return pluralUnit(minutes / 1440, "day");
+  if (minutes % 60 === 0) return pluralUnit(minutes / 60, "hour");
+  return pluralUnit(minutes, "minute");
 }
 
 export function addRepoModal(): ModalBuilder {
@@ -118,47 +122,71 @@ async function renderHome(
     services.addons.getAutoUpdate(),
   ]);
 
-  const sections = [
-    settingRow(`**Repositories:** ${repos.length}`, {
+  const sections = installed.slice(0, 5).map((addon) =>
+    settingRow(
+      [
+        `${addon.pinned ? "📌" : "📦"} **${addon.name}** \`${addon.version ?? "unknown"}\``,
+        `-# from ${addon.repoName}${addon.pinned ? " · pinned" : ""}`,
+      ],
+      {
+        customId: `lumi:modopen:${addon.name}:0`,
+        label: "Open",
+        style: ButtonStyle.Secondary,
+      },
+    ),
+  );
+
+  const controls = row(
+    createActionButton({
       customId: "lumi:addon:repos",
       label: "Repositories",
       emoji: "🔗",
-      style: ButtonStyle.Primary,
+      style: ButtonStyle.Secondary,
     }),
-    settingRow(`**Installed:** ${installed.length}`, {
+    createActionButton({
       customId: "lumi:addon:installed",
       label: "Installed",
       emoji: "📦",
-      style: ButtonStyle.Primary,
+      style: ButtonStyle.Secondary,
     }),
-    settingRow(
-      `**Auto-update:** ${auto.enabled ? `every ${formatInterval(auto.intervalMinutes)}` : "disabled"}`,
-      {
-        customId: "lumi:addon:auto",
-        label: "Auto-update",
-        emoji: "🔄",
-        style: ButtonStyle.Primary,
-      },
-    ),
-    ...installed.slice(0, 5).map((addon) =>
-      settingRow(
-        [
-          `${addon.pinned ? "📌" : "📦"} **${addon.name}** \`${addon.version ?? "unknown"}\``,
-          `-# from ${addon.repoName}${addon.pinned ? " · pinned" : ""}`,
-        ],
-        {
-          customId: `lumi:modopen:${addon.name}:0`,
-          label: "Open",
-          style: ButtonStyle.Primary,
-        },
-      ),
-    ),
+    createActionButton({
+      customId: "lumi:addon:auto",
+      label: auto.enabled ? "Auto-update: On" : "Auto-update: Off",
+      emoji: "🔄",
+      style: auto.enabled ? ButtonStyle.Success : ButtonStyle.Secondary,
+    }),
+  );
+
+  const body = [
+    ...(notice ? [`✅ ${notice}`] : []),
+    ...(installed.length === 0
+      ? [
+          "No add-ons installed yet.",
+          "-# Open **Repositories** below to browse and install add-ons.",
+        ]
+      : []),
   ];
 
-  return makeCard(undefined, "📦 Add-ons", notice ? [`✅ ${notice}`] : [], {
+  const repoLabel =
+    repos.length === 1 ? "1 repository" : `${repos.length} repositories`;
+  const autoLabel = auto.enabled
+    ? `auto-update every ${formatInterval(auto.intervalMinutes)}`
+    : "auto-update off";
+  const footer =
+    installed.length > 5
+      ? `Showing 5 of ${installed.length} installed · open Installed for all`
+      : "Manage repositories, updates, or open an installed add-on.";
+
+  return makeCard(undefined, "📦 Add-ons", body, {
+    subtitle: `${repoLabel} · ${installed.length} installed · ${autoLabel}`,
     sections,
-    separatorBetweenSections: true,
-    ...panelOptions(interaction, "addons", ["Hub", "Add-ons"]),
+    ...panelOptions(
+      interaction,
+      "addons",
+      ["Hub", "Add-ons"],
+      [controls],
+      footer,
+    ),
   });
 }
 
