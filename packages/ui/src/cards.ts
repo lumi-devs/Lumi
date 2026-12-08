@@ -68,7 +68,8 @@ function appendHeader(
   c: ContainerBuilder,
   title: string,
   opts: CardOptions,
-): void {
+): boolean {
+  const headerTexts: string[] = [];
   const headerParts: string[] = [];
   if (opts.breadcrumbs && opts.breadcrumbs.length > 0) {
     headerParts.push(formatBreadcrumbs(opts.breadcrumbs));
@@ -79,24 +80,42 @@ function appendHeader(
     );
   }
   if (headerParts.length > 0) {
-    c.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(headerParts.join(" · ")),
-    );
+    headerTexts.push(headerParts.join(" · "));
   }
 
-  if (!opts.hideTitle && title) {
-    c.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`## ${title}`),
-    );
+  const hasTitle = !opts.hideTitle && Boolean(title);
+  if (hasTitle) {
+    headerTexts.push(`## ${title}`);
     if (opts.subtitle) {
-      c.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(formatSubtitle(opts.subtitle)),
+      headerTexts.push(formatSubtitle(opts.subtitle));
+    }
+  }
+
+  let usedThumbnail = false;
+  if (opts.thumbnailUrl && headerTexts.length > 0) {
+    const headerSection = new SectionBuilder().setThumbnailAccessory(
+      new ThumbnailBuilder().setURL(opts.thumbnailUrl),
+    );
+    for (const text of headerTexts) {
+      headerSection.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(text),
       );
     }
+    c.addSectionComponents(headerSection);
+    usedThumbnail = true;
+  } else {
+    for (const text of headerTexts) {
+      c.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+    }
+  }
+
+  if (hasTitle) {
     c.addSeparatorComponents((sep) =>
       sep.setSpacing(1).setDivider(opts.divider ?? true),
     );
   }
+
+  return usedThumbnail;
 }
 
 function appendBody(
@@ -104,6 +123,7 @@ function appendBody(
   title: string,
   body: string | string[],
   opts: CardOptions,
+  thumbnailPlacedInHeader: boolean,
 ): void {
   if (opts.sections && opts.sections.length > 0) {
     for (const [index, sec] of opts.sections.entries()) {
@@ -115,7 +135,8 @@ function appendBody(
   }
 
   const parts = Array.isArray(body) ? body : [body];
-  const thumbUrl = !opts.sections?.length && opts.thumbnailUrl;
+  const thumbUrl =
+    !thumbnailPlacedInHeader && !opts.sections?.length && opts.thumbnailUrl;
 
   if (thumbUrl) {
     const thumbSec = new SectionBuilder().setThumbnailAccessory(
@@ -196,8 +217,8 @@ function buildContainer(
     c.setAccentColor(accentColor);
   }
 
-  appendHeader(c, title, opts);
-  appendBody(c, title, body, opts);
+  const thumbnailPlacedInHeader = appendHeader(c, title, opts);
+  appendBody(c, title, body, opts, thumbnailPlacedInHeader);
   appendMedia(c, opts);
   appendFooter(c, opts);
 
