@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { validateManifest } from "../src/manifest.js";
 
 const base = {
-  apiVersion: 2,
+  apiVersion: 3,
   name: "afk",
   displayName: "AFK",
   emoji: "💤",
@@ -32,33 +32,20 @@ describe("validateManifest", () => {
     expect(() => validateManifest(withoutEntry)).toThrow();
   });
 
-  it("accepts dependencies, conflicts, and capabilities", () => {
+  it("accepts dependencies and conflicts", () => {
     const manifest = validateManifest({
       ...base,
       dependencies: { info: "^2.0.0" },
       requirements: ["lodash@^4.17.21"],
       conflicts: ["afk-legacy"],
-      capabilities: [
-        {
-          name: "afk",
-          version: "2.0.0",
-          provides: ["utility.afk"],
-        },
-      ],
     });
 
     expect(manifest.dependencies).toEqual({ info: "^2.0.0" });
     expect(manifest.conflicts).toEqual(["afk-legacy"]);
-    expect(manifest.capabilities[0]?.provides).toEqual(["utility.afk"]);
   });
 
-  it("rejects malformed capabilities", () => {
-    expect(() =>
-      validateManifest({
-        ...base,
-        capabilities: [{ name: "afk", version: "2.0.0" }],
-      }),
-    ).toThrow();
+  it("rejects a version 2 manifest", () => {
+    expect(() => validateManifest({ ...base, apiVersion: 2 })).toThrow();
   });
 
   it("rejects unknown keys instead of silently dropping them", () => {

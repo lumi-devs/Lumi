@@ -28,6 +28,7 @@ const RuntimePackages = new Set([
   "@discordjs/builders",
   "@discordjs/formatters",
   "zod",
+  "@lumi/addon-kit",
   "@lumi/module-kit",
   "@lumi/ui",
 ]);

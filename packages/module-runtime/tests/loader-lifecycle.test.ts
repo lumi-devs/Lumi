@@ -38,7 +38,7 @@ function makeLoaded(
   } = {},
 ): LoadedModule {
   const manifest: ModuleManifest = {
-    apiVersion: 2,
+    apiVersion: 3,
     name,
     displayName: name,
     emoji: "🧪",
@@ -50,7 +50,6 @@ function makeLoaded(
     dependencies: opts.dependencies ?? {},
     conflicts: opts.conflicts ?? [],
     requirements: [],
-    capabilities: [],
     configFields: [],
   };
   const definition: ModuleDefinition = {
@@ -89,7 +88,7 @@ async function writeModuleDir(
   await writeFile(
     join(dir, "manifest.json"),
     JSON.stringify({
-      apiVersion: 2,
+      apiVersion: 3,
       name,
       displayName: name,
       emoji: "🧪",
@@ -238,7 +237,7 @@ describe("ModuleLoader lifecycle", () => {
     await writeFile(
       join(dir, "manifest.json"),
       JSON.stringify({
-        apiVersion: 2,
+        apiVersion: 3,
         name: "beta",
         displayName: "beta",
         emoji: "🧪",

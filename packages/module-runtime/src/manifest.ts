@@ -69,7 +69,7 @@ const EntryPathSchema = z
 
 const ManifestShape = z
   .object({
-    apiVersion: z.literal(2),
+    apiVersion: z.literal(3),
     name: ModuleNameSchema,
     displayName: z.string().min(1).max(50),
     emoji: z.string().min(1).max(10),
@@ -87,17 +87,6 @@ const ManifestShape = z
     dependencies: z.record(ModuleNameSchema, RangeSchema).default({}),
     requirements: z.array(z.string()).default([]),
     conflicts: z.array(ModuleNameSchema).default([]),
-    capabilities: z
-      .array(
-        z
-          .object({
-            name: z.string(),
-            version: z.string(),
-            provides: z.array(z.string()),
-          })
-          .strict(),
-      )
-      .default([]),
     configFields: z.array(ConfigFieldSchema).default([]),
   })
   .strict();

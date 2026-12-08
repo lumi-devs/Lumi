@@ -84,8 +84,8 @@ describe("createMockModuleServices", () => {
     expect(await hc.takeLock("lk", 5_000)).not.toBeNull();
 
     // moduleConfig, modules, logger, client, lock/cooldown helpers
-    await services.moduleConfig.save("g1", "mock-mod", "prefix", "!");
-    expect(await services.moduleConfig.read("g1", "mock-mod", "prefix")).toBe(
+    await services.moduleConfig.save("g1", "prefix", "!");
+    expect(await services.moduleConfig.read("g1", "prefix")).toBe(
       "!",
     );
     expect(services.modules.isEnabled("g1", "enabled-mod")).toBe(true);

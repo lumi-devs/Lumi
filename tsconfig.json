@@ -38,6 +38,7 @@
       "@lumi/observability": ["./packages/observability/src"],
       "@lumi/scheduler": ["./packages/scheduler/src"],
       "@lumi/cron": ["./packages/cron/src"],
+      "@lumi/addon-kit": ["./packages/addon-kit/src"],
       "@lumi/module-contracts": ["./packages/module-contracts/src"],
       "@lumi/module-contracts/manifest": ["./packages/module-contracts/src/manifest.ts"],
       "@lumi/module-kit": ["./packages/module-kit/src"],

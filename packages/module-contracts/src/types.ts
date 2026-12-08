@@ -36,13 +36,8 @@ export interface ModuleRegistryAccess {
 }
 
 export interface ModuleConfigService {
-  read(guildId: string, moduleName: string, key?: string): Promise<unknown>;
-  save(
-    guildId: string,
-    moduleName: string,
-    key: string,
-    value: unknown,
-  ): Promise<void>;
+  read(guildId: string, key: string): Promise<unknown>;
+  save(guildId: string, key: string, value: unknown): Promise<void>;
 }
 
 export interface ModulePaths {
@@ -131,7 +126,7 @@ export interface ModuleServices {
   modules: ModuleRegistryAccess;
   db: DatabaseServices;
   locks: ModuleLockService;
-  data?: ScopedDataStore;
+  data: ScopedDataStore;
   cache?: NamespacedCache<unknown>;
   paths?: ModulePaths;
   capabilities?: ModuleCapabilityRegistry;
@@ -238,8 +233,8 @@ export interface ModuleDefinition {
   listeners: readonly ListenerDefinition[];
   tasks: readonly TaskDefinition[];
   permitNodes?: readonly string[];
-  onLoad: (services: ModuleServices) => Promise<Disposer[]>;
-  onUnload: (services: ModuleServices) => Promise<void>;
+  onLoad?: (services: ModuleServices) => Promise<Disposer[]>;
+  onUnload?: (services: ModuleServices) => Promise<void>;
   onReady?: (services: ModuleServices) => Promise<void>;
   onCommandError?: (
     error: unknown,

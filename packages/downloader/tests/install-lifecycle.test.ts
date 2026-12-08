@@ -88,7 +88,7 @@ async function setup() {
   await writeFile(
     join(addon, "manifest.json"),
     JSON.stringify({
-      apiVersion: 2,
+      apiVersion: 3,
       name: "demo-addon",
       displayName: "Demo",
       emoji: "🧪",

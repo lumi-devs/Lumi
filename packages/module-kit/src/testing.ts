@@ -516,16 +516,13 @@ export function createMockModuleServices(
 
   const moduleConfigStore = new Map<string, Record<string, unknown>>();
   const moduleConfig: ModuleConfigService = {
-    async read(guildId, mod, key) {
-      const record = moduleConfigStore.get(`${guildId}:${mod}`);
-      if (!record) return undefined;
-      return key !== undefined ? record[key] : { ...record };
+    async read(guildId, key) {
+      return moduleConfigStore.get(guildId)?.[key];
     },
-    async save(guildId, mod, key, value) {
-      const k = `${guildId}:${mod}`;
-      const record = moduleConfigStore.get(k) ?? {};
+    async save(guildId, key, value) {
+      const record = moduleConfigStore.get(guildId) ?? {};
       record[key] = value;
-      moduleConfigStore.set(k, record);
+      moduleConfigStore.set(guildId, record);
     },
     ...overrides.moduleConfig,
   };
@@ -552,7 +549,7 @@ export function createMockModuleServices(
     ...overrides.client,
   } as unknown as Client;
 
-  const services: ModuleServices = {
+  const services = {
     discord: overrides.discord ?? { PermissionFlagsBits },
     permits:
       overrides.permits ??
@@ -581,7 +578,7 @@ export function createMockModuleServices(
       : {}),
     ...(overrides.modlog !== undefined ? { modlog: overrides.modlog } : {}),
     ...(overrides.rpc !== undefined ? { rpc: overrides.rpc } : {}),
-  };
+  } as ModuleServices;
 
   services.data =
     overrides.data ?? createScopedDataStore(moduleData, moduleName, services);

@@ -1,0 +1,16 @@
+{
+  "name": "@lumi/addon-kit",
+  "version": "3.0.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lumi/module-contracts": "workspace:*",
+    "@lumi/permits": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "zod": "^4.6.7"
+  }
+}

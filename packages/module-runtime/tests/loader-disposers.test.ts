@@ -17,7 +17,7 @@ async function writeModuleFixture(root: string): Promise<void> {
   await writeFile(
     join(moduleDir, "manifest.json"),
     JSON.stringify({
-      apiVersion: 2,
+      apiVersion: 3,
       name: "loader-test-demo",
       displayName: "Loader Test Demo",
       emoji: "🧪",

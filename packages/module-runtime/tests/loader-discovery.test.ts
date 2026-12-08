@@ -54,7 +54,7 @@ function manifest(
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
-    apiVersion: 2,
+    apiVersion: 3,
     name,
     displayName: name,
     emoji: "🧪",
@@ -129,7 +129,7 @@ describe("ModuleLoader nested discovery", () => {
         {
           directory: "loader-missing-entry",
           manifest: {
-            apiVersion: 2,
+            apiVersion: 3,
             name: "loader-missing-entry",
             displayName: "Missing Entry",
             emoji: "🧪",

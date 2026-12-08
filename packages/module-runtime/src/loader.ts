@@ -514,7 +514,7 @@ export class ModuleLoader {
     );
     let disposers: Disposer[] = [];
     try {
-      disposers = await module.definition.onLoad(moduleServices);
+      disposers = (await module.definition.onLoad?.(moduleServices)) ?? [];
     } catch (error) {
       throw new Error(`Module "${name}" failed to initialize`, {
         cause: error,
@@ -747,7 +747,7 @@ export class ModuleLoader {
     const previousDisposers = this.moduleDisposers.get(moduleName) ?? [];
 
     try {
-      await module.definition.onUnload(services);
+      await module.definition.onUnload?.(services);
     } catch (error) {
       logger.error(
         `Error during onUnload while reloading module "${moduleName}":`,
@@ -758,7 +758,7 @@ export class ModuleLoader {
     }
 
     try {
-      const disposers = await definition.onLoad(services);
+      const disposers = await definition.onLoad?.(services);
       module.manifest = freshManifest;
       module.definition = definition;
       this.moduleServices.set(moduleName, services);
@@ -783,7 +783,7 @@ export class ModuleLoader {
       this.moduleServices.set(moduleName, services);
       this.modules.set(moduleName, module);
       try {
-        const restoredDisposers = await previousDefinition.onLoad(services);
+        const restoredDisposers = await previousDefinition.onLoad?.(services);
         this.moduleDisposers.set(
           moduleName,
           Array.isArray(restoredDisposers)
@@ -849,7 +849,7 @@ export class ModuleLoader {
       removed.push(mod);
       const services = this.moduleServices.get(name) ?? this.requireServices();
       try {
-        await mod.definition.onUnload(services);
+        await mod.definition.onUnload?.(services);
       } catch (error) {
         logger.error(`Failed to unload module ${name}:`, error);
       }

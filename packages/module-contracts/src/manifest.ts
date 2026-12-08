@@ -27,7 +27,7 @@ export interface ConfigField {
 }
 
 export interface ModuleManifest {
-  apiVersion: 2;
+  apiVersion: 3;
   name: string;
   displayName: string;
   emoji: string;
@@ -42,6 +42,5 @@ export interface ModuleManifest {
   dependencies: Record<string, string>;
   requirements: string[];
   conflicts: string[];
-  capabilities: Array<{ name: string; version: string; provides: string[] }>;
   configFields: ConfigField[];
 }

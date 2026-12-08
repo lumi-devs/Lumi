@@ -23,7 +23,7 @@ async function makeAddon(
   await writeFile(
     join(dir, "manifest.json"),
     JSON.stringify({
-      apiVersion: 2,
+      apiVersion: 3,
       name,
       displayName: "Test addon",
       emoji: "🧪",

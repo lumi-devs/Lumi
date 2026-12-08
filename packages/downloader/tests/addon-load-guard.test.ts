@@ -23,7 +23,7 @@ async function addonRoot(name: string, source: string): Promise<string> {
   await writeFile(
     join(dir, "manifest.json"),
     JSON.stringify({
-      apiVersion: 2,
+      apiVersion: 3,
       name,
       displayName: name,
       emoji: "🧪",
