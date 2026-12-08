@@ -145,7 +145,7 @@ describe("renderCatalogue", () => {
   it("renders an empty state when nothing is available", () => {
     const card = renderCatalogue(catalogue([]), 0);
     expect(textOf(card)).toContain("No commands are available to you here.");
-    expect(textOf(card)).toContain("**Next:**");
+    expect(textOf(card)).toContain("**Try:**");
   });
 });
 
@@ -161,7 +161,7 @@ describe("renderModuleHelp", () => {
     expect(text).toContain("**/cmd-0** — Command 0");
     expect(text).toContain("**/cmd-4** — Command 4");
     expect(text).not.toContain("/cmd-5");
-    expect(text).toContain("1/2 · 6 commands");
+    expect(text).toContain("Page 1 of 2 · 6 commands");
     expect(customIds(card)).toContain("help:page:2");
     expect(customIds(card)).toContain(
       "help:commands:mod:2:prev:0",
@@ -184,7 +184,7 @@ describe("renderModuleHelp", () => {
     const card = renderModuleHelp(entry("mod", "Community", { commands: [] }), 0, 0);
     const text = textOf(card);
     expect(text).toContain("No commands in this module are available to you.");
-    expect(text).toContain("**Next:**");
+    expect(text).toContain("**Try:**");
   });
 });
 

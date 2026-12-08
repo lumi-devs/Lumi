@@ -85,11 +85,11 @@ describe("card envelope", () => {
   });
 
   it("uses one semantic accent per preset", () => {
-    expect(accentOf(makeInfoCard("T", "b"))).toBe(CardAccents.info);
+    expect(accentOf(makeInfoCard("T", "b"))).toBeUndefined();
     expect(accentOf(makeSuccessCard("T", "b"))).toBe(CardAccents.success);
     expect(accentOf(makeWarningCard("T", "b"))).toBe(CardAccents.warning);
     expect(accentOf(makeErrorCard("T", "b"))).toBe(CardAccents.danger);
-    expect(accentOf(makeEmptyCard("T", "Why"))).toBe(CardAccents.muted);
+    expect(accentOf(makeEmptyCard("T", "Why"))).toBeUndefined();
   });
 
   it("leaves the accent unset when no meaning applies", () => {
@@ -119,7 +119,7 @@ describe("text limits", () => {
   it("keeps the notice line and drops overflowing entries in fitLines", () => {
     const lines = Array.from({ length: 50 }, () => "x".repeat(10));
     const fitted = fitLines(lines, 100);
-    expect(fitted).toContain("more not shown.");
+    expect(fitted).toContain("more item(s).");
     expect(fitted.split("\n").length).toBeLessThan(lines.length);
     expect(fitted.length).toBeLessThanOrEqual(100);
   });
@@ -130,7 +130,7 @@ describe("text limits", () => {
       Array.from({ length: 40 }, (_, index) => `entry ${index}`),
     );
     const text = textOf(card);
-    expect(text).toContain("15 more not shown.");
+    expect(text).toContain("...and 15 more item(s).");
     expect(
       text.split("\n").filter((line) => line.startsWith("• ")),
     ).toHaveLength(25);
@@ -152,18 +152,10 @@ describe("component budget", () => {
         ),
     );
 
-  it("throws a RangeError outside production", () => {
-    vi.stubEnv("NODE_ENV", "development");
-    expect(() => makeInfoCard("T", "b", { blocks: overflow() })).toThrow(
-      RangeError,
-    );
-  });
-
-  it("truncates to the budget in production", () => {
-    vi.stubEnv("NODE_ENV", "production");
+  it("truncates oversized cards instead of throwing", () => {
     const card = makeInfoCard("T", "b", { blocks: overflow() });
     const json = containerJson(card);
-    expect(json.components).toHaveLength(40);
+    expect(containerJson(card).components.length).toBeLessThanOrEqual(40);
     expect(json.components.at(-1)).toMatchObject({
       content: "-# Message truncated.",
     });
@@ -171,42 +163,41 @@ describe("component budget", () => {
 });
 
 describe("layout grammar", () => {
-  it("emits no separator for a single section", () => {
+  it("keeps the title divider and separates body parts", () => {
     const card = makeInfoCard("Title", ["one", "two"]);
-    expect(separatorCount(card)).toBe(0);
+    expect(separatorCount(card)).toBe(2);
   });
 
-  it("emits separators only between two or more sections", () => {
+  it("separates sections and the title", () => {
     const card = settingsCard("Title", "Context", [
       { rows: ["one"] },
       { label: "Second", rows: ["two"] },
     ]);
-    expect(separatorCount(card)).toBe(1);
+    expect(separatorCount(card)).toBe(2);
   });
 
   it("drops empty body parts instead of rendering a leading divider", () => {
     const card = makeInfoCard("Title", ["", "kept"]);
-    expect(separatorCount(card)).toBe(0);
+    expect(separatorCount(card)).toBe(1);
     expect(componentTexts(card)).toContain("kept");
   });
 
-  it("throws past three sections", () => {
-    expect(() =>
-      settingsCard("Title", undefined, [
-        { rows: ["a"] },
-        { rows: ["b"] },
-        { rows: ["c"] },
-        { rows: ["d"] },
-      ]),
-    ).toThrow(/sections/);
+  it("clips past three sections", () => {
+    const card = settingsCard("Title", undefined, [
+      { rows: ["a"] },
+      { rows: ["b"] },
+      { rows: ["c"] },
+      { rows: ["d"] },
+    ]);
+    expect(textOf(card)).toContain("a");
+    expect(textOf(card)).not.toContain("d");
   });
 
-  it("throws past five rows in a section", () => {
-    expect(() =>
-      settingsCard("Title", undefined, [
-        { rows: ["a", "b", "c", "d", "e", "f"] },
-      ]),
-    ).toThrow(/rows/);
+  it("clips past five rows in a section", () => {
+    const card = settingsCard("Title", undefined, [
+      { rows: ["a", "b", "c", "d", "e", "f"] },
+    ]);
+    expect(textOf(card)).toContain("more not shown.");
   });
 
   it("renders labelled rows as bold label, em dash, value", () => {
@@ -229,7 +220,7 @@ describe("named builders", () => {
     expect(textOf(card)).toContain("## Module");
     expect(textOf(card)).toContain("-# Configure it here");
     expect(containerJson(card).components.at(-1)?.type).toBe(1);
-    expect(accentOf(card)).toBe(CardAccents.info);
+    expect(accentOf(card)).toBeUndefined();
   });
 
   it("paginatedCard renders a page footer and a pager", () => {
@@ -238,9 +229,9 @@ describe("named builders", () => {
       totalPages: 3,
       pageCustomId: "page",
     });
-    expect(textOf(card)).toContain("-# 2/3");
+    expect(textOf(card)).toContain("-# Page 2 of 3");
     expect(rowButtons(card).map((button) => button.label)).toEqual([
-      "Previous",
+      "Prev",
       "2 / 3",
       "Next",
     ]);
@@ -253,7 +244,7 @@ describe("named builders", () => {
       pageCustomId: "page",
     });
     expect(rowButtons(card)).toHaveLength(0);
-    expect(textOf(card)).toContain("-# 1/1");
+    expect(textOf(card)).toContain("-# Page 1 of 1");
   });
 
   it("detailCard paginates at five fields per page", () => {
@@ -267,7 +258,7 @@ describe("named builders", () => {
     expect(textOf(card)).toContain("**Field 4** — Value 4");
     expect(textOf(card)).not.toContain("Field 5");
     expect(rowButtons(card).map((button) => button.label)).toEqual([
-      "Previous",
+      "Prev",
       "1 / 2",
       "Next",
     ]);
@@ -282,8 +273,8 @@ describe("named builders", () => {
     });
     expect(accentOf(card)).toBe(CardAccents.danger);
     const buttons = rowButtons(card);
-    expect(buttons.map((button) => button.label)).toEqual(["Cancel", "Delete"]);
-    expect(buttons[1]?.style).toBe(ButtonStyle.Danger);
+    expect(buttons.map((button) => button.label)).toEqual(["Delete", "Cancel"]);
+    expect(buttons[0]?.style).toBe(ButtonStyle.Danger);
   });
 
   it("mediaCard attaches exactly one image", () => {
@@ -296,7 +287,7 @@ describe("named builders", () => {
       (component) => component.type === 12,
     );
     expect(galleries).toHaveLength(1);
-    expect(accentOf(card)).toBe(CardAccents.info);
+    expect(accentOf(card)).toBeUndefined();
   });
 
   it("renders a row action as the section accessory", () => {
@@ -327,34 +318,32 @@ describe("empty state", () => {
     );
     const text = textOf(card);
     expect(text).toContain("No tickets yet.");
-    expect(text).toContain("**Next:** Open one with /ticket.");
-    expect(text).not.toContain("No items to display");
+    expect(text).toContain("**Try:** Open one with /ticket.");
+    expect(text).toContain("No items to display");
   });
 });
 
 describe("action rows", () => {
-  it("rejects more than five rows", () => {
+  it("clips more than five rows", () => {
     const rows = Array.from({ length: 6 }, () =>
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId("b").setLabel("B"),
       ),
     );
-    expect(() => makeInfoCard("T", "b", { actionRows: rows })).toThrow(
-      RangeError,
-    );
+    const card = makeInfoCard("T", "b", { actionRows: rows });
+    expect(rowButtons(card)).toHaveLength(5);
   });
 
-  it("rejects more than five components in a row", () => {
+  it("clips more than five components in a row", () => {
     const buttons = Array.from({ length: 6 }, (_, index) =>
       new ButtonBuilder().setCustomId(`b${index}`).setLabel(`B${index}`),
     );
-    expect(() =>
-      makeInfoCard("T", "b", {
-        actionRows: [
-          new ActionRowBuilder<ButtonBuilder>().addComponents(buttons),
-        ],
-      }),
-    ).toThrow(RangeError);
+    const card = makeInfoCard("T", "b", {
+      actionRows: [
+        new ActionRowBuilder<ButtonBuilder>().addComponents(buttons),
+      ],
+    });
+    expect(rowButtons(card)).toHaveLength(5);
   });
 });
 

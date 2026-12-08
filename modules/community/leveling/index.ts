@@ -211,7 +211,7 @@ const rankDef: CommandDefinition = {
         ...ephemeralCard(
           mediaCard("Rank", [sections[1]!], rendered.reference, [], {
             ...options,
-            accent: "info",
+            accent: "purple",
           }),
         ),
         files: [renderAttachment(rendered)],
@@ -220,7 +220,7 @@ const rankDef: CommandDefinition = {
     }
 
     await interaction.reply(
-      ephemeralCard(makeCard("info", "Rank", sections, options)),
+      ephemeralCard(makeCard("purple", "Rank", sections, options)),
     );
   },
 };
@@ -291,7 +291,7 @@ async function renderLeaderboard(
   return buildLeaderboardCard({
     title: boardType === "voice" ? "Voice leaderboard" : "XP leaderboard",
     subtitle: guild?.name,
-    accent: "info",
+    accent: "purple",
     lines,
     page,
     totalPages,

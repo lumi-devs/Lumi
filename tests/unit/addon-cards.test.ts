@@ -128,7 +128,7 @@ describe("add-on cards", () => {
     expect(buttons(card).map((button) => button.label)).toContain("Manage");
   });
 
-  it("asks before uninstalling, with cancel as the first button", async () => {
+  it("asks before uninstalling, with the action as the first button", async () => {
     process.env.OWNER_IDS = "1";
     const card = await renderAddonPanel(
       interaction() as never,
@@ -139,8 +139,8 @@ describe("add-on cards", () => {
     expect(container(card).accent_color).toBe(CardAccents.danger);
     expect(textOf(card)).toContain("stops running");
     const labels = buttons(card).map((button) => button.label);
-    expect(labels).toEqual(["Cancel", "Uninstall"]);
-    expect(buttons(card)[1]?.custom_id).toBe("lumi:addon:uninstalldo:status");
+    expect(labels).toEqual(["Uninstall", "Cancel"]);
+    expect(buttons(card)[0]?.custom_id).toBe("lumi:addon:uninstalldo:status");
   });
 
   it("asks before removing a repository, with the consequence spelled out", async () => {
@@ -154,8 +154,8 @@ describe("add-on cards", () => {
     expect(container(card).accent_color).toBe(CardAccents.danger);
     expect(textOf(card)).toContain("deletes its cached copy");
     expect(buttons(card).map((button) => button.label)).toEqual([
-      "Cancel",
       "Remove",
+      "Cancel",
     ]);
   });
 });

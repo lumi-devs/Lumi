@@ -78,6 +78,7 @@ export interface CardOptions {
   readonly actionRows?: readonly Row[] | undefined;
   readonly separatorAboveActionRows?: boolean | undefined;
   readonly headerImages?: readonly string[] | undefined;
+  readonly mediaGallery?: MediaGalleryBuilder | undefined;
 }
 
 export interface CardChromeOptions {
@@ -101,8 +102,6 @@ const ComponentBudget = 40;
 const MaxSections = 3;
 const MaxRowsPerSection = 5;
 const TruncationNotice = "-# Message truncated.";
-
-const isStrict = (): boolean => process.env.NODE_ENV !== "production";
 
 const isNonEmpty = (part: string | undefined): part is string =>
   typeof part === "string" && part.length > 0;
@@ -135,11 +134,6 @@ function enforceSections(
   );
   if (sections.length <= MaxSections && widest <= MaxRowsPerSection) {
     return sections;
-  }
-  if (isStrict()) {
-    throw new RangeError(
-      `Card has ${sections.length} sections and ${widest} rows in one; the maximum is ${MaxSections} sections of ${MaxRowsPerSection} rows. Paginate instead.`,
-    );
   }
   return sections.slice(0, MaxSections).map((section) => {
     if (section.rows.length <= MaxRowsPerSection) return section;
@@ -208,17 +202,26 @@ function appendSections(
   sections: readonly CardSection[],
   dividerEnabled: boolean,
 ): void {
-  for (const [index, section] of sections.entries()) {
-    if (index > 0) {
-      c.addSeparatorComponents((sep) =>
-        sep.setSpacing(1).setDivider(dividerEnabled),
-      );
-    }
+  let emitted = 0;
+  for (const section of sections) {
     if (section.rows.length === 0) {
-      if (section.label) appendText(c, `**${section.label}**`);
+      if (section.label) {
+        if (emitted > 0) {
+          c.addSeparatorComponents((sep) =>
+            sep.setSpacing(1).setDivider(dividerEnabled),
+          );
+        }
+        appendText(c, `**${section.label}**`);
+        emitted += 1;
+      }
       continue;
     }
     for (const [rowIndex, row] of section.rows.entries()) {
+      if (emitted > 0) {
+        c.addSeparatorComponents((sep) =>
+          sep.setSpacing(1).setDivider(dividerEnabled),
+        );
+      }
       const text =
         rowIndex === 0 && section.label
           ? `**${section.label}**\n${formatRow(row)}`
@@ -228,6 +231,7 @@ function appendSections(
       } else {
         appendText(c, text);
       }
+      emitted += 1;
     }
   }
 }
@@ -271,25 +275,39 @@ function appendHeader(
       );
     }
     c.addSectionComponents(headerSection);
+    if (hasTitle) {
+      c.addSeparatorComponents((sep) =>
+        sep.setSpacing(1).setDivider(opts.divider ?? true),
+      );
+    }
     return;
   }
 
   for (const text of headerTexts) {
     c.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
   }
+  if (hasTitle) {
+    c.addSeparatorComponents((sep) =>
+      sep.setSpacing(1).setDivider(opts.divider ?? true),
+    );
+  }
 }
 
 function appendMedia(c: ContainerBuilder, opts: CardOptions): void {
   const urls = (opts.headerImages ?? []).filter(isNonEmpty).slice(0, 1);
-  if (urls.length === 0) return;
-  if (c.components.length > 0) {
-    c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
+  if (urls.length > 0) {
+    if (c.components.length > 0) {
+      c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
+    }
+    c.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(
+        ...urls.map((url) => new MediaGalleryItemBuilder({ media: { url } })),
+      ),
+    );
   }
-  c.addMediaGalleryComponents(
-    new MediaGalleryBuilder().addItems(
-      ...urls.map((url) => new MediaGalleryItemBuilder({ media: { url } })),
-    ),
-  );
+  if (opts.mediaGallery) {
+    c.addMediaGalleryComponents(opts.mediaGallery);
+  }
 }
 
 function appendFooter(c: ContainerBuilder, opts: CardOptions): void {
@@ -315,17 +333,40 @@ function appendFooter(c: ContainerBuilder, opts: CardOptions): void {
   }
 }
 
-function enforceComponentBudget(c: ContainerBuilder): void {
-  if (c.components.length <= ComponentBudget) return;
-  if (isStrict()) {
-    throw new RangeError(
-      `Card has ${c.components.length} components; Discord allows ${ComponentBudget}.`,
-    );
+interface ComponentNode {
+  readonly components?: readonly ComponentNode[];
+}
+
+function countComponents(nodes: readonly ComponentNode[]): number {
+  let total = 0;
+  for (const node of nodes) {
+    total += 1;
+    if (node.components) total += countComponents(node.components);
   }
-  c.spliceComponents(
-    ComponentBudget - 1,
-    c.components.length - (ComponentBudget - 1),
-  );
+  return total;
+}
+
+function containerComponentCount(c: ContainerBuilder): number {
+  const json = c.toJSON() as unknown as ComponentNode;
+  return 1 + countComponents(json.components ?? []);
+}
+
+function enforceComponentBudget(c: ContainerBuilder): void {
+  let trimmed = false;
+  while (
+    containerComponentCount(c) > ComponentBudget &&
+    c.components.length > 1
+  ) {
+    c.spliceComponents(c.components.length - 1, 1);
+    trimmed = true;
+  }
+  if (!trimmed) return;
+  while (
+    containerComponentCount(c) >= ComponentBudget &&
+    c.components.length > 1
+  ) {
+    c.spliceComponents(c.components.length - 1, 1);
+  }
   c.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(TruncationNotice),
   );
@@ -403,7 +444,7 @@ export const makeInfoCard = (
   title: string,
   body: CardBody,
   opts?: CardOptions,
-): CardReply => makeCard("info", title, body, opts);
+): CardReply => makeCard(undefined, title, body, opts);
 
 export const makeCard = (
   accent: CardAccent | undefined,
@@ -416,7 +457,7 @@ export function fitLines(
   lines: readonly string[],
   budget = TextDisplayLimit,
   notice: (hidden: number) => string = (hidden) =>
-    `-# ${hidden} more not shown.`,
+    `-# ...and ${hidden} more item(s).`,
 ): string {
   const kept: string[] = [];
   let used = 0;
@@ -450,14 +491,14 @@ export function makeListCard(
 ): CardReply {
   const bodyParts: string[] = [];
   if (items.length === 0) {
-    bodyParts.push("-# Nothing to show.");
+    bodyParts.push("-# *No items to display.*");
   } else {
     const maxVisibleItems = 25;
     const lines = items
       .slice(0, maxVisibleItems)
       .map((item) => `• ${ellipsis(item, 200)}`);
     if (items.length > maxVisibleItems) {
-      lines.push(`-# ${items.length - maxVisibleItems} more not shown.`);
+      lines.push(`-# ...and ${items.length - maxVisibleItems} more item(s).`);
     }
     bodyParts.push(fitLines(lines));
   }
@@ -470,8 +511,13 @@ export function makeEmptyCard(
   suggestion?: string,
   opts?: CardOptions,
 ): CardReply {
-  const body = suggestion ? [reason, `**Next:** ${suggestion}`] : [reason];
-  return makeCard("muted", title, body, opts);
+  const body = suggestion
+    ? fitLines([reason, "", `**Try:** ${suggestion}`])
+    : reason;
+  return makeCard(undefined, `📭 ${title}`, body, {
+    ...opts,
+    footer: opts?.footer ?? "No items to display",
+  });
 }
 
 export interface SettingsCardOptions extends CardChromeOptions {
@@ -485,7 +531,7 @@ export function settingsCard(
   actions: readonly Row[] = [],
   opts: SettingsCardOptions = {},
 ): CardReply {
-  return makeCard(opts.accent ?? "info", title, sections, {
+  return makeCard(opts.accent, title, sections, {
     subtitle: description,
     breadcrumbs: opts.breadcrumbs,
     statusBadge: opts.statusBadge,
@@ -526,7 +572,7 @@ export function paginatedCard(
         ]
       : [];
 
-  return makeCard(options.accent ?? "info", title, body, {
+  return makeCard(options.accent, title, body, {
     breadcrumbs: options.breadcrumbs,
     thumbnailUrl: options.thumbnailUrl,
     blocks: options.blocks,
@@ -574,7 +620,7 @@ export function detailCard(
     );
   }
 
-  return makeCard(options.accent ?? "info", title, [{ rows }], {
+  return makeCard(options.accent, title, [{ rows }], {
     breadcrumbs: options.breadcrumbs,
     thumbnailUrl: options.thumbnailUrl,
     blocks: options.blocks,
@@ -611,7 +657,7 @@ export function confirmCard(
   options: ConfirmCardOptions,
 ): CardReply {
   const danger = options.danger ?? false;
-  return makeCard(danger ? "danger" : "info", title, body, {
+  return makeCard(danger ? "danger" : undefined, title, body, {
     footer: options.footer,
     actionRows: [
       confirmRow({
@@ -638,7 +684,7 @@ export function mediaCard(
   actions: readonly Row[] = [],
   options: MediaCardOptions = {},
 ): CardReply {
-  return makeCard(options.accent ?? "info", title, body, {
+  return makeCard(options.accent, title, body, {
     subtitle: options.subtitle,
     breadcrumbs: options.breadcrumbs,
     thumbnailUrl: options.thumbnailUrl,

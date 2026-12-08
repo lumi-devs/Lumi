@@ -3,7 +3,7 @@ import type { ModuleLoader } from "@lumi/module-runtime";
 import {
   type CardReply,
   createActionButton,
-  ephemeralCard,
+  formatStatusBadge,
   makeCard,
   row,
 } from "@lumi/ui";
@@ -25,156 +25,19 @@ interface AboutServices {
   client: Client;
   prisma: PrismaClient;
   redis: Redis;
-  clusterRegistry?: ClusterRegistry;
   moduleLoader?: Pick<ModuleLoader, "listGlobal">;
+  clusterRegistry?: ClusterRegistry;
 }
 
 const DocsUrl = "https://lumi-devs.github.io/Lumi-docs";
+const SourceUrl = "https://github.com/lumi-devs/Lumi";
+const SetupUrl = "https://github.com/lumi-devs/Lumi/blob/v2/develop/SETUP.md";
 
-const number = (value: number): string => value.toLocaleString("en-US");
+const formatCount = (value: number): string =>
+  value >= 1000 ? `${(value / 1000).toFixed(1)}K` : String(value);
 
 const formatMb = (bytes: number): string =>
   `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-
-export interface AboutPitchInput {
-  readonly name: string;
-  readonly avatarUrl?: string | undefined;
-  readonly inviteUrl: string;
-  readonly moduleCount: number;
-}
-
-export function renderAboutPitch(input: AboutPitchInput): CardReply {
-  return makeCard(
-    "info",
-    input.name,
-    [
-      {
-        rows: [
-          "A self-hosted Discord platform for moderation, community, and server operations.",
-          "Every feature is a module you can switch on or off per server.",
-        ],
-      },
-      {
-        label: "What it does",
-        rows: [
-          {
-            label: "Moderation",
-            value:
-              "warnings escalate to timeout, kick, ban, or quarantine at the thresholds you set",
-          },
-          {
-            label: "Modules",
-            value:
-              input.moduleCount > 0
-                ? `${number(input.moduleCount)} features, each enabled per server in \`/lumi\``
-                : "each feature is a module you enable per server in `/lumi`",
-          },
-          {
-            label: "Permits",
-            value:
-              "allow or deny a single permission node for a user, role, or channel",
-          },
-        ],
-      },
-    ],
-    {
-      subtitle: "Modular Discord bot",
-      thumbnailUrl: input.avatarUrl,
-      actionRows: [
-        row(
-          createActionButton({
-            url: input.inviteUrl,
-            label: "Invite",
-            style: ButtonStyle.Link,
-          }),
-          createActionButton({
-            url: DocsUrl,
-            label: "Docs",
-            style: ButtonStyle.Link,
-          }),
-        ),
-      ],
-      separatorAboveActionRows: true,
-    },
-  );
-}
-
-export interface AboutVersionInput {
-  readonly version: string;
-  readonly servers: number;
-  readonly members: number;
-  readonly channels: number;
-  readonly clusters?: number | undefined;
-  readonly shards?: number | undefined;
-  readonly botUptime: number;
-  readonly hostUptime: number;
-  readonly gatewayMs: number;
-  readonly memoryRss: number;
-  readonly memoryHeap: number;
-  readonly cpuPercent: number;
-  readonly runtime: string;
-  readonly postgres: string;
-  readonly redis: string;
-}
-
-const clusterSuffix = (clusters?: number, shards?: number): string => {
-  if (!clusters || clusters < 2) return "";
-  const parts = [`${number(clusters)} clusters`];
-  if (shards) parts.push(`${number(shards)} shards`);
-  return ` · ${parts.join(", ")}`;
-};
-
-export function renderAboutVersions(input: AboutVersionInput): CardReply {
-  const bootTime = Math.floor((Date.now() - input.botUptime) / 1000);
-  const hostBootTime = Math.floor((Date.now() - input.hostUptime) / 1000);
-
-  return makeCard(
-    "info",
-    "Versions",
-    [
-      {
-        label: "Instance",
-        rows: [
-          {
-            label: "Servers",
-            value: `${number(input.servers)}${clusterSuffix(input.clusters, input.shards)}`,
-          },
-          { label: "Members", value: number(input.members) },
-          { label: "Channels", value: number(input.channels) },
-        ],
-      },
-      {
-        label: "Runtime",
-        rows: [
-          { label: "Lumi", value: `v${input.version}` },
-          { label: "Engine", value: input.runtime },
-          { label: "discord.js", value: `v${discordVersion}` },
-          { label: "PostgreSQL", value: input.postgres },
-          { label: "Redis", value: input.redis },
-        ],
-      },
-      {
-        label: "Health",
-        rows: [
-          { label: "Gateway", value: `${Math.round(input.gatewayMs)} ms` },
-          {
-            label: "Memory",
-            value: `${formatMb(input.memoryRss)} RSS · ${formatMb(input.memoryHeap)} heap`,
-          },
-          { label: "CPU", value: `${input.cpuPercent.toFixed(1)}%` },
-          {
-            label: "Uptime",
-            value: `<t:${bootTime}:R> · host <t:${hostBootTime}:R>`,
-          },
-        ],
-      },
-    ],
-    { subtitle: "Instance statistics and runtime versions" },
-  );
-}
-
-const splitVersion = (raw: string, label: string): string =>
-  raw.match(new RegExp(`${label}\\s+(\\d+(?:\\.\\d+)?)`))?.[1] ?? "unknown";
 
 async function postgresVersion(prisma: PrismaClient): Promise<string> {
   try {
@@ -182,22 +45,24 @@ async function postgresVersion(prisma: PrismaClient): Promise<string> {
       (await prisma.$queryRaw`SELECT version() AS version`) as Array<{
         version?: string;
       }>;
-    return splitVersion(rows[0]?.version ?? "", "PostgreSQL");
+    const raw = rows[0]?.version ?? "";
+    return raw.match(/PostgreSQL\s+\d+(?:\.\d+)?/)?.[0] ?? "PostgreSQL";
   } catch {
-    return "unknown";
+    return "PostgreSQL";
   }
 }
 
 async function redisVersion(redis: Redis): Promise<string> {
   try {
     const info = await redis.info("server");
-    return String(info).match(/redis_version:([^\r\n]+)/)?.[1] ?? "unknown";
+    const version = String(info).match(/redis_version:([^\r\n]+)/)?.[1];
+    return version ? `Redis ${version}` : "Redis";
   } catch {
-    return "unknown";
+    return "Redis";
   }
 }
 
-function inviteUrl(client: Client): string {
+function inviteUrl(client: Client): string | null {
   try {
     return client.generateInvite({
       scopes: [OAuth2Scopes.Bot, OAuth2Scopes.ApplicationsCommands],
@@ -225,79 +90,49 @@ function inviteUrl(client: Client): string {
       ],
     });
   } catch {
-    return "https://discord.com/oauth2/authorize";
+    return null;
   }
 }
 
-async function pitchCard(services: AboutServices): Promise<CardReply> {
-  return renderAboutPitch({
-    name: services.client.user?.username ?? "Lumi",
-    avatarUrl: services.client.user?.displayAvatarURL({ size: 256 }),
-    inviteUrl: inviteUrl(services.client),
-    moduleCount: services.moduleLoader?.listGlobal().length ?? 0,
-  });
+export interface AboutCardInput {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly footer: string;
+  readonly thumbnailUrl?: string | undefined;
+  readonly body: readonly string[];
+  readonly inviteUrl: string;
 }
 
-async function versionsCard(services: AboutServices): Promise<CardReply> {
-  const client = services.client;
-  const localGuilds = Array.from(client.guilds.cache.values());
-  const localMembers = localGuilds.reduce(
-    (sum, guild) => sum + (guild.memberCount ?? 0),
-    0,
+export function renderAboutCard(input: AboutCardInput): CardReply {
+  const linksRow = row(
+    createActionButton({
+      url: SourceUrl,
+      label: "Source Code",
+      style: ButtonStyle.Link,
+    }),
+    createActionButton({
+      url: DocsUrl,
+      label: "Docs",
+      style: ButtonStyle.Link,
+    }),
+    createActionButton({
+      url: input.inviteUrl,
+      label: "Invite",
+      style: ButtonStyle.Link,
+    }),
+    createActionButton({
+      url: SetupUrl,
+      label: "Setup Guide",
+      style: ButtonStyle.Link,
+    }),
   );
-  const localChannels = localGuilds.reduce(
-    (sum, guild) => sum + guild.channels.cache.size,
-    0,
-  );
 
-  let servers = localGuilds.length;
-  let members = localMembers;
-  let clusters: number | undefined;
-  let shards: number | undefined;
-
-  if (services.clusterRegistry) {
-    try {
-      const aggregated = await services.clusterRegistry.getAggregatedMetrics();
-      if (aggregated.totalClusters > 1) {
-        servers = aggregated.totalGuilds;
-        members = aggregated.totalMembers;
-        clusters = aggregated.totalClusters;
-        shards = aggregated.totalShards;
-      }
-    } catch {
-      clusters = undefined;
-      shards = undefined;
-    }
-  }
-
-  const memory = process.memoryUsage();
-  const cpu = process.cpuUsage();
-  const cpuPercent = Math.min(
-    999,
-    ((cpu.user + cpu.system) / 1_000_000 / Math.max(1, process.uptime())) * 100,
-  );
-  const [postgres, redis] = await Promise.all([
-    postgresVersion(services.prisma),
-    redisVersion(services.redis),
-  ]);
-
-  return renderAboutVersions({
-    version: pkg.version,
-    servers,
-    members,
-    channels: localChannels,
-    clusters,
-    shards,
-    botUptime: client.uptime ?? Math.round(process.uptime() * 1000),
-    hostUptime: uptime() * 1000,
-    gatewayMs: Math.max(0, client.ws.ping),
-    memoryRss: memory.rss,
-    memoryHeap: memory.heapUsed,
-    cpuPercent,
-    runtime:
-      typeof Bun !== "undefined" ? `Bun v${Bun.version}` : `Node ${process.version}`,
-    postgres,
-    redis,
+  return makeCard(undefined, input.title, [...input.body], {
+    subtitle: input.subtitle,
+    footer: input.footer,
+    thumbnailUrl: input.thumbnailUrl,
+    actionRows: [linksRow],
+    separatorAboveActionRows: true,
   });
 }
 
@@ -305,21 +140,99 @@ export function createAboutCommand(services: AboutServices) {
   return {
     data: new SlashCommandBuilder()
       .setName("about")
-      .setDescription("What Lumi is and what it can do")
-      .addSubcommand((subcommand) =>
-        subcommand
-          .setName("versions")
-          .setDescription("Instance statistics and runtime versions"),
+      .setDescription(
+        "Show information, statistics, and architecture for Lumi",
       ),
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-      const subcommand = interaction.options.getSubcommand(false);
-      const card =
-        subcommand === "versions"
-          ? await versionsCard(services)
-          : await pitchCard(services);
-      await interaction.reply(ephemeralCard(card));
+      const client = services.client;
+      const localGuilds = Array.from(client.guilds.cache.values());
+      const localMembers = localGuilds.reduce(
+        (sum, guild) => sum + (guild.memberCount ?? 0),
+        0,
+      );
+      const localChannels = localGuilds.reduce(
+        (sum, guild) => sum + guild.channels.cache.size,
+        0,
+      );
+
+      let totalServerCount = localGuilds.length;
+      let totalMemberCount = localMembers;
+      let clusterInfo = "";
+
+      if (services.clusterRegistry) {
+        try {
+          const aggregated =
+            await services.clusterRegistry.getAggregatedMetrics();
+          if (aggregated.totalClusters > 1) {
+            totalServerCount = aggregated.totalGuilds;
+            totalMemberCount = aggregated.totalMembers;
+            clusterInfo = ` across \`${aggregated.totalClusters}\` clusters (\`${aggregated.totalShards}\` shards)`;
+          }
+        } catch {
+          // Fall back to this process when cluster metrics are unavailable.
+        }
+      }
+      const memory = process.memoryUsage();
+      const cpu = process.cpuUsage();
+      const cpuPercent = Math.min(
+        999,
+        ((cpu.user + cpu.system) / 1_000_000 / Math.max(1, process.uptime())) *
+          100,
+      );
+      const botUptime = client.uptime ?? Math.round(process.uptime() * 1000);
+      const bootTime = Math.floor((Date.now() - botUptime) / 1000);
+      const hostBootTime = Math.floor((Date.now() - uptime() * 1000) / 1000);
+      const [database, redis] = await Promise.all([
+        postgresVersion(services.prisma),
+        redisVersion(services.redis),
+      ]);
+      const postgres = database.replace(/^PostgreSQL\s*/, "") || "unknown";
+      const redisVersionNumber = redis.replace(/^Redis\s*/, "") || "unknown";
+      const runtime =
+        typeof Bun !== "undefined"
+          ? `Bun v${Bun.version}`
+          : `Node ${process.version}`;
+      const pingMs = Math.max(0, Math.round(client.ws.ping));
+      const statusBadge = formatStatusBadge("active", "ONLINE");
+      const categories = Array.from(
+        new Set(
+          (services.moduleLoader?.listGlobal() ?? [])
+            .map((module) => module.category?.trim())
+            .filter((category): category is string => Boolean(category)),
+        ),
+      );
+      const tagline =
+        categories.length > 1
+          ? `Self-hosted modular Discord bot for ${categories.slice(0, -1).join(", ")}, and ${categories.at(-1)}.`
+          : categories.length === 1
+            ? `Self-hosted modular Discord bot for ${categories[0]}.`
+            : "Self-hosted modular Discord bot.";
+
+      const card = renderAboutCard({
+        title: "Lumi",
+        subtitle: `v${pkg.version} · Modular Platform`,
+        footer: "Lumi V2 - PostgreSQL + Redis + Components V2",
+        thumbnailUrl: client.user?.displayAvatarURL({ size: 256 }),
+        inviteUrl: inviteUrl(client) ?? "https://discord.com/oauth2/authorize",
+        body: [
+          `${statusBadge} · ${tagline}`,
+          [
+            "**Instance**",
+            `• **Servers:** \`${formatCount(totalServerCount)}\`${clusterInfo} · **Members:** \`${formatCount(totalMemberCount)}\` · **Channels:** \`${formatCount(localChannels)}\``,
+            `• **Bot Uptime:** <t:${bootTime}:R> · **Host Uptime:** <t:${hostBootTime}:R>`,
+          ].join("\n"),
+          [
+            "**Performance**",
+            `• **Gateway:** \`${pingMs} ms\` · **Memory:** \`${formatMb(memory.rss)}\` RSS (\`${formatMb(memory.heapUsed)}\` heap) · **CPU:** \`${cpuPercent.toFixed(1)}%\``,
+          ].join("\n"),
+          [
+            "**Stack**",
+            `• \`${runtime}\` · \`discord.js v${discordVersion}\` · \`PostgreSQL ${postgres}\` · \`Redis v${redisVersionNumber}\``,
+          ].join("\n"),
+        ],
+      });
+
+      await interaction.reply(card);
     },
   };
 }
-
-export const AboutLinks = { DocsUrl } as const;

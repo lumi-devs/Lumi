@@ -27,11 +27,9 @@ and database latency. The current page and the sampled database latency live in
 the button custom ids (`ping:p:<page>:<dbMs>`), so paging is stateless across
 replicas and never queries the database.
 
-`/about` opens a pitch card: what the bot is, three concrete capabilities
-(moderation, modules, permits), and one action row with **Invite** and **Docs**.
-Instance counts, uptime, runtime and engine versions live on the `versions`
-subcommand (`/about versions`, `,about versions`) so the pitch card stays a
-pitch. It is available as both `/about` and `,about`.
+`/about` opens one stats card: the online badge and tagline, then Instance,
+Performance, and Stack sections, with Source Code, Docs, Invite, and Setup Guide
+links. It is available as both `/about` and `,about`.
 
 `/help` renders a browsable catalogue instead of a command dump:
 

@@ -1,7 +1,6 @@
 import {
   type CommandDefinition,
   defineModule,
-  type ListenerDefinition,
   type ModuleDefinition,
 } from "@lumi/module-kit";
 import {
@@ -15,8 +14,6 @@ import {
   row,
 } from "@lumi/ui";
 import {
-  type ButtonInteraction,
-  ButtonStyle,
   type ChatInputCommandInteraction,
   type GuildMember,
   SlashCommandBuilder,
@@ -28,52 +25,30 @@ const UtilityConfigSchema = z.object({});
 
 interface AvatarCardOptions {
   displayName: string;
-  userId: string;
   avatarUrl: string | null;
-  reveal: boolean;
 }
 
 const buildAvatarCard = ({
   displayName,
-  userId,
   avatarUrl,
-  reveal,
 }: AvatarCardOptions) => {
-  const actionRows = avatarUrl
-    ? [
-        row(
-          reveal
-            ? createActionButton({
-                label: "Avatar link",
-                url: avatarUrl,
-              })
-            : createActionButton({
-                customId: `utility:avatar:view:${userId}`,
-                label: "View avatar",
-                style: ButtonStyle.Primary,
-              }),
-        ),
-      ]
-    : [];
-
   if (!avatarUrl) {
     return makeInfoCard(`${displayName}'s avatar`, "No avatar is set.");
   }
 
-  if (!reveal) {
-    return makeInfoCard(
-      `${displayName}'s avatar`,
-      "Open the full image with the button below.",
-      {
-        thumbnailUrl: avatarUrl,
-        actionRows,
-      },
-    );
-  }
-
-  return mediaCard(`${displayName}'s avatar`, [], avatarUrl, actionRows, {
-    accent: "info",
-  });
+  return mediaCard(
+    `${displayName}'s avatar`,
+    [],
+    avatarUrl,
+    [
+      row(
+        createActionButton({
+          label: "Avatar link",
+          url: avatarUrl,
+        }),
+      ),
+    ],
+  );
 };
 
 function buildUserProfileCard(
@@ -133,9 +108,7 @@ const avatarDef: CommandDefinition = {
     });
     const card = buildAvatarCard({
       displayName: target.displayName,
-      userId: target.id,
       avatarUrl,
-      reveal: isSelf,
     });
 
     await interaction.reply(isSelf ? card : ephemeralCard(card));
@@ -479,45 +452,6 @@ const infoDef: CommandDefinition = {
   },
 };
 
-const avatarViewListener: ListenerDefinition = {
-  event: "interactionCreate",
-  async handler(interaction: ButtonInteraction) {
-    if (!interaction.isButton()) return;
-    if (!interaction.customId.startsWith("utility:avatar:view:")) return;
-
-    const userId = interaction.customId.split(":")[3];
-    if (!userId) return;
-
-    const user = await interaction.client.users
-      .fetch(userId, { force: true })
-      .catch(() => null);
-
-    if (!user) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Avatar unavailable",
-            "That user's avatar could not be loaded.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const avatarUrl = user.avatar
-      ? user.displayAvatarURL({ size: 4096, extension: "png" })
-      : null;
-    const card = buildAvatarCard({
-      displayName: user.displayName,
-      userId: user.id,
-      avatarUrl,
-      reveal: true,
-    });
-
-    await interaction.reply(ephemeralCard(card));
-  },
-};
-
 const utilityModule: ModuleDefinition = defineModule({
   name: "info",
   displayName: "Utility",
@@ -527,7 +461,7 @@ const utilityModule: ModuleDefinition = defineModule({
   version: "2.0.0",
   config: UtilityConfigSchema,
   commands: [avatarDef, bannerDef, whoisDef, serverinfoDef, infoDef],
-  listeners: [avatarViewListener],
+  listeners: [],
   tasks: [],
 });
 

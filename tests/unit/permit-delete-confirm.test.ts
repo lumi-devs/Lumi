@@ -99,16 +99,16 @@ describe("permit detail card", () => {
 });
 
 describe("permit delete card", () => {
-  it("is a danger confirmation with cancel first and the consequence stated", async () => {
+  it("is a danger confirmation with the action first and the consequence stated", async () => {
     const card = await deleteCard(context(), 7);
 
     expect(accentOf(card)).toBe(CardAccents.danger);
     expect(textOf(card)).toContain("all 2 assignments");
     expect(buttons(card).map((button) => button.label)).toEqual([
-      "Cancel",
       "Delete permit",
+      "Cancel",
     ]);
-    expect(buttons(card)[1]?.custom_id).toBe("permit_confirm_delete:7");
-    expect(buttons(card)[0]?.custom_id).toBe("permit_view:7");
+    expect(buttons(card)[0]?.custom_id).toBe("permit_confirm_delete:7");
+    expect(buttons(card)[1]?.custom_id).toBe("permit_view:7");
   });
 });

@@ -88,7 +88,8 @@ export function createPaginationRow(
 
   const prevBtn = new ButtonBuilder()
     .setCustomId(`${customIdPrefix}:prev:${Math.max(0, safeCurrentPage - 1)}`)
-    .setLabel("Previous")
+    .setLabel("Prev")
+    .setEmoji("⬅️")
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(disabled || isFirstPage);
 
@@ -101,6 +102,7 @@ export function createPaginationRow(
   const nextBtn = new ButtonBuilder()
     .setCustomId(`${customIdPrefix}:next:${safeCurrentPage + 1}`)
     .setLabel("Next")
+    .setEmoji("➡️")
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(disabled || isLastPage);
 
@@ -117,19 +119,12 @@ export const MaxRowComponents = 5;
 export function buildSafeActionRows<
   T extends AnyComponentBuilder = MessageActionRowComponentBuilder,
 >(rows: readonly ActionRowBuilder<T>[]): ActionRowBuilder<T>[] {
-  if (rows.length > MaxActionRows) {
-    throw new RangeError(
-      `Card has ${rows.length} action rows; Discord allows ${MaxActionRows}.`,
+  return rows.slice(0, MaxActionRows).map((row) => {
+    if (row.components.length <= MaxRowComponents) return row;
+    return new ActionRowBuilder<T>().addComponents(
+      row.components.slice(0, MaxRowComponents),
     );
-  }
-  for (const row of rows) {
-    if (row.components.length > MaxRowComponents) {
-      throw new RangeError(
-        `Action row has ${row.components.length} components; Discord allows ${MaxRowComponents}.`,
-      );
-    }
-  }
-  return [...rows];
+  });
 }
 
 export interface Tab {
@@ -196,13 +191,13 @@ export function confirmRow(
 ): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     toButton({
-      customId: options.cancelId,
-      label: options.cancelLabel ?? "Cancel",
-    }),
-    toButton({
       customId: options.confirmId,
       label: options.confirmLabel ?? "Confirm",
       style: options.confirmStyle ?? ButtonStyle.Danger,
+    }),
+    toButton({
+      customId: options.cancelId,
+      label: options.cancelLabel ?? "Cancel",
     }),
   );
 }

@@ -1,9 +1,6 @@
 import type { CardReply } from "@lumi/ui";
 import { describe, expect, it } from "vitest";
-import {
-  renderAboutPitch,
-  renderAboutVersions,
-} from "../../src/core/about.ts";
+import { renderAboutCard } from "../../src/core/about.ts";
 
 interface JsonComponent {
   type: number;
@@ -39,75 +36,50 @@ const textOf = (card: CardReply): string =>
 const buttons = (card: CardReply) =>
   components(card).filter((component) => component.type === 2);
 
-describe("about pitch card", () => {
-  it("pitches the bot, lists three capabilities, and offers two links", () => {
-    const card = renderAboutPitch({
-      name: "Lumi",
-      avatarUrl: "https://cdn.example.test/avatar.png",
-      inviteUrl: "https://discord.com/oauth2/authorize?client_id=1",
-      moduleCount: 24,
-    });
+const aboutCard = () =>
+  renderAboutCard({
+    title: "Lumi",
+    subtitle: "v2.0.0 · Modular Platform",
+    footer: "Lumi V2 - PostgreSQL + Redis + Components V2",
+    thumbnailUrl: "https://cdn.example.test/avatar.png",
+    inviteUrl: "https://discord.com/oauth2/authorize?client_id=1",
+    body: [
+      "🟢 `ONLINE` · Self-hosted modular Discord bot.",
+      "**Instance**\n• **Servers:** `12` · **Members:** `1.2K`",
+      "**Performance**\n• **Gateway:** `42 ms`",
+      "**Stack**\n• `Bun v1.4.4` · `PostgreSQL 18.7`",
+    ],
+  });
 
+describe("about card", () => {
+  it("keeps the old header, instance, performance, stack, and links", () => {
+    const card = aboutCard();
     const text = textOf(card);
+
     expect(text).toContain("## Lumi");
-    expect(text).toContain("**Moderation** —");
-    expect(text).toContain("**Modules** — 24 features");
-    expect(text).toContain("**Permits** —");
+    expect(text).toContain("v2.0.0 · Modular Platform");
+    expect(text).toContain("🟢 `ONLINE`");
+    expect(text).toContain("**Instance**");
+    expect(text).toContain("**Performance**");
+    expect(text).toContain("**Stack**");
+    expect(text).toContain("PostgreSQL 18.7");
+  });
 
-    const links = buttons(card);
-    expect(links.map((button) => button.label)).toEqual(["Invite", "Docs"]);
+  it("does not add a side accent", () => {
+    const container = aboutCard().components[0]!.toJSON() as unknown as {
+      accent_color?: number;
+    };
+    expect(container.accent_color).toBeUndefined();
+  });
+
+  it("offers the four old links", () => {
+    const links = buttons(aboutCard());
+    expect(links.map((button) => button.label)).toEqual([
+      "Source Code",
+      "Docs",
+      "Invite",
+      "Setup Guide",
+    ]);
     expect(links.every((button) => typeof button.url === "string")).toBe(true);
-  });
-
-  it("keeps version numbers off the pitch card", () => {
-    const text = textOf(
-      renderAboutPitch({
-        name: "Lumi",
-        inviteUrl: "https://discord.com/oauth2/authorize",
-        moduleCount: 3,
-      }),
-    );
-    expect(text).not.toMatch(/v\d+\.\d+\.\d+/);
-    expect(text).not.toContain("PostgreSQL");
-    expect(text).not.toContain("Bun");
-  });
-});
-
-describe("about versions card", () => {
-  const input = {
-    version: "2.0.0",
-    servers: 12,
-    members: 1204,
-    channels: 88,
-    clusters: 2,
-    shards: 3,
-    botUptime: 60_000,
-    hostUptime: 120_000,
-    gatewayMs: 42,
-    memoryRss: 210 * 1024 * 1024,
-    memoryHeap: 120 * 1024 * 1024,
-    cpuPercent: 3.4,
-    runtime: "Bun v1.4.4",
-    postgres: "18.7",
-    redis: "8.10.3",
-  };
-
-  it("groups instance, runtime, and health values", () => {
-    const text = textOf(renderAboutVersions(input));
-    expect(text).toContain("**Servers** — 12 · 2 clusters, 3 shards");
-    expect(text).toContain("**Members** — 1,204");
-    expect(text).toContain("**Lumi** — v2.0.0");
-    expect(text).toContain("**Engine** — Bun v1.4.4");
-    expect(text).toContain("**PostgreSQL** — 18.7");
-    expect(text).toContain("**Redis** — 8.10.3");
-    expect(text).toContain("**Gateway** — 42 ms");
-    expect(text).toContain("**CPU** — 3.4%");
-  });
-
-  it("omits the cluster suffix when running a single process", () => {
-    const text = textOf(
-      renderAboutVersions({ ...input, clusters: undefined, shards: undefined }),
-    );
-    expect(text).toContain("**Servers** — 12\n");
   });
 });

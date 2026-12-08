@@ -36,7 +36,7 @@ describe("tempvc control panel", () => {
     const container = containerOf(card);
     const serialized = JSON.stringify(container);
 
-    expect(container.accent_color).toBe(0x5865f2);
+    expect(container.accent_color).toBe(0xffd43b);
     expect(container.components[0].content).toBe("## 🔊 Lounge");
     expect(serialized).toContain("-# Owned by <@owner-1>");
     expect(serialized).toContain("**Members** — 3 connected");
@@ -59,7 +59,7 @@ describe("tempvc control panel", () => {
     const refreshed = containerOf(controlPanelCard(state, "Channel locked."));
     const buttons = actionRows(refreshed)[0].components;
 
-    expect(refreshed.accent_color).toBe(0x5865f2);
+    expect(refreshed.accent_color).toBe(0xffd43b);
     expect(JSON.stringify(refreshed)).toContain("Channel locked.");
     expect(buttons.map((button: any) => button.label)).toEqual([
       "Lock",

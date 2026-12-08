@@ -151,15 +151,15 @@ describe("status glyphs", () => {
   });
 
   it("renders a badge with the label", () => {
-    expect(formatStatusBadge("error", "Timed out")).toBe("✕ Timed out");
-    expect(formatStatusBadge("success", "Saved")).toBe("✓ Saved");
+    expect(formatStatusBadge("error", "Timed out")).toBe("🔴 `Timed out`");
+    expect(formatStatusBadge("success", "Saved")).toBe("🟢 `Saved`");
   });
 });
 
 describe("pagination footer", () => {
   it("renders page and total", () => {
-    expect(formatPageFooter(0, 3)).toBe("1/3");
-    expect(formatPageFooter(1, 3, 12)).toBe("2/3 · 12 items");
-    expect(formatPageFooter(1, 3, "permits")).toBe("2/3 · permits");
+    expect(formatPageFooter(0, 3)).toBe("Page 1 of 3");
+    expect(formatPageFooter(1, 3, 12)).toBe("Page 2 of 3 · 12 items");
+    expect(formatPageFooter(1, 3, "permits")).toBe("Page 2 of 3 · permits");
   });
 });

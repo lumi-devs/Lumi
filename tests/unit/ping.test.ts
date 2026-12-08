@@ -76,7 +76,7 @@ describe("ping panel", () => {
     expect(container.accent_color ?? null).toBeNull();
     expect(
       container.components.map((component: any) => component.type),
-    ).toEqual([10, 10, 10, 10, 14, 1]);
+    ).toEqual([10, 14, 10, 14, 10, 14, 10, 14, 1]);
     for (const separator of container.components.filter(
       (component: any) => component.type === 14,
     )) {

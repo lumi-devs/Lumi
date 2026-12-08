@@ -63,7 +63,7 @@ export async function renderBaltop(
   return buildLeaderboardCard({
     title: "Richest users",
     subtitle: guild.name,
-    accent: "info",
+    accent: "gold",
     lines,
     page,
     totalPages,

@@ -77,7 +77,7 @@ describe("info command", () => {
 
     const card = JSON.parse(JSON.stringify(replies[0]));
     const container = card.components[0];
-    expect(container.accent_color).toBe(0x5865f2);
+    expect(container.accent_color).toBeUndefined();
     expect(JSON.stringify(container)).toContain("👤 ReBiz");
     expect(JSON.stringify(container)).toContain("@rebiz");
     expect(JSON.stringify(container)).toContain("**Username** — rebiz");

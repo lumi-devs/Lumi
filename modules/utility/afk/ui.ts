@@ -1,26 +1,25 @@
-import {
-  type CardReply,
-  makeInfoCard,
-  makeSuccessCard,
-} from "@lumi/ui";
+import { type CardReply, makeCard } from "@lumi/ui";
 
 type AfkStatus = "set" | "updated" | "already";
 
-const statusCard = (
-  status: AfkStatus,
-  reason: string,
-): CardReply => {
-  if (status === "already") {
-    return makeInfoCard("Already AFK", [
-      { rows: [{ label: "Reason", value: reason }] },
-    ]);
-  }
-  return makeSuccessCard(
-    status === "updated" ? "AFK updated" : "AFK set",
-    [{ rows: [{ label: "Reason", value: reason }] }],
-    { subtitle: "Mentions will show this reason." },
-  );
+const StatusTitles: Record<AfkStatus, string> = {
+  set: "**💤 AFK Set**",
+  updated: "**✏️ AFK Updated**",
+  already: "**💤 Already AFK**",
 };
+
+const statusBody = (status: AfkStatus, reason: string): string => {
+  if (status === "already") {
+    return `You are already AFK with the reason: **${reason}**`;
+  }
+  if (status === "updated") {
+    return `AFK reason updated to: **${reason}**`;
+  }
+  return `You are now AFK: **${reason}**`;
+};
+
+const statusCard = (title: string, body: string): CardReply =>
+  makeCard(undefined, "", [title, body], { hideTitle: true });
 
 export const sanitizeAfkReason = (reason: string, max: number): string => {
   const collapsed =
@@ -50,27 +49,20 @@ export const formatAfkDuration = (ms: number): string => {
 export const buildAfkStatusCard = (
   status: AfkStatus,
   reason: string,
-): CardReply => statusCard(status, reason);
+): CardReply => statusCard(StatusTitles[status], statusBody(status, reason));
 
 export const buildAfkRemovalCard = (duration: string): CardReply =>
-  makeSuccessCard(
-    "Welcome back",
-    [{ rows: [{ label: "Away for", value: duration }] }],
-    { subtitle: "AFK removed." },
-  );
+  statusCard("**👋 Welcome Back!**", `AFK removed.\nAFK for **${duration}**.`);
 
 export const buildAfkMentionCard = (
   name: string,
   reason: string,
   duration: string,
 ): CardReply => ({
-  ...makeInfoCard(`💤 ${name} is AFK`, [
-    {
-      rows: [
-        { label: "Reason", value: reason },
-        { label: "Away for", value: duration },
-      ],
-    },
-  ]),
+  ...makeCard(
+    undefined,
+    `💤 ${name} is AFK`,
+    `**Reason:** ${reason}\n**AFK for:** ${duration}`,
+  ),
   allowedMentions: { repliedUser: true },
 });
