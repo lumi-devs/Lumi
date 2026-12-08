@@ -307,7 +307,7 @@ describe("Audio Commands", () => {
 
     expect(jsonOff).toContain('"custom_id":"audio:autoplay","style":2');
     expect(jsonOn).toContain('"custom_id":"audio:autoplay","style":3');
-    expect(jsonOn).toContain("Autoplay on");
+    expect(jsonOn).toContain("Autoplay: ON");
     expect(jsonOff).toContain("audio:autoplay");
   });
 
