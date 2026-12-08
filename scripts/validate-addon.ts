@@ -42,15 +42,20 @@ async function main(): Promise<void> {
   let failed = 0;
   for (const dir of pathsToValidate) {
     const name = path.basename(dir);
-    const errors = await validateAddon(dir);
-    if (errors.length === 0) {
-      console.log(`✅  [PASS] ${name}`);
+    const { blocked, advisory } = await validateAddon(dir);
+    if (blocked.length === 0) {
+      console.log(
+        `✅  [PASS] ${name}${advisory.length > 0 ? ` (${advisory.length} advisory finding(s))` : ""}`,
+      );
     } else {
       failed++;
       console.error(`❌  [FAIL] ${name}:`);
-      for (const err of errors) {
-        console.error(`    • ${err}`);
+      for (const finding of blocked) {
+        console.error(`    ⛔ ${finding.reason}`);
       }
+    }
+    for (const finding of advisory) {
+      console.warn(`    ⚠️  ${finding.reason}`);
     }
   }
 

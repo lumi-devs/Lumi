@@ -11,7 +11,7 @@ function isSafePackageSpec(spec: unknown): spec is string {
 
 function printUsage(): void {
   console.log(`
-Lumi Add-on Linker (Redbot-style addpath / local cog linking)
+Lumi add-on linker: copies a local add-on into data/addons for development.
 
 Usage:
   bun run addon:link <path-to-addon>
@@ -52,22 +52,15 @@ function linkAddon(targetInput: string): void {
   const addonsDir = path.resolve("data/addons");
   fs.mkdirSync(addonsDir, { recursive: true });
 
-  const destLink = path.join(addonsDir, name);
-  if (fs.existsSync(destLink)) {
-    const stat = fs.lstatSync(destLink);
-    if (stat.isSymbolicLink()) {
-      fs.unlinkSync(destLink);
-    } else {
-      console.error(
-        `Error: "${destLink}" already exists and is a regular file/directory.`,
-      );
-      process.exit(1);
-    }
+  const destination = path.join(addonsDir, name);
+  if (fs.existsSync(destination)) {
+    fs.rmSync(destination, { recursive: true, force: true });
   }
 
-  fs.symlinkSync(resolved, destLink, "dir");
-  console.log(`✅ Successfully linked add-on "${name}":`);
-  console.log(`   data/addons/${name} -> ${resolved}`);
+  fs.cpSync(resolved, destination, { recursive: true, dereference: true });
+  console.log(`Add-on "${name}" copied into data/addons/${name}.`);
+  console.log(`   source: ${resolved}`);
+  console.log("   Re-run this command after editing the source.");
 
   if (
     Array.isArray(manifest.requirements) &&
@@ -113,18 +106,8 @@ function unlinkAddon(name: string): void {
     return;
   }
 
-  const stat = fs.lstatSync(target);
-  if (!stat.isSymbolicLink()) {
-    console.error(
-      `Error: "${target}" is not a symbolic link. Remove it manually to prevent accidental data loss.`,
-    );
-    process.exit(1);
-  }
-
-  fs.unlinkSync(target);
-  console.log(
-    `🗑️  Successfully unlinked add-on "${name}" from data/addons/${name}.`,
-  );
+  fs.rmSync(target, { recursive: true, force: true });
+  console.log(`Removed add-on "${name}" from data/addons/.`);
 }
 
 function main(): void {

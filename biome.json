@@ -12,7 +12,8 @@
       "packages/**/*.ts",
       "scripts/**/*.ts",
       "tests/**/*.ts",
-      "apps/dashboard/src/**/*.ts"
+      "apps/dashboard/src/**/*.ts",
+      "data/addons/**/*.ts"
     ]
   },
   "formatter": {
@@ -26,7 +27,18 @@
         "noExplicitAny": "error"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "discord.js": {
+                "importNames": ["EmbedBuilder"],
+                "message": "Components V2 only. Use the @lumi/ui card builders (makeCard/makeInfoCard/makeSuccessCard/makeErrorCard/makeWarningCard)."
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -42,7 +54,7 @@
       }
     },
     {
-      "includes": ["modules/**/*.ts"],
+      "includes": ["modules/**/*.ts", "data/addons/**/*.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -50,11 +62,15 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@prisma/client": "Use services.helpers for database access.",
-                  "@lumi/db": "Use services.helpers for database access.",
-                  "@lumi/cache": "Use services.helpers.cache for cache access.",
-                  "@lumi/redis": "Use services.helpers.cache for cache access.",
-                  "ioredis": "Use services.helpers.cache for cache access."
+                  "@prisma/client": "Add-ons and modules must not touch the database directly. Use services.data or services.helpers.moduleData.",
+                  "@lumi/db": "Add-ons and modules must not touch the database directly. Use services.data or services.helpers.moduleData.",
+                  "@lumi/cache": "Use services.cache in add-ons; first-party modules use services.helpers.cache.",
+                  "@lumi/redis": "Use services.cache in add-ons; first-party modules use services.helpers.cache.",
+                  "ioredis": "Use services.cache in add-ons; first-party modules use services.helpers.cache.",
+                  "discord.js": {
+                    "importNames": ["EmbedBuilder"],
+                    "message": "Components V2 only. Use the @lumi/ui card builders."
+                  }
                 }
               }
             }

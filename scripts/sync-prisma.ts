@@ -10,11 +10,15 @@ function syncPrisma(): void {
     .filter((entry) => entry.startsWith("@prisma+client@"));
 
   let sourcePrisma: string | null = null;
+  let sourceMtime = 0;
   for (const entry of entries) {
     const candidate = path.join(bunDir, entry, "node_modules/.prisma");
-    if (fs.existsSync(candidate)) {
+    const indexDts = path.join(candidate, "client/index.d.ts");
+    if (!fs.existsSync(indexDts)) continue;
+    const mtime = fs.statSync(indexDts).mtimeMs;
+    if (mtime > sourceMtime) {
       sourcePrisma = candidate;
-      break;
+      sourceMtime = mtime;
     }
   }
 

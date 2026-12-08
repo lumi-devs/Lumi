@@ -1,4 +1,4 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import { Redis } from "ioredis";
 import { redisOptionsFromEnv } from "../../src/core/redis.ts";
 import { envRecord, isPlaceholder } from "./shared.ts";

@@ -38,10 +38,10 @@
   },
   "dependencies": {
     "@prisma/client": "^7.10.1",
-    "canvas": "^3.2.3",
+    "canvas": "^3.2.4",
     "discord.js": "^14.28.1",
     "ioredis": "^6.1.1",
-    "isomorphic-git": "^1.45.1",
+    "isomorphic-git": "^1.45.3",
     "makeitaquote": "^12.1.7",
     "prisma": "^7.10.1",
     "shoukaku": "^4.3.0",

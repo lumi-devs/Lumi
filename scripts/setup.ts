@@ -1,4 +1,4 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import { runSetup } from "./setup/index.ts";
 import { parseArgs, usage } from "./setup/shared.ts";
 

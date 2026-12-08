@@ -1,4 +1,4 @@
-import { isSnowflake } from "@lumi/foundation";
+import { isSnowflake } from "@lumi/module-kit";
 import { isPlaceholder } from "./shared.ts";
 
 export function validateBotToken(value: string): string | null {
