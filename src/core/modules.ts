@@ -450,7 +450,7 @@ export function servicesForModule(
     moduleName ?? undefined,
   );
 
-  const view: ModuleServices = {
+  const view = {
     client: services.client,
     permits: services.permits,
     config: services.configService,
@@ -469,7 +469,7 @@ export function servicesForModule(
     capabilities,
     modlog,
     ...(moduleName != null ? { moduleName } : {}),
-  };
+  } as unknown as ModuleServices;
 
   if (moduleName && services.rpcRegistry) {
     const rpcRegistry = services.rpcRegistry;

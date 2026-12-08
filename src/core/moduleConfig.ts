@@ -13,11 +13,11 @@ export function createModuleConfigService(
   const { config } = options;
 
   return {
-    async read(guildId, moduleName, key = moduleName): Promise<unknown> {
+    async read(guildId, key): Promise<unknown> {
       return config.get(guildId, key);
     },
 
-    async save(guildId, _moduleName, key, value): Promise<void> {
+    async save(guildId, key, value): Promise<void> {
       await config.set(guildId, key, value);
     },
   };
