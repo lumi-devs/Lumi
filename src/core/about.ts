@@ -97,7 +97,7 @@ function inviteUrl(client: Client): string | null {
 export interface AboutCardInput {
   readonly title: string;
   readonly subtitle: string;
-  readonly footer: string;
+  readonly footer?: string | undefined;
   readonly thumbnailUrl?: string | undefined;
   readonly body: readonly string[];
   readonly inviteUrl: string;
@@ -211,7 +211,6 @@ export function createAboutCommand(services: AboutServices) {
       const card = renderAboutCard({
         title: "Lumi",
         subtitle: `v${pkg.version} · Modular Platform`,
-        footer: "Lumi V2 - PostgreSQL + Redis + Components V2",
         thumbnailUrl: client.user?.displayAvatarURL({ size: 256 }),
         inviteUrl: inviteUrl(client) ?? "https://discord.com/oauth2/authorize",
         body: [
