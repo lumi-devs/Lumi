@@ -58,8 +58,8 @@ const ModuleName = "automod";
 
 const AutomodConfigSchema = z.object({
   perMessage: z.number().int().min(0).max(100).default(0),
-  perMention: z.number().int().min(0).max(100).default(3),
-  perDuplicate: z.number().int().min(0).max(100).default(5),
+  perMention: z.number().int().min(0).max(100).default(0),
+  perDuplicate: z.number().int().min(0).max(100).default(0),
   perSimilar: z.number().int().min(0).max(100).default(0),
   similarityThreshold: z.number().min(0).max(1).default(0.85),
   perZalgo: z.number().int().min(0).max(100).default(0),
@@ -69,8 +69,8 @@ const AutomodConfigSchema = z.object({
   perLink: z.number().int().min(0).max(100).default(0),
   webhookMultiplier: z.number().int().min(1).max(20).default(1),
   decayPerMinute: z.number().int().min(1).max(100).default(10),
-  warnThreshold: z.number().int().min(0).max(1000).default(15),
-  timeoutThreshold: z.number().int().min(0).max(1000).default(30),
+  warnThreshold: z.number().int().min(0).max(1000).default(0),
+  timeoutThreshold: z.number().int().min(0).max(1000).default(0),
   quarantineThreshold: z.number().int().min(0).max(1000).default(0),
   timeoutMinutes: z.number().int().min(1).max(40320).default(10),
   multiplierEnabled: z.boolean().default(false),
@@ -186,18 +186,23 @@ function computeDecayedHeat(
   return Math.max(0, stored.heat - elapsedMinutes * decayPerMinute);
 }
 
+interface HeatUpdate {
+  heat: number;
+  previous: number;
+}
+
 async function updateHeat(
   services: ModuleServices,
   key: string,
   delta: number,
   decayPerMinute: number,
-): Promise<number> {
+): Promise<HeatUpdate> {
   const stored = await getStoredJson<HeatState>(services, key);
   const now = Date.now();
-  const decayed = computeDecayedHeat(stored, decayPerMinute, now);
-  const heat = decayed + delta;
+  const previous = computeDecayedHeat(stored, decayPerMinute, now);
+  const heat = previous + delta;
   await setStoredJson(services, key, { heat, at: now }, 86_400);
-  return heat;
+  return { heat, previous };
 }
 
 async function processUserHeat(
@@ -208,7 +213,7 @@ async function processUserHeat(
   filterHeat: number,
   panicActive: boolean,
   config: AutomodConfig,
-): Promise<number> {
+): Promise<HeatUpdate> {
   const heatKey = securityKey("automod", "heat", guildId, userId);
   const lastKey = securityKey("automod", "last", guildId, userId);
   const lockKey = securityKey("automod", "heat-lock", guildId, userId);
@@ -251,9 +256,13 @@ async function processUserHeat(
     guildId,
     userId,
   });
-  return config.multiplierEnabled && panicActive
-    ? Math.round(filterHeat * config.multiplierBase)
-    : filterHeat;
+  return {
+    heat:
+      config.multiplierEnabled && panicActive
+        ? Math.round(filterHeat * config.multiplierBase)
+        : filterHeat,
+    previous: 0,
+  };
 }
 
 async function timeoutMember(
@@ -391,7 +400,7 @@ const onMessageListener: ListenerDefinition = {
       await getStoredJson(services, securityKey("panic", guild.id)),
     );
 
-    const total = await processUserHeat(
+    const { heat: total, previous } = await processUserHeat(
       services,
       guild.id,
       member.id,
@@ -496,7 +505,9 @@ const onMessageListener: ListenerDefinition = {
     const shouldTimeout =
       config.timeoutThreshold > 0 && total >= config.timeoutThreshold;
     const shouldWarn =
-      config.warnThreshold > 0 && total >= config.warnThreshold;
+      config.warnThreshold > 0 &&
+      total >= config.warnThreshold &&
+      previous < config.warnThreshold;
 
     if (!shouldQuarantine && !shouldTimeout && !shouldWarn) {
       if (filterReasons.length > 0) {

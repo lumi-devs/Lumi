@@ -35,5 +35,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "defaultEnabled": false
 }

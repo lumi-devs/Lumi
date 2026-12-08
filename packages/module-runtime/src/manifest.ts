@@ -83,6 +83,7 @@ const ManifestShape = z
     configKey: ConfigKeySchema.optional(),
     minBotVersion: RangeSchema.optional(),
     maxBotVersion: RangeSchema.optional(),
+    defaultEnabled: z.boolean().optional(),
     endUserDataStatement: z.string().max(1000).optional(),
     dependencies: z.record(ModuleNameSchema, RangeSchema).default({}),
     requirements: z.array(z.string()).default([]),

@@ -78,11 +78,11 @@ The manifest is validated by `ModuleManifestSchema`
 | `entry` | Relative script path inside the module directory. |
 | `configKey` | Optional key used by the dashboard when it stores this module's config. |
 | `minBotVersion` / `maxBotVersion` | Optional semver ranges, enforced against the bot's own version (read from the root `package.json`). The loader refuses to start without a version, so a range is never decorative. |
+| `defaultEnabled` | Optional. Set `false` to make the module opt-in for new guilds. Security modules use this. |
 | `endUserDataStatement` | Optional, at most 1000 characters. Required reading for `dataLifecycle`. |
 | `dependencies` | Map of module name to semver range; resolved by the topological loader. |
 | `requirements` | npm specs for add-ons. Always `[]` for first-party modules, which use the workspace. |
 | `conflicts` | Module names that may not be loaded at the same time (checked in both directions). |
-| `capabilities` | Documentation of capabilities the module provides to other modules. |
 | `configFields` | Dashboard form definition. Every field is rendered by the dashboard; the module still parses the stored JSON itself. |
 
 `configFields` entries accept `key`, `label`, `type`, `description`, `required`, `default`,

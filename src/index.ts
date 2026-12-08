@@ -401,7 +401,7 @@ async function main(): Promise<void> {
 
   const discovered = await moduleLoader.discover();
   await guildSync.seedModuleEnablement(
-    discovered.map((module) => module.manifest.name),
+    discovered.map((module) => module.manifest),
   );
   await host.load(discovered);
 

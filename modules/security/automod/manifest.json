@@ -340,5 +340,6 @@
     "panic": "^2.0.0"
   },
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "defaultEnabled": false
 }

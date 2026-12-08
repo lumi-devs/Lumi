@@ -38,6 +38,7 @@ export interface ModuleManifest {
   configKey?: string;
   minBotVersion?: string;
   maxBotVersion?: string;
+  defaultEnabled?: boolean;
   endUserDataStatement?: string;
   dependencies: Record<string, string>;
   requirements: string[];

@@ -173,7 +173,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       // One batched re-seed (not a per-guild sweep) so guilds that joined
       // while the bot was offline start enabled.
       await guildSync.seedModuleEnablement(
-        moduleLoader.listAll().map((module) => module.manifest.name),
+        moduleLoader.listAll().map((module) => module.manifest),
       );
     } catch (error) {
       logger.error("Failed to seed module enablement on ready", { error });

@@ -79,7 +79,7 @@ describe("module enablement is GuildModule or off", () => {
       rows: [],
     });
 
-    await sync.seedModuleEnablement([ModuleName]);
+    await sync.seedModuleEnablement([{ name: ModuleName }]);
 
     // No GuildModule row exists, so the legacy settings key has no effect.
     expect(modules.isEnabled("guild-1", ModuleName)).toBe(true);
@@ -96,7 +96,7 @@ describe("module enablement is GuildModule or off", () => {
       createMany,
     });
 
-    await sync.seedModuleEnablement(["demo", "other"]);
+    await sync.seedModuleEnablement([{ name: "demo" }, { name: "other" }]);
 
     expect(createMany).toHaveBeenCalledTimes(1);
     expect(createMany).toHaveBeenCalledWith({

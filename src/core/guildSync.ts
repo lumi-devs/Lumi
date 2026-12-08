@@ -11,8 +11,13 @@ export interface GuildSyncOptions {
   logger: Logger;
 }
 
+interface ModuleSeed {
+  readonly name: string;
+  readonly defaultEnabled?: boolean | undefined;
+}
+
 export interface GuildSync {
-  seedModuleEnablement(moduleNames: readonly string[]): Promise<void>;
+  seedModuleEnablement(modules: readonly ModuleSeed[]): Promise<void>;
   syncRecord(guild: Guild): Promise<void>;
   syncModules(guildId: string): Promise<void>;
   markLeft(guildId: string): Promise<void>;
@@ -55,8 +60,12 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
   }
 
   async function seedModuleEnablement(
-    moduleNames: readonly string[],
+    modules: readonly ModuleSeed[],
   ): Promise<void> {
+    const moduleNames = modules.map((module) => module.name);
+    const disabledByDefault = modules.filter(
+      (module) => module.defaultEnabled === false,
+    );
     const [guilds, guildsWithRows, disabledRows] = await Promise.all([
       prisma.guild.findMany({
         where: { leftAt: null },
@@ -79,7 +88,11 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     if (missing.length > 0 && moduleNames.length > 0) {
       await prisma.guildModule.createMany({
         data: missing.flatMap((guildId) =>
-          moduleNames.map((module) => ({ guildId, module, enabled: true })),
+          modules.map((module) => ({
+            guildId,
+            module: module.name,
+            enabled: module.defaultEnabled !== false,
+          })),
         ),
         skipDuplicates: true,
       });
@@ -88,23 +101,31 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     moduleLoader.seedEnablement({
       moduleNames,
       guildIds: guilds.map((guild) => guild.id),
-      disabled: disabledRows.map((row) => ({
-        guildId: row.guildId,
-        module: row.module,
-      })),
+      disabled: [
+        ...disabledRows.map((row) => ({
+          guildId: row.guildId,
+          module: row.module,
+        })),
+        ...missing.flatMap((guildId) =>
+          disabledByDefault.map((module) => ({
+            guildId,
+            module: module.name,
+          })),
+        ),
+      ],
     });
   }
 
   async function syncModules(guildId: string): Promise<void> {
-    const moduleNames = moduleLoader
+    const modules = moduleLoader
       .listAll()
-      .map((module) => module.manifest.name);
-    if (moduleNames.length > 0) {
+      .map((module) => module.manifest);
+    if (modules.length > 0) {
       await prisma.guildModule.createMany({
-        data: moduleNames.map((module) => ({
+        data: modules.map((module) => ({
           guildId,
-          module,
-          enabled: true,
+          module: module.name,
+          enabled: module.defaultEnabled !== false,
         })),
         skipDuplicates: true,
       });
