@@ -616,6 +616,7 @@ const verificationCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("verification")
     .setDescription("Manage member verification")
+    .setDMPermission(false)
     .addSubcommand((sub) =>
       sub
         .setName("send")
@@ -630,6 +631,7 @@ const verificationCommand: CommandDefinition = {
     .addSubcommand((sub) =>
       sub.setName("status").setDescription("Show verification status"),
     ),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     if (!interaction.guildId) {
