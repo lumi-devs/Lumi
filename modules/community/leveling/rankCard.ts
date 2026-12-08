@@ -59,7 +59,7 @@ export async function generateRankCard(data: RankCardData): Promise<Buffer> {
     ctx.fillStyle = "#4c6ef5";
     ctx.fillRect(avatarX, avatarY, avatarSize, avatarSize);
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 60px Arial";
+    ctx.font = "bold 60px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(
       data.username.charAt(0).toUpperCase(),
@@ -82,7 +82,7 @@ export async function generateRankCard(data: RankCardData): Promise<Buffer> {
   ctx.stroke();
 
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 36px Arial";
+  ctx.font = "bold 36px sans-serif";
   ctx.textAlign = "left";
   const username = data.discriminator
     ? `${data.username}#${data.discriminator}`
@@ -91,16 +91,16 @@ export async function generateRankCard(data: RankCardData): Promise<Buffer> {
 
   if (data.guildName) {
     ctx.fillStyle = "#adb5bd";
-    ctx.font = "20px Arial";
+    ctx.font = "20px sans-serif";
     ctx.fillText(data.guildName, 270, 145);
   }
 
   ctx.fillStyle = "#ffd43b";
-  ctx.font = "bold 24px Arial";
+  ctx.font = "bold 24px sans-serif";
   ctx.fillText(`Rank #${data.rank} / ${data.totalUsers}`, 270, 185);
 
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 42px Arial";
+  ctx.font = "bold 42px sans-serif";
   ctx.fillText(`Level ${data.level}`, 270, 235);
 
   const barX = 270;
@@ -133,7 +133,7 @@ export async function generateRankCard(data: RankCardData): Promise<Buffer> {
   }
 
   ctx.fillStyle = "#fff";
-  ctx.font = "16px Arial";
+  ctx.font = "16px sans-serif";
   ctx.textAlign = "right";
   ctx.fillText(
     data.xpToNext === 0 ? "MAX LEVEL" : `${data.xp} / ${requirement} XP`,

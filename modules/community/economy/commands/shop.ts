@@ -47,7 +47,7 @@ function itemRows(
 ): string[] {
   return items.map(
     (item) =>
-      `**${item.name}** — ${formatMoney(symbol, item.price)}\n-# Grants <@&${item.roleId}>${item.description ? ` · ${item.description}` : ""}`,
+      `**${item.name}** · ${formatMoney(symbol, item.price)}\n-# Grants <@&${item.roleId}>${item.description ? ` · ${item.description}` : ""}`,
   );
 }
 
@@ -107,7 +107,6 @@ export const shopDef: CommandDefinition = {
       price: item.price,
       type: item.type,
       roleId: item.roleId,
-      currencySymbol: symbol,
     }));
 
     const cardData: ShopCardData = {
@@ -185,7 +184,7 @@ function purchaseFailureCard(
         {
           rows: [
             result.detail ?? "I cannot grant this role.",
-            "**Next** — Move my highest role above the item role, then run `/buy` again.",
+            "**Next**: Move my highest role above the item role, then run `/buy` again.",
           ],
         },
       ]);
@@ -204,7 +203,7 @@ function purchaseFailureCard(
             ...(short > 0n
               ? [{ label: "Short by", value: formatMoney(symbol, short) }]
               : []),
-            "**Next** — Earn more with `/work` or `/daily`, then run `/buy` again.",
+            "**Next**: Earn more with `/work` or `/daily`, then run `/buy` again.",
           ],
         },
       ]);

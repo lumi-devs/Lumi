@@ -60,7 +60,6 @@ export const balanceDef: CommandDefinition = {
       avatarUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
       balance: user.balance.toString(),
       bankBalance: user.bankBalance.toString(),
-      currencySymbol: symbol,
       currencyName: config.currencyName,
       totalEarned: user.totalEarned.toString(),
       totalSpent: user.totalSpent.toString(),

@@ -12,6 +12,10 @@ import {
   ephemeralCard,
   makeCard,
   makeEmptyCard,
+  mediaCard,
+  type RenderedImage,
+  renderAttachment,
+  renderImage,
 } from "@lumi/ui";
 import {
   type ChatInputCommandInteraction,
@@ -178,6 +182,42 @@ const rankDef: CommandDefinition = {
       thumbnailUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
     };
 
+    let rendered: RenderedImage | null = null;
+    try {
+      const { generateRankCard } = await import("./rankCard.js");
+      rendered = await renderImage(
+        await generateRankCard({
+          username: target.username,
+          avatarUrl: target.displayAvatarURL({ size: 256, extension: "png" }),
+          level: progress.level,
+          xp: progress.xpIntoLevel,
+          xpToNext: progress.xpForNext,
+          rank,
+          totalUsers,
+          guildName: interaction.guild?.name,
+        }),
+        { name: "rank" },
+      );
+    } catch (error) {
+      services.observability?.logger?.warn?.(
+        "[leveling] rank card generation failed",
+        { error },
+      );
+    }
+
+    if (rendered) {
+      await interaction.reply({
+        ...ephemeralCard(
+          mediaCard("Rank", [sections[1]!], rendered.reference, [], {
+            ...options,
+            accent: "info",
+          }),
+        ),
+        files: [renderAttachment(rendered)],
+      });
+      return;
+    }
+
     await interaction.reply(
       ephemeralCard(makeCard("info", "Rank", sections, options)),
     );
@@ -238,12 +278,12 @@ async function renderLeaderboard(
     ) => {
       const name = names.get(u.userId) ?? "Former member";
       if (boardType === "voice") {
-        return `**#${offset + i + 1}** ${name} — ${u.voiceMinutes.toLocaleString("en-US")} voice minutes`;
+        return `**#${offset + i + 1}** ${name} · ${u.voiceMinutes.toLocaleString("en-US")} voice minutes`;
       }
       const totalXp = Number(u.totalXp);
       const { level } = levelForTotalXp(config.levelFormula, totalXp);
       const progress = levelProgress(config.levelFormula, totalXp, level);
-      return `**#${offset + i + 1}** ${name} — Level ${progress.level} · ${totalXp.toLocaleString("en-US")} XP (${progress.xpForNext.toLocaleString("en-US")} to next)`;
+      return `**#${offset + i + 1}** ${name} · Level ${progress.level} · ${totalXp.toLocaleString("en-US")} XP (${progress.xpForNext.toLocaleString("en-US")} to next)`;
     },
   );
 

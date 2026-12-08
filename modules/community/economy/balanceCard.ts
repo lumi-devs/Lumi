@@ -1,18 +1,27 @@
 import { roundRect } from "@lumi/ui";
 import { createCanvas, type Image, loadImage } from "canvas";
 
-const CARD_WIDTH = 800;
-const CARD_HEIGHT = 400;
+const CARD_WIDTH = 820;
+const CARD_HEIGHT = 460;
+
+const Font = "sans-serif";
 
 export interface BalanceCardData {
   username: string;
   avatarUrl: string;
   balance: string;
   bankBalance: string;
-  currencySymbol: string;
   currencyName: string;
   totalEarned?: string;
   totalSpent?: string;
+}
+
+function formatAmount(value: string | undefined): string {
+  if (!value) return "0";
+  const numeric = Number(value);
+  return Number.isFinite(numeric)
+    ? numeric.toLocaleString("en-US")
+    : value;
 }
 
 export async function generateBalanceCard(
@@ -22,14 +31,14 @@ export async function generateBalanceCard(
   const ctx = canvas.getContext("2d");
 
   const gradient = ctx.createLinearGradient(0, 0, CARD_WIDTH, CARD_HEIGHT);
-  gradient.addColorStop(0, "#1a1a2e");
-  gradient.addColorStop(1, "#16213e");
+  gradient.addColorStop(0, "#161625");
+  gradient.addColorStop(1, "#1d1d33");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-  ctx.fillStyle = "rgba(76, 110, 245, 0.08)";
+  ctx.fillStyle = "rgba(88, 101, 242, 0.12)";
   ctx.beginPath();
-  ctx.arc(CARD_WIDTH - 80, 80, 200, 0, Math.PI * 2);
+  ctx.arc(CARD_WIDTH - 60, 40, 190, 0, Math.PI * 2);
   ctx.fill();
 
   let avatar: Image | null = null;
@@ -37,9 +46,9 @@ export async function generateBalanceCard(
     avatar = await loadImage(data.avatarUrl);
   } catch {}
 
-  const avatarSize = 120;
+  const avatarSize = 104;
   const avatarX = 40;
-  const avatarY = (CARD_HEIGHT - avatarSize) / 2;
+  const avatarY = 40;
 
   ctx.save();
   ctx.beginPath();
@@ -55,20 +64,20 @@ export async function generateBalanceCard(
   if (avatar) {
     ctx.drawImage(avatar, avatarX, avatarY, avatarSize, avatarSize);
   } else {
-    ctx.fillStyle = "#4c6ef5";
+    ctx.fillStyle = "#5865f2";
     ctx.fillRect(avatarX, avatarY, avatarSize, avatarSize);
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 50px Arial";
+    ctx.font = `bold 44px ${Font}`;
     ctx.textAlign = "center";
     ctx.fillText(
       data.username.charAt(0).toUpperCase(),
       avatarX + avatarSize / 2,
-      avatarY + avatarSize / 2 + 18,
+      avatarY + avatarSize / 2 + 15,
     );
   }
   ctx.restore();
 
-  ctx.strokeStyle = "#4c6ef5";
+  ctx.strokeStyle = "#5865f2";
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(
@@ -80,96 +89,100 @@ export async function generateBalanceCard(
   );
   ctx.stroke();
 
+  const nameX = avatarX + avatarSize + 24;
+
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 32px Arial";
+  ctx.font = `bold 30px ${Font}`;
   ctx.textAlign = "left";
-  ctx.fillText(data.username, avatarX + avatarSize + 30, avatarY + 50);
+  ctx.fillText(data.username, nameX, avatarY + 42);
 
-  ctx.fillStyle = "#adb5bd";
-  ctx.font = "18px Arial";
-  ctx.fillText(
-    `${data.currencyName} Balance`,
-    avatarX + avatarSize + 30,
-    avatarY + 85,
-  );
+  ctx.fillStyle = "#9aa0aa";
+  ctx.font = `17px ${Font}`;
+  ctx.fillText(`${data.currencyName} balance`, nameX, avatarY + 74);
 
-  const walletX = avatarX + avatarSize + 30;
-  const walletY = avatarY + 130;
-  const boxWidth = 340;
-  const boxHeight = 90;
-
-  ctx.fillStyle = "rgba(255,255,255,0.05)";
-  roundRect(ctx, walletX, walletY, boxWidth, boxHeight, 15);
-  ctx.fill();
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 14px Arial";
-  ctx.fillText("💰 WALLET", walletX + 20, walletY + 30);
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 28px Arial";
-  ctx.fillText(
-    `${data.currencySymbol} ${data.balance}`,
-    walletX + 20,
-    walletY + 70,
-  );
-
+  const boxWidth = (CARD_WIDTH - 100) / 2;
+  const boxHeight = 96;
+  const walletX = 40;
+  const walletY = 176;
   const bankX = walletX + boxWidth + 20;
-  ctx.fillStyle = "rgba(255,255,255,0.05)";
-  roundRect(ctx, bankX, walletY, boxWidth, boxHeight, 15);
-  ctx.fill();
 
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 14px Arial";
-  ctx.fillText("🏦 BANK", bankX + 20, walletY + 30);
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 28px Arial";
-  ctx.fillText(
-    `${data.currencySymbol} ${data.bankBalance}`,
-    bankX + 20,
-    walletY + 70,
+  drawStatBox(
+    ctx,
+    walletX,
+    walletY,
+    boxWidth,
+    boxHeight,
+    "Wallet",
+    formatAmount(data.balance),
+    "#5865f2",
+  );
+  drawStatBox(
+    ctx,
+    bankX,
+    walletY,
+    boxWidth,
+    boxHeight,
+    "Bank",
+    formatAmount(data.bankBalance),
+    "#3ba55d",
   );
 
-  const statsY = walletY + boxHeight + 30;
-  const statWidth = (CARD_WIDTH - 80 - 30) / 2;
+  const statsY = walletY + boxHeight + 22;
+  const statsWidth = boxWidth;
 
-  ctx.fillStyle = "rgba(255,255,255,0.05)";
-  roundRect(ctx, 40, statsY, statWidth, 70, 12);
-  ctx.fill();
-
-  ctx.fillStyle = "#4ade80";
-  ctx.font = "bold 14px Arial";
-  ctx.fillText("📈 TOTAL EARNED", 55, statsY + 30);
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 20px Arial";
-  ctx.fillText(
-    data.totalEarned ? `${data.currencySymbol} ${data.totalEarned}` : "—",
-    55,
-    statsY + 60,
+  drawStatBox(
+    ctx,
+    walletX,
+    statsY,
+    statsWidth,
+    82,
+    "Total earned",
+    formatAmount(data.totalEarned),
+    "#3ba55d",
+  );
+  drawStatBox(
+    ctx,
+    bankX,
+    statsY,
+    statsWidth,
+    82,
+    "Total spent",
+    formatAmount(data.totalSpent),
+    "#ed4245",
   );
 
-  ctx.fillStyle = "rgba(255,255,255,0.05)";
-  roundRect(ctx, 40 + statWidth + 20, statsY, statWidth, 70, 12);
-  ctx.fill();
-
-  ctx.fillStyle = "#f87171";
-  ctx.font = "bold 14px Arial";
-  ctx.fillText("📉 TOTAL SPENT", 40 + statWidth + 35, statsY + 30);
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 20px Arial";
-  ctx.fillText(
-    data.totalSpent ? `${data.currencySymbol} ${data.totalSpent}` : "—",
-    40 + statWidth + 35,
-    statsY + 60,
-  );
-
-  ctx.fillStyle = "#6c757d";
-  ctx.font = "12px Arial";
+  ctx.fillStyle = "#6b7280";
+  ctx.font = `13px ${Font}`;
   ctx.textAlign = "center";
-  ctx.fillText("Lumi Economy", CARD_WIDTH / 2, CARD_HEIGHT - 20);
+  ctx.fillText("Lumi Economy", CARD_WIDTH / 2, CARD_HEIGHT - 22);
 
   return canvas.toBuffer("image/png");
+}
+
+function drawStatBox(
+  ctx: ReturnType<ReturnType<typeof createCanvas>["getContext"]>,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  label: string,
+  value: string,
+  accent: string,
+): void {
+  ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+  roundRect(ctx, x, y, width, height, 14);
+  ctx.fill();
+
+  ctx.fillStyle = `${accent}40`;
+  roundRect(ctx, x, y, 4, height, 2);
+  ctx.fill();
+
+  ctx.fillStyle = accent;
+  ctx.font = `bold 13px ${Font}`;
+  ctx.textAlign = "left";
+  ctx.fillText(label.toUpperCase(), x + 24, y + 28);
+
+  ctx.fillStyle = "#fff";
+  ctx.font = `bold 30px ${Font}`;
+  ctx.fillText(value, x + 24, y + height - 24);
 }

@@ -7,7 +7,9 @@ import {
 } from "canvas";
 
 const CARD_WIDTH = 900;
-const CARD_HEIGHT = 600;
+const CARD_HEIGHT = 660;
+
+const Font = "sans-serif";
 
 export interface ShopItemData {
   id: string;
@@ -16,7 +18,6 @@ export interface ShopItemData {
   price: number;
   type: "role" | "item" | "custom";
   roleId?: string;
-  currencySymbol: string;
 }
 
 export interface ShopCardData {
@@ -76,7 +77,7 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
     ctx.fillStyle = "#ffd43b";
     ctx.fillRect(iconX, iconY, iconSize, iconSize);
     ctx.fillStyle = "#1a1a2e";
-    ctx.font = "bold 30px Arial";
+    ctx.font = "bold 30px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(
       data.guildName.charAt(0).toUpperCase(),
@@ -99,16 +100,16 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
   ctx.stroke();
 
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 28px Arial";
+  ctx.font = "bold 28px sans-serif";
   ctx.textAlign = "left";
   ctx.fillText(data.guildName, iconX + iconSize + 20, iconY + 30);
 
   ctx.fillStyle = "#adb5bd";
-  ctx.font = "16px Arial";
+  ctx.font = "16px sans-serif";
   ctx.fillText(`${data.currencyName} Shop`, iconX + iconSize + 20, iconY + 60);
 
   ctx.fillStyle = "#ffd43b";
-  ctx.font = "bold 16px Arial";
+  ctx.font = "bold 16px sans-serif";
   ctx.textAlign = "right";
   ctx.fillText(
     `Page ${data.page} / ${data.totalPages}`,
@@ -116,9 +117,9 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
     iconY + 55,
   );
 
-  const startY = 130;
-  const itemHeight = 90;
-  const itemSpacing = 10;
+  const startY = 126;
+  const itemHeight = 104;
+  const itemSpacing = 12;
   const maxItemsPerPage = 4;
   const startX = 40;
   const itemWidth = CARD_WIDTH - 80;
@@ -131,7 +132,7 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
   }
 
   ctx.fillStyle = "#6c757d";
-  ctx.font = "12px Arial";
+  ctx.font = "12px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText(
     "Lumi Economy • Use /shop buy <item> to purchase",
@@ -176,7 +177,7 @@ function drawShopItem(
   ctx.fill();
 
   ctx.fillStyle = typeColor;
-  ctx.font = "bold 12px Arial";
+  ctx.font = "bold 12px sans-serif";
   ctx.textAlign = "center";
   const typeLabel = item.type.charAt(0).toUpperCase() + item.type.slice(1);
   ctx.fillText(
@@ -186,21 +187,21 @@ function drawShopItem(
   );
 
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 22px Arial";
+  ctx.font = "bold 22px sans-serif";
   ctx.textAlign = "left";
   ctx.fillText(item.name, badgeX + badgeWidth + 20, badgeY + 20);
 
   ctx.fillStyle = "#ffd43b";
-  ctx.font = "bold 20px Arial";
+  ctx.font = `bold 20px ${Font}`;
   ctx.textAlign = "right";
   ctx.fillText(
-    `${item.currencySymbol} ${item.price}`,
+    item.price.toLocaleString("en-US"),
     x + width - 20,
     badgeY + 20,
   );
 
   ctx.fillStyle = "#adb5bd";
-  ctx.font = "15px Arial";
+  ctx.font = "15px sans-serif";
   ctx.textAlign = "left";
 
   const maxDescWidth = width - 160;
@@ -215,7 +216,7 @@ function drawShopItem(
 
   if (item.type === "role" && item.roleId) {
     ctx.fillStyle = "#4ade80";
-    ctx.font = "13px Arial";
-    ctx.fillText("🎭 Grants role", badgeX + badgeWidth + 20, badgeY + 72);
+    ctx.font = `13px ${Font}`;
+    ctx.fillText("Grants the item role", badgeX + badgeWidth + 20, badgeY + 78);
   }
 }
