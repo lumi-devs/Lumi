@@ -142,7 +142,7 @@ describe("afk messageCreate listener", () => {
         content,
         author: { id: "u1", bot: false, username: "rebiz" },
         client: { user: { id: "bot1" } },
-        member: { displayName: "[AFK] rebiz", setNickname },
+        member: { displayName: "[AFK] rebiz", setNickname, manageable: true },
         mentions: { users: new Map() },
         guild: { members: { cache: new Map() } },
         reply,

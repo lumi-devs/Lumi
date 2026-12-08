@@ -217,6 +217,7 @@ const afkDef: CommandDefinition = {
     const shouldRename =
       (status === "set" || status === "updated") &&
       renameMember !== null &&
+      renameMember.manageable &&
       config.nickPrefixEnabled &&
       !renameMember.displayName.startsWith(config.nickPrefix);
 
@@ -297,6 +298,7 @@ const onMessageListener: ListenerDefinition = {
       );
       const restoreNick =
         isGuildMember(member) &&
+        member.manageable &&
         config.nickPrefixEnabled &&
         member.displayName.startsWith(config.nickPrefix)
           ? member
