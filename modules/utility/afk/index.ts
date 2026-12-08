@@ -213,15 +213,19 @@ const afkDef: CommandDefinition = {
     }
 
     const member = interaction.member;
-    if (
+    const renameMember = isGuildMember(member) ? member : null;
+    const shouldRename =
       (status === "set" || status === "updated") &&
-      isGuildMember(member) &&
+      renameMember !== null &&
       config.nickPrefixEnabled &&
-      !member.displayName.startsWith(config.nickPrefix)
-    ) {
-      await member
+      !renameMember.displayName.startsWith(config.nickPrefix);
+
+    await interaction.reply(ephemeralCard(buildAfkStatusCard(status, reason)));
+
+    if (shouldRename && renameMember) {
+      void renameMember
         .setNickname(
-          `${config.nickPrefix}${member.displayName}`.slice(0, 32),
+          `${config.nickPrefix}${renameMember.displayName}`.slice(0, 32),
           "AFK",
         )
         .catch((error: unknown) =>
@@ -235,8 +239,6 @@ const afkDef: CommandDefinition = {
           ),
         );
     }
-
-    await interaction.reply(ephemeralCard(buildAfkStatusCard(status, reason)));
   },
 };
 
