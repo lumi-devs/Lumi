@@ -114,6 +114,7 @@ services:
       DEFAULT_PREFIX: "${DEFAULT_PREFIX:-,}"
       GIT_TOKEN: ${GIT_TOKEN:-}
       GIT_USERNAME: ${GIT_USERNAME:-x-access-token}
+      CONFESSIONS_PEPPER: ${CONFESSIONS_PEPPER:-}
       WEB_BASE_URL: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       METRICS_ENABLED: "true"
