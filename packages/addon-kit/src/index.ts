@@ -2,7 +2,13 @@ import type {
   AddonServices,
   ModuleDefinition,
 } from "@lumi/module-contracts";
-import {
+
+export type {
+  ModuleShopService,
+  ShopPerkDefinition,
+  ShopPerkGrantResult,
+  ShopPerkPurchase,
+} from "@lumi/module-contracts";import {
   hasPermitAccess,
   type PermitInteractionLike,
   permitActorFromInteraction,

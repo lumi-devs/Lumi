@@ -114,6 +114,34 @@ export interface ModuleLockService {
   getString(key: string): Promise<string | null>;
 }
 
+export interface ShopPerkPurchase {
+  guildId: string;
+  userId: string;
+  purchaseId: string;
+  expiresAt: number | null;
+  quantity: number;
+}
+
+export type ShopPerkGrantResult =
+  | { ok: true; detail?: string }
+  | { ok: false; detail: string };
+
+export interface ShopPerkDefinition {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly defaultPrice?: number;
+  readonly defaultDurationDays?: number;
+  grant(purchase: ShopPerkPurchase): Promise<ShopPerkGrantResult>;
+  revoke?(purchase: ShopPerkPurchase): Promise<void>;
+}
+
+export interface ModuleShopService {
+  register(perk: ShopPerkDefinition): () => void;
+  get(key: string): ShopPerkDefinition | undefined;
+  list(): ShopPerkDefinition[];
+}
+
 export interface ModuleServices {
   discord: { PermissionFlagsBits: typeof PermissionFlagsBits };
   permits: PermitRepository;
@@ -130,6 +158,7 @@ export interface ModuleServices {
   cache?: NamespacedCache<unknown>;
   paths?: ModulePaths;
   capabilities?: ModuleCapabilityRegistry;
+  shop?: ModuleShopService;
   modlog?: ModuleModlogService;
   rpc?: ModuleRpcService;
   readonly moduleName?: string;

@@ -12,6 +12,8 @@ import type {
   ModuleConfigService,
   ModuleRegistryAccess,
   ModuleServices,
+  ModuleShopService,
+  ShopPerkDefinition,
 } from "./types.js";
 
 interface StoredEntry<T> {
@@ -447,8 +449,7 @@ function createNoopLogger(): Logger {
 export interface MockModuleServicesOverrides extends Omit<
   Partial<ModuleServices>,
   "db" | "observability" | "modules" | "moduleConfig" | "client"
-> {
-  db?: Partial<DatabaseServices> & {
+> {  db?: Partial<DatabaseServices> & {
     cache?: Partial<CacheFacade>;
     moduleData?: Partial<MockModuleDataHelper>;
   };
@@ -459,6 +460,20 @@ export interface MockModuleServicesOverrides extends Omit<
   modules?: Partial<ModuleRegistryAccess>;
   moduleConfig?: Partial<ModuleConfigService>;
   client?: Partial<Client>;
+}
+
+function createInMemoryShop(): ModuleShopService {
+  const perks = new Map<string, ShopPerkDefinition>();
+  return {
+    register(perk) {
+      perks.set(perk.key, perk);
+      return () => {
+        if (perks.get(perk.key) === perk) perks.delete(perk.key);
+      };
+    },
+    get: (key) => perks.get(key),
+    list: () => Array.from(perks.values()),
+  };
 }
 
 /**
@@ -578,6 +593,7 @@ export function createMockModuleServices(
       : {}),
     ...(overrides.modlog !== undefined ? { modlog: overrides.modlog } : {}),
     ...(overrides.rpc !== undefined ? { rpc: overrides.rpc } : {}),
+    shop: overrides.shop ?? createInMemoryShop(),
   } as ModuleServices;
 
   services.data =

@@ -444,6 +444,7 @@ export function servicesForModule(
 
   const paths = moduleName ? createModulePaths(moduleName) : undefined;
   const capabilities = services.capabilities?.forModule(moduleName);
+  const shop = services.shop?.forModule(moduleName);
   const modlog = createModuleModlog(
     services,
     sharedModlogCaseTypes,
@@ -467,6 +468,7 @@ export function servicesForModule(
     cache,
     paths,
     capabilities,
+    shop,
     modlog,
     ...(moduleName != null ? { moduleName } : {}),
   } as unknown as ModuleServices;
@@ -1019,6 +1021,7 @@ export class ModuleHost implements AddonRuntime {
     this.options.registry.removeModule(name);
     this.components.removeModule(name);
     this.capabilities.removeModule(name);
+    this.options.services.shop?.removeModule(name);
     this.rpcRegistry?.removeModule(name);
     for (const [caseType, entry] of sharedModlogCaseTypes) {
       if (entry.owner === name) {

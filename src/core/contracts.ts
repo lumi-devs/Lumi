@@ -17,6 +17,7 @@ import type { ConfigService } from "./ConfigService.js";
 import type { ModuleManager } from "./ModuleManager.js";
 import type { CapabilityRegistry } from "./modules.js";
 import type { RpcRouteRegistry } from "./rpcRouter.js";
+import type { ShopPerkRegistry } from "./shopPerks.js";
 
 export const DefaultCommandTimeoutMs = 30_000;
 
@@ -44,4 +45,5 @@ export interface BotServices {
   readonly cacheRoot?: NamespacedCache<unknown>;
   readonly capabilities?: CapabilityRegistry;
   readonly rpcRegistry?: RpcRouteRegistry;
+  readonly shop: ShopPerkRegistry;
 }

@@ -17,6 +17,10 @@ export type {
   ModuleManifest,
   ModuleRpcRoute,
   ModuleServices,
+  ModuleShopService,
+  ShopPerkDefinition,
+  ShopPerkGrantResult,
+  ShopPerkPurchase,
   TaskDefinition,
 } from "@lumi/module-contracts";
 

@@ -97,6 +97,7 @@ export function createOwnerCommands(
   return [
     {
       ownerOnly: true,
+      prefixOnly: true,
       data: new SlashCommandBuilder()
         .setName("owner")
         .setDescription("Bot owner operations")

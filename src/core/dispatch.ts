@@ -14,6 +14,7 @@ import {
   type ModalSubmitInteraction,
   PermissionsBitField,
 } from "discord.js";
+import { handleAdminComponent } from "./admin.js";
 import { isBlocked } from "./blacklist.js";
 import {
   requireAdminAccess,
@@ -24,8 +25,7 @@ import { handlePingButton } from "./commands.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
-import { handleHelpComponent } from "./help.js";
-import {
+import { handleHelpComponent } from "./help.js";import {
   type CommandRegistry,
   type ComponentRegistry,
   servicesForModule,
@@ -294,6 +294,17 @@ async function handleComponent(
   if (
     interaction.isButton() &&
     (await handlePingButton(interaction, context.services))
+  ) {
+    return;
+  }
+  if (
+    interaction.isButton() &&
+    (await handleAdminComponent(interaction, {
+      registry: context.registry,
+      loader: context.moduleLoader,
+      permits: context.services.permits,
+      configService: context.services.configService,
+    }))
   ) {
     return;
   }

@@ -15,6 +15,7 @@ import { PermissionFlagsBits } from "discord.js";
 import { version as BOT_VERSION } from "../package.json";
 import { createAboutCommand } from "./core/about.js";
 import { createAddonNotifier } from "./core/addonNotify.js";
+import { createAdminCommand } from "./core/admin.js";
 import { registerClientEvents } from "./core/clientEvents.js";
 import { ClusterIpc } from "./core/cluster/ipc.js";
 import { ClusterRegistry } from "./core/cluster/registry.js";
@@ -42,6 +43,7 @@ import { redisOptionsFromEnv } from "./core/redis.js";
 import { createRpcServer } from "./core/rpc.js";
 import { createRpcRouter, RpcRouteRegistry } from "./core/rpcRouter.js";
 import { createCoreServices } from "./core/services.js";
+import { ShopPerkRegistry } from "./core/shopPerks.js";
 import { createShutdownCoordinator } from "./core/shutdown.js";
 
 const shutdownCoordinator = createShutdownCoordinator(logger);
@@ -193,6 +195,7 @@ async function main(): Promise<void> {
   const components = new ComponentRegistry();
   const capabilities = new CapabilityRegistry();
   const rpcRegistry = new RpcRouteRegistry();
+  const shop = new ShopPerkRegistry();
   const commandSync = createCommandSync({
     client,
     registry,
@@ -248,6 +251,7 @@ async function main(): Promise<void> {
     cacheRoot: coreServices.cacheRoot,
     capabilities,
     rpcRegistry,
+    shop,
   };
 
   host = new ModuleHost({
@@ -370,6 +374,12 @@ async function main(): Promise<void> {
     }),
     createPingCommand({ client, prisma }),
     createHelpCommand({
+      registry,
+      loader: moduleLoader,
+      permits: permitRepo,
+      configService,
+    }),
+    createAdminCommand({
       registry,
       loader: moduleLoader,
       permits: permitRepo,
