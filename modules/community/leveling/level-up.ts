@@ -8,6 +8,7 @@ import {
   rolesEarnXp,
 } from "./config.js";
 import { levelForTotalXp, levelProgress } from "./formulas.js";
+import { xpBoostMultiplier } from "./shopPerks.js";
 
 interface GrantXpInput {
   guildId: string;
@@ -247,9 +248,12 @@ export async function grantVoiceXp(
 ): Promise<void> {
   if (!rolesEarnXp(config, member.roles.cache.keys())) return;
 
+  const boost = await xpBoostMultiplier(services, guild.id, member.id);
   const amount = Math.max(
     1,
-    Math.round(config.voiceXpPerMinute * minutes * config.globalMultiplier),
+    Math.round(
+      config.voiceXpPerMinute * minutes * config.globalMultiplier * boost,
+    ),
   );
 
   grantXp(services, config, {

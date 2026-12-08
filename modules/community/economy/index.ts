@@ -5,9 +5,11 @@ import { depositDef, withdrawDef } from "./commands/bank.js";
 import { baltopComponent, leaderboardDef } from "./commands/leaderboard.js";
 import { dailyDef, weeklyDef, workDef } from "./commands/rewards.js";
 import { buyComponent, buyDef, shopDef } from "./commands/shop.js";
+import { shopAdminDef } from "./commands/shopAdmin.js";
 import { transferDef } from "./commands/transfer.js";
 import { EconomyConfigSchema } from "./config.js";
 import { EconomyModuleName } from "./constants.js";
+import { shopLeaseSweep } from "./tasks.js";
 
 const economyModule: ModuleDefinition = defineModule({
   name: EconomyModuleName,
@@ -20,8 +22,37 @@ const economyModule: ModuleDefinition = defineModule({
     exportUserData(services, guildId, userId) {
       return services.db.economy.exportUserData(guildId, userId);
     },
-    deleteUserData(services, guildId, userId) {
-      return services.db.economy.deleteUserData(guildId, userId);
+    async deleteUserData(services, guildId, userId) {
+      const result = await services.db.economy.deleteUserData(guildId, userId);
+      const memberDeleted = await services.data
+        .member(guildId, userId)
+        .clear();
+      const store = services.data.guild(guildId);
+      let storeDeleted = 0;
+      for (const prefix of [
+        `lease:${userId}:`,
+        `perk:${userId}:`,
+        `shop-count:${userId}:`,
+      ]) {
+        let after: string | undefined;
+        do {
+          const page = await store.list({
+            prefix,
+            limit: 100,
+            ...(after !== undefined ? { after } : {}),
+          });
+          for (const row of page.rows) {
+            await store.delete(row.key);
+            storeDeleted += 1;
+          }
+          after = page.hasMore ? page.rows.at(-1)?.id : undefined;
+        } while (after !== undefined);
+      }
+      return {
+        deleted: result.deleted + memberDeleted + storeDeleted,
+        anonymised: result.anonymised,
+        notes: [...result.notes, `shopState=${memberDeleted + storeDeleted}`],
+      };
     },
   },
   commands: [
@@ -35,10 +66,11 @@ const economyModule: ModuleDefinition = defineModule({
     leaderboardDef,
     shopDef,
     buyDef,
+    shopAdminDef,
   ],
   listeners: [],
   components: [baltopComponent, buyComponent],
-  tasks: [],
+  tasks: [shopLeaseSweep],
   async onLoad(services) {
     const dispose = provideEconomyCapability(services);
     return dispose ? [dispose] : [];

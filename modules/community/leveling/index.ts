@@ -48,6 +48,7 @@ import {
   grantXp,
   stopXpSink,
 } from "./level-up.js";
+import { registerXpBoosts, xpBoostMultiplier } from "./shopPerks.js";
 import {
   clearVoiceSessions,
   flushSoloChannelSession,
@@ -424,7 +425,8 @@ const onMessageListener: ListenerDefinition = {
     const multiplier = member
       ? getXpMultiplier(member, config, message.channelId)
       : config.globalMultiplier;
-    const xp = Math.floor(config.xpPerMessage * multiplier);
+    const boost = await xpBoostMultiplier(services, guildId, message.author.id);
+    const xp = Math.floor(config.xpPerMessage * multiplier * boost);
     if (xp <= 0) return;
 
     const claim = await claimCooldown(
@@ -561,11 +563,11 @@ const levelingModule: ModuleDefinition = defineModule({
       };
     },
     async deleteUserData(services, guildId, userId) {
-      const deleted = await services.db.leveling.deleteUser(
-        guildId,
-        userId,
-      );
-      return { deleted };
+      const deleted = await services.db.leveling.deleteUser(guildId, userId);
+      const storeDeleted = await services.data
+        .member(guildId, userId)
+        .clear();
+      return { deleted: deleted + storeDeleted };
     },
   },
   commands: [rankDef, leaderboardDef],
@@ -577,6 +579,9 @@ const levelingModule: ModuleDefinition = defineModule({
     onMemberRemoveListener,
   ],
   tasks: [],
+  async onLoad(services) {
+    return registerXpBoosts(services);
+  },
   async onUnload(services) {
     clearVoiceSessions();
     await stopXpSink();

@@ -23,14 +23,21 @@ import {
 import {
   type ButtonInteraction,
   type Guild,
+  type GuildMember,
   SlashCommandBuilder,
 } from "discord.js";
-import { getEconomyConfig } from "../config.js";
+import {
+  effectivePrice,
+  getShopListings,
+  onSale,
+  type ShopItem,
+  type ShopListing,
+} from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
 import {
   type PurchaseResult,
-  purchaseShopRole,
-  type ShopRoleItem,
+  purchaseShopItem,
+  stockKey,
 } from "../purchase.js";
 import type { ShopCardData, ShopItemData } from "../shopCard.js";
 import { getOrCreateUser } from "../store.js";
@@ -41,13 +48,108 @@ export const BuyPrefix = "economy:buy" as const;
 const clip = (value: string, max: number): string =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
-function itemRows(
-  items: readonly { name: string; price: number; roleId: string; description: string }[],
-  symbol: string,
+function ownedRoles(interaction: { member: unknown }): Set<string> {
+  const member = interaction.member as GuildMember | null;
+  const roles = member?.roles;
+  if (!roles || !("cache" in roles)) return new Set();
+  return new Set(roles.cache.keys());
+}
+
+async function stockLeft(
+  services: ModuleServices,
+  guildId: string,
+  listing: ShopListing,
+): Promise<number | null> {
+  const { item } = listing;
+  if (item.stock === null) return null;
+  const store =
+    listing.source === "global"
+      ? services.data.global()
+      : services.data.guild(guildId);
+  const sold = (await store.get<number>(stockKey(item.id))) ?? 0;
+  return Math.max(0, item.stock - sold);
+}
+
+function priceLine(item: ShopItem, symbol: string): string {
+  const price = effectivePrice(item);
+  if (onSale(item)) {
+    return `~~${formatMoney(symbol, item.price)}~~ **${formatMoney(symbol, price)}**`;
+  }
+  return `**${formatMoney(symbol, price)}**`;
+}
+
+function detailLines(
+  item: ShopItem,
+  source: ShopListing["source"],
+  options: {
+    owned: boolean;
+    stock: number | null;
+    now: number;
+  },
 ): string[] {
-  return items.map(
-    (item) =>
-      `**${item.name}** · ${formatMoney(symbol, item.price)}\n-# Grants <@&${item.roleId}>${item.description ? ` · ${item.description}` : ""}`,
+  const lines: string[] = [];
+  if (item.type === "role") {
+    lines.push(options.owned ? `Owned · <@&${item.roleId}>` : `<@&${item.roleId}>`);
+  } else {
+    lines.push("Perk");
+  }
+  if (item.durationDays > 0) {
+    lines.push(
+      item.durationDays === 1 ? "1 day" : `${item.durationDays} days`,
+    );
+  } else {
+    lines.push("Permanent");
+  }
+  if (options.stock !== null) {
+    lines.push(options.stock > 0 ? `${options.stock} left` : "Sold out");
+  }
+  if (item.perUserLimit > 0) {
+    lines.push(
+      item.perUserLimit === 1
+        ? "Limit 1 per member"
+        : `Limit ${item.perUserLimit} per member`,
+    );
+  }
+  if (source === "global") lines.push("Global item");
+  if (onSale(item) && item.saleEndsAt !== null && item.saleEndsAt > options.now) {
+    lines.push(`Sale ends <t:${Math.floor(item.saleEndsAt / 1000)}:R>`);
+  }
+  return lines;
+}
+
+function itemRow(
+  listing: ShopListing,
+  symbol: string,
+  owned: boolean,
+  stock: number | null,
+): { label: string; value: string } {
+  const { item } = listing;
+  const details = clip(item.description, 120);
+  const meta = detailLines(item, listing.source, {
+    owned,
+    stock,
+    now: Date.now(),
+  }).join(" · ");
+  return {
+    label: clip(item.name, 80),
+    value: [
+      priceLine(item, symbol),
+      details,
+      meta ? `-# ${meta}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+function availableListings(
+  services: ModuleServices,
+  listings: readonly ShopListing[],
+): ShopListing[] {
+  return listings.filter(
+    (listing) =>
+      listing.item.type === "role" ||
+      Boolean(services.shop?.get(listing.item.perkKey)),
   );
 }
 
@@ -67,52 +169,71 @@ export const shopDef: CommandDefinition = {
     if (!guild) return;
 
     const requestedPage = interaction.options.getInteger("page") ?? 1;
-    const config = await getEconomyConfig(services, guild.id);
+    const { config, listings } = await getShopListings(services, guild.id);
     const symbol = config.currencySymbol;
-    const currencyName = config.currencyName;
-    const items = config.shopItems;
-    const totalPages = Math.max(1, Math.ceil(items.length / ShopPerPage));
+    const visible = availableListings(services, listings);
+    const totalPages = Math.max(1, Math.ceil(visible.length / ShopPerPage));
     const page = Math.min(Math.max(1, requestedPage), totalPages);
-    const paginatedItems = items.slice(
+    const paginated = visible.slice(
       (page - 1) * ShopPerPage,
       page * ShopPerPage,
     );
 
-    if (paginatedItems.length === 0) {
+    if (paginated.length === 0) {
       await interaction.reply(
         ephemeralCard(
           makeEmptyCard(
             "Shop is empty",
             "No items are on sale in this server.",
-            "An administrator can add items under Economy in `/lumi`.",
+            "An administrator can add items with `/shop-admin add`.",
           ),
         ),
       );
       return;
     }
 
-    const sections: CardSection[] = [
-      { label: "Items", rows: itemRows(paginatedItems, symbol) },
-    ];
+    const owned = ownedRoles(interaction);
+    const stocks = await Promise.all(
+      paginated.map((listing) => stockLeft(services, guild.id, listing)),
+    );
+    const rows = paginated.map((listing, index) =>
+      itemRow(
+        listing,
+        symbol,
+        listing.item.type === "role" && owned.has(listing.item.roleId),
+        stocks[index] ?? null,
+      ),
+    );
+
+    const sections: CardSection[] = [{ label: "Items", rows }];
     const options = {
-      subtitle: `${guild.name} · ${currencyName}`,
+      subtitle: `${guild.name} · ${config.currencyName}`,
       thumbnailUrl: guild.iconURL({ size: 256, extension: "png" }) ?? undefined,
-      footer: formatPageFooter(page - 1, totalPages, items.length),
+      footer: formatPageFooter(page - 1, totalPages, visible.length),
     };
 
-    const shopItems: ShopItemData[] = paginatedItems.map((item) => ({
-      id: item.id,
-      name: item.name,
-      description: item.description,
-      price: item.price,
-      type: item.type,
-      roleId: item.roleId,
-    }));
+    const shopItems: ShopItemData[] = paginated.map((listing, index) => {
+      const stock = stocks[index] ?? null;
+      return {
+        id: listing.item.id,
+        name: listing.item.name,
+        description: listing.item.description,
+        price: effectivePrice(listing.item),
+        type: listing.item.type,
+        ...(listing.item.type === "role"
+          ? { roleId: listing.item.roleId }
+          : {}),
+        source: listing.source,
+        durationDays: listing.item.durationDays,
+        stockLeft: stock,
+        soldOut: stock !== null && stock <= 0,
+      };
+    });
 
     const cardData: ShopCardData = {
       guildName: guild.name,
       guildIconUrl: guild.iconURL({ size: 256, extension: "png" }),
-      currencyName,
+      currencyName: config.currencyName,
       currencySymbol: symbol,
       items: shopItems,
       page,
@@ -149,35 +270,49 @@ export const shopDef: CommandDefinition = {
 };
 
 function purchaseSections(
-  item: ShopRoleItem,
+  listing: ShopListing,
   symbol: string,
   balance: bigint,
+  expiresAt: number | null,
 ): CardSection[] {
-  return [
+  const { item } = listing;
+  const rows: { label: string; value: string }[] = [
     {
-      label: "Purchase",
-      rows: [
-        { label: "Item", value: item.name },
-        { label: "What you get", value: `<@&${item.roleId}>` },
-        { label: "Price", value: formatMoney(symbol, BigInt(item.price)) },
-        { label: "Wallet", value: formatMoney(symbol, balance) },
-      ],
+      label: "Item",
+      value:
+        item.type === "role" ? `<@&${item.roleId}>` : `${item.name} perk`,
     },
+    { label: "Price", value: priceLine(item, symbol) },
+    { label: "Wallet", value: formatMoney(symbol, balance) },
   ];
+  if (item.durationDays > 0) {
+    rows.push({
+      label: "Lasts",
+      value: item.durationDays === 1 ? "1 day" : `${item.durationDays} days`,
+    });
+  }
+  if (expiresAt !== null) {
+    rows.push({
+      label: "Expires",
+      value: `<t:${Math.floor(expiresAt / 1000)}:R>`,
+    });
+  }
+  return [{ label: "Purchase", rows }];
 }
 
 function purchaseFailureCard(
   result: Extract<PurchaseResult, { ok: false }>,
-  item: ShopRoleItem,
+  listing: ShopListing,
   symbol: string,
   wallet: bigint,
 ): CardReply {
-  const price = BigInt(item.price);
+  const { item } = listing;
+  const price = BigInt(effectivePrice(item));
   switch (result.reason) {
     case "role_missing":
       return makeErrorCard(
         "Role unavailable",
-        "The role for this item no longer exists. Ask an administrator to fix or remove the item in `/lumi`.",
+        "The role for this item no longer exists. Ask an administrator to fix or remove it with `/shop-admin`.",
       );
     case "unmanageable":
       return makeErrorCard("Purchase unavailable", [
@@ -192,6 +327,21 @@ function purchaseFailureCard(
       return makeInfoCard(
         "Already owned",
         "You already have this role, so nothing was charged. Pick another item with `/shop`.",
+      );
+    case "out_of_stock":
+      return makeErrorCard(
+        "Sold out",
+        "This item has no stock left. Nothing was charged. Ask an administrator to restock it with `/shop-admin`.",
+      );
+    case "limit_reached":
+      return makeErrorCard(
+        "Purchase limit reached",
+        `You already bought this item the maximum number of times (${item.perUserLimit}). Nothing was charged.`,
+      );
+    case "perk_unavailable":
+      return makeErrorCard(
+        "Item unavailable",
+        "The feature behind this item is turned off on this server. Nothing was charged. Ask an administrator to enable it or remove the item.",
       );
     case "insufficient_funds": {
       const short = price > wallet ? price - wallet : 0n;
@@ -211,13 +361,13 @@ function purchaseFailureCard(
     case "refund_failed":
       return makeErrorCard(
         "Purchase incomplete",
-        "I could not grant the role and the refund did not complete. Run `/buy` with the same item to finish or refund it. Do not buy a different item first.",
+        "I could not deliver the item and the refund did not complete. Run `/buy` with the same item to finish or refund it. Do not buy a different item first.",
       );
     case "delivery_failed":
       return makeErrorCard("Purchase failed", [
         {
           rows: [
-            result.detail ?? "I could not grant the role.",
+            result.detail ?? "I could not deliver the item.",
             "The charge was refunded, so nothing was lost. Run `/buy` again once the item is fixed.",
           ],
         },
@@ -234,21 +384,26 @@ async function renderPurchaseResult(
   services: ModuleServices,
   guild: Guild,
   userId: string,
-  item: ShopRoleItem,
+  listing: ShopListing,
   symbol: string,
   result: PurchaseResult,
 ): Promise<CardReply> {
   if (result.ok) {
     return makeSuccessCard(
       "Purchase complete",
-      purchaseSections(item, symbol, result.balance),
-      { footer: "The role is on your account now." },
+      purchaseSections(listing, symbol, result.balance, result.expiresAt),
+      {
+        footer:
+          listing.item.type === "role"
+            ? "The role is on your account now."
+            : "The perk is active now.",
+      },
     );
   }
   const balance = await services.db.economy
     .getBalance(guild.id, userId)
     .catch(() => null);
-  return purchaseFailureCard(result, item, symbol, balance?.balance ?? 0n);
+  return purchaseFailureCard(result, listing, symbol, balance?.balance ?? 0n);
 }
 
 export const buyDef: CommandDefinition = {
@@ -258,7 +413,7 @@ export const buyDef: CommandDefinition = {
     .addStringOption((option) =>
       option
         .setName("item")
-        .setDescription("Item ID to buy")
+        .setDescription("Item to buy")
         .setRequired(true)
         .setAutocomplete(true),
     ),
@@ -269,11 +424,11 @@ export const buyDef: CommandDefinition = {
     const itemId = interaction.options.getString("item", true);
     const guildId = guild.id;
     const userId = interaction.user.id;
-    const config = await getEconomyConfig(services, guildId);
+    const { config, listings } = await getShopListings(services, guildId);
     const symbol = config.currencySymbol;
-    const item = config.shopItems.find((entry) => entry.id === itemId);
+    const listing = listings.find((entry) => entry.item.id === itemId);
 
-    if (!item) {
+    if (!listing) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
@@ -284,38 +439,84 @@ export const buyDef: CommandDefinition = {
       );
       return;
     }
+    if (
+      listing.item.type === "perk" &&
+      !services.shop?.get(listing.item.perkKey)
+    ) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Item unavailable",
+            "The feature behind this item is turned off on this server, so it cannot be bought right now.",
+          ),
+        ),
+      );
+      return;
+    }
 
     const user = await getOrCreateUser(services, guildId, userId, config);
-    const price = BigInt(item.price);
+    const price = BigInt(effectivePrice(listing.item));
     const after = user.balance - price;
-    const sections: CardSection[] = [
+    const stock = await stockLeft(services, guildId, listing);
+    const rows: { label: string; value: string }[] = [
       {
-        label: "Purchase",
-        rows: [
-          { label: "What you get", value: `<@&${item.roleId}>` },
-          { label: "Price", value: formatMoney(symbol, price) },
-          { label: "Wallet", value: formatMoney(symbol, user.balance) },
-          {
-            label: "After purchase",
-            value:
-              after >= 0n
-                ? formatMoney(symbol, after)
-                : `Short by ${formatMoney(symbol, -after)}`,
-          },
-          ...(item.description
-            ? [{ label: "Details", value: clip(item.description, 200) }]
-            : []),
-        ],
+        label: "What you get",
+        value:
+          listing.item.type === "role"
+            ? `<@&${listing.item.roleId}>`
+            : `${listing.item.name} perk`,
+      },
+      { label: "Price", value: priceLine(listing.item, symbol) },
+      { label: "Wallet", value: formatMoney(symbol, user.balance) },
+      {
+        label: "After purchase",
+        value:
+          after >= 0n
+            ? formatMoney(symbol, after)
+            : `Short by ${formatMoney(symbol, -after)}`,
       },
     ];
+    if (listing.item.durationDays > 0) {
+      rows.push({
+        label: "Lasts",
+        value:
+          listing.item.durationDays === 1
+            ? "1 day"
+            : `${listing.item.durationDays} days`,
+      });
+    }
+    if (stock !== null) {
+      rows.push({
+        label: "Stock",
+        value: stock > 0 ? `${stock} left` : "Sold out",
+      });
+    }
+    if (listing.item.perUserLimit > 0) {
+      rows.push({
+        label: "Limit",
+        value:
+          listing.item.perUserLimit === 1
+            ? "1 per member"
+            : `${listing.item.perUserLimit} per member`,
+      });
+    }
+    if (listing.item.description) {
+      rows.push({
+        label: "Details",
+        value: clip(listing.item.description, 200),
+      });
+    }
 
     await interaction.reply(
       ephemeralCard(
-        confirmCard(`Buy ${clip(item.name, 60)}`, sections, {
-          confirmId: `${BuyPrefix}:confirm:${item.id}`,
+        confirmCard(`Buy ${clip(listing.item.name, 60)}`, [{ rows }], {
+          confirmId: `${BuyPrefix}:confirm:${listing.item.id}`,
           cancelId: `${BuyPrefix}:cancel`,
-          confirmLabel: clip(`Buy for ${formatMoney(symbol, price)}`, 80),
-          footer: `Nothing is charged until you confirm. Item ${item.id}`,
+          confirmLabel: clip(
+            `Buy for ${formatMoney(symbol, price)}`,
+            80,
+          ),
+          footer: `Nothing is charged until you confirm. Item ${listing.item.id}`,
         }),
       ),
     );
@@ -327,14 +528,16 @@ export const buyDef: CommandDefinition = {
       return;
     }
 
-    const focused = interaction.options.getFocused();
-    const config = await getEconomyConfig(services, guildId);
-    const choices = config.shopItems
-      .filter((item) => item.name.toLowerCase().includes(focused.toLowerCase()))
+    const focused = interaction.options.getFocused().toLowerCase();
+    const { config, listings } = await getShopListings(services, guildId);
+    const choices = availableListings(services, listings)
+      .filter((listing) =>
+        listing.item.name.toLowerCase().includes(focused),
+      )
       .slice(0, 25)
-      .map((item) => ({
-        name: `${item.name} (${config.currencySymbol} ${item.price})`,
-        value: item.id,
+      .map((listing) => ({
+        name: `${listing.item.name} (${config.currencySymbol} ${effectivePrice(listing.item)})`,
+        value: listing.item.id,
       }));
 
     await interaction.respond(choices);
@@ -350,9 +553,9 @@ async function handleBuyConfirm(
   await interaction.deferUpdate();
 
   const itemId = interaction.customId.slice(`${BuyPrefix}:confirm:`.length);
-  const config = await getEconomyConfig(services, guild.id);
-  const item = config.shopItems.find((entry) => entry.id === itemId);
-  if (!item) {
+  const { config, listings } = await getShopListings(services, guild.id);
+  const listing = listings.find((entry) => entry.item.id === itemId);
+  if (!listing) {
     await interaction
       .editReply(
         cardCreateOptions(
@@ -367,18 +570,18 @@ async function handleBuyConfirm(
   }
 
   try {
-    const result = await purchaseShopRole(
+    const result = await purchaseShopItem(
       services,
       guild,
       interaction.user.id,
-      item,
+      listing,
       BigInt(Math.max(0, Math.trunc(config.startingBalance))),
     );
     const card = await renderPurchaseResult(
       services,
       guild,
       interaction.user.id,
-      item,
+      listing,
       config.currencySymbol,
       result,
     );
@@ -421,3 +624,5 @@ export const buyComponent: ComponentHandlerDefinition = {
     await handleBuyConfirm(interaction, services);
   },
 };
+
+export type { ShopItem };

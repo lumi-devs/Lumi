@@ -16,8 +16,12 @@ export interface ShopItemData {
   name: string;
   description: string;
   price: number;
-  type: "role" | "item" | "custom";
+  type: "role" | "perk";
   roleId?: string;
+  source?: "guild" | "global";
+  durationDays?: number;
+  stockLeft?: number | null;
+  soldOut?: boolean;
 }
 
 export interface ShopCardData {
@@ -135,7 +139,7 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
   ctx.font = "12px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText(
-    "Lumi Economy • Use /shop buy <item> to purchase",
+    "Use /buy <item> to purchase",
     CARD_WIDTH / 2,
     CARD_HEIGHT - 20,
   );
@@ -157,8 +161,7 @@ function drawShopItem(
 
   const typeColors: Record<string, string> = {
     role: "#4ade80",
-    item: "#4c6ef5",
-    custom: "#a855f7",
+    perk: "#4c6ef5",
   };
   const typeColor = typeColors[item.type] || "#ffd43b";
 
@@ -218,5 +221,20 @@ function drawShopItem(
     ctx.fillStyle = "#4ade80";
     ctx.font = `13px ${Font}`;
     ctx.fillText("Grants the item role", badgeX + badgeWidth + 20, badgeY + 78);
+  } else {
+    const bits = ["Unlocks a perk"];
+    if (item.durationDays && item.durationDays > 0) {
+      bits.push(
+        item.durationDays === 1 ? "1 day" : `${item.durationDays} days`,
+      );
+    }
+    if (item.soldOut) bits.push("Sold out");
+    else if (typeof item.stockLeft === "number") {
+      bits.push(`${item.stockLeft} left`);
+    }
+    if (item.source === "global") bits.push("Global");
+    ctx.fillStyle = item.soldOut ? "#f87171" : "#8b9dc3";
+    ctx.font = `13px ${Font}`;
+    ctx.fillText(bits.join(" · "), badgeX + badgeWidth + 20, badgeY + 78);
   }
 }

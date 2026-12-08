@@ -21,6 +21,7 @@ import {
 import { warnDef } from "./commands/warn.js";
 import { ModerationConfigSchema } from "./config.js";
 import { ModerationModuleName } from "./constants.js";
+import { registerQuietMode } from "./shopPerks.js";
 
 const modModule: ModuleDefinition = defineModule({
   name: ModerationModuleName,
@@ -68,6 +69,9 @@ const modModule: ModuleDefinition = defineModule({
   ],
   listeners: [casesPaginationListener],
   tasks: [vcmuteExpiryTask, timeoutExpiryTask],
+  async onLoad(services) {
+    return registerQuietMode(services);
+  },
   async onUnload(services) {
     clearUnmuteTimers();
     services.observability.logger.info("[mod] Module unloaded");

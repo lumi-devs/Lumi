@@ -52,6 +52,7 @@ import {
 import { getSecurityConfig } from "../../shared/security-config.js";
 import { counterStoreLabel } from "../../shared/security-ui.js";
 import { countLabel, durationLabel, windowLabel } from "../../shared/ui-text.js";
+import { isShopExempt, registerAutomodExemption } from "./shopPerks.js";
 
 const ModuleName = "automod";
 
@@ -328,6 +329,7 @@ async function isExempt(
   channelId: string,
 ): Promise<boolean> {
   if (isTrusted(member, guild, security)) return true;
+  if (await isShopExempt(services, guild.id, member.id)) return true;
   const cache = services.db.cache;
   const key = securityKey("automod", "bypass", guild.id, member.id);
   const load = () =>
@@ -771,7 +773,7 @@ const automodModule: ModuleDefinition = defineModule({
   tasks: [],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);
-    return [];
+    return registerAutomodExemption(services);
   },
   async onUnload(services) {
     services.observability.logger.info(`[${ModuleName}] Module unloaded`);
