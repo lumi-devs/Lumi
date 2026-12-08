@@ -187,7 +187,8 @@ bun run dev:bot
 ```
 
 A linked directory has no `DownloaderModule` row, so it is loaded but not listed
-under Add-ons → Installed. It never appears in the Modules tab.
+under Add-ons → Installed. It is still loaded, so it appears in the Modules tab
+like any installed add-on.
 
 ## Publishing
 

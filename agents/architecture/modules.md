@@ -105,9 +105,10 @@ a module.
   failure: `loadAll` throws.
 - Shared settings live in a normal module. Examples: `security`,
   `logs`, `role-menus`.
-- The `/lumi` Modules tab lists bundled modules only, grouped by the optional
-  manifest `category` (falling back to `Other`). Add-ons appear in the Add-ons
-  tab and never in the Modules tab.
+- The `/lumi` Modules tab lists bundled and add-on modules, grouped by the
+  optional manifest `category` (falling back to `Other`); add-on rows are marked
+  `· Add-on`. Installing, updating, and uninstalling add-ons stays in the
+  Add-ons tab, which only bot owners can see.
 - Always-on behaviour lives in `src/` as built-in services, not in a module.
 - Modules may depend on other modules with semver ranges. A missing or
   out-of-range dependency fails the load. A dependency cycle is a hard error:
@@ -163,7 +164,7 @@ filter as well.
 - `name` must match `^[a-z][a-z0-9-]*$` and the definition `name`. It is the
   globally unique module name, independent of the directory it lives in.
 - `entry` is required and relative to the module directory (usually `index.ts`).
-- `category` is optional (1–32 characters). It groups bundled modules in the
+- `category` is optional (1–32 characters). It groups modules in the
   `/lumi` Modules tab and dashboard.
 - `capabilities` is descriptive metadata only. Each entry is
   `{ "name": "...", "version": "...", "provides": ["..."] }`; the loader
@@ -233,14 +234,14 @@ declare a module name.
 
 ## Panel UI
 
-In `/lumi` → Modules tab, bundled modules are listed one paginated list grouped
-by `manifest.category ?? "Other"`:
+In `/lumi` → Modules tab, bundled and add-on modules are listed in one paginated
+list grouped by `manifest.category ?? "Other"`:
 
 ```
 Utility
 💤 AFK — Enabled
 Community
-📈 Leveling — Disabled
+🕊️ Confessions — Disabled · Add-on
 ```
 
 Opening a module shows its settings and an enable/disable toggle. Settings pages
@@ -248,6 +249,6 @@ are grouped and labelled by `category`; pagination stays inside a category when
 it has too many fields. Disabling a module immediately resyncs that guild's
 slash commands and stops its listeners from running in that guild.
 
-Add-ons are managed under `/lumi` → Add-ons. Installed add-ons can open the same
-settings panel and toggle their guild state, but they never appear in the
-Modules tab.
+Installing, updating, and uninstalling add-ons stays under `/lumi` → Add-ons,
+which is bot-owner only. Installed add-ons can also be enabled, disabled, and
+configured from the Modules tab.
