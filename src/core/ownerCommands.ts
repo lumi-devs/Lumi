@@ -1,8 +1,13 @@
-import type { DbHelpers } from "@lumi/db";
-import { errorMessage } from "@lumi/foundation";
+import type { DatabaseServices } from "@lumi/db";
+import { errorMessage } from "@lumi/module-kit";
+import { isBotOwner } from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
-import type { ChatInputCommandInteraction, Client } from "discord.js";
+import type {
+  ButtonInteraction,
+  ChatInputCommandInteraction,
+  Client,
+} from "discord.js";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
   clearGuildBlacklisted,
@@ -18,7 +23,7 @@ import type { BuiltinCommandDefinition } from "./modules.js";
 export interface OwnerCommandOptions {
   client: Client;
   prisma: PrismaClient;
-  cache: DbHelpers["cache"];
+  cache: DatabaseServices["cache"];
   configService: ConfigService;
   dataLifecycle: DataLifecycleService;
   errorStore: ErrorStore;
@@ -32,7 +37,9 @@ async function replyJson(
   data: unknown,
 ): Promise<void> {
   await interaction.reply({
-    ...ui.ephemeralCard(ui.makeInfoCard("Export", `Attached \`${filename}\`.`)),
+    ...ui.ephemeralCard(
+      ui.makeInfoCard("Export ready", `Attached \`${filename}\`.`),
+    ),
     files: [
       {
         attachment: Buffer.from(JSON.stringify(data, null, 2)),
@@ -40,6 +47,45 @@ async function replyJson(
       },
     ],
   });
+}
+
+type UserDataResult = Awaited<
+  ReturnType<DataLifecycleService["deleteUserData"]>
+>;
+
+function userDataCard(userId: string, result: UserDataResult): ui.CardReply {
+  const rows: ui.CardRow[] = [
+    { label: "Deleted rows", value: String(result.deleted) },
+    { label: "Anonymised rows", value: String(result.anonymised) },
+    {
+      label: "Modules reporting",
+      value: String(Object.keys(result.modules).length),
+    },
+  ];
+  if (result.failures.length === 0) {
+    return ui.makeSuccessCard("User data deleted", [{ rows }], {
+      subtitle: `All stored data for <@${userId}> was removed or anonymised.`,
+    });
+  }
+  return ui.makeWarningCard(
+    "User data partly deleted",
+    [
+      { rows },
+      {
+        label: "Failures",
+        rows: [
+          `${result.failures.length} of ${Object.keys(result.modules).length} modules reported an error.`,
+          ...result.failures
+            .slice(0, 3)
+            .map((failure) => `${failure.module} — ${failure.error}`),
+        ],
+      },
+    ],
+    {
+      subtitle: `Some data for <@${userId}> could not be removed.`,
+      footer: "Retry the command; the trace in the error log names each module.",
+    },
+  );
 }
 
 export function createOwnerCommands(
@@ -90,8 +136,8 @@ export function createOwnerCommands(
             .addBooleanOption((option) =>
               option
                 .setName("confirm")
-                .setDescription("Confirm permanent deletion")
-                .setRequired(true),
+                .setDescription("Skip the confirmation prompt")
+                .setRequired(false),
             ),
         )
         .addSubcommand((command) =>
@@ -112,8 +158,8 @@ export function createOwnerCommands(
             .addBooleanOption((option) =>
               option
                 .setName("confirm")
-                .setDescription("Confirm leaving")
-                .setRequired(true),
+                .setDescription("Skip the confirmation prompt")
+                .setRequired(false),
             ),
         )
         .addSubcommand((command) =>
@@ -257,7 +303,7 @@ export function createOwnerCommands(
           interaction.reply(ui.ephemeralCard(ui.makeInfoCard(title, body)));
         const fail = (body: string) =>
           interaction.reply(
-            ui.ephemeralCard(ui.makeErrorCard("Owner Action Failed", body)),
+            ui.ephemeralCard(ui.makeErrorCard("Owner action failed", body)),
           );
 
         switch (subcommand) {
@@ -274,21 +320,30 @@ export function createOwnerCommands(
           case "privacy_delete": {
             const user = interaction.options.getUser("user", true);
             const guildId = interaction.options.getString("guild_id", true);
-            if (!interaction.options.getBoolean("confirm", true)) {
-              await fail("Set `confirm` to true to delete user data.");
+            if (interaction.options.getBoolean("confirm") !== true) {
+              await interaction.reply(
+                ui.ephemeralCard(
+                  ui.confirmCard(
+                    "Delete user data",
+                    [
+                      `This removes every row **${user.tag}** stored in this server and anonymises the rest.`,
+                      "Deleted data cannot be restored.",
+                    ],
+                    {
+                      confirmId: `owner:confirm:privacy_delete:${guildId}:${user.id}`,
+                      cancelId: "owner:cancel",
+                      danger: true,
+                      confirmLabel: "Delete data",
+                      cancelLabel: "Cancel",
+                    },
+                  ),
+                ),
+              );
               return;
             }
             const result = await dataLifecycle.deleteUserData(guildId, user.id);
-            await reply(
-              "User Data Deleted",
-              [
-                `Deleted rows: **${result.deleted}**`,
-                `Anonymised rows: **${result.anonymised}**`,
-                `Modules reporting: **${Object.keys(result.modules).length}**`,
-                ...result.failures.map(
-                  (failure) => `Failed ${failure.module}: ${failure.error}`,
-                ),
-              ].join("\n"),
+            await interaction.reply(
+              ui.ephemeralCard(userDataCard(user.id, result)),
             );
             return;
           }
@@ -298,44 +353,66 @@ export function createOwnerCommands(
               .slice(0, 30)
               .map(
                 (guild) =>
-                  `**${guild.name}** \`${guild.id}\` — ${guild.memberCount} members`,
+                  `**${guild.name}** — ${guild.memberCount.toLocaleString("en-US")} members · \`${guild.id}\``,
               );
-            await reply("Servers", ui.fitLines(guilds));
+            await reply(
+              "Servers",
+              ui.fitLines(guilds) || "The bot is not in any servers.",
+            );
             return;
           }
           case "servers_leave": {
             const guildId = interaction.options.getString("guild_id", true);
-            if (!interaction.options.getBoolean("confirm", true)) {
-              await fail("Set `confirm` to true to leave the server.");
-              return;
-            }
             const guild =
               client.guilds.cache.get(guildId) ??
               (await client.guilds.fetch(guildId).catch(() => null));
             if (!guild) {
-              await fail("That server is not available.");
+              await fail(
+                "The bot is not in that server. Check the ID with `servers_list`.",
+              );
+              return;
+            }
+            if (interaction.options.getBoolean("confirm") !== true) {
+              await interaction.reply(
+                ui.ephemeralCard(
+                  ui.confirmCard(
+                    "Leave server",
+                    [
+                      `The bot leaves **${guild.name}** and stops answering commands there.`,
+                      "Stored data for that server stays until you delete it.",
+                    ],
+                    {
+                      confirmId: `owner:confirm:servers_leave:${guild.id}`,
+                      cancelId: "owner:cancel",
+                      danger: true,
+                      confirmLabel: "Leave server",
+                      cancelLabel: "Cancel",
+                    },
+                  ),
+                ),
+              );
               return;
             }
             await guild.leave();
-            await reply(
-              "Server Left",
-              `Left **${guild.name}** (\`${guild.id}\`).`,
-            );
+            await reply("Server left", `Left **${guild.name}**.`);
             return;
           }
           case "blacklist_guild_add": {
             const guildId = interaction.options.getString("guild_id", true);
             const reason = interaction.options.getString("reason");
             await setGuildBlacklisted(prisma, cache, guildId, reason);
-            await reply("Guild Blocked", `\`${guildId}\` is now blocked.`);
+            await reply(
+              "Guild blocked",
+              `\`${guildId}\` can no longer use the bot.`,
+            );
             return;
           }
           case "blacklist_guild_remove": {
             const guildId = interaction.options.getString("guild_id", true);
             await clearGuildBlacklisted(prisma, cache, guildId);
             await reply(
-              "Guild Unblocked",
-              `\`${guildId}\` is no longer blocked.`,
+              "Guild unblocked",
+              `\`${guildId}\` can use the bot again.`,
             );
             return;
           }
@@ -345,11 +422,11 @@ export function createOwnerCommands(
               take: 50,
             });
             await reply(
-              "Blocked Guilds",
+              "Blocked guilds",
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `\`${row.guildId}\`${row.reason ? ` — ${row.reason}` : ""}`,
+                    `\`${row.guildId}\` — ${row.reason ?? "No reason given"}`,
                 ),
               ) || "No blocked guilds.",
             );
@@ -358,14 +435,14 @@ export function createOwnerCommands(
           case "blacklist_user_add": {
             const user = interaction.options.getUser("user", true);
             const reason = interaction.options.getString("reason");
-            await setUserBlacklisted(prisma, cache, user.id, reason);
-            await reply("User Blocked", `${user.tag} is now blocked.`);
+            await setUserBlacklisted(prisma, user.id, reason);
+            await reply("User blocked", `${user.tag} can no longer use the bot.`);
             return;
           }
           case "blacklist_user_remove": {
             const user = interaction.options.getUser("user", true);
-            await clearUserBlacklisted(prisma, cache, user.id);
-            await reply("User Unblocked", `${user.tag} is no longer blocked.`);
+            await clearUserBlacklisted(prisma, user.id);
+            await reply("User unblocked", `${user.tag} can use the bot again.`);
             return;
           }
           case "blacklist_user_list": {
@@ -374,11 +451,11 @@ export function createOwnerCommands(
               take: 50,
             });
             await reply(
-              "Blocked Users",
+              "Blocked users",
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `\`${row.userId}\`${row.reason ? ` — ${row.reason}` : ""}`,
+                    `\`${row.userId}\` — ${row.reason ?? "No reason given"}`,
                 ),
               ) || "No blocked users.",
             );
@@ -396,12 +473,14 @@ export function createOwnerCommands(
           case "config_import": {
             const guildId = interaction.options.getString("guild_id", true);
             if (!interaction.options.getBoolean("confirm", true)) {
-              await fail("Set `confirm` to true to replace the configuration.");
+              await fail(
+                "Nothing was imported. Importing replaces every setting in that server; run the command again with confirm set to true.",
+              );
               return;
             }
             const attachment = interaction.options.getAttachment("file", true);
             if (attachment.size > 1_000_000) {
-              await fail("That file is too large.");
+              await fail("That file is larger than 1 MB. Split it or export a smaller configuration.");
               return;
             }
             try {
@@ -410,7 +489,7 @@ export function createOwnerCommands(
               });
               if (!response.ok) {
                 await fail(
-                  `Failed to download attachment (HTTP ${response.status}).`,
+                  `The attachment could not be downloaded (HTTP ${response.status}). Re-upload the file and try again.`,
                 );
                 return;
               }
@@ -420,13 +499,18 @@ export function createOwnerCommands(
                 typeof parsed !== "object" ||
                 Array.isArray(parsed)
               ) {
-                await fail("The file must contain a JSON object.");
+                await fail("That file is not a JSON object. Export the configuration again and import that file.");
                 return;
               }
               await configService.replaceAll(guildId, parsed as GuildSettings);
-              await reply("Configuration Imported", `Updated \`${guildId}\`.`);
+              await reply(
+                "Configuration imported",
+                `Every setting in \`${guildId}\` was replaced.`,
+              );
             } catch (error) {
-              await fail(`Import failed: ${errorMessage(error)}`);
+              await fail(
+                `The configuration was not imported: ${errorMessage(error)}`,
+              );
             }
             return;
           }
@@ -435,11 +519,11 @@ export function createOwnerCommands(
               interaction.options.getInteger("limit") ?? 10,
             );
             await reply(
-              "Recent Errors",
+              "Recent errors",
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `\`${row.id}\` ${row.at} **${row.source}** — ${row.message}`,
+                    `**${row.source}** — ${row.message}\n-# ${row.at} · trace ${row.id}`,
                 ),
               ) || "No recorded errors.",
             );
@@ -450,17 +534,17 @@ export function createOwnerCommands(
               interaction.options.getString("id", true),
             );
             if (!row) {
-              await fail("No error exists with that ID.");
+              await fail("No error exists with that ID. List recent errors to copy a current one.");
               return;
             }
             await reply(
-              "Error Trace",
+              "Error trace",
               ui.fitLines([
-                `**Source:** ${row.source}`,
-                `**At:** ${row.at}`,
-                `**Guild:** ${row.guildId ?? "n/a"}`,
-                `**User:** ${row.userId ?? "n/a"}`,
-                `**Command:** ${row.command ?? "n/a"}`,
+                `**Source** — ${row.source}`,
+                `**At** — ${row.at}`,
+                `**Guild** — ${row.guildId ?? "Direct message"}`,
+                `**User** — ${row.userId ?? "Unknown"}`,
+                `**Command** — ${row.command ?? "Unknown"}`,
                 "```",
                 row.stack ?? row.message,
                 "```",
@@ -471,7 +555,7 @@ export function createOwnerCommands(
           case "reload": {
             if (!options.reloadModule) {
               await fail(
-                "Module reloader is not available in this runtime context.",
+                "This process cannot reload modules. Restart the bot to pick up the change.",
               );
               return;
             }
@@ -486,9 +570,9 @@ export function createOwnerCommands(
               const elapsed = Date.now() - startedAt;
               await interaction.editReply(
                 ui.cardMessage(
-                  ui.makeInfoCard(
-                    "Module Reloaded",
-                    `Successfully reloaded module **${name}** in ${elapsed}ms without restarting the bot.`,
+                  ui.makeSuccessCard(
+                    "Module reloaded",
+                    `${name} stopped and started again in ${elapsed} ms. Commands and listeners are live.`,
                   ),
                 ),
               );
@@ -496,8 +580,11 @@ export function createOwnerCommands(
               await interaction.editReply(
                 ui.cardMessage(
                   ui.makeErrorCard(
-                    "Reload Failed",
-                    `Failed to reload module "${name}": ${errorMessage(error)}`,
+                    "Reload failed",
+                    [
+                      `${name} could not be reloaded: ${errorMessage(error)}`,
+                      "**Next:** fix the module and reload it again, or restart the bot if it stopped responding.",
+                    ],
                   ),
                 ),
               );
@@ -505,9 +592,77 @@ export function createOwnerCommands(
             return;
           }
           default:
-            await fail("Unknown owner subcommand.");
+            await fail("That owner subcommand is not implemented.");
         }
       },
     },
   ];
+}
+
+export interface OwnerComponentOptions {
+  readonly client: Client;
+  readonly dataLifecycle: DataLifecycleService;
+}
+
+export async function handleOwnerComponent(
+  interaction: ButtonInteraction,
+  options: OwnerComponentOptions,
+): Promise<boolean> {
+  const id = interaction.customId;
+  if (!id.startsWith("owner:")) return false;
+
+  if (!isBotOwner(interaction.user.id)) {
+    await interaction
+      .reply(
+        ui.ephemeralCard(
+          ui.makeErrorCard(
+            "Bot owners only",
+            "Only bot owners can confirm this action.",
+          ),
+        ),
+      )
+      .catch(() => undefined);
+    return true;
+  }
+
+  const [, action, subcommand, first, second] = id.split(":");
+
+  if (action === "cancel") {
+    await interaction
+      .update(ui.makeInfoCard("Cancelled", "Nothing was changed."))
+      .catch(() => undefined);
+    return true;
+  }
+
+  if (action !== "confirm") return false;
+
+  if (subcommand === "privacy_delete") {
+    if (!first || !second) return false;
+    const result = await options.dataLifecycle.deleteUserData(first, second);
+    await interaction.update(userDataCard(second, result));
+    return true;
+  }
+
+  if (subcommand === "servers_leave") {
+    if (!first) return false;
+    const guild =
+      options.client.guilds.cache.get(first) ??
+      (await options.client.guilds.fetch(first).catch(() => null));
+    if (!guild) {
+      await interaction.update(
+        ui.makeErrorCard(
+          "Server not found",
+          "The bot is no longer in that server. Nothing was changed.",
+        ),
+      );
+      return true;
+    }
+    await guild.leave();
+    await interaction.update(
+      ui.makeInfoCard("Server left", `Left **${guild.name}**.`),
+    );
+    return true;
+  }
+
+  return false;
 }

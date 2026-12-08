@@ -1,10 +1,9 @@
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
-import type { ModalSubmitInteraction } from "discord.js";
 import {
   hasAdminAccess,
-  permitEnforcementEnabled,
   roleIdsFrom,
-} from "../../core/access.js";
+} from "@lumi/permits";
+import { ephemeralCard, makeErrorCard } from "@lumi/ui";
+import type { ModalSubmitInteraction } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
 import { handleAddonInteraction } from "./addons.js";
 import {
@@ -21,7 +20,6 @@ import {
 } from "./moduleActions.js";
 import { prefixModal } from "./moduleSettings.js";
 import { PermitPanel } from "./PermitPanel.js";
-import { adminRegistry } from "./registry.js";
 
 export async function handleHubInteraction(
   interaction: PanelInteraction,
@@ -33,7 +31,10 @@ export async function handleHubInteraction(
   if (!guildId) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Lumi", "This panel only works in a server."),
+        makeErrorCard(
+          "Server only",
+          "The control panel only works in a server.",
+        ),
       ),
     );
     return true;
@@ -44,25 +45,26 @@ export async function handleHubInteraction(
     return true;
   }
 
-  const allowed = await hasAdminAccess({
-    guildId,
-    userId: interaction.user.id,
-    roleIds: roleIdsFrom(interaction.member, guildId),
-    guildOwnerId: interaction.guild?.ownerId,
-    memberPermissions: interaction.memberPermissions,
-    enforcePermits: await permitEnforcementEnabled(
-      services.configService,
+  const allowed = await hasAdminAccess(
+    {
+      permits: services.permits,
+      config: services.configService,
+      observability: services.observability,
+    },
+    {
       guildId,
-    ),
-    client: interaction.client,
-    permits: services.permits,
-  });
+      userId: interaction.user.id,
+      roleIds: roleIdsFrom(interaction.member, guildId),
+      guildOwnerId: interaction.guild?.ownerId ?? null,
+    },
+    { memberPermissions: interaction.memberPermissions ?? null },
+  );
   if (!allowed) {
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Missing Permissions",
-          "You need **Manage Server** or an admin permit to use the Lumi control panel.",
+          "Missing permissions",
+          "You need **Manage Server** or an admin permit to open the control panel.",
         ),
       ),
     );
@@ -78,7 +80,10 @@ export async function handleHubInteraction(
   if (!message) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Lumi", "This panel has expired. Run `/lumi` again."),
+        makeErrorCard(
+          "Panel expired",
+          "Run `/lumi` again to open a new panel.",
+        ),
       ),
     );
     return true;
@@ -88,9 +93,10 @@ export async function handleHubInteraction(
   if (ownerId !== undefined && ownerId !== interaction.user.id) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Lumi", "This panel belongs to another user.", {
-          footer: "Run `/lumi` to open your own panel",
-        }),
+        makeErrorCard(
+          "Panel in use",
+          "This panel belongs to another user. Run `/lumi` to open your own.",
+        ),
       ),
     );
     return true;
@@ -115,6 +121,7 @@ export async function handleHubInteraction(
         guildId,
         interaction,
         moduleLoader: services.moduleLoader,
+        config: services.configService,
       });
       await panel.render();
       return true;
@@ -158,7 +165,12 @@ export async function handleHubInteraction(
         return true;
       }
       await interaction.reply(
-        ephemeralCard(makeErrorCard("Lumi", "Unknown panel action.")),
+        ephemeralCard(
+          makeErrorCard(
+            "Unknown action",
+            "That button is out of date. Run `/lumi` again.",
+          ),
+        ),
       );
       return true;
     }
@@ -173,18 +185,14 @@ async function handleHubModal(
   const parts = interaction.customId.split(":");
   const action = parts[1];
 
-  if (await adminRegistry.handleModal(interaction, services, guildId, parts)) {
-    return;
-  }
-
   if (action === "setprefixmodal") {
     const prefix = interaction.fields.getTextInputValue("prefix").trim();
     if (!prefix || /\s/.test(prefix)) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Invalid Prefix",
-            "The prefix cannot be empty or contain spaces.",
+            "Invalid prefix",
+            "A prefix cannot be empty or contain spaces. Enter one, or press Cancel.",
           ),
         ),
       );

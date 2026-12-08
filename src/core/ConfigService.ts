@@ -1,10 +1,9 @@
 import type { NamespacedCache } from "@lumi/cache";
-import type { InvalidationBus } from "@lumi/redis";
+import { TTL } from "@lumi/module-kit";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 export type GuildSettings = Record<string, unknown>;
 
-const ConfigTtlMs = 60_000;
 const MaxConfigAttempts = 5;
 
 const asSettings = (value: unknown): GuildSettings =>
@@ -23,25 +22,10 @@ function isRetryableConfigConflict(error: unknown): boolean {
 export interface ConfigServiceOptions {
   readonly prisma: PrismaClient;
   readonly cache?: NamespacedCache<GuildSettings>;
-  readonly invalidation?: InvalidationBus;
 }
 
 export class ConfigService {
-  private readonly unsubscribe?: () => void;
-
-  constructor(private readonly options: ConfigServiceOptions) {
-    if (options.invalidation && options.cache) {
-      this.unsubscribe = options.invalidation.subscribe("config", (keys) => {
-        if (keys.length > 0) {
-          void options.cache?.delete(...keys);
-        }
-      });
-    }
-  }
-
-  close(): void {
-    this.unsubscribe?.();
-  }
+  constructor(private readonly options: ConfigServiceOptions) {}
 
   private async load(guildId: string): Promise<GuildSettings> {
     const guild = await this.options.prisma.guild.findUnique({
@@ -55,7 +39,7 @@ export class ConfigService {
     if (!this.options.cache) return this.load(guildId);
     const settings = await this.options.cache.getOrLoad(
       guildId,
-      ConfigTtlMs,
+      TTL.guildConfig,
       () => this.load(guildId),
     );
 
@@ -86,7 +70,6 @@ export class ConfigService {
           { isolationLevel: "Serializable" },
         );
         await this.options.cache?.delete(guildId);
-        await this.options.invalidation?.invalidate("config", [guildId]);
         return settings;
       } catch (error) {
         if (

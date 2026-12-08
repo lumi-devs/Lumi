@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddonManager } from "@lumi/downloader";
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import {
   createResponseFinisher,
   decodePathPart,
@@ -134,11 +134,10 @@ export function createAddonHandler(
           finish(400, { error: "invalid_body" });
           return;
         }
-        await addons.install(body.repo, body.module);
-        finish(200, { ok: true });
+        const report = await addons.install(body.repo, body.module);
+        finish(200, { ok: true, advisory: report.advisory.length });
         return;
       }
-
       const moduleMatch = route.match(/^\/api\/v1\/addons\/modules\/([^/]+)$/);
       if (moduleMatch) {
         const name = decodePathPart(moduleMatch[1] ?? "");

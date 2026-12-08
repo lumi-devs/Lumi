@@ -1,9 +1,9 @@
-import type { Logger } from "@lumi/foundation";
 import type { ModuleLoader } from "@lumi/module-runtime";
+import type { Logger } from "@lumi/observability";
 import { isBotOwner, setApplicationOwnerIds } from "@lumi/permits";
 import type { DistributedScheduler } from "@lumi/scheduler";
 import type { Client, Guild } from "discord.js";
-import { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
+import { isBlocked, isGuildBlacklisted } from "./blacklist.js";
 import type { CommandSync } from "./commandSync.js";
 import type { BotServices } from "./contracts.js";
 import {
@@ -81,16 +81,12 @@ export function registerClientEvents(options: ClientEventsOptions): void {
     if (!prefix) return;
     if (
       !isBotOwner(message.author.id) &&
-      ((await isUserBlacklisted(
+      (await isBlocked(
         services.prisma,
-        services.helpers.cache,
+        services.db.cache,
+        message.guildId,
         message.author.id,
-      )) ||
-        (await isGuildBlacklisted(
-          services.prisma,
-          services.helpers.cache,
-          message.guildId,
-        )))
+      ))
     ) {
       return;
     }
@@ -109,7 +105,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
     if (
       await isGuildBlacklisted(
         services.prisma,
-        services.helpers.cache,
+        services.db.cache,
         guild.id,
       )
     ) {
@@ -174,9 +170,13 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       }
     }
     try {
-      await guildSync.syncAllModules(guilds.map((guild) => guild.id));
+      // One batched re-seed (not a per-guild sweep) so guilds that joined
+      // while the bot was offline start enabled.
+      await guildSync.seedModuleEnablement(
+        moduleLoader.listAll().map((module) => module.manifest.name),
+      );
     } catch (error) {
-      logger.error("Failed to sync guild modules on ready", { error });
+      logger.error("Failed to seed module enablement on ready", { error });
     }
     try {
       await commandSync.syncAll();

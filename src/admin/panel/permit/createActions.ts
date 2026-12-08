@@ -1,5 +1,5 @@
-import { errorMessage } from "@lumi/foundation";
-import { isBotOwner } from "@lumi/permits";
+import { errorMessage } from "@lumi/module-kit";
+import { isBotOwner, requiresBotOwner } from "@lumi/permits";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
 import {
   ActionRowBuilder,
@@ -13,16 +13,16 @@ import {
   suggestPermitName,
   uniquePermitName,
 } from "../../../core/permitNodes.js";
-import type { CreateFlow } from "../../permits/flows.js";
 import { defaultNamespace } from "../../permits/format.js";
 import { replyEphemeralError } from "../common.js";
-import type { PermitHost } from "./host.js";
+import { CreateSubmitId, readCreateDraft } from "./draft.js";
+import type { CreateFlow, PermitHost } from "./host.js";
 
 const SelectOptionLimit = 25;
 
 async function activeCreateFlow(host: PermitHost): Promise<CreateFlow | null> {
-  const flow = host.getFlow();
-  if (flow?.kind === "create") return flow;
+  const draft = readCreateDraft(host.interaction.message ?? null);
+  if (draft) return draft;
   await host.interaction.update(await host.mainCard(0));
   return null;
 }
@@ -35,8 +35,8 @@ export function showCreateNameModal(
   if (!interaction.isButton()) return Promise.resolve();
 
   const modal = new ModalBuilder()
-    .setCustomId(`permit_create_name_modal:${host.flowKey()}`)
-    .setTitle("Name Permit");
+    .setCustomId("permit_create_name_modal")
+    .setTitle("Name permit");
   modal.addComponents(
     new ActionRowBuilder<TextInputBuilder>().addComponents(
       new TextInputBuilder()
@@ -50,6 +50,7 @@ export function showCreateNameModal(
   );
   return interaction.showModal(modal);
 }
+
 export async function handleCreateAction(
   host: PermitHost,
   customId: string,
@@ -65,7 +66,6 @@ export async function handleCreateAction(
       polarity: "Grant",
       name: undefined,
     };
-    host.setFlow(flow);
     await interaction.update(await host.createCard(flow));
     return true;
   }
@@ -73,33 +73,42 @@ export async function handleCreateAction(
   if (customId === "permit_create_clear") {
     const flow = await activeCreateFlow(host);
     if (!flow) return true;
-    flow.nodes = [];
-    flow.name = undefined;
-    host.setFlow(flow);
-    await interaction.update(await host.createCard(flow));
+    await interaction.update(
+      await host.createCard({ ...flow, nodes: [], name: undefined }),
+    );
     return true;
   }
 
-  if (
-    customId !== "permit_create_submit" &&
-    customId !== "permit_create_name"
-  ) {
-    return false;
+  if (customId !== CreateSubmitId && customId !== "permit_create_name") {
+    if (!customId.startsWith(`${CreateSubmitId}:`)) return false;
   }
 
-  const flow = host.getFlow();
-  if (flow?.kind !== "create" || flow.nodes.length === 0) {
-    await interaction.update(await host.mainCard(0));
-    return true;
-  }
+  const flow = await activeCreateFlow(host);
+  if (!flow) return true;
 
   if (customId === "permit_create_name") {
     await showCreateNameModal(host, flow);
     return true;
   }
 
-  if (flow.nodes.includes("*") && !isBotOwner(interaction.user.id)) {
-    await interaction.reply(ephemeralCard(host.extraOwnerError()));
+  return submitCreate(host, flow);
+}
+
+async function submitCreate(
+  host: PermitHost,
+  flow: CreateFlow,
+): Promise<boolean> {
+  const interaction = host.interaction;
+  if (flow.nodes.length === 0) {
+    await interaction.update(await host.createCard(flow));
+    return true;
+  }
+
+  if (
+    requiresBotOwner({ nodes: flow.nodes, whitelistScopes: [] }) &&
+    !isBotOwner(interaction.user.id)
+  ) {
+    await interaction.reply(ephemeralCard(host.privilegedPermitError()));
     return true;
   }
 
@@ -111,8 +120,8 @@ export async function handleCreateAction(
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
-            "Name Taken",
-            `A permit named **${requested}** already exists.`,
+            "Name already used",
+            `A permit named **${requested}** already exists. Pick a different name.`,
           ),
         ),
       );
@@ -136,13 +145,13 @@ export async function handleCreateAction(
       nodes: flow.nodes,
       polarity: flow.polarity,
       position,
+      privileged: isBotOwner(interaction.user.id),
     });
-    host.clearFlow();
     await interaction.update(await host.detailCard(permit.id));
     await interaction.followUp(
       ephemeralCard(
         makeSuccessCard(
-          "Permit Created",
+          "Permit created",
           `**#${permit.number} ${permit.name}** is ready to use.`,
           { footer: `Permit #${permit.number}` },
         ),
@@ -165,84 +174,94 @@ export async function handleCreateSelect(
   const interaction = host.interaction;
   if (!interaction.isStringSelectMenu()) return false;
 
+  if (customId !== "permit_create_namespace") {
+    if (
+      customId !== "permit_create_node" &&
+      customId !== "permit_create_node_remove" &&
+      customId !== "permit_create_polarity"
+    ) {
+      return false;
+    }
+  }
+
+  const flow = await activeCreateFlow(host);
+  if (!flow) return true;
+
   if (customId === "permit_create_namespace") {
-    const flow = await activeCreateFlow(host);
-    if (!flow) return true;
     const value = interaction.values[0];
     if (value === undefined) return true;
-    flow.namespace = value;
-    host.setFlow(flow);
-    await interaction.update(await host.createCard(flow));
+    await interaction.update(await host.createCard({ ...flow, namespace: value }));
     return true;
   }
 
   if (customId === "permit_create_node") {
-    const flow = await activeCreateFlow(host);
-    if (!flow) return true;
-    const selected = interaction.values.filter(isValidNode);
     const otherNamespaces = flow.nodes.filter(
       (node) => namespaceForNode(node) !== flow.namespace,
     );
-    const currentNamespace = selected.filter(
-      (node) => namespaceForNode(node) === flow.namespace,
+    const currentNamespace = interaction.values
+      .filter(isValidNode)
+      .filter((node) => namespaceForNode(node) === flow.namespace);
+    await interaction.update(
+      await host.createCard({
+        ...flow,
+        nodes: [...otherNamespaces, ...currentNamespace].slice(
+          0,
+          SelectOptionLimit,
+        ),
+      }),
     );
-    flow.nodes = [...otherNamespaces, ...currentNamespace].slice(
-      0,
-      SelectOptionLimit,
-    );
-    host.setFlow(flow);
-    await interaction.update(await host.createCard(flow));
     return true;
   }
 
   if (customId === "permit_create_node_remove") {
-    const flow = await activeCreateFlow(host);
-    if (!flow) return true;
     const removed = new Set(interaction.values);
-    flow.nodes = flow.nodes.filter((node) => !removed.has(node));
-    host.setFlow(flow);
-    await interaction.update(await host.createCard(flow));
+    await interaction.update(
+      await host.createCard({
+        ...flow,
+        nodes: flow.nodes.filter((node) => !removed.has(node)),
+      }),
+    );
     return true;
   }
 
-  if (customId === "permit_create_polarity") {
-    const flow = await activeCreateFlow(host);
-    if (!flow) return true;
-    const value = interaction.values[0];
-    if (value !== "Grant" && value !== "Deny") return true;
-    flow.polarity = value;
-    host.setFlow(flow);
-    await interaction.update(await host.createCard(flow));
-    return true;
-  }
-
-  return false;
+  const value = interaction.values[0];
+  if (value !== "Grant" && value !== "Deny") return true;
+  await interaction.update(
+    await host.createCard({ ...flow, polarity: value }),
+  );
+  return true;
 }
 
 export async function handleCreateNameSubmit(
   host: PermitHost,
-  key: string,
 ): Promise<void> {
   const interaction = host.interaction;
   if (!interaction.isModalSubmit()) return;
 
-  const flow = host.getFlow(key);
-  if (flow?.kind !== "create") {
+  const flow = readCreateDraft(interaction.message ?? null);
+  if (!flow) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Permit Not Found", "That permit draft has expired."),
+        makeErrorCard(
+          "Draft expired",
+          "That permit draft expired. Open Create permit to start a new one.",
+        ),
       ),
     );
     return;
   }
+
   const name = interaction.fields.getTextInputValue("name").trim();
   if (name.length === 0) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Missing Name", "Give the permit a name.")),
+      ephemeralCard(
+        makeErrorCard("Missing name", "Enter a name before creating the permit."),
+      ),
     );
     return;
   }
-  flow.name = name.slice(0, 64);
-  host.setFlow(flow, key);
-  await interaction.update(await host.createCard(flow));
+
+  await interaction.update(
+    await host.createCard({ ...flow, name: name.slice(0, 64) }),
+  );
 }

@@ -1,10 +1,13 @@
 import {
   type CardReply,
+  createPaginationRow,
   createStringSelectMenu,
-  makeCard,
+  formatPageFooter,
   makeEmptyCard,
   row,
   settingRow,
+  settingsCard,
+  statusGlyph,
 } from "@lumi/ui";
 import {
   type ActionRowBuilder,
@@ -12,7 +15,7 @@ import {
   type MessageActionRowComponentBuilder,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
-import { cut, type HubInteraction, pageRow, panelOptions } from "./common.js";
+import { cut, guildIcon, type HubInteraction, navigationRow } from "./common.js";
 import { isModuleFeatureEnabled } from "./moduleSettings.js";
 import { ModulesPerPage, moduleItems } from "./modules.js";
 import { paginate } from "./pages.js";
@@ -51,8 +54,13 @@ export async function renderModules(
     return makeEmptyCard(
       "Modules",
       "No modules are installed on this bot.",
-      "Add a module under `modules/` and restart the bot.",
-      panelOptions(interaction, "modules", ["Hub", "Modules"]),
+      "Install one from the Add-ons tab.",
+      {
+        breadcrumbs: ["Hub", "Modules"],
+        thumbnailUrl: guildIcon(interaction),
+        actionRows: [navigationRow("modules")],
+        separatorAboveActionRows: true,
+      },
     );
   }
 
@@ -64,21 +72,23 @@ export async function renderModules(
 
   const sections = shown.map((module, index) => {
     const previous = shown[index - 1];
-    const lines =
-      !previous || previous.category !== module.category
-        ? [
-            `**${module.category}**`,
-            `${module.emoji} **${module.displayName}** — ${module.enabled ? "Enabled" : "Disabled"}`,
-          ]
-        : [
-            `${module.emoji} **${module.displayName}** — ${module.enabled ? "Enabled" : "Disabled"}`,
-          ];
-    lines.push(`-# ${cut(module.description || "No description", 80)}`);
-    return settingRow(lines, {
-      customId: `lumi:modopen:${module.name}:0`,
-      label: "Open",
-      style: ButtonStyle.Primary,
-    });
+    const startsCategory =
+      !previous || previous.category !== module.category;
+    const marker = module.enabled
+      ? module.emoji
+      : statusGlyph("disabled");
+    const heading = startsCategory ? `**${module.category}**\n` : "";
+    return settingRow(
+      [
+        `${heading}${marker} **${module.displayName}**`,
+        `-# ${cut(module.description || "No description", 90)}`,
+      ],
+      {
+        customId: `lumi:modopen:${module.name}:0`,
+        label: "Open",
+        style: ButtonStyle.Secondary,
+      },
+    );
   });
 
   const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [];
@@ -106,29 +116,36 @@ export async function renderModules(
       row(
         createStringSelectMenu({
           customId: "lumi:mods:jump",
-          placeholder: "Jump to a page…",
+          placeholder: "Jump to a page",
           options: jumpOptions,
         }),
       ),
     );
-    rows.push(pageRow("lumi:mods", currentPage, totalPages));
+    rows.push(
+      createPaginationRow({
+        customIdPrefix: "lumi:mods",
+        currentPage,
+        totalPages,
+      }),
+    );
   }
 
   const enabledCount = modules.filter((module) => module.enabled).length;
-  const footer = [
-    `${enabledCount} of ${modules.length} modules enabled`,
-    totalPages > 1 ? `page ${currentPage + 1}/${totalPages}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 
-  return makeCard(
-    undefined,
-    "⚙️ Feature Modules",
-    notice ? `**${notice}**` : [],
+  return settingsCard(
+    "Modules",
+    "Each module can be turned on or off for this server.",
+    notice ? [{ rows: [notice] }] : [],
+    [navigationRow("modules"), ...rows],
     {
-      sections,
-      ...panelOptions(interaction, "modules", ["Hub", "Modules"], rows, footer),
+      breadcrumbs: ["Hub", "Modules"],
+      thumbnailUrl: guildIcon(interaction),
+      footer: formatPageFooter(
+        currentPage,
+        totalPages,
+        `${enabledCount} of ${modules.length} enabled`,
+      ),
+      blocks: sections,
     },
   );
 }

@@ -1,4 +1,4 @@
-import type { PermitTargetType, Polarity } from "@lumi/permits";
+import type { PermitTargetType } from "@lumi/permits";
 import { formatTimestamp as formatDiscordTimestamp } from "@lumi/ui";
 import { channelMention, roleMention, userMention } from "discord.js";
 import {
@@ -23,9 +23,6 @@ export const targetMention = (
   if (targetType === "ROLE") return roleMention(targetId);
   return channelMention(targetId);
 };
-
-export const polarityIcon = (polarity: Polarity): string =>
-  polarity === "Grant" ? "✅" : "⛔";
 
 export const defaultNamespace = (nodes: string[]): string => {
   const namespaces = permitNamespaces(nodes);

@@ -1,30 +1,30 @@
 import { type PermitAssignment, whitelistScopeLabel } from "@lumi/permits";
 import {
-  AccentColors,
   buildSafeActionRows,
   type CardReply,
-  confirmRow,
+  type CardRow,
+  type CardSection,
+  confirmCard,
   createActionButton,
+  createBackButton,
   createStringSelectMenu,
-  makeCard,
   makeEmptyCard,
   makeErrorCard,
   makeInfoCard,
-  makeWarningCard,
   row,
+  settingsCard,
 } from "@lumi/ui";
 import { ButtonStyle } from "discord.js";
 import { formatPermitNodeLines } from "../../../core/permitNodes.js";
 import {
   formatTimestamp,
-  polarityIcon,
   targetMention,
   targetTypeLabel,
 } from "../../permits/format.js";
-import { backButton, cut } from "../common.js";
+import { cut } from "../common.js";
 import type { PermitCardContext } from "./host.js";
 
-const AssignmentPreviewLimit = 10;
+const MaxAssignmentRows = 5;
 const SelectOptionLimit = 25;
 const ConditionPreviewLimit = 900;
 
@@ -43,94 +43,107 @@ export async function detailCard(
 
   const assignments = assignmentsFor(permit.assignments);
 
-  const facts = [
-    `**Nodes**\n${formatPermitNodeLines(permit.nodes)}`,
-    `**Polarity** ${polarityIcon(permit.polarity)} ${permit.polarity}`,
-    `**Built-in** ${permit.builtin ? "Yes" : "No"}`,
-    `**Expires** ${permit.expiresAt ? formatTimestamp(permit.expiresAt) : "Never"}`,
-    `**Schedule** ${
-      permit.schedule
+  const facts: CardRow[] = [
+    { label: "Nodes", value: formatPermitNodeLines(permit.nodes) },
+    { label: "Polarity", value: permit.polarity },
+    {
+      label: "Expires",
+      value: permit.expiresAt ? formatTimestamp(permit.expiresAt) : "Never",
+    },
+    {
+      label: "Schedule",
+      value: permit.schedule
         ? `\`${permit.schedule}\`${permit.timezone ? ` (${permit.timezone})` : ""}`
-        : "None"
-    }`,
-    `**Whitelist** ${
-      permit.whitelistScopes.length > 0
-        ? permit.whitelistScopes.map(whitelistScopeLabel).join(", ")
-        : "None"
-    }`,
-  ].join("\n");
+        : "None",
+    },
+    {
+      label: "Whitelist",
+      value:
+        permit.whitelistScopes.length > 0
+          ? permit.whitelistScopes.map(whitelistScopeLabel).join(", ")
+          : "None",
+    },
+  ];
 
-  const assignmentLines =
-    assignments.length === 0
-      ? ["-# No assignments."]
-      : assignments.slice(0, AssignmentPreviewLimit).map((assignment) => {
-          const expiry = assignment.expiresAt
-            ? ` · until ${formatTimestamp(assignment.expiresAt)}`
-            : "";
-          return `• ${targetMention(assignment.targetType, assignment.targetId)} · ${targetTypeLabel(assignment.targetType)}${expiry}`;
-        });
-
-  if (assignments.length > AssignmentPreviewLimit) {
-    assignmentLines.push(
-      `-# ...and ${assignments.length - AssignmentPreviewLimit} more assignment(s).`,
-    );
+  const hidden = Math.max(0, assignments.length - MaxAssignmentRows);
+  const assignmentRows: CardRow[] = assignments
+    .slice(0, hidden > 0 ? MaxAssignmentRows - 1 : MaxAssignmentRows)
+    .map((assignment) => ({
+      label: targetMention(assignment.targetType, assignment.targetId),
+      value: `${targetTypeLabel(assignment.targetType)}${
+        assignment.expiresAt
+          ? ` · until ${formatTimestamp(assignment.expiresAt)}`
+          : ""
+      }`,
+    }));
+  if (hidden > 0) {
+    assignmentRows.push({
+      value: `-# ${hidden} more assignment${hidden === 1 ? "" : "s"} not shown.`,
+    });
   }
 
-  const body = [facts, ["**Assignments**", ...assignmentLines].join("\n")];
-
+  const sections: CardSection[] = [
+    { label: "Settings", rows: facts },
+    {
+      label: "Assignments",
+      rows:
+        assignmentRows.length > 0
+          ? assignmentRows
+          : ["No assignments yet. Use Assign below."],
+    },
+  ];
   if (permit.conditions) {
-    body.push(
-      `**Conditions**\n\`\`\`json\n${cut(
-        JSON.stringify(permit.conditions, null, 2),
-        ConditionPreviewLimit,
-      )}\n\`\`\``,
-    );
+    sections.push({
+      label: "Conditions",
+      rows: [`\`\`\`json\n${cut(JSON.stringify(permit.conditions, null, 2), ConditionPreviewLimit)}\n\`\`\``],
+    });
   }
 
-  const canManageExtraOwner = context.canManageExtraOwnerPermit(permit);
+  const canManagePrivileged = context.canManagePrivilegedPermit(permit);
   const actionRows = buildSafeActionRows([
     row(
       createActionButton({
         customId: `permit_assign:${permit.id}`,
         label: "Assign",
         style: ButtonStyle.Success,
-        emoji: "➕",
-        disabled: !canManageExtraOwner,
+        disabled: !canManagePrivileged,
       }),
       createActionButton({
         customId: `permit_unassign:${permit.id}`,
         label: "Unassign",
-        style: ButtonStyle.Danger,
-        emoji: "➖",
-        disabled: assignments.length === 0 || !canManageExtraOwner,
+        style: ButtonStyle.Secondary,
+        disabled: assignments.length === 0 || !canManagePrivileged,
       }),
       createActionButton({
         customId: `permit_edit:${permit.id}`,
         label: "Edit",
         style: ButtonStyle.Primary,
-        emoji: "✏️",
-        disabled: permit.builtin || !canManageExtraOwner,
+        disabled: permit.builtin || !canManagePrivileged,
       }),
       createActionButton({
         customId: `permit_delete:${permit.id}`,
         label: "Delete",
         style: ButtonStyle.Danger,
-        emoji: "🗑️",
-        disabled: permit.builtin || !canManageExtraOwner,
+        disabled: permit.builtin || !canManagePrivileged,
       }),
     ),
-    row(backButton("permit_back_main", "Back to List")),
+    row(createBackButton("permit_back_main", "Back to permits")),
   ]);
 
-  return makeCard(
-    permit.polarity === "Grant" ? AccentColors.success : AccentColors.error,
+  return settingsCard(
     permit.name,
-    body,
+    permit.builtin
+      ? `Built-in permit · ${permit.polarity.toLowerCase()}s its nodes`
+      : `Custom permit · ${permit.polarity.toLowerCase()}s its nodes`,
+    sections,
+    actionRows,
     {
-      subtitle: permit.builtin ? "Built-in permit" : "Custom permit",
       breadcrumbs: ["Admin", "Permits", permit.name],
-      footer: `Permit #${permit.number}`,
-      actionRows,
+      footer: `Permit #${permit.number}${
+        assignments.length > 0
+          ? ` · ${assignments.length} assignment${assignments.length === 1 ? "" : "s"}`
+          : ""
+      }`,
     },
   );
 }
@@ -141,21 +154,21 @@ export async function unassignCard(
 ): Promise<CardReply> {
   const permit = await context.permitRepo.getPermit(context.guildId, permitId);
   if (!permit) return context.missingPermitCard();
-  if (!context.canManageExtraOwnerPermit(permit)) {
-    return context.extraOwnerError();
+  if (!context.canManagePrivilegedPermit(permit)) {
+    return context.privilegedPermitError();
   }
 
   const assignments = assignmentsFor(permit.assignments);
 
   if (assignments.length === 0) {
     return makeEmptyCard(
-      "No Assignments",
+      "No assignments",
       `**#${permit.number} ${permit.name}** has no assignments to remove.`,
-      "Assign the permit first, then remove it here.",
+      "Assign the permit first, then remove the assignment here.",
       {
         breadcrumbs: ["Admin", "Permits", permit.name],
         actionRows: buildSafeActionRows([
-          row(backButton(`permit_view:${permit.id}`, "Back to Permit")),
+          row(createBackButton(`permit_view:${permit.id}`, "Back to permit")),
         ]),
       },
     );
@@ -173,12 +186,6 @@ export async function unassignCard(
         : `Granted by ${assignment.grantedBy}`,
       100,
     ),
-    emoji:
-      assignment.targetType === "USER"
-        ? "👤"
-        : assignment.targetType === "ROLE"
-          ? "🎭"
-          : "#️⃣",
   }));
 
   const moreNotice =
@@ -187,7 +194,7 @@ export async function unassignCard(
       : undefined;
 
   return makeInfoCard(
-    `Remove Assignment · #${permit.number} ${permit.name}`,
+    `Remove assignment · #${permit.number} ${permit.name}`,
     moreNotice
       ? [moreNotice]
       : "Pick an assignment to remove from this permit.",
@@ -202,7 +209,7 @@ export async function unassignCard(
             options,
           }),
         ),
-        row(backButton(`permit_view:${permit.id}`, "Back to Permit")),
+        row(createBackButton(`permit_view:${permit.id}`, "Back to permit")),
       ]),
       footer: `${assignments.length} assignment${assignments.length === 1 ? "" : "s"}`,
     },
@@ -215,39 +222,35 @@ export async function deleteCard(
 ): Promise<CardReply> {
   const permit = await context.permitRepo.getPermit(context.guildId, permitId);
   if (!permit) return context.missingPermitCard();
-  if (!context.canManageExtraOwnerPermit(permit)) {
-    return context.extraOwnerError();
+  if (!context.canManagePrivilegedPermit(permit)) {
+    return context.privilegedPermitError();
   }
 
   if (permit.builtin) {
     return makeErrorCard(
-      "Built-in Permit",
-      "Built-in permits cannot be deleted.",
+      "Built-in permit",
+      "Built-in permits cannot be deleted. Edit its assignments instead.",
       {
         breadcrumbs: ["Admin", "Permits", permit.name],
         actionRows: buildSafeActionRows([
-          row(backButton(`permit_view:${permit.id}`, "Back to Permit")),
+          row(createBackButton(`permit_view:${permit.id}`, "Back to permit")),
         ]),
       },
     );
   }
 
-  return makeWarningCard(
-    "Delete Permit",
+  return confirmCard(
+    "Delete permit",
     [
-      `Are you sure you want to delete **#${permit.number} ${permit.name}**?`,
-      "This also removes every assignment attached to it and cannot be undone.",
+      `**#${permit.number} ${permit.name}** is deleted, along with ${permit.assignments.length === 1 ? "its 1 assignment" : `all ${permit.assignments.length} assignments`}.`,
+      "Deleting cannot be undone. Commands that relied on this permit fall back to default access.",
     ],
     {
-      breadcrumbs: ["Admin", "Permits", permit.name, "Delete"],
-      actionRows: buildSafeActionRows([
-        confirmRow({
-          confirmId: `permit_confirm_delete:${permit.id}`,
-          cancelId: `permit_view:${permit.id}`,
-          confirmLabel: "Yes, Delete",
-          cancelLabel: "Cancel",
-        }),
-      ]),
+      confirmId: `permit_confirm_delete:${permit.id}`,
+      cancelId: `permit_view:${permit.id}`,
+      danger: true,
+      confirmLabel: "Delete permit",
+      cancelLabel: "Cancel",
       footer: `Permit #${permit.number}`,
     },
   );

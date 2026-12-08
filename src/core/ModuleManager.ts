@@ -38,10 +38,32 @@ export async function setGuildModuleEnabled(
     });
   }
   await moduleLoader.setEnabled(moduleName, guildId, enabled);
-  await invalidation?.invalidate("modules", [
-    `${guildId}:${moduleName}:${enabled ? "1" : "0"}`,
+  await invalidation?.invalidate([
+    `modules:${guildId}:${moduleName}:${enabled ? "1" : "0"}`,
   ]);
   await syncCommands?.(guildId);
+}
+
+export interface GuildModuleDeleteOptions {
+  readonly prisma?: PrismaClient;
+  readonly invalidation?: Pick<InvalidationBus, "invalidate">;
+  readonly guildId: string;
+  readonly moduleName: string;
+}
+
+/** Removes a stale guild-module enablement row (module is no longer loaded). */
+export async function deleteGuildModuleState(
+  options: GuildModuleDeleteOptions,
+): Promise<number> {
+  if (!options.prisma) return 0;
+  const { count } = await options.prisma.guildModule.deleteMany({
+    where: { guildId: options.guildId, module: options.moduleName },
+  });
+  await options.invalidation?.invalidate([
+    `modules:${options.guildId}:${options.moduleName}:0`,
+    `modules:${options.guildId}:${options.moduleName}:1`,
+  ]);
+  return count;
 }
 
 export class ModuleManager {

@@ -2,9 +2,10 @@ import type { ConfigField } from "@lumi/module-runtime";
 import {
   type CardReply,
   createActionButton,
+  createBackButton,
   createStringSelectMenu,
-  makeCard,
   row,
+  settingsCard,
 } from "@lumi/ui";
 import {
   ActionRowBuilder,
@@ -14,12 +15,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
-import {
-  backButton,
-  cut,
-  type HubInteraction,
-  panelOptions,
-} from "./common.js";
+import { cut, guildIcon, type HubInteraction } from "./common.js";
 
 const DefaultActions = ["timeout", "kick", "ban", "quarantine"] as const;
 const DefaultTimeoutSeconds = 60;
@@ -228,29 +224,32 @@ export function renderEscalationEditor(
         style: ButtonStyle.Secondary,
         disabled: entries.length === 0,
       }),
-      backButton(`lumi:modopen:${moduleName}:${pageIndex}`),
+      createBackButton(`lumi:modopen:${moduleName}:${pageIndex}`),
     ),
   );
 
-  return makeCard(
-    undefined,
-    `${field.label}`,
+  return settingsCard(
+    field.label,
+    field.description,
     [
-      ...(notice ? [`**${notice}**`] : []),
-      ...(field.description ? [`-# ${field.description}`] : []),
-      ...(entries.length > 0
-        ? entries.map(formatEntry)
-        : ["No escalation rules configured. Add one below."]),
-      `-# Warnings are counted from active moderation cases.`,
+      {
+        rows: [
+          ...(notice ? [notice] : []),
+          ...(entries.length === 0
+            ? ["No escalation rules configured. Add one below."]
+            : entries.slice(0, 4).map(formatEntry)),
+          ...(entries.length > 4
+            ? [`-# ${entries.length - 4} more rules not shown.`]
+            : []),
+        ],
+      },
     ],
-    panelOptions(
-      interaction,
-      "modules",
-      ["Hub", "Modules", moduleName, field.label],
-      rows,
-      undefined,
-      false,
-    ),
+    rows,
+    {
+      breadcrumbs: ["Hub", "Modules", moduleName, field.label],
+      thumbnailUrl: guildIcon(interaction),
+      footer: "Warnings are counted from active moderation cases.",
+    },
   );
 }
 

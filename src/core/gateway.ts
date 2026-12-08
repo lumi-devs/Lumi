@@ -1,8 +1,8 @@
+import { Client } from "discord.js";
 import {
   getProductionClientOptions,
   type ProductionClientOptions,
-} from "@lumi/clustering";
-import { Client } from "discord.js";
+} from "./cluster/clientOptions.js";
 
 export function createClient(options?: ProductionClientOptions): Client {
   const clientOptions = getProductionClientOptions({

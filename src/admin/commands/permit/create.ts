@@ -1,5 +1,10 @@
-import { errorMessage } from "@lumi/foundation";
-import { isBotOwner, isWhitelistScope, type Polarity } from "@lumi/permits";
+import { errorMessage } from "@lumi/module-kit";
+import {
+  isBotOwner,
+  isWhitelistScope,
+  type Polarity,
+  requiresBotOwner,
+} from "@lumi/permits";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
 import type { BotServices } from "../../../core/contracts.js";
@@ -39,15 +44,6 @@ export async function createPermit(
     return;
   }
 
-  if (nodes.includes("*") && !isBotOwner(interaction.user.id)) {
-    await replyPermitError(
-      interaction,
-      "Extra Owner",
-      "Only bot owners can create a permit with `*`.",
-    );
-    return;
-  }
-
   const polarityValue = interaction.options.getString("polarity", true);
   if (polarityValue !== "Grant" && polarityValue !== "Deny") {
     await replyPermitError(
@@ -77,6 +73,17 @@ export async function createPermit(
     );
     return;
   }
+  if (
+    requiresBotOwner({ nodes, whitelistScopes }) &&
+    !isBotOwner(interaction.user.id)
+  ) {
+    await replyPermitError(
+      interaction,
+      "Bot Owner Only",
+      "Only bot owners can create a permit with `*` or a security whitelist scope.",
+    );
+    return;
+  }
   const requestedName = interaction.options.getString("name")?.trim();
   const permits = await services.permits.listPermits(guildId);
   const existingNames = new Set(permits.map((permit) => permit.name));
@@ -103,6 +110,7 @@ export async function createPermit(
       polarity,
       position,
       whitelistScopes,
+      privileged: isBotOwner(interaction.user.id),
     });
     await interaction.reply(
       ephemeralCard(

@@ -1,7 +1,10 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
+import {
+  permitEnforcementEnabled,
+  roleIdsFrom,
+} from "@lumi/permits";
 import { ephemeralCard } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
-import { roleIdsFrom } from "../../../core/access.js";
 import type { BotServices } from "../../../core/contracts.js";
 import { isValidNode, permitNodeCatalog } from "../../../core/permitNodes.js";
 import { allExplanationCard, explanationCard } from "../../permits/explain.js";
@@ -38,6 +41,19 @@ export async function explainPermit(
   try {
     const member = await guild.members.fetch(user.id);
     const roleIds = roleIdsFrom(member, guild.id);
+    const managerBypass = !(await permitEnforcementEnabled(
+      services.configService,
+      guild.id,
+    ));
+    const actor = {
+      guildId: guild.id,
+      userId: user.id,
+      roleIds,
+      channelId,
+      guildOwnerId: guild.ownerId,
+      managerBypass,
+      memberPermissions: member.permissions,
+    };
 
     if (node === undefined) {
       const nodes = await permitNodeCatalog(
@@ -45,17 +61,7 @@ export async function explainPermit(
         services.moduleLoader,
         guild.id,
       );
-      const results = await services.permits.explainPermitNodes(
-        {
-          guildId: guild.id,
-          userId: user.id,
-          roleIds,
-          channelId,
-          guildOwnerId: guild.ownerId,
-        },
-        nodes,
-        interaction.client,
-      );
+      const results = await services.permits.explainPermitNodes(actor, nodes);
       await interaction.reply(
         ephemeralCard(
           allExplanationCard(results, {
@@ -67,17 +73,10 @@ export async function explainPermit(
       return;
     }
 
-    const result = await services.permits.explainPermit(
-      {
-        guildId: guild.id,
-        userId: user.id,
-        roleIds,
-        channelId,
-        guildOwnerId: guild.ownerId,
-        permitNode: node,
-      },
-      interaction.client,
-    );
+    const result = await services.permits.explainPermit({
+      ...actor,
+      permitNode: node,
+    });
     await interaction.reply(
       ephemeralCard(
         explanationCard(result, {

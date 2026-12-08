@@ -2,6 +2,7 @@ import {
   buildSafeActionRows,
   type CardReply,
   createActionButton,
+  createBackButton,
   createStringSelectMenu,
   makeCard,
   row,
@@ -15,10 +16,9 @@ import {
   permitNamespaces,
   suggestPermitName,
 } from "../../../core/permitNodes.js";
-import type { CreateFlow } from "../../permits/flows.js";
-import { polarityIcon } from "../../permits/format.js";
-import { backButton } from "../common.js";
-import type { PermitCardContext } from "./host.js";
+
+import { createSubmitId } from "./draft.js";
+import type { CreateFlow, PermitCardContext } from "./host.js";
 
 const SelectOptionLimit = 25;
 
@@ -71,7 +71,6 @@ export async function createCard(
                 label: node,
                 value: node,
                 description: "Remove from this permit",
-                emoji: "🗑️",
               })),
             }),
           ),
@@ -86,14 +85,12 @@ export async function createCard(
             label: "Grant",
             value: "Grant",
             description: "Allow these permission nodes",
-            emoji: "✅",
             default: flow.polarity === "Grant",
           },
           {
             label: "Deny",
             value: "Deny",
             description: "Block these permission nodes",
-            emoji: "⛔",
             default: flow.polarity === "Deny",
           },
         ],
@@ -101,50 +98,47 @@ export async function createCard(
     ),
     row(
       createActionButton({
-        customId: "permit_create_submit",
-        label: "Create Permit",
+        customId: createSubmitId(flow),
+        label: "Create permit",
         style: ButtonStyle.Success,
-        emoji: "✅",
         disabled: flow.nodes.length === 0,
       }),
       createActionButton({
         customId: "permit_create_name",
         label: "Name",
         style: ButtonStyle.Secondary,
-        emoji: "✏️",
         disabled: flow.nodes.length === 0,
       }),
       createActionButton({
         customId: "permit_create_clear",
         label: "Clear",
         style: ButtonStyle.Secondary,
-        emoji: "🧹",
         disabled: flow.nodes.length === 0,
       }),
-      backButton("permit_back_main", "Back to List"),
+      createBackButton("permit_back_main", "Back to permits"),
     ),
   ]);
 
   return makeCard(
     undefined,
-    "Create Permit",
+    "Create permit",
     [
       `**Namespace** ${namespaceLabel(flow.namespace)}`,
       ...(flow.nodes.length === 0
-        ? ["**Nodes** *not selected*"]
+        ? ["**Nodes** — None"]
         : [`**Nodes**\n${formatPermitNodeLines(flow.nodes, 10)}`]),
-      `**Polarity** ${polarityIcon(flow.polarity)} ${flow.polarity}`,
+      `**Polarity** ${flow.polarity}`,
       `**Name** ${
         flow.name ??
         (suggestedName.length > 0
           ? `${suggestedName} *(suggested)*`
-          : "*not set*")
+          : "None")
       }`,
       "-# One permit can hold multiple nodes. Selections accumulate across namespaces.",
     ],
     {
       breadcrumbs: ["Admin", "Permits", "Create"],
-      footer: "Select multiple nodes for one permit",
+      footer: undefined,
       actionRows,
     },
   );

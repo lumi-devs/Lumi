@@ -1,9 +1,12 @@
+import { DefaultPrefix } from "@lumi/module-kit";
 import {
   type CardReply,
+  type CardRow,
   createActionButton,
-  makeCard,
+  makeEmptyCard,
   row,
   settingRow,
+  settingsCard,
 } from "@lumi/ui";
 import {
   type ActionRowBuilder,
@@ -12,13 +15,12 @@ import {
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
 import { formatPermitNodes } from "../../core/permitNodes.js";
-import { DefaultPrefix } from "@lumi/foundation";
 import { renderAddonPanel } from "./addonViews.js";
 import {
+  guildIcon,
   type HubInteraction,
   type HubView,
   navigationRow,
-  panelOptions,
 } from "./common.js";
 import { moduleStates, renderModules } from "./moduleList.js";
 
@@ -27,6 +29,8 @@ function currentPrefix(settings: Record<string, unknown>): string {
     ? settings.prefix
     : DefaultPrefix;
 }
+
+const count = (value: number): string => value.toLocaleString("en-US");
 
 async function renderHome(
   interaction: HubInteraction,
@@ -47,32 +51,41 @@ async function renderHome(
     interaction.guild?.members.cache.size ??
     0;
 
-  return makeCard(
-    undefined,
-    `🤖 ${client.user?.username ?? "Lumi"} Control Panel`,
+  return settingsCard(
+    `${client.user?.username ?? "Lumi"} control panel`,
+    "Modules, permits, and settings for this server.",
     [
-      "Manage this server from one place — modules, permissions, and settings.",
-      [
-        `⚙️ **${enabled}** of **${modules.length}** modules enabled`,
-        `👥 **${members}** members`,
-        `💻 Prefix \`${prefix}\``,
-      ].join("\n"),
-      [
-        "**Modules** — enable, disable, and configure features",
-        "**Permissions** — permits and access overrides",
-        "**Settings** — command prefix and server options",
-        "**Add-ons** — extend Lumi with add-on modules",
-      ]
-        .map((line) => `-# ${line}`)
-        .join("\n"),
+      {
+        label: "Status",
+        rows: [
+          { label: "Modules", value: `${enabled} of ${modules.length} enabled` },
+          { label: "Members", value: count(members) },
+          { label: "Prefix", value: `\`${prefix}\`` },
+        ],
+      },
+      {
+        label: "Sections",
+        rows: [
+          {
+            label: "Modules",
+            value: "turn features on or off and edit their settings",
+          },
+          {
+            label: "Permissions",
+            value: "grant or deny single permission nodes",
+          },
+          {
+            label: "Add-ons",
+            value: "install modules from a git repository",
+          },
+        ],
+      },
     ],
-    panelOptions(
-      interaction,
-      "home",
-      ["Hub"],
-      [],
-      "Select a tab below to continue.",
-    ),
+    [navigationRow("home")],
+    {
+      breadcrumbs: ["Hub"],
+      thumbnailUrl: guildIcon(interaction),
+    },
   );
 }
 
@@ -84,68 +97,54 @@ export async function renderSettings(
   const settings = await services.configService.getAll(guildId);
   const prefix = currentPrefix(settings);
   const enforcePermits = settings.enforcePermits === true;
-  const otherKeys = Object.keys(settings).filter(
-    (key) => key !== "prefix" && key !== "enforcePermits",
-  );
 
   const sections = [
     settingRow(
       [
-        `💻 **Command Prefix** — \`${prefix}\``,
+        `**Command prefix** — \`${prefix}\``,
         "-# Prefix commands run alongside slash commands.",
       ],
       {
         customId: "lumi:setprefix",
         label: "Edit",
-        emoji: "✏️",
         style: ButtonStyle.Primary,
       },
     ),
     settingRow(
       [
-        `🛡️ **Enforce Permits** — ${enforcePermits ? "On" : "Off"}`,
+        `**Enforce permits** — ${enforcePermits ? "On" : "Off"}`,
         "-# When on, Administrator and Manage Server no longer bypass permits.",
       ],
       {
         customId: "lumi:toggleenforce",
-        label: enforcePermits ? "On" : "Off",
-        style: enforcePermits ? ButtonStyle.Success : ButtonStyle.Secondary,
+        label: enforcePermits ? "Turn off" : "Turn on",
+        style: enforcePermits ? ButtonStyle.Secondary : ButtonStyle.Success,
       },
     ),
   ];
 
   const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [
+    navigationRow("settings"),
     row(
       createActionButton({
         customId: "lumi:setreset",
-        label: "Reset Prefix",
-        emoji: "↩️",
+        label: "Reset prefix",
         style: ButtonStyle.Secondary,
         disabled: prefix === DefaultPrefix,
       }),
     ),
   ];
 
-  return makeCard(
-    undefined,
-    "🏰 Server Settings",
-    otherKeys.length
-      ? [
-          `**Stored settings:** ${otherKeys
-            .slice(0, 20)
-            .map((key) => `\`${key}\``)
-            .join(", ")}`,
-        ]
-      : [],
+  return settingsCard(
+    "Server settings",
+    "Command prefix and server-wide switches.",
+    [],
+    rows,
     {
-      sections,
-      ...panelOptions(
-        interaction,
-        "settings",
-        ["Hub", "Settings"],
-        rows,
-        "Guild configuration",
-      ),
+      breadcrumbs: ["Hub", "Settings"],
+      thumbnailUrl: guildIcon(interaction),
+      footer: `Default prefix · \`${DefaultPrefix}\``,
+      blocks: sections,
     },
   );
 }
@@ -156,46 +155,48 @@ async function renderPermits(
 ): Promise<CardReply> {
   const guildId = interaction.guildId!;
   const permits = await services.permits.listPermits(guildId);
-  const shown = permits.slice(0, 10);
-  const lines = shown.map(
-    (permit) =>
-      `${permit.polarity === "Deny" ? "⛔" : "✅"} **#${permit.number} ${permit.name}**${permit.builtin ? " 🔒" : ""} — ${formatPermitNodes(permit.nodes, 2)}`,
+  const denies = permits.filter((permit) => permit.polarity === "Deny").length;
+  const shown = permits.slice(0, 5);
+  const chrome = {
+    breadcrumbs: ["Hub", "Permissions"],
+    thumbnailUrl: guildIcon(interaction),
+  };
+
+  const manageRow = row(
+    createActionButton({
+      customId: "lumi:permitpanel",
+      label: "Manage permits",
+      style: ButtonStyle.Primary,
+    }),
   );
 
-  const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [
-    row(
-      createActionButton({
-        customId: "lumi:permitpanel",
-        label: "Manage Permits",
-        emoji: "🛡️",
-        style: ButtonStyle.Primary,
-      }),
-    ),
-    navigationRow("permits"),
-  ];
+  if (permits.length === 0) {
+    return makeEmptyCard(
+      "Permissions",
+      "No permits are configured. Everyone falls back to their roles and Discord permissions.",
+      "Create one with `/permit create`.",
+      {
+        ...chrome,
+        actionRows: [navigationRow("permits"), manageRow],
+        separatorAboveActionRows: true,
+      },
+    );
+  }
 
-  return makeCard(
-    undefined,
-    "🛡️ Permissions",
-    [
-      permits.length === 0
-        ? "*No permits are configured yet — every command uses its default access.*"
-        : lines.join("\n"),
-      permits.length > shown.length
-        ? `-# ...and ${permits.length - shown.length} more. Open the permit editor to see all.`
-        : null,
-      "-# Permits grant or deny specific permission nodes per user, role, or channel.",
-    ]
-      .filter((line): line is string => Boolean(line))
-      .join("\n"),
-    panelOptions(
-      interaction,
-      "permits",
-      ["Hub", "Permissions"],
-      rows,
-      `${permits.length} permit(s)`,
-      false,
-    ),
+  const rows: CardRow[] = shown.map((permit) => ({
+    label: `#${permit.number} ${permit.name}`,
+    value: `${permit.polarity === "Deny" ? "denies" : "grants"} ${formatPermitNodes(permit.nodes, 2)}${permit.builtin ? " · built-in" : ""}`,
+  }));
+
+  return settingsCard(
+    "Permissions",
+    "Permits grant or deny specific permission nodes per user, role, or channel.",
+    [{ label: "Configured", rows }],
+    [navigationRow("permits"), manageRow],
+    {
+      ...chrome,
+      footer: `${permits.length} permits · ${denies} deny`,
+    },
   );
 }
 

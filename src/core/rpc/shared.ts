@@ -4,6 +4,7 @@ import { httpRequestDuration, httpRequests } from "@lumi/observability";
 import type { Client, Guild } from "discord.js";
 
 const BodyReadTimeoutMs = 10_000;
+const BodySizeLimitBytes = 128_000;
 const LoopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 export async function readJsonBody(
@@ -17,7 +18,7 @@ export async function readJsonBody(
     for await (const chunk of req) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buffer.length;
-      if (size > 10_000) throw new Error("Body too large");
+      if (size > BodySizeLimitBytes) throw new Error("Body too large");
       chunks.push(buffer);
     }
     if (chunks.length === 0) return null;

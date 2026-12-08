@@ -1,42 +1,35 @@
 import { handleHubInteraction, moduleCommands, PermitPanel } from "@lumi/admin";
-import { isMusicEnabled } from "@lumi/audio";
-import {
-  ClusterIpc,
-  ClusterRegistry,
-  getShardListForCluster,
-  parseShardList,
-} from "@lumi/clustering";
-import {
-  boot,
-  createAboutCommand,
-  createAddonNotifier,
-  createClient,
-  createCoreServices,
-  createDataLifecycleService,
-  createErrorStore,
-  createGuildSync,
-  createHelpCommand,
-  createOwnerCommands,
-  createPingCommand,
-  createRpcRouter,
-  createRpcServer,
-  errorMessage,
-  logger,
-  ModuleManager,
-  redisOptionsFromEnv,
-  registerClientEvents,
-  registerShutdownHandlers,
-  shutdown,
-} from "@lumi/core";
 import { connectDatabase, disconnectDatabase } from "@lumi/db";
 import { AddonManager } from "@lumi/downloader";
+import { errorMessage } from "@lumi/module-kit";
 import { createModuleLoader } from "@lumi/module-runtime";
-import { type MetricsServer, startMetricsServer } from "@lumi/observability";
+import {
+  logger,
+  type MetricsServer,
+  startMetricsServer,
+} from "@lumi/observability";
 import { createRedisClient } from "@lumi/redis";
+import { resolveClusterId } from "@lumi/scheduler";
 import * as ui from "@lumi/ui";
 import { PermissionFlagsBits } from "discord.js";
+import { version as BOT_VERSION } from "../package.json";
+import { createAboutCommand } from "./core/about.js";
+import { createAddonNotifier } from "./core/addonNotify.js";
+import { registerClientEvents } from "./core/clientEvents.js";
+import { ClusterIpc } from "./core/cluster/ipc.js";
+import { ClusterRegistry } from "./core/cluster/registry.js";
+import { getShardListForCluster, parseShardList } from "./core/cluster/shards.js";
 import { createCommandSync } from "./core/commandSync.js";
+import { createPingCommand } from "./core/commands.js";
 import type { BotServices } from "./core/contracts.js";
+import { createDataLifecycleService } from "./core/dataLifecycle.js";
+import { createErrorStore } from "./core/errorStore.js";
+import { createClient } from "./core/gateway.js";
+import { createGuildSync } from "./core/guildSync.js";
+import { registerCoreHealthChecks } from "./core/health.js";
+import { createHelpCommand } from "./core/help.js";
+import { boot, shutdown } from "./core/lifecycle.js";
+import { ModuleManager } from "./core/ModuleManager.js";
 import { createModuleConfigService } from "./core/moduleConfig.js";
 import {
   CapabilityRegistry,
@@ -44,13 +37,17 @@ import {
   ComponentRegistry,
   ModuleHost,
 } from "./core/modules.js";
-import { RpcRouteRegistry } from "./core/rpcRouter.js";
-import { adminRegistry } from "./admin/panel/registry.js";
+import { createOwnerCommands, handleOwnerComponent } from "./core/ownerCommands.js";
+import { redisOptionsFromEnv } from "./core/redis.js";
+import { createRpcServer } from "./core/rpc.js";
+import { createRpcRouter, RpcRouteRegistry } from "./core/rpcRouter.js";
+import { createCoreServices } from "./core/services.js";
+import { createShutdownCoordinator } from "./core/shutdown.js";
+
+const shutdownCoordinator = createShutdownCoordinator(logger);
+
 async function main(): Promise<void> {
-  const clusterId = Number.parseInt(
-    process.env.CLUSTER_ID ?? process.env.LUMI_CLUSTER_ID ?? "0",
-    10,
-  );
+  const clusterId = resolveClusterId();
   const totalShards = Number.parseInt(
     process.env.TOTAL_SHARDS ?? process.env.SHARD_COUNT ?? "1",
     10,
@@ -73,6 +70,7 @@ async function main(): Promise<void> {
   );
 
   const redis = createRedisClient(redisOptionsFromEnv());
+  shutdownCoordinator.add({ name: "redis", action: () => redis.quit() });
   redis.on("error", (error) =>
     logger.error("Redis error", { error: error.message }),
   );
@@ -82,8 +80,23 @@ async function main(): Promise<void> {
   const clusterRegistry = new ClusterRegistry(redis);
   const clusterIpc = new ClusterIpc(clusterId, redis);
   await clusterIpc.start();
+  logger.info("Cluster IPC started");
+
+  shutdownCoordinator.installSignalHandlers();
+  shutdownCoordinator.add({
+    name: "cluster-registry",
+    action: () => clusterRegistry.unregister(clusterId),
+  });
+  shutdownCoordinator.add({
+    name: "cluster-ipc",
+    action: () => clusterIpc.close(),
+  });
 
   await connectDatabase();
+  shutdownCoordinator.add({
+    name: "database",
+    action: () => disconnectDatabase(),
+  });
   logger.info("Connected to Database");
 
   const client = createClient({
@@ -91,7 +104,8 @@ async function main(): Promise<void> {
     shardCount: isClustered ? totalShards : undefined,
     leanMemory: process.env.LEAN_MEMORY !== "false",
   });
-  const coreServices = createCoreServices({ client, redis });
+  shutdownCoordinator.add({ name: "discord", action: () => shutdown(client) });
+
   clusterIpc.registerHandler("GET_GUILD_INFO", (data) => {
     if (!data || typeof data !== "object" || !("guildId" in data)) return null;
     const guildId = typeof data.guildId === "string" ? data.guildId : null;
@@ -106,6 +120,7 @@ async function main(): Promise<void> {
     };
   });
 
+  const coreServices = createCoreServices({ client, redis, clusterId });
   clusterRegistry.startHeartbeat(() => {
     const guilds = Array.from(client.guilds.cache.values());
     const memberCount = guilds.reduce(
@@ -132,8 +147,22 @@ async function main(): Promise<void> {
     configService,
     scheduler,
     healthMonitor,
-    helpers,
+    cacheRoot,
+    db,
   } = coreServices;
+  shutdownCoordinator.add({
+    name: "invalidation",
+    action: () => coreServices.invalidation.close(),
+  });
+  shutdownCoordinator.add({
+    name: "cache",
+    action: () => cacheRoot.close(),
+  });
+
+  const moduleLoader = createModuleLoader({ botVersion: BOT_VERSION });
+  moduleLoader.addRoot("modules", "bundled");
+  moduleLoader.addRoot("data/addons", "addon");
+
   const errorStore = createErrorStore(redis);
 
   process.on("unhandledRejection", (error) => {
@@ -144,41 +173,21 @@ async function main(): Promise<void> {
     logger.error("Uncaught exception", { error });
     void errorStore
       .record({ error, source: "uncaughtException" })
-      .finally(() => process.exit(1));
+      .finally(() =>
+        shutdownCoordinator.run().finally(() => process.exit(1)),
+      );
   });
 
-  healthMonitor.register({
-    name: "postgres",
-    check: async () => {
-      try {
-        await prisma.$queryRaw`SELECT 1`;
-        return { healthy: true, details: "connected" };
-      } catch (error) {
-        return {
-          healthy: false,
-          details: error instanceof Error ? error.message : "query failed",
-        };
-      }
-    },
+  registerCoreHealthChecks({
+    healthMonitor,
+    prisma,
+    redis,
+    client,
+    moduleLoader,
+    cacheRoot,
+    scheduler,
+    clusterId,
   });
-  healthMonitor.register({
-    name: "redis",
-    check: async () => ({
-      healthy: redis.status === "ready",
-      details: redis.status,
-    }),
-  });
-  healthMonitor.register({
-    name: "discord",
-    check: async () => ({
-      healthy: client.isReady(),
-      details: client.user?.tag ?? "not ready",
-    }),
-  });
-
-  const moduleLoader = createModuleLoader();
-  moduleLoader.addRoot("modules", "bundled");
-  moduleLoader.addRoot("data/addons", "addon");
 
   const registry = new CommandRegistry();
   const components = new ComponentRegistry();
@@ -219,7 +228,7 @@ async function main(): Promise<void> {
     client,
     redis,
     prisma,
-    helpers,
+    db,
     configService,
     permits: permitRepo,
     scheduler,
@@ -237,7 +246,6 @@ async function main(): Promise<void> {
     discord: { PermissionFlagsBits },
     observability: { healthMonitor, logger },
     cacheRoot: coreServices.cacheRoot,
-    invalidation: coreServices.invalidation,
     capabilities,
     rpcRegistry,
   };
@@ -251,10 +259,16 @@ async function main(): Promise<void> {
     rpcRegistry,
     services,
     logger,
-    onAdminContribution: (moduleName, admin) =>
-      adminRegistry.registerModuleAdmin(moduleName, admin),
     syncCommands: () => commandSync.syncAll(),
     invalidation: coreServices.invalidation,
+  });
+  shutdownCoordinator.add({
+    name: "modules",
+    action: () => host.unloadAll(),
+  });
+  shutdownCoordinator.add({
+    name: "scheduler",
+    action: () => scheduler.stop(),
   });
   const baseRpcPort = Number.parseInt(process.env.RPC_HTTP_PORT ?? "8091", 10);
   const rpcPort =
@@ -283,15 +297,15 @@ async function main(): Promise<void> {
       token: process.env.RPC_INTERNAL_TOKEN,
       getSyncGuildCommands: () => syncGuildCommands,
       configCache: coreServices.configCache,
+      configService: coreServices.configService,
       invalidation: coreServices.invalidation,
       rpcRegistry,
       clusterRegistry,
       clusterIpc,
-      totalShards,
-      shardsPerCluster,
     }),
   });
   await rpc.start();
+  shutdownCoordinator.add({ name: "rpc", action: () => rpc.stop() });
   logger.info("RPC server listening", { port: rpcPort });
 
   let metricsServer: MetricsServer | undefined;
@@ -309,6 +323,14 @@ async function main(): Promise<void> {
       () => client.isReady(),
       logger,
     );
+    shutdownCoordinator.add({
+      name: "metrics",
+      action: () => metricsServer?.stop(),
+    });
+    shutdownCoordinator.add({
+      name: "drain",
+      action: () => metricsServer?.setDraining(true),
+    });
   }
 
   const dataLifecycle = createDataLifecycleService({
@@ -324,6 +346,19 @@ async function main(): Promise<void> {
     },
   });
 
+  scheduler.register({
+    name: "module-data-retention",
+    cron: "*/5 * * * *",
+    handler: async () => {
+      const deleted = await db.moduleData.sweepExpired();
+      if (deleted > 0) {
+        logger.debug("module_data retention sweep removed expired rows", {
+          deleted,
+        });
+      }
+    },
+  });
+
   host.addStatic([
     ...moduleCommands,
     createAboutCommand({
@@ -331,6 +366,7 @@ async function main(): Promise<void> {
       prisma,
       redis,
       clusterRegistry,
+      moduleLoader,
     }),
     createPingCommand({ client, prisma }),
     createHelpCommand({
@@ -338,12 +374,11 @@ async function main(): Promise<void> {
       loader: moduleLoader,
       permits: permitRepo,
       configService,
-      client,
     }),
     ...createOwnerCommands({
       client,
       prisma,
-      cache: helpers.cache,
+      cache: db.cache,
       configService,
       dataLifecycle,
       errorStore,
@@ -355,10 +390,10 @@ async function main(): Promise<void> {
   ]);
 
   const discovered = await moduleLoader.discover();
-  const activeModules = isMusicEnabled()
-    ? discovered
-    : discovered.filter((m) => m.manifest.name !== "audio");
-  await host.load(activeModules);
+  await guildSync.seedModuleEnablement(
+    discovered.map((module) => module.manifest.name),
+  );
+  await host.load(discovered);
 
   registerClientEvents({
     client,
@@ -375,37 +410,33 @@ async function main(): Promise<void> {
       host.trackInFlight(moduleName, promise),
     onReady: () => host.notifyReady(),
     createPermitPanel: (guildId, interaction) =>
-      new PermitPanel({ permitRepo, guildId, interaction, moduleLoader }),
-    handleComponentInteraction: handleHubInteraction,
+      new PermitPanel({
+        permitRepo,
+        guildId,
+        interaction,
+        moduleLoader,
+        config: configService,
+      }),
+    handleComponentInteraction: async (interaction, botServices) => {
+      if (interaction.isButton()) {
+        if (await handleOwnerComponent(interaction, { client, dataLifecycle })) {
+          return true;
+        }
+      }
+      return handleHubInteraction(interaction, botServices);
+    },
   });
 
   await boot({ token: process.env.BOT_TOKEN ?? "", client });
   logger.info("Lumi v2 is ready!");
-
-  registerShutdownHandlers(logger, [
-    { name: "drain", action: () => metricsServer?.setDraining(true) },
-    { name: "scheduler", action: () => scheduler.stop() },
-    { name: "rpc", action: () => rpc.stop() },
-    { name: "modules", action: () => host.unloadAll() },
-    { name: "discord", action: () => shutdown(client) },
-    { name: "metrics", action: () => metricsServer?.stop() },
-    { name: "config", action: () => configService.close() },
-    { name: "invalidation", action: () => coreServices.invalidation.close() },
-    { name: "database", action: () => disconnectDatabase() },
-    { name: "cluster-ipc", action: () => clusterIpc.close() },
-    {
-      name: "cluster-registry",
-      action: () => clusterRegistry.unregister(clusterId),
-    },
-    { name: "redis", action: () => redis.quit() },
-  ]);
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   logger.error("Fatal error", {
     error,
     message: errorMessage(error),
     stack: error instanceof Error ? error.stack : undefined,
   });
+  await shutdownCoordinator.run();
   process.exit(1);
 });

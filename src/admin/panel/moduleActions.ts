@@ -36,9 +36,9 @@ import {
   readModuleConfig,
   renderFieldEditor,
   renderModuleDetail,
+  renderModuleResetConfirm,
   writeModuleConfig,
 } from "./moduleSettings.js";
-import { adminRegistry } from "./registry.js";
 
 function pageNumber(raw: string | undefined): number {
   return Number(raw) || 0;
@@ -67,14 +67,11 @@ export async function handleModuleAction(
   params: ModuleActionParams,
 ): Promise<boolean> {
   const { guildId, action, target, extra, extra2 } = params;
-  if (await adminRegistry.handleAction(interaction, services, params)) {
-    return true;
-  }
   switch (action) {
     case "mods": {
       const page = interaction.isStringSelectMenu()
         ? pageNumber(interaction.values[0])
-        : pageNumber(target);
+        : pageNumber(extra);
       await showPanel(interaction, () =>
         renderModules(interaction, services, page),
       );
@@ -101,6 +98,12 @@ export async function handleModuleAction(
       return true;
     }
     case "modreset": {
+      await showPanel(interaction, async () =>
+        renderModuleResetConfirm(services, target, pageNumber(extra)),
+      );
+      return true;
+    }
+    case "modresetdo": {
       await showPanel(interaction, async () => {
         await writeModuleConfig(services, guildId, target, {});
         return renderModuleDetail(
@@ -108,9 +111,20 @@ export async function handleModuleAction(
           services,
           target,
           pageNumber(extra),
-          "Settings reset to defaults.",
+          "Settings reset to their defaults.",
         );
       });
+      return true;
+    }
+    case "modpage": {
+      await showPanel(interaction, () =>
+        renderModuleDetail(
+          interaction,
+          services,
+          target,
+          pageNumber(extra2),
+        ),
+      );
       return true;
     }
     case "modsec": {
@@ -129,21 +143,6 @@ export async function handleModuleAction(
       const field = findField(services, target, extra);
       if (!field) return true;
       await showPanel(interaction, async () => {
-        if (field.key === "enabled" && field.type === "boolean") {
-          const wasEnabled = await isModuleFeatureEnabled(
-            services,
-            guildId,
-            target,
-          );
-          if (wasEnabled) await services.moduleManager.disable(guildId, target);
-          else await services.moduleManager.enable(guildId, target);
-          return renderModuleDetail(
-            interaction,
-            services,
-            target,
-            pageNumber(extra2),
-          );
-        }
         const config = await readModuleConfig(services, guildId, target);
         const next = !fieldValue(field, config);
         config[field.key] = next;
@@ -425,7 +424,7 @@ export async function handleEscalationSave(
     pageIndex,
     config[fieldKey],
     quarantineMissing
-      ? `Saved the ${draft.count}-warning rule. Quarantine Role is not set - set it in Moderation settings.`
+      ? `Saved the ${draft.count}-warning rule. Quarantine role has no value yet: pick one in Moderation settings before this rule runs.`
       : `Saved the ${draft.count}-warning rule.`,
   );
 }

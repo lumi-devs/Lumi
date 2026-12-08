@@ -1,14 +1,15 @@
+import type { CacheFacade } from "@lumi/db";
 import { findMissingPermissions } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
-import { isBotOwner } from "@lumi/permits";
-import type { Client, PermissionsBitField } from "discord.js";
 import {
   hasAdminAccess,
   hasPermitAccess,
-  permitEnforcementEnabled,
-} from "./access.js";
+  isBotOwner,
+} from "@lumi/permits";
+import type { Client, PermissionsBitField } from "discord.js";
 import type { BotServices } from "./contracts.js";
-import { isModuleLocked } from "./locks.js";
+import { DefaultCommandTimeoutMs } from "./contracts.js";
+import { isModuleLocked, isPanicLocked } from "./locks.js";
 import type { RegisteredCommand, RegisteredComponent } from "./modules.js";
 
 export type PermissionSet =
@@ -23,7 +24,6 @@ export interface AdminAccessGuardInput {
   roleIds: string[];
   memberPermissions?: PermissionSet;
   hasMember: boolean;
-  enforcePermits?: boolean;
   message: string;
   replyError: (title: string, body: string) => Promise<void>;
 }
@@ -32,7 +32,7 @@ export interface CommandGuardInput {
   command: RegisteredCommand;
   client: Client;
   services: BotServices;
-  moduleLoader: Pick<ModuleLoader, "isActive">;
+  moduleLoader: Pick<ModuleLoader, "isEnabled">;
   guildId: string | null;
   guildOwnerId?: string;
   channelId?: string;
@@ -58,7 +58,7 @@ export interface ComponentGuardInput {
   scopeKey: string;
   client: Client;
   services: BotServices;
-  moduleLoader: Pick<ModuleLoader, "isActive">;
+  moduleLoader: Pick<ModuleLoader, "isEnabled">;
   guildId: string | null;
   guildOwnerId?: string;
   channelId?: string;
@@ -100,21 +100,20 @@ export async function requireAdminAccess(
   if (!input.guildId || !input.hasMember) {
     return false;
   }
-  const allowed = await hasAdminAccess({
-    guildId: input.guildId,
-    userId: input.userId,
-    roleIds: input.roleIds,
-    guildOwnerId: input.guildOwnerId,
-    memberPermissions: input.memberPermissions ?? undefined,
-    enforcePermits:
-      input.enforcePermits ??
-      (await permitEnforcementEnabled(
-        input.services.configService,
-        input.guildId,
-      )),
-    client: input.client,
-    permits: input.services.permits,
-  });
+  const allowed = await hasAdminAccess(
+    {
+      permits: input.services.permits,
+      config: input.services.configService,
+      observability: input.services.observability,
+    },
+    {
+      guildId: input.guildId,
+      userId: input.userId,
+      roleIds: input.roleIds,
+      guildOwnerId: input.guildOwnerId ?? null,
+    },
+    { memberPermissions: input.memberPermissions ?? null },
+  );
   if (!allowed) {
     await input.replyError("Missing Permissions", input.message);
   }
@@ -130,8 +129,15 @@ export async function runCommandGuards(
 ): Promise<CommandGuardResult> {
   const { command, services, guildId, replyError } = input;
 
-  if (command.module && guildId) {
-    if (!input.moduleLoader.isActive(guildId, command.module)) {
+  if (command.module) {
+    if (!guildId) {
+      await replyError(
+        "Server Only",
+        "That command can only be used in a server.",
+      );
+      return { allowed: false };
+    }
+    if (!input.moduleLoader.isEnabled(guildId, command.module)) {
       if (!input.silentIfModuleDisabled) {
         await replyError(
           "Module Disabled",
@@ -150,6 +156,19 @@ export async function runCommandGuards(
       );
       return { allowed: false };
     }
+    if (
+      services.redis &&
+      input.moduleLoader.isEnabled(guildId, "panic") &&
+      isMutatingCommand(command) &&
+      (await isPanicLocked(services.redis, guildId)) &&
+      !isLockdownExempt(command, input)
+    ) {
+      await replyError(
+        "Panic Mode Active",
+        "Mutating commands are frozen while panic mode is active. A server owner or bot owner can lift it with `/panic end`.",
+      );
+      return { allowed: false };
+    }
   }
 
   if (command.ownerOnly && !isBotOwner(input.userId)) {
@@ -163,14 +182,6 @@ export async function runCommandGuards(
       "That command can only be used in a server.",
     );
     return { allowed: false };
-  }
-
-  let enforcePermits: boolean | undefined;
-  if ((command.requiresAdmin || command.requiredPermit) && guildId) {
-    enforcePermits = await permitEnforcementEnabled(
-      services.configService,
-      guildId,
-    );
   }
 
   if (command.requiresAdmin) {
@@ -190,7 +201,6 @@ export async function runCommandGuards(
       roleIds: input.roleIds,
       memberPermissions: input.memberPermissions,
       hasMember: input.hasMember,
-      enforcePermits,
       message:
         "You need **Manage Server** or an admin permit to use that command.",
       replyError,
@@ -208,17 +218,19 @@ export async function runCommandGuards(
     }
     const allowed = await hasPermitAccess(
       {
+        permits: services.permits,
+        config: services.configService,
+        observability: services.observability,
+      },
+      {
         guildId,
         userId: input.userId,
         roleIds: input.roleIds,
-        channelId: input.channelId,
-        guildOwnerId: input.guildOwnerId,
-        memberPermissions: input.memberPermissions ?? undefined,
-        enforcePermits,
-        client: input.client,
-        permits: services.permits,
+        channelId: input.channelId ?? null,
+        guildOwnerId: input.guildOwnerId ?? null,
       },
       command.requiredPermit,
+      { memberPermissions: input.memberPermissions ?? null },
     );
     if (!allowed) {
       await replyError(
@@ -277,8 +289,30 @@ export async function runCommandGuards(
     }
   }
 
-  const cache = services.helpers?.cache;
+  const cache = services.db?.cache;
   const scope = `${guildId ?? "dm"}:${input.userId}:${command.data.name}`;
+  const limit =
+    command.concurrency === undefined
+      ? null
+      : Math.max(1, Math.floor(command.concurrency));
+  const lockTtlMs = command.timeoutMs ?? DefaultCommandTimeoutMs;
+
+  let release: (() => Promise<void>) | null = null;
+  if (limit !== null && cache?.distributed) {
+    const key = `command-running:${scope}`;
+    const active = await cache.incr(key, lockTtlMs);
+    if (active > limit) {
+      await releaseConcurrency(cache, key, lockTtlMs);
+      await replyError(
+        "Already Running",
+        limit === 1
+          ? "That command is already running for you."
+          : `That command allows at most ${limit} concurrent runs for you.`,
+      );
+      return { allowed: false };
+    }
+    release = () => releaseConcurrency(cache, key, lockTtlMs);
+  }
 
   if (command.cooldownSeconds && command.cooldownSeconds > 0 && cache) {
     const hits = await cache.incr(
@@ -286,6 +320,7 @@ export async function runCommandGuards(
       command.cooldownSeconds * 1000,
     );
     if (hits > 1) {
+      await release?.();
       await replyError(
         "Slow Down",
         `That command is on cooldown for ${command.cooldownSeconds}s.`,
@@ -294,17 +329,34 @@ export async function runCommandGuards(
     }
   }
 
-  const release =
-    command.concurrency !== undefined && cache
-      ? await cache.takeLock(`command-running:${scope}`, 60_000)
-      : null;
-  if (command.concurrency !== undefined && cache && !release) {
-    await replyError(
-      "Already Running",
-      "That command is already running for you.",
-    );
-    return { allowed: false };
-  }
-
   return { allowed: true, release };
+}
+
+function isMutatingCommand(command: RegisteredCommand): boolean {
+  return Boolean(
+    command.requiredPermit ||
+      command.requiresAdmin ||
+      command.botPermissions?.length ||
+      command.userPermissions?.length,
+  );
+}
+
+function isLockdownExempt(
+  command: RegisteredCommand,
+  input: CommandGuardInput,
+): boolean {
+  if (command.module === "panic") return true;
+  if (isBotOwner(input.userId)) return true;
+  return input.guildOwnerId !== undefined && input.userId === input.guildOwnerId;
+}
+
+async function releaseConcurrency(
+  cache: CacheFacade,
+  key: string,
+  ttlMs: number,
+): Promise<void> {
+  const remaining = await cache.incrBy(key, -1, ttlMs);
+  if (remaining <= 0) {
+    await cache.del(key);
+  }
 }

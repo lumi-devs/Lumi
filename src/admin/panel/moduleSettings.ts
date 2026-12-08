@@ -1,15 +1,20 @@
+import { DefaultPrefix } from "@lumi/module-kit";
 import type { ConfigField } from "@lumi/module-runtime";
 import {
-  AccentColors,
   type CardReply,
+  type CardRow,
+  type CardSection,
+  confirmCard,
   createActionButton,
+  createBackButton,
   createChannelSelectMenu,
+  createPaginationRow,
   createRoleSelectMenu,
   createStringSelectMenu,
-  makeCard,
+  formatPageFooter,
   makeErrorCard,
   row,
-  settingRow,
+  settingsCard,
 } from "@lumi/ui";
 import {
   ActionRowBuilder,
@@ -21,14 +26,7 @@ import {
   TextInputStyle,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
-import { DefaultPrefix } from "@lumi/foundation";
-import {
-  backButton,
-  cut,
-  type HubInteraction,
-  panelOptions,
-} from "./common.js";
-import { adminRegistry } from "./registry.js";
+import { cut, guildIcon, type HubInteraction } from "./common.js";
 import { fieldPages } from "./configFields.js";
 import { escalationSummary, renderEscalationEditor } from "./escalation.js";
 
@@ -47,35 +45,45 @@ export function fieldValue(
     : stored;
 }
 
-function formatValue(field: ConfigField, value: FieldValue): string {
-  if (value === undefined || value === null || value === "") return "*not set*";
+export function formatFieldValue(
+  field: ConfigField,
+  value: FieldValue,
+): string {
   switch (field.type) {
     case "boolean":
-      return value ? "Enabled" : "Disabled";
+      return value ? "On" : "Off";
     case "channel":
-      return `<#${value}>`;
+      return value ? `<#${value}>` : "None";
     case "role":
-      return `<@&${value}>`;
+      return value ? `<@&${value}>` : "None";
     case "multi-channel": {
       const values = Array.isArray(value) ? value : [];
       return values.length
         ? values.map((id) => `<#${id}>`).join(", ")
-        : "*none*";
+        : "None";
     }
     case "multi-role": {
       const values = Array.isArray(value) ? value : [];
       return values.length
         ? values.map((id) => `<@&${id}>`).join(", ")
-        : "*none*";
+        : "None";
     }
     case "number":
-      return `\`${value}\``;
+      return Number.isFinite(Number(value))
+        ? `\`${Number(value)}\``
+        : "None";
     case "escalation":
       return escalationSummary(value);
-    case "json":
-      return `\`${cut(JSON.stringify(value), 100)}\``;
-    default:
-      return `\`${cut(String(value), 120)}\``;
+    case "json": {
+      if (value === undefined || value === null) return "None";
+      const encoded = JSON.stringify(value);
+      return encoded ? `\`${cut(encoded, 80)}\`` : "None";
+    }
+    default: {
+      const text = value === undefined || value === null ? "" : String(value);
+      if (text.trim().length === 0) return "Empty";
+      return `\`${cut(text, 100)}\``;
+    }
   }
 }
 
@@ -133,15 +141,6 @@ function moduleByName(services: BotServices, name: string) {
     .find((module) => module.manifest.name === name);
 }
 
-export function enabledConfigField(
-  services: BotServices,
-  moduleName: string,
-): ConfigField | undefined {
-  return moduleByName(services, moduleName)?.manifest.configFields?.find(
-    (field) => field.key === "enabled" && field.type === "boolean",
-  );
-}
-
 export async function isModuleFeatureEnabled(
   services: BotServices,
   guildId: string,
@@ -160,12 +159,20 @@ export function findField(
   );
 }
 
-function fieldLine(field: ConfigField, value: FieldValue): string[] {
-  const required = field.required ? " *(required)*" : "";
-  return [
-    `**${field.label}**${required} — ${formatValue(field, value)}`,
-    ...(field.description ? [`-# ${cut(field.description, 100)}`] : []),
-  ];
+function fieldRow(
+  field: ConfigField,
+  value: FieldValue,
+  action: CardRow["action"],
+): CardRow {
+  const required = field.required ? " (required)" : "";
+  const description = field.description
+    ? `\n-# ${cut(field.description, 90)}`
+    : "";
+  return {
+    label: `${field.label}${required}`,
+    value: `${formatFieldValue(field, value)}${description}`,
+    action,
+  };
 }
 
 export async function renderModuleDetail(
@@ -178,11 +185,14 @@ export async function renderModuleDetail(
   const guildId = interaction.guildId!;
   const loaded = moduleByName(services, moduleName);
   if (!loaded) {
-    return makeErrorCard(
-      "Unknown Module",
-      `No module named \`${moduleName}\` is loaded.`,
-      panelOptions(interaction, "modules", ["Hub", "Modules"]),
-    );
+    return makeErrorCard("Unknown module", "That module is no longer loaded.", {
+      breadcrumbs: ["Hub", "Modules"],
+      thumbnailUrl: guildIcon(interaction),
+      actionRows: [
+        row(createBackButton("lumi:mods:0", "Back to modules")),
+      ],
+      separatorAboveActionRows: true,
+    });
   }
   const meta = loaded.manifest;
   const fields = meta.configFields ?? [];
@@ -192,30 +202,35 @@ export async function renderModuleDetail(
   const page = pages[safePage] ?? { label: "General", fields: [] };
   const current = page.fields;
   const config = await readModuleConfig(services, guildId, moduleName);
-  const hasEnabledField = Boolean(enabledConfigField(services, moduleName));
   const enabled = await isModuleFeatureEnabled(services, guildId, moduleName);
 
-  const sections = current.map((field) => {
-    const value =
-      field.key === "enabled" && field.type === "boolean"
-        ? enabled
-        : fieldValue(field, config);
-    const lines = fieldLine(field, value);
+  const settings: CardRow[] = current.map((field) => {
+    const value = fieldValue(field, config);
     if (field.type === "boolean") {
-      const isEnabled = Boolean(value);
-      return settingRow(lines, {
+      const isOn = Boolean(value);
+      return fieldRow(field, value, {
         customId: `lumi:modbool:${moduleName}:${field.key}:${safePage}`,
-        label: isEnabled ? "On" : "Off",
-        style: isEnabled ? ButtonStyle.Success : ButtonStyle.Secondary,
+        label: isOn ? "Turn off" : "Turn on",
+        style: isOn ? ButtonStyle.Secondary : ButtonStyle.Success,
       });
     }
-    return settingRow(lines, {
+    return fieldRow(field, value, {
       customId: `lumi:modfield:${moduleName}:${field.key}:${safePage}`,
-      label: "Configure",
-      emoji: "✏️",
+      label: "Edit",
       style: ButtonStyle.Secondary,
     });
   });
+
+  const sections: CardSection[] = [
+    ...(notice ? [{ rows: [notice] }] : []),
+    {
+      label: current.length === 0 ? "Settings" : page.label,
+      rows:
+        current.length === 0
+          ? ["This module has no settings. Its commands work as installed."]
+          : settings,
+    },
+  ];
 
   const rows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [];
   if (pages.length > 1) {
@@ -223,64 +238,84 @@ export async function renderModuleDetail(
       row(
         createStringSelectMenu({
           customId: `lumi:modsec:${moduleName}`,
-          placeholder: "Jump to a settings category…",
-          options: pages.map((page, index) => ({
-            label: page.label,
+          placeholder: "Jump to a settings group",
+          options: pages.map((entry, index) => ({
+            label: cut(entry.label, 100),
             value: String(index),
-            description: `${page.fields.length} setting(s)`,
+            description: `${entry.fields.length} of ${fields.length} settings`,
             default: index === safePage,
           })),
         }),
       ),
     );
+    rows.push(
+      createPaginationRow({
+        customIdPrefix: `lumi:modpage:${moduleName}`,
+        currentPage: safePage,
+        totalPages: total,
+      }),
+    );
   }
 
   rows.push(
     row(
-      ...(hasEnabledField
-        ? []
-        : [
-            createActionButton({
-              customId: `lumi:modtoggle:${moduleName}:${safePage}`,
-              label: enabled ? "Disable" : "Enable",
-              emoji: enabled ? "⛔" : "✅",
-              style: enabled ? ButtonStyle.Danger : ButtonStyle.Success,
-            }),
-          ]),
-      ...adminRegistry.getButtons(moduleName, safePage),
       createActionButton({
         customId: `lumi:modreset:${moduleName}:${safePage}`,
-        label: "Reset",
-        emoji: "↩️",
+        label: "Reset settings",
         style: ButtonStyle.Secondary,
+        disabled: fields.length === 0,
       }),
-      backButton("lumi:mods:0"),
+      createActionButton({
+        customId: `lumi:modtoggle:${moduleName}:${safePage}`,
+        label: enabled ? "Disable module" : "Enable module",
+        style: enabled ? ButtonStyle.Danger : ButtonStyle.Success,
+      }),
+      createBackButton("lumi:mods:0", "Back to modules"),
     ),
   );
 
-  const body: string[] = [];
-  if (notice) body.push(`**${notice}**`);
-  if (!hasEnabledField) {
-    body.push(`**Status:** ${enabled ? "✅ Enabled" : "⛔ Disabled"}`);
-  }
-  body.push(meta.description || "No description provided.");
-
-  return makeCard(
-    enabled ? undefined : AccentColors.warning,
+  return settingsCard(
     `${meta.emoji} ${meta.displayName}`,
-    body,
+    cut(meta.description || "No description.", 140),
+    sections,
+    rows,
     {
-      sections,
-      ...panelOptions(
-        interaction,
-        "modules",
-        ["Hub", "Modules", meta.displayName],
-        rows,
+      accent: enabled ? "info" : "muted",
+      statusBadge: {
+        status: enabled ? "enabled" : "disabled",
+        label: enabled ? "Enabled" : "Disabled",
+      },
+      breadcrumbs: ["Hub", "Modules"],
+      thumbnailUrl: guildIcon(interaction),
+      footer:
         fields.length === 0
-          ? "This module has no configurable settings."
-          : undefined,
-        false,
-      ),
+          ? undefined
+          : formatPageFooter(safePage, total, `${fields.length} settings`),
+    },
+  );
+}
+
+export function renderModuleResetConfirm(
+  services: BotServices,
+  moduleName: string,
+  pageIndex: number,
+): CardReply {
+  const loaded = moduleByName(services, moduleName);
+  const name = loaded?.manifest.displayName ?? moduleName;
+  const fieldCount = loaded?.manifest.configFields?.length ?? 0;
+  return confirmCard(
+    "Reset module settings",
+    [
+      `Every setting in **${name}** goes back to its default value.`,
+      "This does not turn the module off or delete stored data.",
+    ],
+    {
+      confirmId: `lumi:modresetdo:${moduleName}:${pageIndex}`,
+      cancelId: `lumi:modopen:${moduleName}:${pageIndex}`,
+      danger: true,
+      confirmLabel: "Reset settings",
+      cancelLabel: "Cancel",
+      footer: `${fieldCount} settings · ${name}`,
     },
   );
 }
@@ -313,11 +348,14 @@ export async function renderFieldEditor(
     (item) => item.key === fieldKey,
   );
   if (!loaded || !field) {
-    return makeErrorCard(
-      "Unknown Setting",
-      `That setting no longer exists.`,
-      panelOptions(interaction, "modules", ["Hub", "Modules"]),
-    );
+    return makeErrorCard("Unknown setting", "That setting no longer exists.", {
+      breadcrumbs: ["Hub", "Modules"],
+      thumbnailUrl: guildIcon(interaction),
+      actionRows: [
+        row(createBackButton("lumi:mods:0", "Back to modules")),
+      ],
+      separatorAboveActionRows: true,
+    });
   }
 
   const config = await readModuleConfig(services, guildId, moduleName);
@@ -375,8 +413,7 @@ export async function renderFieldEditor(
       row(
         createActionButton({
           customId: `lumi:modinput:${moduleName}:${fieldKey}:${pageIndex}`,
-          label: "Enter value…",
-          emoji: "⌨️",
+          label: "Enter value",
           style: ButtonStyle.Primary,
         }),
       ),
@@ -388,30 +425,36 @@ export async function renderFieldEditor(
       createActionButton({
         customId: `lumi:modclear:${moduleName}:${fieldKey}:${pageIndex}`,
         label: "Clear",
-        emoji: "🧹",
         style: ButtonStyle.Secondary,
         disabled: value === undefined || value === null || value === "",
       }),
-      backButton(`lumi:modopen:${moduleName}:${pageIndex}`),
+      createBackButton(`lumi:modopen:${moduleName}:${pageIndex}`),
     ),
   );
 
-  return makeCard(
-    undefined,
-    `${loaded.manifest.emoji} ${loaded.manifest.displayName} · ${field.label}`,
+  return settingsCard(
+    `${loaded.manifest.emoji} ${loaded.manifest.displayName}`,
+    `Edit ${field.label.toLowerCase()}`,
     [
-      ...(field.description ? [`-# ${field.description}`] : []),
-      `**Current value:** ${formatValue(field, value)}`,
-      `-# Pick a value below, or clear it to reset.`,
+      {
+        rows: [
+          fieldRow(field, value, undefined),
+          ...(field.required
+            ? ["This setting is required. Clearing it uses the default."]
+            : []),
+        ],
+      },
     ],
-    panelOptions(
-      interaction,
-      "modules",
-      ["Hub", "Modules", loaded.manifest.displayName, field.label],
-      rows,
-      undefined,
-      false,
-    ),
+    rows,
+    {
+      breadcrumbs: [
+        "Hub",
+        "Modules",
+        loaded.manifest.displayName,
+        field.label,
+      ],
+      thumbnailUrl: guildIcon(interaction),
+    },
   );
 }
 
@@ -447,7 +490,7 @@ export function parseFieldInput(field: ConfigField, raw: string): FieldValue {
 export function prefixModal(): ModalBuilder {
   return new ModalBuilder()
     .setCustomId("lumi:setprefixmodal")
-    .setTitle("Change Command Prefix")
+    .setTitle("Change command prefix")
     .addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()

@@ -1,6 +1,7 @@
 import {
   buildSafeActionRows,
   type CardReply,
+  createBackButton,
   createChannelSelectMenu,
   createRoleSelectMenu,
   createStringSelectMenu,
@@ -9,16 +10,14 @@ import {
   row,
 } from "@lumi/ui";
 import { formatPermitNodeLines } from "../../../core/permitNodes.js";
-import type { AssignFlow, ExplainFlow } from "../../permits/flows.js";
 import {
-  polarityIcon,
   targetMention,
   targetTypeLabel,
 } from "../../permits/format.js";
-import { backButton } from "../common.js";
-import type { PermitCardContext } from "./host.js";
 
-export function explainCard(flow: ExplainFlow): CardReply {
+import type { AssignFlow, PermitCardContext } from "./host.js";
+
+export function explainCard(): CardReply {
   const actionRows = buildSafeActionRows([
     row(
       createUserSelectMenu({
@@ -28,14 +27,14 @@ export function explainCard(flow: ExplainFlow): CardReply {
         maxValues: 1,
       }),
     ),
-    row(backButton("permit_back_main", "Back to List")),
+    row(createBackButton("permit_back_main", "Back to permits")),
   ]);
 
   return makeCard(
     undefined,
-    "Explain Permission Check",
+    "Explain permission check",
     [
-      `**Member** ${flow.userId === undefined ? "*not selected*" : `<@${flow.userId}>`}`,
+      "**Member** — None",
       "-# Pick a member to evaluate every permission node at once.",
     ],
     {
@@ -60,7 +59,7 @@ export async function assignCard(
     flow.targetType === "USER" || permit.builtin
       ? row(
           createUserSelectMenu({
-            customId: "permit_assign_target",
+            customId: `permit_assign_target:${permit.id}:${flow.targetType}`,
             placeholder: "Select a member",
             minValues: 1,
             maxValues: 1,
@@ -69,7 +68,7 @@ export async function assignCard(
       : flow.targetType === "ROLE"
         ? row(
             createRoleSelectMenu({
-              customId: "permit_assign_target",
+              customId: `permit_assign_target:${permit.id}:${flow.targetType}`,
               placeholder: "Select a role",
               minValues: 1,
               maxValues: 1,
@@ -77,7 +76,7 @@ export async function assignCard(
           )
         : row(
             createChannelSelectMenu({
-              customId: "permit_assign_target",
+              customId: `permit_assign_target:${permit.id}:${flow.targetType}`,
               placeholder: "Select a channel",
               minValues: 1,
               maxValues: 1,
@@ -89,7 +88,7 @@ export async function assignCard(
     `Assign #${permit.number} ${permit.name}`,
     [
       `**Nodes**\n${formatPermitNodeLines(permit.nodes, 5)}`,
-      `**Polarity** ${polarityIcon(permit.polarity)} ${permit.polarity}`,
+      `**Polarity** ${permit.polarity}`,
       ...(permit.builtin
         ? ["-# Built-in permits can only be assigned to users."]
         : [
@@ -99,35 +98,32 @@ export async function assignCard(
     ],
     {
       breadcrumbs: ["Admin", "Permits", permit.name, "Assign"],
-      footer: "Selection-based assignment",
+      footer: undefined,
       actionRows: buildSafeActionRows([
         ...(permit.builtin
           ? []
           : [
               row(
                 createStringSelectMenu({
-                  customId: "permit_assign_type",
+                  customId: `permit_assign_type:${permit.id}`,
                   placeholder: "Target type",
                   options: [
                     {
                       label: "User",
                       value: "USER",
                       description: "Assign to one member",
-                      emoji: "👤",
                       default: flow.targetType === "USER",
                     },
                     {
                       label: "Role",
                       value: "ROLE",
                       description: "Assign to everyone with a role",
-                      emoji: "🎭",
                       default: flow.targetType === "ROLE",
                     },
                     {
                       label: "Channel",
                       value: "CHANNEL",
                       description: "Assign inside one channel",
-                      emoji: "#️⃣",
                       default: flow.targetType === "CHANNEL",
                     },
                   ],
@@ -135,7 +131,7 @@ export async function assignCard(
               ),
             ]),
         targetRow,
-        row(backButton(`permit_view:${permit.id}`, "Back to Permit")),
+        row(createBackButton(`permit_view:${permit.id}`, "Back to permit")),
       ]),
     },
   );
@@ -158,16 +154,16 @@ export async function assignExpiryCard(
     [
       `**Target** ${targetMention(flow.targetType, flow.targetId)}`,
       `**Nodes**\n${formatPermitNodeLines(permit.nodes, 5)}`,
-      `**Polarity** ${polarityIcon(permit.polarity)} ${permit.polarity}`,
+      `**Polarity** ${permit.polarity}`,
       "-# Select when this assignment should expire.",
     ],
     {
       breadcrumbs: ["Admin", "Permits", permit.name, "Assign"],
-      footer: "Final step",
+      footer: undefined,
       actionRows: buildSafeActionRows([
         row(
           createStringSelectMenu({
-            customId: "permit_assign_expiry",
+            customId: `permit_assign_expiry:${permit.id}:${flow.targetType}:${flow.targetId}`,
             placeholder: "Expiry",
             options: [
               {
@@ -198,7 +194,7 @@ export async function assignExpiryCard(
             ],
           }),
         ),
-        row(backButton(`permit_view:${permit.id}`, "Back to Permit")),
+        row(createBackButton(`permit_view:${permit.id}`, "Back to permit")),
       ]),
     },
   );

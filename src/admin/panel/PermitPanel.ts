@@ -1,17 +1,12 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
-import { isBotOwner, type Permit, type PermitRepository } from "@lumi/permits";
+import {
+  isBotOwner,
+  type PermitAccessConfig,
+  type PermitRepository,
+  type PrivilegedPermitShape,
+} from "@lumi/permits";
 import type { CardReply } from "@lumi/ui";
 import { permitNodeCatalog } from "../../core/permitNodes.js";
-import {
-  type AssignFlow,
-  type CreateFlow,
-  clearPermitFlow,
-  type ExplainFlow,
-  getPermitFlow,
-  type PermitFlow,
-  permitFlowKey,
-  setPermitFlow,
-} from "../permits/flows.js";
 import { parsePermitId } from "./common.js";
 import {
   handleAssignAction,
@@ -36,15 +31,17 @@ import {
 } from "./permit/explainActions.js";
 import {
   type AnyPermitInteraction,
-  canManageExtraOwnerPermit,
+  type AssignFlow,
+  type CreateFlow,
+  canManagePrivilegedPermit,
   type PermitHost,
   type PermitInteraction,
 } from "./permit/host.js";
 import { handleListAction, handleListSelect } from "./permit/listActions.js";
 import {
-  extraOwnerError,
   mainCard,
   missingPermitCard,
+  privilegedPermitError,
   reorderCard,
 } from "./permit/listViews.js";
 
@@ -53,12 +50,14 @@ interface PermitPanelOptions {
   guildId: string;
   interaction: AnyPermitInteraction;
   moduleLoader: ModuleLoader;
+  config: PermitAccessConfig;
 }
 
 export class PermitPanel implements PermitHost {
   readonly permitRepo: PermitRepository;
   readonly guildId: string;
   readonly moduleLoader: ModuleLoader;
+  readonly config: PermitAccessConfig;
   interaction: PermitInteraction;
   private catalog?: string[];
   private creatableCatalog?: string[];
@@ -67,6 +66,7 @@ export class PermitPanel implements PermitHost {
     this.permitRepo = options.permitRepo;
     this.guildId = options.guildId;
     this.moduleLoader = options.moduleLoader;
+    this.config = options.config;
     this.interaction = options.interaction as PermitInteraction;
   }
 
@@ -75,12 +75,12 @@ export class PermitPanel implements PermitHost {
     await this.interaction.editReply(await this.mainCard(0));
   }
 
-  canManageExtraOwnerPermit(permit: Pick<Permit, "nodes">): boolean {
-    return canManageExtraOwnerPermit(this, permit);
+  canManagePrivilegedPermit(permit: PrivilegedPermitShape): boolean {
+    return canManagePrivilegedPermit(this, permit);
   }
 
-  extraOwnerError(): CardReply {
-    return extraOwnerError();
+  privilegedPermitError(): CardReply {
+    return privilegedPermitError();
   }
 
   missingPermitCard(): CardReply {
@@ -132,8 +132,8 @@ export class PermitPanel implements PermitHost {
     return createCard(this, flow);
   }
 
-  explainCard(flow: ExplainFlow): CardReply {
-    return explainCard(flow);
+  explainCard(): CardReply {
+    return explainCard();
   }
 
   assignCard(flow: AssignFlow): Promise<CardReply> {
@@ -142,23 +142,6 @@ export class PermitPanel implements PermitHost {
 
   assignExpiryCard(flow: AssignFlow): Promise<CardReply> {
     return assignExpiryCard(this, flow);
-  }
-
-  flowKey(): string {
-    const messageId = this.interaction.message?.id ?? this.interaction.customId;
-    return permitFlowKey(messageId, this.interaction.user.id);
-  }
-
-  clearFlow(): void {
-    clearPermitFlow(this.flowKey());
-  }
-
-  setFlow(flow: PermitFlow, key = this.flowKey()): void {
-    setPermitFlow(key, flow);
-  }
-
-  getFlow(key = this.flowKey()): PermitFlow | undefined {
-    return getPermitFlow(key);
   }
 
   async handleInteraction(interaction: PermitInteraction): Promise<void> {
@@ -185,11 +168,8 @@ export class PermitPanel implements PermitHost {
     this.interaction = interaction as PermitInteraction;
     const customId = interaction.customId;
 
-    if (customId.startsWith("permit_create_name_modal:")) {
-      await handleCreateNameSubmit(
-        this,
-        customId.slice("permit_create_name_modal:".length),
-      );
+    if (customId === "permit_create_name_modal") {
+      await handleCreateNameSubmit(this);
       return;
     }
     if (customId.startsWith("permit_edit_modal:")) {

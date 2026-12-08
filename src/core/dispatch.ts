@@ -1,6 +1,10 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { commandsExecuted } from "@lumi/observability";
-import { isBotOwner } from "@lumi/permits";
+import {
+  hasAdminAccess,
+  isBotOwner,
+  roleIdsFrom,
+} from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import {
   type AnySelectMenuInteraction,
@@ -10,12 +14,7 @@ import {
   type ModalSubmitInteraction,
   PermissionsBitField,
 } from "discord.js";
-import {
-  hasAdminAccess,
-  permitEnforcementEnabled,
-  roleIdsFrom,
-} from "./access.js";
-import { isGuildBlacklisted, isUserBlacklisted } from "./blacklist.js";
+import { isBlocked } from "./blacklist.js";
 import {
   requireAdminAccess,
   runCommandGuards,
@@ -25,6 +24,7 @@ import { handlePingButton } from "./commands.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
+import { handleHelpComponent } from "./help.js";
 import {
   type CommandRegistry,
   type ComponentRegistry,
@@ -76,21 +76,22 @@ async function handleAutocomplete(
   if (command.requiresAdmin) {
     const allowed =
       interaction.guildId !== null &&
-      (await hasAdminAccess({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        roleIds: interaction.guildId
-          ? roleIdsFrom(interaction.member, interaction.guildId)
-          : [],
-        guildOwnerId: interaction.guild?.ownerId,
-        memberPermissions: interaction.memberPermissions,
-        enforcePermits: await permitEnforcementEnabled(
-          context.services.configService,
-          interaction.guildId,
-        ),
-        client: context.client,
-        permits: context.services.permits,
-      }));
+      (await hasAdminAccess(
+        {
+          permits: context.services.permits,
+          config: context.services.configService,
+          observability: context.services.observability,
+        },
+        {
+          guildId: interaction.guildId,
+          userId: interaction.user.id,
+          roleIds: interaction.guildId
+            ? roleIdsFrom(interaction.member, interaction.guildId)
+            : [],
+          guildOwnerId: interaction.guild?.ownerId ?? null,
+        },
+        { memberPermissions: interaction.memberPermissions ?? null },
+      ));
     if (!allowed) {
       await interaction.respond([]).catch(() => undefined);
       return;
@@ -100,7 +101,7 @@ async function handleAutocomplete(
     command.autocomplete &&
     (!command.module ||
       !interaction.guildId ||
-      context.moduleLoader.isActive(interaction.guildId, command.module))
+      context.moduleLoader.isEnabled(interaction.guildId, command.module))
   ) {
     if (command.module === null) {
       await command.autocomplete(interaction, context.services);
@@ -297,6 +298,17 @@ async function handleComponent(
     return;
   }
   if (
+    (interaction.isButton() || interaction.isAnySelectMenu()) &&
+    (await handleHelpComponent(interaction, {
+      registry: context.registry,
+      loader: context.moduleLoader,
+      permits: context.services.permits,
+      configService: context.services.configService,
+    }))
+  ) {
+    return;
+  }
+  if (
     context.handleComponentInteraction &&
     (await context.handleComponentInteraction(interaction, context.services))
   ) {
@@ -420,19 +432,13 @@ export async function handleInteraction(
 ): Promise<void> {
   try {
     if (!isBotOwner(interaction.user.id)) {
-      const [userBlocked, guildBlocked] = await Promise.all([
-        isUserBlacklisted(
-          context.services.prisma,
-          context.services.helpers.cache,
-          interaction.user.id,
-        ),
-        isGuildBlacklisted(
-          context.services.prisma,
-          context.services.helpers.cache,
-          interaction.guildId,
-        ),
-      ]);
-      if (userBlocked || guildBlocked) {
+      const blocked = await isBlocked(
+        context.services.prisma,
+        context.services.db.cache,
+        interaction.guildId,
+        interaction.user.id,
+      );
+      if (blocked) {
         if (interaction.isAutocomplete()) {
           await interaction.respond([]).catch(() => undefined);
         } else if (interaction.isRepliable()) {

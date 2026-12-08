@@ -1,9 +1,9 @@
-import { DefaultPrefix } from "@lumi/foundation";
+import { DefaultPrefix } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { commandsExecuted } from "@lumi/observability";
+import { roleIdsFrom } from "@lumi/permits";
 import { cardMessage, ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { Client, Message } from "discord.js";
-import { roleIdsFrom } from "./access.js";
 import { runCommandGuards } from "./commandGuards.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
@@ -18,7 +18,7 @@ export interface PrefixLogger {
 export interface PrefixContext {
   client: Client;
   registry: CommandRegistry;
-  moduleLoader: Pick<ModuleLoader, "isActive">;
+  moduleLoader: Pick<ModuleLoader, "isEnabled">;
   services: BotServices;
   logger: PrefixLogger;
   errorStore?: ErrorStore;

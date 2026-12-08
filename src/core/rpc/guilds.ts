@@ -4,8 +4,11 @@ import type { HealthMonitor } from "@lumi/observability";
 import type { PermitRepository } from "@lumi/permits";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
-import { setGuildModuleEnabled } from "../ModuleManager.js";
+import type { ClusterIpc } from "../cluster/ipc.js";
+import type { ClusterRegistry } from "../cluster/registry.js";
+import { deleteGuildModuleState, setGuildModuleEnabled } from "../ModuleManager.js";
 import { permitNodeCatalog } from "../permitNodes.js";
+import { authorizeGuildActor } from "./authz.js";
 import {
   createResponseFinisher,
   decodePathPart,
@@ -14,8 +17,6 @@ import {
   readJsonBody,
   resolveGuild,
 } from "./shared.js";
-
-import type { ClusterIpc, ClusterRegistry } from "@lumi/clustering";
 
 export interface StatusRouteOptions {
   client: Client;
@@ -35,15 +36,16 @@ export interface GuildRouteOptions {
   client: Client;
   token: string | undefined;
   clusterIpc?: ClusterIpc;
-  totalShards?: number;
-  shardsPerCluster?: number;
 }
 export interface ModuleRouteOptions {
   moduleLoader: Pick<ModuleLoader, "listGlobal" | "setEnabled" | "isEnabled">;
+  client?: Client;
+  permits?: PermitRepository;
+  config?: { get(guildId: string, key: string): Promise<unknown> };
   prisma?: PrismaClient;
   syncCommands?: (guildId: string) => Promise<void>;
   invalidation?: {
-    invalidate(namespace: string, keys: string[]): Promise<void>;
+    invalidate(keys: string[]): Promise<void>;
   };
   token: string | undefined;
 }
@@ -51,7 +53,7 @@ export interface ModuleRouteOptions {
 export interface ConfigRouteOptions {
   configCache: { delete(...keys: string[]): Promise<void> };
   invalidation?: {
-    invalidate(namespace: string, keys: string[]): Promise<void>;
+    invalidate(keys: string[]): Promise<void>;
   };
   token: string | undefined;
 }
@@ -93,17 +95,75 @@ export function createModuleHandler(
     const stateMatch = route.match(
       /^\/api\/v1\/guilds\/([0-9]+)\/modules\/([^/]+)\/state$/,
     );
-    if (!stateMatch) {
+    const staleMatch = route.match(
+      /^\/api\/v1\/guilds\/([0-9]+)\/modules\/([^/]+)$/,
+    );
+    if (!stateMatch && !staleMatch) {
       finish(404, { error: "not found" });
       return;
     }
+
+    if (staleMatch) {
+      if (method !== "DELETE") {
+        finish(405, { error: "method_not_allowed" });
+        return;
+      }
+      const guildId = staleMatch[1]!;
+      const moduleName = decodePathPart(staleMatch[2] ?? "");
+      if (!moduleName) {
+        finish(400, { error: "invalid_path" });
+        return;
+      }
+      let payload: unknown;
+      try {
+        payload = await readJsonBody(req);
+      } catch {
+        finish(400, { error: "invalid_body" });
+        return;
+      }
+      const actorId = (payload as { actorId?: unknown } | null)?.actorId;
+      if (!options.client || !options.permits || !options.config) {
+        finish(503, { error: "authorization_unavailable" });
+        return;
+      }
+      const actor = await authorizeGuildActor({
+        client: options.client,
+        permits: options.permits,
+        config: options.config,
+        guildId,
+        userId: actorId,
+      });
+      if (!actor.ok) {
+        finish(actor.status, { error: actor.error });
+        return;
+      }
+      if (
+        moduleLoader.listGlobal().some((module) => module.name === moduleName)
+      ) {
+        finish(400, { error: "module_still_loaded" });
+        return;
+      }
+      const removed = await deleteGuildModuleState({
+        prisma,
+        invalidation,
+        guildId,
+        moduleName,
+      });
+      if (removed === 0) {
+        finish(404, { error: "state_not_found" });
+        return;
+      }
+      finish(200, { ok: true });
+      return;
+    }
+
     if (method !== "POST") {
       finish(405, { error: "method_not_allowed" });
       return;
     }
 
-    const guildId = stateMatch[1]!;
-    const moduleName = decodePathPart(stateMatch[2] ?? "");
+    const guildId = stateMatch![1]!;
+    const moduleName = decodePathPart(stateMatch![2] ?? "");
     if (!moduleName) {
       finish(400, { error: "invalid_path" });
       return;
@@ -119,6 +179,23 @@ export function createModuleHandler(
     const enabled = (payload as { enabled?: unknown } | null)?.enabled;
     if (typeof enabled !== "boolean") {
       finish(400, { error: "invalid_body" });
+      return;
+    }
+
+    const actorId = (payload as { actorId?: unknown } | null)?.actorId;
+    if (!options.client || !options.permits || !options.config) {
+      finish(503, { error: "authorization_unavailable" });
+      return;
+    }
+    const actor = await authorizeGuildActor({
+      client: options.client,
+      permits: options.permits,
+      config: options.config,
+      guildId,
+      userId: actorId,
+    });
+    if (!actor.ok) {
+      finish(actor.status, { error: actor.error });
       return;
     }
 
@@ -145,7 +222,7 @@ export function createModuleHandler(
 export function createConfigHandler(
   options: ConfigRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { configCache, invalidation, token } = options;
+  const { configCache, token } = options;
 
   return async function handleConfigRequest(
     req: IncomingMessage,
@@ -176,7 +253,6 @@ export function createConfigHandler(
 
     const guildId = match[1]!;
     await configCache.delete(guildId);
-    await invalidation?.invalidate("config", [guildId]);
     finish(200, { ok: true });
   };
 }
@@ -253,27 +329,16 @@ export function createGuildHandler(
         return;
       }
 
-      if (options.clusterIpc && options.totalShards) {
-        try {
-          const remoteGuild = await options.clusterIpc.requestGuild<{
-            id: string;
-            name: string;
-            icon: string | null;
-            memberCount: number;
-          }>(
-            guildId,
-            options.totalShards,
-            options.shardsPerCluster ?? 25,
-            "GET_GUILD_INFO",
-            { guildId },
-            2500,
-          );
-          if (remoteGuild) {
-            finish(200, remoteGuild);
-            return;
-          }
-        } catch {
-          // remote query failed or timed out
+      if (options.clusterIpc) {
+        const remoteGuild = await options.clusterIpc.firstReply<{
+          id: string;
+          name: string;
+          icon: string | null;
+          memberCount: number;
+        }>("GET_GUILD_INFO", { guildId });
+        if (remoteGuild) {
+          finish(200, remoteGuild);
+          return;
         }
       }
 

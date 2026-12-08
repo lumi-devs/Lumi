@@ -3,7 +3,9 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import type { Logger } from "@lumi/foundation";
+import type {
+  Logger,
+} from "@lumi/observability";
 
 export interface RpcServerOptions {
   port: number;

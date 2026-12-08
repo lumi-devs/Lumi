@@ -1,5 +1,5 @@
-import type { Logger } from "@lumi/foundation";
 import type { ModuleLoader } from "@lumi/module-runtime";
+import type { Logger } from "@lumi/observability";
 import type { Client, Guild } from "discord.js";
 import { type CommandRegistry, commandPayloadForGuild } from "./modules.js";
 
@@ -8,7 +8,7 @@ const GuildBatchSize = 10;
 export interface CommandSyncOptions {
   client: Client;
   registry: CommandRegistry;
-  moduleLoader: Pick<ModuleLoader, "isActive">;
+  moduleLoader: Pick<ModuleLoader, "isEnabled">;
   logger: Logger;
 }
 

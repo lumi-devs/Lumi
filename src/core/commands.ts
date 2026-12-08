@@ -1,11 +1,9 @@
 import { totalmem } from "node:os";
-import { cacheHits, cacheMisses } from "@lumi/observability";
+import { cacheL1Hits, cacheL2Hits, cacheMisses } from "@lumi/observability";
 import {
   type CardReply,
   createActionButton,
-  ephemeralCard,
   makeCard,
-  makeErrorCard,
   row,
 } from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
@@ -18,19 +16,6 @@ import {
 } from "discord.js";
 
 const ShardsPerPage = 10;
-const pingUserPages = new Map<string, number>();
-
-function pingPage(userId: string): number {
-  return pingUserPages.get(userId) ?? 0;
-}
-
-function setPingPage(userId: string, page: number): void {
-  if (pingUserPages.size > 200) {
-    const first = pingUserPages.keys().next().value;
-    if (first !== undefined) pingUserPages.delete(first);
-  }
-  pingUserPages.set(userId, page);
-}
 
 function formatUptime(ms: number): string {
   const seconds = Math.floor(ms / 1000);
@@ -53,11 +38,12 @@ function sumCounter(metric: CounterSnapshot): number {
 }
 
 async function getCacheHitRatio(): Promise<number> {
-  const [hits, misses] = await Promise.all([
-    cacheHits.get(),
+  const [l1, l2, misses] = await Promise.all([
+    cacheL1Hits.get(),
+    cacheL2Hits.get(),
     cacheMisses.get(),
   ]);
-  const hitCount = sumCounter(hits);
+  const hitCount = sumCounter(l1) + sumCounter(l2);
   const total = hitCount + sumCounter(misses);
   return total > 0 ? (hitCount / total) * 100 : 0;
 }
@@ -98,7 +84,6 @@ async function buildPingComponents(
   client: Client,
   dbLatency: number,
   page: number,
-  userId: string,
 ): Promise<CardReply> {
   const shardIds = Array.from(client.ws.shards.keys());
   const totalPages = totalPagesFor(shardIds.length);
@@ -152,13 +137,13 @@ async function buildPingComponents(
   const actionRows = [
     row(
       createActionButton({
-        customId: `ping:p:-1:${userId}`,
+        customId: `ping:p:${safePage - 1}:${dbLatency}`,
         emoji: "◀️",
         style: ButtonStyle.Secondary,
         disabled: safePage === 0,
       }),
       createActionButton({
-        customId: `ping:p:1:${userId}`,
+        customId: `ping:p:${safePage + 1}:${dbLatency}`,
         emoji: "▶️",
         style: ButtonStyle.Secondary,
         disabled: safePage === totalPages - 1,
@@ -179,14 +164,6 @@ async function buildPingComponents(
   );
 }
 
-function ownershipDenied(): CardReply {
-  return ephemeralCard(
-    makeErrorCard("Ping", "This panel belongs to another user.", {
-      footer: "Run `/ping` to open your own panel",
-    }),
-  );
-}
-
 export function createPingCommand(services: {
   prisma: PrismaClient;
   client: Client;
@@ -196,12 +173,9 @@ export function createPingCommand(services: {
       .setName("ping")
       .setDescription("Check bot latency and gateway heartbeat"),
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-      const userId = interaction.user.id;
       const dbLatency = await getDbLatency(services.prisma);
-
-      setPingPage(userId, 0);
       await interaction.reply(
-        await buildPingComponents(services.client, dbLatency, 0, userId),
+        await buildPingComponents(services.client, dbLatency, 0),
       );
     },
   };
@@ -209,25 +183,21 @@ export function createPingCommand(services: {
 
 export async function handlePingButton(
   interaction: ButtonInteraction,
-  services: { prisma: PrismaClient; client: Client },
+  services: { client: Client },
 ): Promise<boolean> {
-  const [, action, deltaText, userId] = interaction.customId.split(":");
-  if (action !== "p" || !deltaText || !userId) return false;
-  if (interaction.user.id !== userId) {
-    await interaction.reply(ownershipDenied());
-    return true;
-  }
+  const [prefix, action, pageText, latencyText] = interaction.customId.split(":");
+  if (prefix !== "ping" || action !== "p" || !pageText) return false;
 
-  const delta = parseInt(deltaText, 10);
-  const currentPage = pingPage(userId);
-  const maxPage = totalPagesFor(services.client.ws.shards.size) - 1;
-  const newPage = Math.min(maxPage, Math.max(0, currentPage + delta));
-
-  const dbLatency = await getDbLatency(services.prisma);
-  setPingPage(userId, newPage);
+  const page = Number.parseInt(pageText, 10);
+  if (!Number.isInteger(page)) return false;
+  const dbLatency = Number.parseInt(latencyText ?? "", 10);
 
   await interaction.update(
-    await buildPingComponents(services.client, dbLatency, newPage, userId),
+    await buildPingComponents(
+      services.client,
+      Number.isFinite(dbLatency) ? dbLatency : 0,
+      page,
+    ),
   );
   return true;
 }

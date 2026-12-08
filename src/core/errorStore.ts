@@ -1,4 +1,4 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import type { Redis } from "ioredis";
 
 const RecentKey = "lumi:errors:recent";

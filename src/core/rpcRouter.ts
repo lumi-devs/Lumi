@@ -1,12 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddonManager } from "@lumi/downloader";
-import type { Logger } from "@lumi/foundation";
 import type { ModuleRpcRoute, ModuleServices } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
-import type { HealthMonitor } from "@lumi/observability";
+import type { HealthMonitor, Logger } from "@lumi/observability";
 import type { PermitRepository } from "@lumi/permits";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
+import type { ClusterIpc } from "./cluster/ipc.js";
+import type { ClusterRegistry } from "./cluster/registry.js";
 import type { SyncGuildCommands } from "./commandSync.js";
 import { createAddonHandler } from "./rpc/addons.js";
 import {
@@ -16,6 +17,8 @@ import {
   createPermitNodesHandler,
   createStatusHandler,
 } from "./rpc/guilds.js";
+import { createPermitsHandler } from "./rpc/permits.js";
+import { createSettingsHandler } from "./rpc/settings.js";
 import {
   createResponseFinisher,
   decodePathPart,
@@ -202,8 +205,6 @@ export class RpcRouteRegistry {
   }
 }
 
-import type { ClusterIpc, ClusterRegistry } from "@lumi/clustering";
-
 export interface RpcRouterOptions {
   readonly client: Client;
   readonly prisma: PrismaClient;
@@ -215,14 +216,17 @@ export interface RpcRouterOptions {
   readonly token: string | undefined;
   readonly getSyncGuildCommands: () => SyncGuildCommands | undefined;
   readonly configCache: { delete(...keys: string[]): Promise<void> };
+  readonly configService: {
+    get(guildId: string, key: string): Promise<unknown>;
+    set(guildId: string, key: string, value: unknown): Promise<void>;
+    reset(guildId: string, key: string): Promise<void>;
+  };
   readonly invalidation?: {
-    invalidate(namespace: string, keys: string[]): Promise<void>;
+    invalidate(keys: string[]): Promise<void>;
   };
   readonly rpcRegistry?: RpcRouteRegistry;
   readonly clusterRegistry?: ClusterRegistry;
   readonly clusterIpc?: ClusterIpc;
-  readonly totalShards?: number;
-  readonly shardsPerCluster?: number;
 }
 
 export function createRpcRouter(
@@ -255,12 +259,13 @@ export function createRpcRouter(
     client,
     token,
     clusterIpc: options.clusterIpc,
-    totalShards: options.totalShards,
-    shardsPerCluster: options.shardsPerCluster,
   });
   const addonHandler = createAddonHandler({ addons, token });
   const moduleHandler = createModuleHandler({
     moduleLoader,
+    client,
+    permits,
+    config: options.configService,
     prisma,
     syncCommands: (guildId) =>
       options.getSyncGuildCommands()?.(guildId) ?? Promise.resolve(),
@@ -269,7 +274,20 @@ export function createRpcRouter(
   });
   const configHandler = createConfigHandler({
     configCache: options.configCache,
-    invalidation: options.invalidation,
+    token,
+  });
+  const settingsHandler = createSettingsHandler({
+    client,
+    permits,
+    moduleLoader,
+    configService: options.configService,
+    token,
+  });
+  const permitsHandler = createPermitsHandler({
+    client,
+    prisma,
+    permits,
+    config: options.configService,
     token,
   });
 
@@ -300,13 +318,17 @@ export function createRpcRouter(
     }
 
     if (
-      /^\/api\/v1\/guilds\/[0-9]+\/modules(?:\/[^/]+\/state)?$/.test(
+      /^\/api\/v1\/guilds\/[0-9]+\/modules(?:\/[^/]+(?:\/state)?)?$/.test(
         url.pathname,
       )
     ) {
       await moduleHandler(req, res);
       return;
     }
+
+    if (await settingsHandler(req, res)) return;
+
+    if (await permitsHandler(req, res)) return;
 
     if (
       rpcRegistry &&

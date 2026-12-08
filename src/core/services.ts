@@ -1,5 +1,6 @@
 import { createCache, type NamespacedCache } from "@lumi/cache";
-import { createDbHelpers, prisma as defaultPrisma } from "@lumi/db";
+import { createDatabaseServices, prisma as defaultPrisma } from "@lumi/db";
+import { TTL } from "@lumi/module-kit";
 import {
   createHealthMonitor,
   type HealthMonitor,
@@ -18,13 +19,14 @@ export interface CoreServicesOptions {
   redis: Redis;
   prisma?: PrismaClient;
   cacheNamespace?: string;
+  clusterId?: number;
 }
 
 export interface CoreServices {
   client: Client;
   redis: Redis;
   prisma: PrismaClient;
-  helpers: ReturnType<typeof createDbHelpers>;
+  db: ReturnType<typeof createDatabaseServices>;
   invalidation: InvalidationBus;
   cacheRoot: NamespacedCache<unknown>;
   createNamespace: <T = unknown>(name: string) => NamespacedCache<T>;
@@ -37,39 +39,39 @@ export interface CoreServices {
 }
 
 export function createCoreServices(options: CoreServicesOptions): CoreServices {
-  const db = options.prisma ?? defaultPrisma;
+  const prisma = options.prisma ?? defaultPrisma;
   const invalidation = new InvalidationBus(options.redis);
   const cacheRoot = createCache<unknown>({
     redis: options.redis,
     invalidation,
     metrics: prometheusCacheMetrics,
-    defaultTtlMs: 60_000,
-    defaultNegativeTtlMs: 15_000,
+    defaultNegativeTtlMs: TTL.cacheNegative,
+    l1TtlMs: TTL.cacheL1,
   }).namespace(options.cacheNamespace ?? process.env.CACHE_NAMESPACE ?? "lumi");
   const cache = cacheRoot as NamespacedCache<GuildSettings>;
   const configCache = cacheRoot.namespace(
     "config",
   ) as NamespacedCache<GuildSettings>;
-  const helpers = createDbHelpers(options.redis);
+  const db = createDatabaseServices(options.redis);
 
   return {
     client: options.client,
     redis: options.redis,
-    prisma: db,
-    helpers,
+    prisma,
+    db,
     invalidation,
     cacheRoot,
     createNamespace: <T = unknown>(name: string) =>
       cacheRoot.namespace(name) as NamespacedCache<T>,
     cache,
     configCache,
-    permits: new PermitRepository(db, options.redis),
-    configService: new ConfigService({
-      prisma: db,
-      cache: configCache,
-      invalidation,
-    }),
-    scheduler: new DistributedScheduler(options.redis),
+    permits: new PermitRepository(
+      prisma,
+      options.redis,
+      cacheRoot.namespace("permits"),
+    ),
+    configService: new ConfigService({ prisma, cache: configCache }),
+    scheduler: new DistributedScheduler(options.redis, options.clusterId ?? 0),
     healthMonitor: createHealthMonitor(),
   };
 }

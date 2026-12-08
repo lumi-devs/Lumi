@@ -1,5 +1,9 @@
-import { errorMessage } from "@lumi/foundation";
-import { isBotOwner, isWhitelistScope } from "@lumi/permits";
+import { errorMessage } from "@lumi/module-kit";
+import {
+  isBotOwner,
+  isWhitelistScope,
+  requiresBotOwner,
+} from "@lumi/permits";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
 import {
   ActionRowBuilder,
@@ -22,19 +26,22 @@ export async function showEditModal(
   if (!permit) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Permit Not Found", "That permit no longer exists."),
+        makeErrorCard(
+          "Permit not found",
+          "That permit no longer exists. Go back to the list and pick another one.",
+        ),
       ),
     );
     return;
   }
-  if (!host.canManageExtraOwnerPermit(permit)) {
-    await interaction.reply(ephemeralCard(host.extraOwnerError()));
+  if (!host.canManagePrivilegedPermit(permit)) {
+    await interaction.reply(ephemeralCard(host.privilegedPermitError()));
     return;
   }
 
   const modal = new ModalBuilder()
     .setCustomId(`permit_edit_modal:${permitId}`)
-    .setTitle(`Edit Permit: ${cut(permit.name, 30)}`);
+    .setTitle(cut(`Edit permit: ${permit.name}`, 45));
 
   modal.addComponents(
     new ActionRowBuilder<TextInputBuilder>().addComponents(
@@ -98,7 +105,10 @@ export async function handleEditSubmit(
   if (!permit) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Permit Not Found", "That permit no longer exists."),
+        makeErrorCard(
+          "Permit not found",
+          "That permit no longer exists. Go back to the list and pick another one.",
+        ),
       ),
     );
     return;
@@ -107,14 +117,17 @@ export async function handleEditSubmit(
   if (permit.builtin) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Built-in Permit", "Built-in permits cannot be edited."),
+        makeErrorCard(
+          "Built-in permit",
+          "Built-in permits cannot be edited. Change its assignments instead.",
+        ),
       ),
     );
     return;
   }
 
-  if (!host.canManageExtraOwnerPermit(permit)) {
-    await interaction.reply(ephemeralCard(host.extraOwnerError()));
+  if (!host.canManagePrivilegedPermit(permit)) {
+    await interaction.reply(ephemeralCard(host.privilegedPermitError()));
     return;
   }
 
@@ -141,8 +154,8 @@ export async function handleEditSubmit(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Invalid Whitelist Scope",
-          `\`${invalidScope}\` is not a known security whitelist scope.`,
+          "Unknown whitelist scope",
+          `\`${invalidScope}\` is not a whitelist scope. Pick one from the suggestions.`,
         ),
       ),
     );
@@ -153,16 +166,19 @@ export async function handleEditSubmit(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Missing Fields",
-          "Permit name and at least one permission node are required.",
+          "Missing fields",
+          "Add a permit name and at least one permission node, then save again.",
         ),
       ),
     );
     return;
   }
 
-  if (nodes.includes("*") && !isBotOwner(interaction.user.id)) {
-    await interaction.reply(ephemeralCard(host.extraOwnerError()));
+  if (
+    requiresBotOwner({ nodes, whitelistScopes }) &&
+    !isBotOwner(interaction.user.id)
+  ) {
+    await interaction.reply(ephemeralCard(host.privilegedPermitError()));
     return;
   }
 
@@ -171,8 +187,8 @@ export async function handleEditSubmit(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Invalid Node",
-          `\`${invalidNode}\` is not a valid permission node.`,
+          "Unknown node",
+          `\`${invalidNode}\` is not a permission node. Pick one from the suggestions.`,
         ),
       ),
     );
@@ -183,8 +199,8 @@ export async function handleEditSubmit(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Invalid Polarity",
-          "Polarity must be either `Grant` or `Deny`.",
+          "Unknown polarity",
+          "Polarity must be `Grant` or `Deny`. Pick one from the list.",
         ),
       ),
     );
@@ -192,19 +208,19 @@ export async function handleEditSubmit(
   }
 
   try {
-    await host.permitRepo.updatePermit(permitId, {
+    await host.permitRepo.updatePermit(host.guildId, permitId, {
       name,
       nodes,
       polarity: rawPolarity,
       whitelistScopes,
-
       schedule,
+      privileged: isBotOwner(interaction.user.id),
     });
 
     await interaction.update(await host.detailCard(permitId));
     await interaction.followUp(
       ephemeralCard(
-        makeSuccessCard("Permit Updated", `Saved changes to **${name}**.`, {
+        makeSuccessCard("Permit updated", `Saved changes to **${name}**.`, {
           footer: `Permit #${permit.number}`,
         }),
       ),
@@ -213,8 +229,8 @@ export async function handleEditSubmit(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Update Failed",
-          `Could not update the permit: ${errorMessage(error)}`,
+          "Update failed",
+          `The permit was not saved: ${errorMessage(error)}`,
         ),
       ),
     );

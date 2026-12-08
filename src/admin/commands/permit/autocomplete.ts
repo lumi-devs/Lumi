@@ -1,10 +1,5 @@
-import { isBotOwner } from "@lumi/permits";
+import { hasAdminAccess, isBotOwner, roleIdsFrom } from "@lumi/permits";
 import type { AutocompleteInteraction } from "discord.js";
-import {
-  hasAdminAccess,
-  permitEnforcementEnabled,
-  roleIdsFrom,
-} from "../../../core/access.js";
 import type { BotServices } from "../../../core/contracts.js";
 import { isValidNode, permitNodeCatalog } from "../../../core/permitNodes.js";
 
@@ -22,19 +17,20 @@ export async function autocompleteNode(
     return;
   }
 
-  const allowed = await hasAdminAccess({
-    guildId: interaction.guildId,
-    userId: interaction.user.id,
-    roleIds: roleIdsFrom(interaction.member, interaction.guildId),
-    guildOwnerId: interaction.guild?.ownerId,
-    memberPermissions: interaction.memberPermissions,
-    enforcePermits: await permitEnforcementEnabled(
-      services.configService,
-      interaction.guildId,
-    ),
-    client: interaction.client,
-    permits: services.permits,
-  });
+  const allowed = await hasAdminAccess(
+    {
+      permits: services.permits,
+      config: services.configService,
+      observability: services.observability,
+    },
+    {
+      guildId: interaction.guildId,
+      userId: interaction.user.id,
+      roleIds: roleIdsFrom(interaction.member, interaction.guildId),
+      guildOwnerId: interaction.guild?.ownerId ?? null,
+    },
+    { memberPermissions: interaction.memberPermissions ?? null },
+  );
   if (!allowed) {
     await interaction.respond([]);
     return;

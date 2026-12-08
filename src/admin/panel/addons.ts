@@ -1,5 +1,4 @@
-import type { InstalledAddon } from "@lumi/downloader";
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import { isBotOwner } from "@lumi/permits";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { BotServices } from "../../core/contracts.js";
@@ -40,8 +39,8 @@ export async function handleAddonInteraction(
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
-          "Bot Owners Only",
-          "Add-ons can only be managed by bot owners.",
+          "Bot owners only",
+          "Only bot owners can manage add-ons.",
         ),
       ),
     );
@@ -60,7 +59,7 @@ export async function handleAddonInteraction(
     return true;
   }
 
-  const [, , action, target, extra] = id.split(":");
+  const [, , action, target, extra, extra2] = id.split(":");
 
   try {
     switch (action) {
@@ -95,7 +94,7 @@ export async function handleAddonInteraction(
         await show(interaction, services, {
           kind: "browse",
           name: target,
-          page: Number(extra) || 0,
+          page: Number(extra2) || Number(extra) || 0,
         });
         return true;
       }
@@ -105,6 +104,11 @@ export async function handleAddonInteraction(
           kind: "manage",
           name: interaction.values[0]!,
         });
+        return true;
+      }
+      case "manageone": {
+        if (!target) return false;
+        await show(interaction, services, { kind: "manage", name: target });
         return true;
       }
       case "addrepo":
@@ -135,8 +139,8 @@ export async function handleAddonInteraction(
         } catch (error) {
           await replyEphemeralError(
             interaction,
-            "Could Not Add Repository",
-            errorMessage(error),
+            "Repository not added",
+            `${errorMessage(error)}\nCheck that the URL is an HTTPS git remote and that the name is not taken.`,
           );
         }
         return true;
@@ -146,11 +150,14 @@ export async function handleAddonInteraction(
         await interaction.deferUpdate();
         const report = await services.addons.updateRepo(target);
         const notice = report.failures.length
-          ? `Update rolled back: ${report.failures.map((failure) => `${failure.module} (${failure.error})`).join("; ")}`
+          ? `Update rolled back: ${report.failures.length} add-ons failed. ${report.failures
+              .slice(0, 2)
+              .map((failure) => `${failure.module} — ${failure.error}`)
+              .join("; ")}`
           : report.changed
             ? report.updated.length > 0
-              ? `Updated ${report.updated.length} add-on(s) to ${formatCommit(report.newCommit)}.`
-              : "Repository updated; no unpinned add-ons to reload."
+              ? `Updated ${report.updated.length} add-ons to ${formatCommit(report.newCommit)}.`
+              : "Repository moved to the new commit; every add-on is pinned, so nothing reloaded."
             : "Already up to date.";
         await show(
           interaction,
@@ -161,6 +168,11 @@ export async function handleAddonInteraction(
         return true;
       }
       case "remove": {
+        if (!target) return false;
+        await show(interaction, services, { kind: "remove", name: target });
+        return true;
+      }
+      case "removedo": {
         if (!target) return false;
         await interaction.deferUpdate();
         await services.addons.removeRepo(target);
@@ -175,16 +187,28 @@ export async function handleAddonInteraction(
       case "install": {
         if (!target || !extra) return false;
         await interaction.deferUpdate();
-        await services.addons.install(target, extra);
+        const report = await services.addons.install(target, extra);
+        const notice =
+          report.advisory.length === 0
+            ? `Installed ${extra}. No guideline findings.`
+            : `Installed ${extra} with ${report.advisory.length} guideline findings: ${report.advisory
+                .slice(0, 2)
+                .map((finding) => finding.reason)
+                .join("; ")}`;
         await show(
           interaction,
           services,
           { kind: "browse", name: target, page: 0 },
-          `Installed ${extra}.`,
+          cut(notice, 500),
         );
         return true;
       }
       case "uninstall": {
+        if (!target) return false;
+        await show(interaction, services, { kind: "uninstall", name: target });
+        return true;
+      }
+      case "uninstalldo": {
         if (!target) return false;
         await interaction.deferUpdate();
         await services.addons.uninstall(target);
@@ -192,7 +216,7 @@ export async function handleAddonInteraction(
           interaction,
           services,
           { kind: "installed" },
-          `Uninstalled ${target}.`,
+          `${target} uninstalled.`,
         );
         return true;
       }
@@ -208,21 +232,21 @@ export async function handleAddonInteraction(
           interaction,
           services,
           { kind: "manage", name: target },
-          `${target} ${enabled ? "disabled" : "enabled"}.`,
+          `${target} ${enabled ? "disabled" : "enabled"} in this server.`,
         );
         return true;
       }
       case "pin": {
         if (!target) return false;
         await interaction.deferUpdate();
-        const addon: InstalledAddon | undefined = (
-          await services.addons.listInstalled()
-        ).find((entry) => entry.name === target);
+        const addon = (await services.addons.listInstalled()).find(
+          (entry) => entry.name === target,
+        );
         if (!addon) {
           await replyEphemeralError(
             interaction,
-            "Not Installed",
-            `${target} is not installed.`,
+            "Not installed",
+            `${target} is not installed. Open Installed to pick another add-on.`,
           );
           return true;
         }
@@ -245,7 +269,7 @@ export async function handleAddonInteraction(
           interaction,
           services,
           { kind: "auto" },
-          `Auto-update ${next.enabled ? "enabled" : "disabled"}.`,
+          `Auto-update ${next.enabled ? "on" : "off"}.`,
         );
         return true;
       }
@@ -258,7 +282,7 @@ export async function handleAddonInteraction(
           interaction,
           services,
           { kind: "auto" },
-          `Interval set to ${formatInterval(minutes)}.`,
+          `Updates check every ${formatInterval(minutes)}.`,
         );
         return true;
       }
@@ -268,8 +292,8 @@ export async function handleAddonInteraction(
   } catch (error) {
     await replyEphemeralError(
       interaction,
-      "Add-on Action Failed",
-      errorMessage(error),
+      "Add-on action failed",
+      `${errorMessage(error)}\nNothing else on this page changed.`,
     );
     return true;
   }

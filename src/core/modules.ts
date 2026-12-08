@@ -1,10 +1,11 @@
 import { resolve, sep } from "node:path";
-import type { ModerationCaseKind } from "@lumi/db";
-import type { AddonRuntime } from "@lumi/downloader";
-import type { Logger } from "@lumi/foundation";
+import type { ModerationCaseKind } from "@lumi/db/moderation";
+import { type AddonRuntime, validateAddon } from "@lumi/downloader";
 import {
   type CommandDefinition,
   type ComponentHandlerDefinition,
+  createLocalLocks,
+  createModuleLocks,
   createScopedDataStore,
   type Disposer,
   type ModlogCaseRecord,
@@ -14,9 +15,9 @@ import {
   type ModuleModlogService,
   type ModulePaths,
   type ModuleServices,
-  type ModuleAdminDefinition,
 } from "@lumi/module-kit";
 import type { LoadedModule, ModuleLoader } from "@lumi/module-runtime";
+import type { Logger } from "@lumi/observability";
 import type { InvalidationBus } from "@lumi/redis";
 import { Prisma } from "@prisma/client";
 import type {
@@ -171,7 +172,7 @@ export class ComponentRegistry {
 
 export function commandPayloadForGuild(
   registry: CommandRegistry,
-  loader: Pick<ModuleLoader, "isActive">,
+  loader: Pick<ModuleLoader, "isEnabled">,
   guildId: string,
 ): RESTPostAPIApplicationCommandsJSONBody[] {
   return registry
@@ -179,7 +180,7 @@ export function commandPayloadForGuild(
     .filter(
       (command) =>
         !command.prefixOnly &&
-        (command.module === null || loader.isActive(guildId, command.module)),
+        (command.module === null || loader.isEnabled(guildId, command.module)),
     )
     .map((command) => command.data.toJSON());
 }
@@ -243,25 +244,19 @@ function createModuleLogger(baseLogger: Logger, moduleName: string): Logger {
   };
 }
 
+const ModlogChannelSection = "security";
+
 async function resolveGuildModlogChannelId(
   services: BotServices,
   guildId: string,
 ): Promise<string | null> {
-  if (!services.configService?.getAll) return null;
-  try {
-    const settings = await services.configService.getAll(guildId);
-    const direct =
-      settings.modLogChannelId ??
-      settings.modlogChannelId ??
-      (settings.security &&
-      typeof settings.security === "object" &&
-      "logChannelId" in settings.security
-        ? (settings.security as { logChannelId?: unknown }).logChannelId
-        : undefined);
-    return typeof direct === "string" && direct.length > 0 ? direct : null;
-  } catch {
+  const settings = await services.configService.getAll(guildId);
+  const section = settings[ModlogChannelSection];
+  if (!section || typeof section !== "object" || Array.isArray(section)) {
     return null;
   }
+  const value = (section as { logChannelId?: unknown }).logChannelId;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function createModuleModlog(
@@ -295,8 +290,8 @@ function createModuleModlog(
         createdAt: Date;
       } | null = null;
 
-      if (isBuiltinKind && services.helpers?.moderation) {
-        created = await services.helpers.moderation.create({
+      if (isBuiltinKind && services.db?.moderation) {
+        created = await services.db.moderation.create({
           guildId: input.guildId,
           kind: normalizedAction as ModerationCaseKind,
           targetId: input.targetId,
@@ -338,8 +333,8 @@ function createModuleModlog(
             }
           }
         }
-      } else if (services.helpers?.moderation) {
-        created = await services.helpers.moderation.create({
+      } else if (services.db?.moderation) {
+        created = await services.db.moderation.create({
           guildId: input.guildId,
           kind: normalizedAction as ModerationCaseKind,
           targetId: input.targetId,
@@ -352,10 +347,15 @@ function createModuleModlog(
 
       if (!created) return null;
 
-      const channelId = await resolveGuildModlogChannelId(
-        services,
-        input.guildId,
-      );
+      let channelId: string | null = null;
+      try {
+        channelId = await resolveGuildModlogChannelId(services, input.guildId);
+      } catch (error) {
+        services.observability?.logger?.warn?.(
+          "Could not read the modlog channel for this guild",
+          { guildId: input.guildId, error },
+        );
+      }
       if (
         channelId &&
         services.client?.channels?.fetch &&
@@ -373,7 +373,7 @@ function createModuleModlog(
             `**Moderator:** <@${created.moderatorId}> (\`${created.moderatorId}\`)`,
             ...(created.reason ? [`**Reason:** ${created.reason}`] : []),
           ];
-          const card = services.ui.makeCard(typeDef?.color, title, lines);
+          const card = services.ui.makeCard("info", title, lines);
           await channel
             .send(services.ui.cardCreateOptions(card))
             .catch(() => undefined);
@@ -394,9 +394,36 @@ function createModuleModlog(
   };
 }
 
+function isZodSchema(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { safeParse?: unknown }).safeParse === "function" &&
+    typeof (value as { parse?: unknown }).parse === "function"
+  );
+}
+
+/**
+ * A module that publishes config fields must declare the Zod schema that
+ * writes are validated against. Without it the settings RPC would have to
+ * guess a shape, and two writers could persist different config builds.
+ */
+export function assertModuleConfigSchema(
+  module: Pick<LoadedModule, "manifest" | "definition">,
+): void {
+  const fields = module.manifest.configFields ?? [];
+  if (fields.length === 0) return;
+  if (!isZodSchema(module.definition.config)) {
+    throw new Error(
+      `Module "${module.manifest.name}" declares ${fields.length} config field(s) in its manifest but its definition has no Zod config schema.`,
+    );
+  }
+}
+
 export function servicesForModule(
   services: BotServices,
   moduleName?: string | null,
+  origin: "bundled" | "addon" = "bundled",
 ): ModuleServices {
   const logger =
     moduleName && services.observability?.logger
@@ -432,10 +459,12 @@ export function servicesForModule(
     scheduler: services.scheduler,
     observability,
     modules: services.modules,
-    helpers: services.helpers,
+    db: services.db,
+    locks: services.db?.cache
+      ? createModuleLocks(services.db.cache)
+      : createLocalLocks(),
     discord: services.discord,
     cache,
-    invalidation: services.invalidation,
     paths,
     capabilities,
     modlog,
@@ -450,9 +479,15 @@ export function servicesForModule(
     };
   }
 
-  if (moduleName && services.helpers?.moduleData) {
+  if (origin === "addon") {
+    if (services.db) {
+      view.db = { cache: services.db.cache } as ModuleServices["db"];
+    }
+  }
+
+  if (moduleName && services.db?.moduleData) {
     view.data = createScopedDataStore(
-      services.helpers.moduleData,
+      services.db.moduleData,
       moduleName,
       view,
     );
@@ -461,13 +496,22 @@ export function servicesForModule(
   return view;
 }
 
+function describeOwner(module: string | null): string {
+  return module === null ? "the bot core" : `module "${module}"`;
+}
+
 export class CommandRegistry {
   private readonly commands = new Map<string, RegisteredCommand>();
   private readonly aliases = new Map<string, RegisteredCommand>();
 
-  add(command: RegisteredCommand): boolean {
+  add(command: RegisteredCommand): void {
     const name = command.data.name.toLowerCase();
-    if (this.commands.has(name)) return false;
+    const existing = this.commands.get(name);
+    if (existing) {
+      throw new Error(
+        `Duplicate command /${name}: already registered by ${describeOwner(existing.module)} and cannot be registered by ${describeOwner(command.module)}.`,
+      );
+    }
 
     this.commands.set(name, command);
     for (const alias of command.aliases ?? []) {
@@ -475,7 +519,6 @@ export class CommandRegistry {
       if (this.commands.has(key) || this.aliases.has(key)) continue;
       this.aliases.set(key, command);
     }
-    return true;
   }
 
   removeModule(moduleName: string): void {
@@ -520,10 +563,6 @@ export interface ModuleHostOptions {
   rpcRegistry?: RpcRouteRegistry;
   services: BotServices;
   logger: ModuleHostLogger;
-  onAdminContribution?: (
-    moduleName: string,
-    admin: ModuleAdminDefinition,
-  ) => void;
   syncCommands: () => Promise<void>;
   invalidation?: Pick<InvalidationBus, "subscribe">;
   drainTimeoutMs?: number;
@@ -586,42 +625,52 @@ export class ModuleHost implements AddonRuntime {
       new CapabilityRegistry();
     this.rpcRegistry = options.rpcRegistry ?? options.services.rpcRegistry;
 
+    options.loader.setAddonValidator(validateAddon);
+
     const loaderWithResolver = options.loader as unknown as {
-      setServicesResolver?: (fn: (name: string) => ModuleServices) => void;
+      setServicesResolver?: (
+        fn: (name: string, origin: "bundled" | "addon") => ModuleServices,
+      ) => void;
     };
     if (typeof loaderWithResolver.setServicesResolver === "function") {
-      loaderWithResolver.setServicesResolver((name) => this.servicesFor(name));
+      loaderWithResolver.setServicesResolver((name, origin) =>
+        this.servicesFor(name, origin),
+      );
     }
 
-    this.unsubscribeInvalidation = options.invalidation?.subscribe(
-      "modules",
-      (keys) => {
-        for (const key of keys) {
-          const [guildId, moduleName, flag] = key.split(":");
-          if (!guildId || !moduleName || (flag !== "0" && flag !== "1")) {
-            continue;
-          }
-          void this.options.loader
-            .setEnabled(moduleName, guildId, flag === "1")
-            .catch((error) => {
-              this.options.logger.error("Failed to apply module invalidation", {
-                guildId,
-                moduleName,
-                error,
-              });
+    this.unsubscribeInvalidation = options.invalidation?.subscribe((keys) => {
+      for (const key of keys) {
+        const [scope, guildId, moduleName, flag] = key.split(":");
+        if (scope !== "modules" || !guildId || !moduleName) continue;
+        if (flag !== "0" && flag !== "1") continue;
+        void this.options.loader
+          .setEnabled(moduleName, guildId, flag === "1")
+          .catch((error) => {
+            this.options.logger.error("Failed to apply module invalidation", {
+              guildId,
+              moduleName,
+              error,
             });
-        }
-      },
-    );
+          });
+      }
+    });
   }
 
-  private servicesFor(moduleName?: string | null): ModuleServices {
+  private servicesFor(
+    moduleName?: string | null,
+    origin: "bundled" | "addon" = "bundled",
+  ): ModuleServices {
     const baseServices: BotServices = {
       ...this.options.services,
       capabilities: this.capabilities,
       rpcRegistry: this.rpcRegistry,
     };
-    return servicesForModule(baseServices, moduleName);
+    return servicesForModule(baseServices, moduleName, origin);
+  }
+
+  private async syncCommandsIfReady(): Promise<void> {
+    if (!this.options.client.isReady()) return;
+    await this.options.syncCommands();
   }
 
   trackInFlight(moduleName: string, promise: Promise<unknown>): void {
@@ -683,20 +732,14 @@ export class ModuleHost implements AddonRuntime {
   }
 
   async load(discovered: LoadedModule[]): Promise<LoadedModule[]> {
-    const loaded = await this.options.loader.loadAll(
+    const { loaded } = await this.options.loader.loadAll(
       discovered,
       this.servicesFor(),
     );
     for (const module of loaded) {
       await this.attach(module);
-      if (this.options.onAdminContribution && module.definition.admin) {
-        this.options.onAdminContribution(
-          module.manifest.name,
-          module.definition.admin,
-        );
-      }
     }
-    await this.options.syncCommands();
+    await this.syncCommandsIfReady();
     return loaded;
   }
 
@@ -711,30 +754,11 @@ export class ModuleHost implements AddonRuntime {
       target,
       this.servicesFor(),
     );
-    if (!loaded) {
-      throw new Error(`Add-on "${name}" failed to load.`);
-    }
-    const disabledRows =
-      await this.options.services.prisma?.guildModule.findMany({
-        where: { module: loaded.manifest.name, enabled: false },
-        select: { guildId: true },
-      });
-    if (disabledRows) {
-      await Promise.all(
-        disabledRows.map((row) =>
-          this.options.loader.setEnabled(
-            loaded.manifest.name,
-            row.guildId,
-            false,
-          ),
-        ),
-      );
-    }
     await this.attach(loaded);
     if (this.options.client.isReady?.()) {
       await this.invokeOnReady(loaded);
     }
-    await this.options.syncCommands();
+    await this.syncCommandsIfReady();
   }
 
   has(name: string): boolean {
@@ -810,7 +834,7 @@ export class ModuleHost implements AddonRuntime {
         await this.drainInFlight(module.manifest.name);
       }
     }
-    await this.options.syncCommands();
+    await this.syncCommandsIfReady();
   }
 
   async unloadAll(): Promise<void> {
@@ -851,31 +875,16 @@ export class ModuleHost implements AddonRuntime {
     await this.options.loader.reload(target.manifest.name);
     const loaded = this.options.loader.getModule(target.manifest.name);
     if (loaded) {
-      const disabledRows =
-        await this.options.services.prisma?.guildModule.findMany({
-          where: { module: loaded.manifest.name, enabled: false },
-          select: { guildId: true },
-        });
-      if (disabledRows) {
-        await Promise.all(
-          disabledRows.map((row) =>
-            this.options.loader.setEnabled(
-              loaded.manifest.name,
-              row.guildId,
-              false,
-            ),
-          ),
-        );
-      }
       await this.attach(loaded);
       if (this.options.client.isReady?.()) {
         await this.invokeOnReady(loaded);
       }
     }
-    await this.options.syncCommands();
+    await this.syncCommandsIfReady();
   }
 
   private async attach(module: LoadedModule): Promise<void> {
+    assertModuleConfigSchema(module);
     await this.detach(module.manifest.name);
 
     const moduleName = module.manifest.name;
@@ -888,7 +897,7 @@ export class ModuleHost implements AddonRuntime {
         const guildId = guildIdFrom(args);
         if (
           guildId &&
-          !this.options.loader.isActive(guildId, module.manifest.name)
+          !this.options.loader.isEnabled(guildId, module.manifest.name)
         ) {
           return;
         }
@@ -906,6 +915,12 @@ export class ModuleHost implements AddonRuntime {
     }
 
     const scheduler = this.options.services.scheduler;
+    /**
+     * Task contract: the scheduler runs every due job on every replica and the
+     * job name plus lock are cluster-scoped, so a handler must iterate only the
+     * guilds this process can see (`client.guilds.cache`, its own shard set)
+     * and never assume it is the only replica running the task.
+     */
     for (const task of module.definition.tasks ?? []) {
       const jobName = `${moduleName}:${task.name}`;
       scheduler.register({
@@ -939,11 +954,7 @@ export class ModuleHost implements AddonRuntime {
     this.disposers.set(moduleName, disposers);
 
     for (const command of module.definition.commands ?? []) {
-      if (!this.options.registry.add({ ...command, module: moduleName })) {
-        this.options.logger.warn(
-          `Command /${command.data.name} from ${moduleName} collides with an existing command.`,
-        );
-      }
+      this.options.registry.add({ ...command, module: moduleName });
     }
   }
 

@@ -1,5 +1,5 @@
-import type { Logger } from "@lumi/foundation";
 import type { ModuleLoader } from "@lumi/module-runtime";
+import type { Logger } from "@lumi/observability";
 import type { PermitRepository } from "@lumi/permits";
 import type { PrismaClient } from "@prisma/client";
 import type { Guild } from "discord.js";
@@ -12,9 +12,9 @@ export interface GuildSyncOptions {
 }
 
 export interface GuildSync {
+  seedModuleEnablement(moduleNames: readonly string[]): Promise<void>;
   syncRecord(guild: Guild): Promise<void>;
   syncModules(guildId: string): Promise<void>;
-  syncAllModules(guildIds: string[]): Promise<void>;
   markLeft(guildId: string): Promise<void>;
 }
 
@@ -54,60 +54,76 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
     }
   }
 
-  async function syncModules(guildId: string): Promise<void> {
-    const rows = await prisma.guildModule.findMany({ where: { guildId } });
-
-    const state = new Map(
-      rows.map((row) => [row.module, row.enabled] as const),
-    );
-    await Promise.all(
-      moduleLoader.listAll().map((module) => {
-        const moduleEnabled = state.get(module.manifest.name) ?? true;
-        return moduleLoader.setEnabled(
-          module.manifest.name,
-          guildId,
-          moduleEnabled,
-        );
+  async function seedModuleEnablement(
+    moduleNames: readonly string[],
+  ): Promise<void> {
+    const [guilds, guildsWithRows, disabledRows] = await Promise.all([
+      prisma.guild.findMany({
+        where: { leftAt: null },
+        select: { id: true },
       }),
+      prisma.guildModule.findMany({
+        select: { guildId: true },
+        distinct: ["guildId"],
+      }),
+      prisma.guildModule.findMany({
+        where: { enabled: false },
+        select: { guildId: true, module: true },
+      }),
+    ]);
+
+    const seeded = new Set(guildsWithRows.map((row) => row.guildId));
+    const missing = guilds
+      .map((guild) => guild.id)
+      .filter((guildId) => !seeded.has(guildId));
+    if (missing.length > 0 && moduleNames.length > 0) {
+      await prisma.guildModule.createMany({
+        data: missing.flatMap((guildId) =>
+          moduleNames.map((module) => ({ guildId, module, enabled: true })),
+        ),
+        skipDuplicates: true,
+      });
+    }
+
+    moduleLoader.seedEnablement({
+      moduleNames,
+      guildIds: guilds.map((guild) => guild.id),
+      disabled: disabledRows.map((row) => ({
+        guildId: row.guildId,
+        module: row.module,
+      })),
+    });
+  }
+
+  async function syncModules(guildId: string): Promise<void> {
+    const moduleNames = moduleLoader
+      .listAll()
+      .map((module) => module.manifest.name);
+    if (moduleNames.length > 0) {
+      await prisma.guildModule.createMany({
+        data: moduleNames.map((module) => ({
+          guildId,
+          module,
+          enabled: true,
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    const rows = await prisma.guildModule.findMany({
+      where: { guildId },
+      select: { module: true, enabled: true },
+    });
+    moduleLoader.applyGuildEnablement(
+      guildId,
+      rows.filter((row) => !row.enabled).map((row) => row.module),
     );
   }
 
-  /** Batches startup module-state warming into one query across all guilds. */
-  async function syncAllModules(guildIds: string[]): Promise<void> {
-    if (guildIds.length === 0) return;
-
-    const disabledRows = await prisma.guildModule.findMany({
-      where: { guildId: { in: guildIds }, enabled: false },
-      select: { guildId: true, module: true },
-    });
-
-    const disabledByGuild = new Map<string, Set<string>>();
-    for (const row of disabledRows) {
-      let set = disabledByGuild.get(row.guildId);
-      if (!set) {
-        set = new Set();
-        disabledByGuild.set(row.guildId, set);
-      }
-      set.add(row.module);
-    }
-
-    const modules = moduleLoader.listAll();
-    const updates: Array<Promise<void>> = [];
-    for (const guildId of guildIds) {
-      const disabled = disabledByGuild.get(guildId);
-      for (const module of modules) {
-        const moduleName = module.manifest.name;
-        updates.push(
-          moduleLoader.setEnabled(
-            moduleName,
-            guildId,
-            !disabled?.has(moduleName),
-          ),
-        );
-      }
-    }
-    await Promise.all(updates);
-  }
-
-  return { syncRecord, syncModules, syncAllModules, markLeft };
+  return {
+    seedModuleEnablement,
+    syncRecord,
+    syncModules,
+    markLeft,
+  };
 }

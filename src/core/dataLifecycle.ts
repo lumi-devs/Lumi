@@ -1,5 +1,5 @@
-import { errorMessage } from "@lumi/foundation";
 import type { UserDataDeletionResult } from "@lumi/module-kit";
+import { errorMessage } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import type { BotServices } from "./contracts.js";
 import { servicesForModule } from "./modules.js";

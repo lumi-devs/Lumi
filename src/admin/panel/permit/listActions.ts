@@ -1,4 +1,4 @@
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
 import { parsePermitId, replyEphemeralError } from "../common.js";
 import { showEditModal } from "./editDialog.js";
@@ -17,7 +17,6 @@ export async function handleListAction(
   const interaction = host.interaction;
 
   if (customId === "permit_back_main") {
-    host.clearFlow();
     await interaction.update(await host.mainCard(0));
     return true;
   }
@@ -56,7 +55,6 @@ export async function handleListAction(
   if (customId.startsWith("permit_view:")) {
     const permitId = parsePermitId(customId.split(":")[1]);
     if (permitId === null) return true;
-    host.clearFlow();
     await interaction.update(await host.detailCard(permitId));
     return true;
   }
@@ -94,7 +92,6 @@ export async function handleListSelect(
   if (!interaction.isStringSelectMenu()) return true;
   const permitId = parsePermitId(interaction.values[0]);
   if (permitId === null) return true;
-  host.clearFlow();
   await interaction.update(await host.detailCard(permitId));
   return true;
 }
@@ -110,26 +107,29 @@ async function handleConfirmDelete(
     await interaction.update(missingPermitCard());
     return;
   }
-  if (!host.canManageExtraOwnerPermit(permit)) {
-    await interaction.update(host.extraOwnerError());
+  if (!host.canManagePrivilegedPermit(permit)) {
+    await interaction.update(host.privilegedPermitError());
     return;
   }
 
   if (permit.builtin) {
     await interaction.update(
-      makeErrorCard("Built-in Permit", "Built-in permits cannot be deleted."),
+      makeErrorCard(
+        "Built-in permit",
+        "Built-in permits cannot be deleted. Remove its assignments instead.",
+      ),
     );
     return;
   }
 
   try {
-    await host.permitRepo.deletePermit(permitId);
+    await host.permitRepo.deletePermit(host.guildId, permitId);
     await interaction.update(await host.mainCard(0));
     await interaction.followUp(
       ephemeralCard(
         makeSuccessCard(
-          "Permit Deleted",
-          `Removed **#${permit.number} ${permit.name}** and its assignments.`,
+          "Permit deleted",
+          `**#${permit.number} ${permit.name}** and its ${permit.assignments.length === 1 ? "1 assignment" : `${permit.assignments.length} assignments`} were removed.`,
         ),
       ),
     );

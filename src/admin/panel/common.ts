@@ -1,22 +1,17 @@
 import {
-  type CardOptions,
   type CardReply,
-  createActionButton,
   ephemeralCard,
   makeErrorCard,
-  row,
   type Tab,
   tabRow,
 } from "@lumi/ui";
-import {
-  type ActionRowBuilder,
-  type AnySelectMenuInteraction,
-  type ButtonBuilder,
-  type ButtonInteraction,
-  ButtonStyle,
-  type ChatInputCommandInteraction,
-  type MessageActionRowComponentBuilder,
-  type ModalSubmitInteraction,
+import type {
+  ActionRowBuilder,
+  AnySelectMenuInteraction,
+  ButtonInteraction,
+  ChatInputCommandInteraction,
+  MessageActionRowComponentBuilder,
+  ModalSubmitInteraction,
 } from "discord.js";
 
 export type HubView = "home" | "modules" | "settings" | "permits" | "addons";
@@ -34,7 +29,9 @@ export type HubInteraction =
   | ModalSubmitInteraction;
 
 export type PanelInteraction =
-  ButtonInteraction | AnySelectMenuInteraction | ModalSubmitInteraction;
+  | ButtonInteraction
+  | AnySelectMenuInteraction
+  | ModalSubmitInteraction;
 
 export type MessageModalSubmit = ModalSubmitInteraction & {
   update(reply: CardReply): Promise<unknown>;
@@ -58,6 +55,10 @@ const HubTabs: Tab[] = [
 
 export function cut(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+export function guildIcon(interaction: HubInteraction): string | undefined {
+  return interaction.guild?.iconURL({ size: 128 }) ?? undefined;
 }
 
 export function navigationRow(
@@ -91,53 +92,4 @@ export async function replyEphemeralError(
   } else {
     await interaction.reply(card).catch(() => undefined);
   }
-}
-
-export function backButton(
-  customId: string,
-  label = "Back",
-  emoji: string | null = "⬅️",
-): ButtonBuilder {
-  return createActionButton({
-    customId,
-    label,
-    ...(emoji === null ? {} : { emoji }),
-    style: ButtonStyle.Secondary,
-  });
-}
-
-export function panelOptions(
-  interaction: HubInteraction,
-  active: HubView,
-  breadcrumbs: string[],
-  extraRows: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [],
-  footer?: string,
-  showTabs = true,
-): CardOptions {
-  return {
-    breadcrumbs,
-    thumbnailUrl: interaction.guild?.iconURL({ size: 128 }) ?? undefined,
-    footer,
-    actionRows: [...(showTabs ? [navigationRow(active)] : []), ...extraRows],
-    separatorAboveActionRows: true,
-  };
-}
-
-export function pageRow(prefix: string, page: number, totalPages: number) {
-  return row(
-    createActionButton({
-      customId: `${prefix}:${page - 1}`,
-      label: "Previous",
-      emoji: "◀️",
-      style: ButtonStyle.Secondary,
-      disabled: page <= 0,
-    }),
-    createActionButton({
-      customId: `${prefix}:${page + 1}`,
-      label: "Next",
-      emoji: "▶️",
-      style: ButtonStyle.Secondary,
-      disabled: page >= totalPages - 1,
-    }),
-  );
 }

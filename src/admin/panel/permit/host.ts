@@ -1,34 +1,56 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
-import { isBotOwner, type Permit, type PermitRepository } from "@lumi/permits";
+import {
+  isBotOwner,
+  type PermitAccessConfig,
+  type PermitRepository,
+  type PermitTargetType,
+  type Polarity,
+  type PrivilegedPermitShape,
+  requiresBotOwner,
+} from "@lumi/permits";
 import type { CardReply } from "@lumi/ui";
 import type {
   AnySelectMenuInteraction,
   ButtonInteraction,
   ModalSubmitInteraction,
 } from "discord.js";
-import type {
-  AssignFlow,
-  CreateFlow,
-  ExplainFlow,
-  PermitFlow,
-} from "../../permits/flows.js";
 import type { MessageModalSubmit } from "../common.js";
 
+export interface CreateFlow {
+  readonly kind: "create";
+  namespace: string;
+  nodes: string[];
+  polarity: Polarity;
+  name: string | undefined;
+}
+
+export interface AssignFlow {
+  readonly kind: "assign";
+  permitId: number;
+  targetType: PermitTargetType;
+  targetId: string | undefined;
+}
+
 export type PermitInteraction =
-  ButtonInteraction | AnySelectMenuInteraction | MessageModalSubmit;
+  | ButtonInteraction
+  | AnySelectMenuInteraction
+  | MessageModalSubmit;
 
 export type AnyPermitInteraction =
-  ButtonInteraction | AnySelectMenuInteraction | ModalSubmitInteraction;
+  | ButtonInteraction
+  | AnySelectMenuInteraction
+  | ModalSubmitInteraction;
 
 export interface PermitCardContext {
   readonly permitRepo: PermitRepository;
   readonly guildId: string;
   readonly moduleLoader: ModuleLoader;
+  readonly config: PermitAccessConfig;
   interaction: PermitInteraction;
   nodeCatalog(): Promise<string[]>;
   creatableNodeCatalog(): Promise<string[]>;
-  canManageExtraOwnerPermit(permit: Pick<Permit, "nodes">): boolean;
-  extraOwnerError(): CardReply;
+  canManagePrivilegedPermit(permit: PrivilegedPermitShape): boolean;
+  privilegedPermitError(): CardReply;
   missingPermitCard(): CardReply;
 }
 
@@ -39,22 +61,16 @@ export interface PermitHost extends PermitCardContext {
   unassignCard(permitId: number): Promise<CardReply>;
   deleteCard(permitId: number): Promise<CardReply>;
   createCard(flow: CreateFlow): Promise<CardReply>;
-  explainCard(flow: ExplainFlow): CardReply;
+  explainCard(): CardReply;
   assignCard(flow: AssignFlow): Promise<CardReply>;
   assignExpiryCard(flow: AssignFlow): Promise<CardReply>;
-  flowKey(): string;
-  getFlow(key?: string): PermitFlow | undefined;
-  setFlow(flow: PermitFlow, key?: string): void;
-  clearFlow(): void;
 }
 
-export function isExtraOwnerPermit(permit: Pick<Permit, "nodes">): boolean {
-  return permit.nodes.includes("*");
-}
-
-export function canManageExtraOwnerPermit(
+export function canManagePrivilegedPermit(
   context: Pick<PermitCardContext, "interaction">,
-  permit: Pick<Permit, "nodes">,
+  permit: PrivilegedPermitShape,
 ): boolean {
-  return !isExtraOwnerPermit(permit) || isBotOwner(context.interaction.user.id);
+  return (
+    !requiresBotOwner(permit) || isBotOwner(context.interaction.user.id)
+  );
 }
