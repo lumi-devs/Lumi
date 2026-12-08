@@ -20,7 +20,7 @@ function fakeServices(): ModuleServices {
     client: {} as never,
     data: {} as never,
     logger: {} as never,
-    helpers: {} as never,
+    db: {} as never,
   } as unknown as ModuleServices;
 }
 
@@ -71,7 +71,6 @@ function makeLoaded(
     definition,
     path: opts.path ?? `/tmp/${name}`,
     origin: "bundled",
-    guildsDisabled: new Set(),
   };
 }
 
@@ -110,9 +109,9 @@ async function writeModuleDir(
 }
 
 describe("ModuleLoader lifecycle", () => {
-  it("loads missing dependencies with warning and skips unsatisfied semver", async () => {
-    const loader = new ModuleLoader();
-    const loaded = await loader.loadAll(
+  it("throws when a dependency is missing or unsatisfied", async () => {
+    const loader = new ModuleLoader({ botVersion: "2.0.0" });
+    const loading = loader.loadAll(
       [
         makeLoaded("base", { version: "1.0.0" }),
         makeLoaded("missing-dep", { dependencies: { ghost: "^1.0.0" } }),
@@ -121,11 +120,26 @@ describe("ModuleLoader lifecycle", () => {
       fakeServices(),
     );
 
-    expect(loaded.map((m) => m.manifest.name)).toEqual(["base", "missing-dep"]);
+    await expect(loading).rejects.toThrow(/missing-dep/);
+    await expect(loading).rejects.toThrow(/bad-semver/);
+    expect(loader.listAll().map((m) => m.manifest.name)).toEqual(["base"]);
+  });
+
+  it("throws on a dependency cycle", async () => {
+    const loader = new ModuleLoader({ botVersion: "2.0.0" });
+    await expect(
+      loader.loadAll(
+        [
+          makeLoaded("cycle-a", { dependencies: { "cycle-b": "^1.0.0" } }),
+          makeLoaded("cycle-b", { dependencies: { "cycle-a": "^1.0.0" } }),
+        ],
+        fakeServices(),
+      ),
+    ).rejects.toThrow(/cycle/);
   });
 
   it("unloads transitive dependents in reverse topological order", async () => {
-    const loader = new ModuleLoader();
+    const loader = new ModuleLoader({ botVersion: "2.0.0" });
     const order: string[] = [];
     await loader.loadAll(
       [
@@ -159,11 +173,12 @@ describe("ModuleLoader lifecycle", () => {
     ]);
   });
 
-  it("discoverModule and loadOne preserve existing dependents", async () => {
+  it("discovery and loadOne preserve existing dependents", async () => {
     const root = await mkdtemp(join(tmpdir(), "lumi-loader-"));
     roots.push(root);
-    const loader = new ModuleLoader();
+    const loader = new ModuleLoader({ botVersion: "2.0.0" });
     const unloaded: string[] = [];
+    loader.addRoot(root, "bundled");
 
     await loader.loadAll(
       [
@@ -182,13 +197,14 @@ describe("ModuleLoader lifecycle", () => {
       fakeServices(),
     );
 
-    const addonDir = await writeModuleDir(root, "extra", {
+    await writeModuleDir(root, "extra", {
       dependencies: { core: "^1.0.0" },
     });
-    const discovered = await loader.discoverModule(addonDir, "addon");
-    expect(discovered).not.toBeNull();
-    const mounted = await loader.loadOne(discovered!, fakeServices());
-    expect(mounted?.manifest.name).toBe("extra");
+    const discovered = await loader.discover();
+    const extra = discovered.find((module) => module.manifest.name === "extra");
+    expect(extra).toBeDefined();
+    const mounted = await loader.loadOne(extra!, fakeServices());
+    expect(mounted.manifest.name).toBe("extra");
 
     const removed = await loader.unload("core");
     const removedNames = removed.map((m) => m.manifest.name);
@@ -210,9 +226,11 @@ describe("ModuleLoader lifecycle", () => {
       version: "1.0.0",
       code: 'export let loads = 0; export default { name: "alpha", commands: [], listeners: [], onLoad: async () => { loads += 1; return [() => {}]; }, onUnload: async () => {} };\n',
     });
-    const loader = new ModuleLoader();
-    const discovered = await loader.discoverModule(dir, "addon");
-    await loader.loadOne(discovered!, fakeServices());
+    const loader = new ModuleLoader({ botVersion: "2.0.0" });
+    loader.addRoot(root, "bundled");
+    const discovered = await loader.discover();
+    const alpha = discovered.find((module) => module.manifest.name === "alpha");
+    await loader.loadOne(alpha!, fakeServices());
     const originalModule = loader.getModule("alpha");
     const originalDefinition = originalModule?.definition;
 
@@ -244,28 +262,36 @@ describe("ModuleLoader lifecycle", () => {
     expect(rolledBack?.definition).toBe(originalDefinition);
   });
 
-  it("gates modules by minBotVersion and maxBotVersion when botVersion is provided", async () => {
+  it("rejects modules outside the bot version bounds", async () => {
     const loader = new ModuleLoader({ botVersion: "2.1.0" });
-    const loaded = await loader.loadAll(
-      [
-        makeLoaded("ok-range", {
-          minBotVersion: "2.0.0",
-          maxBotVersion: "<3.0.0",
-        }),
-        makeLoaded("too-new", { minBotVersion: "2.2.0" }),
-        makeLoaded("too-old", { maxBotVersion: "2.0.9" }),
-      ],
-      fakeServices(),
-    );
+    await expect(
+      loader.loadAll(
+        [
+          makeLoaded("ok-range", {
+            minBotVersion: "2.0.0",
+            maxBotVersion: "<3.0.0",
+          }),
+          makeLoaded("too-new", { minBotVersion: "2.2.0" }),
+          makeLoaded("too-old", { maxBotVersion: "2.0.9" }),
+        ],
+        fakeServices(),
+      ),
+    ).rejects.toThrow(/too-new/);
+    expect(loader.listAll().map((m) => m.manifest.name)).toEqual(["ok-range"]);
 
-    expect(loaded.map((m) => m.manifest.name)).toEqual(["ok-range"]);
+    await expect(
+      unversionedLoader().loadAll(
+        [makeLoaded("too-new", { minBotVersion: "99.0.0" })],
+        fakeServices(),
+      ),
+    ).rejects.toThrow(/too-new/);
+  });
 
-    // Without botVersion configured, version bounds are not enforced
-    const unversionedLoader = new ModuleLoader();
-    const allLoaded = await unversionedLoader.loadAll(
-      [makeLoaded("too-new", { minBotVersion: "99.0.0" })],
-      fakeServices(),
-    );
-    expect(allLoaded.map((m) => m.manifest.name)).toEqual(["too-new"]);
+  it("refuses to construct without a bot version", () => {
+    expect(() => new ModuleLoader({} as never)).toThrow(/bot version/);
   });
 });
+
+function unversionedLoader(): ModuleLoader {
+  return new ModuleLoader({ botVersion: "2.0.0" });
+}

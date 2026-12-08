@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { DbContext } from "../context.js";
 
@@ -6,8 +7,58 @@ export interface StatsSeriesPoint {
   value: number;
 }
 
+export interface StatsMessageDelta {
+  guildId: string;
+  channelId: string;
+  userId: string;
+  bucketStart: Date;
+  count: number;
+}
+
+export interface StatsVoiceDelta {
+  guildId: string;
+  channelId: string;
+  userId: string;
+  bucketStart: Date;
+  seconds: number;
+}
+
+export interface StatsPeriodTotals {
+  messages: number[];
+  voice: number[];
+  contributors: number[];
+  joins: number[];
+  leaves: number[];
+  boosts: number[];
+  unboosts: number[];
+}
+
+export interface StatsSnapshotAverages {
+  members: number[];
+  online: number[];
+  voice: number[];
+  channels: number[];
+  boosts: number[];
+}
+
 interface RawSeriesRow {
   bucket: Date | string;
+  total: bigint | number | string;
+}
+
+interface RawWindowRow {
+  idx: number | bigint;
+  messages?: bigint | number | string | null;
+  voice?: bigint | number | string | null;
+  contributors?: bigint | number | string | null;
+  members?: bigint | number | string | null;
+  online?: bigint | number | string | null;
+  channels?: bigint | number | string | null;
+  boosts?: bigint | number | string | null;
+}
+
+interface RawEventWindowRow extends RawWindowRow {
+  type: string;
   total: bigint | number | string;
 }
 
@@ -29,6 +80,24 @@ function toNumber(value: unknown): number {
   if (typeof value === "number") return value;
   if (typeof value === "string") return Number(value);
   return 0;
+}
+
+function emptyWindows(count: number): number[] {
+  return new Array<number>(count).fill(0);
+}
+
+function indexOf(row: RawWindowRow): number {
+  const index = Number(row.idx);
+  return Number.isFinite(index) ? index : 0;
+}
+
+function windowValues(starts: readonly Date[]): Prisma.Sql {
+  return Prisma.sql`(VALUES ${Prisma.join(
+    starts.map(
+      (start, index) =>
+        Prisma.sql`(${index}, ${start.toISOString()}::timestamp)`,
+    ),
+  )})`;
 }
 
 function collectTotals<Row>(
@@ -129,44 +198,142 @@ export function createStatsHelpers(ctx: DbContext) {
         update: counts,
       });
     },
-    async upsertMessageBucket(
-      guildId: string,
-      channelId: string,
-      userId: string,
-      bucketStart: Date,
-    ) {
-      await prisma.statsMessageBucket.upsert({
-        where: {
-          guildId_channelId_userId_bucketStart: {
-            guildId,
-            channelId,
-            userId,
-            bucketStart,
-          },
-        },
-        update: { count: { increment: 1 } },
-        create: { guildId, channelId, userId, bucketStart, count: 1 },
-      });
+    async addMessageCounts(rows: readonly StatsMessageDelta[]) {
+      if (rows.length === 0) return;
+      const values = Prisma.join(
+        rows.map(
+          (row) => Prisma.sql`(
+            ${randomUUID()}, ${row.guildId}, ${row.channelId}, ${row.userId},
+            ${row.bucketStart.toISOString()}::timestamp, ${row.count}
+          )`,
+        ),
+      );
+      await prisma.$executeRaw(Prisma.sql`
+        INSERT INTO "stats_message_buckets" (
+          "id", "guild_id", "channel_id", "user_id", "bucket_start", "count"
+        )
+        VALUES ${values}
+        ON CONFLICT ("guild_id", "channel_id", "user_id", "bucket_start")
+        DO UPDATE SET "count" = "stats_message_buckets"."count" + EXCLUDED."count"
+      `);
     },
-    async upsertVoiceBucket(
+    async addVoiceSeconds(rows: readonly StatsVoiceDelta[]) {
+      if (rows.length === 0) return;
+      const values = Prisma.join(
+        rows.map(
+          (row) => Prisma.sql`(
+            ${randomUUID()}, ${row.guildId}, ${row.channelId}, ${row.userId},
+            ${row.bucketStart.toISOString()}::timestamp, ${row.seconds}
+          )`,
+        ),
+      );
+      await prisma.$executeRaw(Prisma.sql`
+        INSERT INTO "stats_voice_buckets" (
+          "id", "guild_id", "channel_id", "user_id", "bucket_start", "seconds"
+        )
+        VALUES ${values}
+        ON CONFLICT ("guild_id", "channel_id", "user_id", "bucket_start")
+        DO UPDATE SET "seconds" = "stats_voice_buckets"."seconds" + EXCLUDED."seconds"
+      `);
+    },
+    async periodTotals(
       guildId: string,
-      channelId: string,
-      userId: string,
-      bucketStart: Date,
-      seconds: number,
-    ) {
-      await prisma.statsVoiceBucket.upsert({
-        where: {
-          guildId_channelId_userId_bucketStart: {
-            guildId,
-            channelId,
-            userId,
-            bucketStart,
-          },
-        },
-        update: { seconds: { increment: seconds } },
-        create: { guildId, channelId, userId, bucketStart, seconds },
-      });
+      starts: readonly Date[],
+    ): Promise<StatsPeriodTotals> {
+      const totals: StatsPeriodTotals = {
+        messages: emptyWindows(starts.length),
+        voice: emptyWindows(starts.length),
+        contributors: emptyWindows(starts.length),
+        joins: emptyWindows(starts.length),
+        leaves: emptyWindows(starts.length),
+        boosts: emptyWindows(starts.length),
+        unboosts: emptyWindows(starts.length),
+      };
+      if (starts.length === 0) return totals;
+      const windows = windowValues(starts);
+
+      const [messageRows, voiceRows, eventRows] = await Promise.all([
+        prisma.$queryRaw<RawWindowRow[]>(Prisma.sql`
+          SELECT w.idx::int AS idx,
+                 COALESCE(SUM(mb."count"), 0)::bigint AS messages,
+                 COUNT(DISTINCT mb."user_id")::bigint AS contributors
+          FROM ${windows} AS w(idx, since)
+          LEFT JOIN "stats_message_buckets" mb
+            ON mb."guild_id" = ${guildId} AND mb."bucket_start" >= w.since
+          GROUP BY w.idx
+          ORDER BY w.idx
+        `),
+        prisma.$queryRaw<RawWindowRow[]>(Prisma.sql`
+          SELECT w.idx::int AS idx,
+                 COALESCE(SUM(vb."seconds"), 0)::bigint AS voice
+          FROM ${windows} AS w(idx, since)
+          LEFT JOIN "stats_voice_buckets" vb
+            ON vb."guild_id" = ${guildId} AND vb."bucket_start" >= w.since
+          GROUP BY w.idx
+          ORDER BY w.idx
+        `),
+        prisma.$queryRaw<RawEventWindowRow[]>(Prisma.sql`
+          SELECT w.idx::int AS idx, e."type" AS type, COUNT(*)::bigint AS total
+          FROM ${windows} AS w(idx, since)
+          JOIN "stats_events" e
+            ON e."guild_id" = ${guildId} AND e."created_at" >= w.since
+          WHERE e."type" IN ('join', 'leave', 'boost', 'unboost')
+          GROUP BY w.idx, e."type"
+        `),
+      ]);
+
+      for (const row of messageRows) {
+        const index = indexOf(row);
+        totals.messages[index] = toNumber(row.messages);
+        totals.contributors[index] = toNumber(row.contributors);
+      }
+      for (const row of voiceRows) {
+        totals.voice[indexOf(row)] = toNumber(row.voice);
+      }
+      for (const row of eventRows) {
+        const index = indexOf(row);
+        const value = toNumber(row.total);
+        if (row.type === "join") totals.joins[index] = value;
+        else if (row.type === "leave") totals.leaves[index] = value;
+        else if (row.type === "boost") totals.boosts[index] = value;
+        else if (row.type === "unboost") totals.unboosts[index] = value;
+      }
+      return totals;
+    },
+    async snapshotAverages(
+      guildId: string,
+      starts: readonly Date[],
+    ): Promise<StatsSnapshotAverages> {
+      const averages: StatsSnapshotAverages = {
+        members: emptyWindows(starts.length),
+        online: emptyWindows(starts.length),
+        voice: emptyWindows(starts.length),
+        channels: emptyWindows(starts.length),
+        boosts: emptyWindows(starts.length),
+      };
+      if (starts.length === 0) return averages;
+      const rows = await prisma.$queryRaw<RawWindowRow[]>(Prisma.sql`
+        SELECT w.idx::int AS idx,
+               AVG(s."member_count")::float8 AS members,
+               AVG(s."online_count")::float8 AS online,
+               AVG(s."voice_count")::float8 AS voice,
+               AVG(s."channel_count")::float8 AS channels,
+               AVG(s."boost_count")::float8 AS boosts
+        FROM ${windowValues(starts)} AS w(idx, since)
+        LEFT JOIN "stats_snapshots" s
+          ON s."guild_id" = ${guildId} AND s."captured_at" >= w.since
+        GROUP BY w.idx
+        ORDER BY w.idx
+      `);
+      for (const row of rows) {
+        const index = indexOf(row);
+        averages.members[index] = toNumber(row.members);
+        averages.online[index] = toNumber(row.online);
+        averages.voice[index] = toNumber(row.voice);
+        averages.channels[index] = toNumber(row.channels);
+        averages.boosts[index] = toNumber(row.boosts);
+      }
+      return averages;
     },
     createEvent: (
       guildId: string,
@@ -271,18 +438,6 @@ export function createStatsHelpers(ctx: DbContext) {
       prisma.statsSnapshot.findMany({
         where: { guildId, capturedAt: { gte: since } },
         orderBy: { capturedAt: "asc" },
-      }),
-    findSnapshotSummarySince: (guildId: string, since: Date) =>
-      prisma.statsSnapshot.findMany({
-        where: { guildId, capturedAt: { gte: since } },
-        select: {
-          capturedAt: true,
-          memberCount: true,
-          onlineCount: true,
-          voiceCount: true,
-          channelCount: true,
-          boostCount: true,
-        },
       }),
     findMessageBucketsForUser: (guildId: string, userId: string, since: Date) =>
       prisma.statsMessageBucket.findMany({

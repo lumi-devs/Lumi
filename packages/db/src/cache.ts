@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import type { Redis } from "ioredis";
 
 export interface CacheFacade {

@@ -61,6 +61,37 @@ describe("validateManifest", () => {
     ).toThrow();
   });
 
+  it("rejects unknown keys instead of silently dropping them", () => {
+    expect(() => validateManifest({ ...base, requirement: ["lodash"] })).toThrow();
+    expect(() =>
+      validateManifest({
+        ...base,
+        configFields: [
+          { key: "x", label: "X", type: "string", defaultValue: 1 },
+        ],
+      }),
+    ).toThrow();
+    expect(() =>
+      validateManifest({
+        ...base,
+        capabilities: [
+          { name: "afk", version: "2.0.0", provides: [], owner: "x" },
+        ],
+      }),
+    ).toThrow();
+  });
+
+  it("rejects dependencies whose range cannot be parsed", () => {
+    for (const range of ["", " ", "banana", "^x"]) {
+      expect(() =>
+        validateManifest({ ...base, dependencies: { info: range } }),
+      ).toThrow();
+    }
+    expect(() =>
+      validateManifest({ ...base, minBotVersion: "banana" }),
+    ).toThrow();
+  });
+
   it("rejects unsafe config keys", () => {
     expect(() =>
       validateManifest({ ...base, configKey: "__proto__" }),

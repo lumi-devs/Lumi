@@ -1,9 +1,24 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import type { ModuleManifest } from "@lumi/module-runtime";
 import { validateManifest } from "@lumi/module-runtime";
 import { pathExists } from "./fs.js";
+
+/**
+ * Static guideline check for add-ons.
+ *
+ * Add-ons load in-process with the bot's own privileges. Nothing in this module
+ * isolates them, and no finding below prevents an add-on from calling `fetch`,
+ * reading `process.env` or importing `node:fs` at runtime. What it reports is
+ * what a reviewer should look at:
+ *
+ * - `blocked` findings stop an install or a load because the add-on cannot work
+ *   as packaged (unparsable manifest, missing entry, a tree the loader cannot
+ *   follow, a dependency spec the installer cannot install).
+ * - `advisory` findings are guidelines only. The installer shows their count and
+ *   the CLI prints them; nothing is rejected because of them.
+ */
 
 export const RequirementRe =
   /^(?:@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*(?:@[0-9A-Za-z.*+^~<>=|_ -]+)?$/;
@@ -15,7 +30,6 @@ const RuntimePackages = new Set([
   "zod",
   "@lumi/module-kit",
   "@lumi/ui",
-  "@lumi/foundation",
 ]);
 
 const ForbiddenPackages = new Set([
@@ -31,31 +45,84 @@ const ForbiddenPackages = new Set([
   "@lumi/core",
 ]);
 
-const DangerousBuiltins = new Set([
-  "bun",
-  "bun:ffi",
-  "bun:jsc",
-  "child_process",
-  "node:child_process",
-  "worker_threads",
-  "node:worker_threads",
-  "cluster",
-  "node:cluster",
-  "inspector",
-  "node:inspector",
-  "module",
-  "node:module",
-  "v8",
-  "node:v8",
-  "vm",
-  "node:vm",
+const AllowedBuiltins = new Set([
+  "crypto",
+  "path",
+  "util",
+  "buffer",
+  "events",
+  "stream",
+  "url",
+  "assert",
 ]);
+
+const BuiltinNames = new Set([
+  ...AllowedBuiltins,
+  ..."async_hooks bun child_process cluster console constants dgram diagnostics_channel dns domain ffi fs http http2 https inspector module net os perf_hooks process punycode querystring readline repl string_decoder sys timers tls trace_events tty v8 vm wasi worker_threads zlib".split(
+    " ",
+  ),
+]);
+
+const VendoredEntries = [
+  "node_modules",
+  ".npmrc",
+  "bunfig.toml",
+  "package.json",
+];
 
 const StaticCallArgument =
   /^\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\$]|\\.)*`)\s*[,)]/;
 const UnscannableDynamicImportRe = /(?:^|[^.\w])import\s*\(\s*/g;
 const UnscannableRequireRe = /(?:^|[^.\w])require\s*\(\s*/g;
 const MetaRequireRe = /import\s*\.\s*meta\s*\.\s*require\s*\(/;
+
+export type AddonFindingSeverity = "blocked" | "advisory";
+
+export interface AddonFinding {
+  readonly severity: AddonFindingSeverity;
+  readonly code: string;
+  readonly reason: string;
+}
+
+export interface AddonValidation {
+  readonly blocked: readonly AddonFinding[];
+  readonly advisory: readonly AddonFinding[];
+  readonly manifest: ModuleManifest | null;
+}
+
+export interface ValidateAddonOptions {
+  readonly expectedName?: string;
+  /**
+   * An installed add-on carries a generated `package.json` and `node_modules`
+   * from its declared requirements; only a pre-install tree must be free of them.
+   */
+  readonly installed?: boolean;
+}
+
+export function describeFindings(findings: readonly AddonFinding[]): string {
+  return findings.map((finding) => `• ${finding.reason}`).join("\n");
+}
+
+class Findings {
+  private readonly blockedFindings: AddonFinding[] = [];
+  private readonly advisoryFindings: AddonFinding[] = [];
+
+  block(code: string, reason: string): void {
+    this.blockedFindings.push({ severity: "blocked", code, reason });
+  }
+
+  advise(code: string, reason: string): void {
+    this.advisoryFindings.push({ severity: "advisory", code, reason });
+  }
+
+  result(manifest: ModuleManifest | null): AddonValidation {
+    return {
+      blocked: this.blockedFindings,
+      advisory: this.advisoryFindings,
+      manifest,
+    };
+  }
+}
 
 function isScriptFile(name: string): boolean {
   return /\.(?:[cm]?[jt]sx?)$/i.test(name);
@@ -72,7 +139,7 @@ function hasUnscannableCall(source: string, pattern: RegExp): boolean {
 async function walk(
   dir: string,
   root: string,
-  errors: string[],
+  findings: Findings,
 ): Promise<string[]> {
   const files: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -80,27 +147,33 @@ async function walk(
     const rel = relative(root, full);
     const info = await lstat(full).catch(() => null);
     if (!info) {
-      errors.push(`${rel}: could not be inspected.`);
+      findings.advise("path-unreadable", `${rel}: could not be inspected.`);
       continue;
     }
 
     if (info.isSymbolicLink()) {
-      errors.push(`${rel}: symbolic links are not allowed in add-ons.`);
+      findings.block(
+        "symlink",
+        `${rel}: symbolic links are not allowed in add-ons.`,
+      );
       continue;
     }
 
     if (info.isDirectory()) {
       if (entry.name === "node_modules" || entry.name === ".git") continue;
-      files.push(...(await walk(full, root, errors)));
+      files.push(...(await walk(full, root, findings)));
       continue;
     }
 
     if (!info.isFile()) {
-      errors.push(`${rel}: unsupported file type in add-ons.`);
+      findings.block(
+        "unsupported-file",
+        `${rel}: unsupported file type in add-ons.`,
+      );
       continue;
     }
     if (info.nlink > 1) {
-      errors.push(`${rel}: hard links are not allowed in add-ons.`);
+      findings.advise("hard-link", `${rel}: hard links are not expected.`);
     }
     if (isScriptFile(entry.name)) files.push(full);
   }
@@ -116,42 +189,58 @@ function packageName(spec: string): string {
     : (segments[0] ?? bare);
 }
 
+function builtinName(spec: string): string {
+  return spec.replace(/^(?:node|bun):/, "");
+}
+
 function checkImport(
   spec: string,
   file: string,
   root: string,
   requirements: string[],
-  errors: string[],
+  findings: Findings,
 ): void {
   const rel = relative(root, file);
 
   if (spec.startsWith(".")) {
     const target = resolve(dirname(file), spec);
     if (target !== root && !target.startsWith(root + sep)) {
-      errors.push(`${rel}: import "${spec}" escapes the addon directory.`);
+      findings.block(
+        "import-escape",
+        `${rel}: import "${spec}" escapes the addon directory.`,
+      );
     }
     return;
   }
 
-  if (
-    DangerousBuiltins.has(spec) ||
-    DangerousBuiltins.has(spec.replace(/^node:/, ""))
-  ) {
-    errors.push(
-      `${rel}: "${spec}" is dangerous and cannot be imported by add-ons.`,
-    );
+  if (spec.startsWith("node:") || spec.startsWith("bun:")) {
+    if (!AllowedBuiltins.has(builtinName(spec))) {
+      findings.advise(
+        "builtin",
+        `${rel}: "${spec}" is outside the add-on builtin guideline (${[...AllowedBuiltins].join(", ")}).`,
+      );
+    }
     return;
   }
 
-  if (spec.startsWith("node:") || spec.startsWith("bun:")) return;
+  if (BuiltinNames.has(spec)) {
+    if (!AllowedBuiltins.has(spec)) {
+      findings.advise(
+        "builtin",
+        `${rel}: "${spec}" is outside the add-on builtin guideline (${[...AllowedBuiltins].join(", ")}).`,
+      );
+    }
+    return;
+  }
 
   const pkg = packageName(spec);
   if (
     ForbiddenPackages.has(pkg) ||
     (pkg.startsWith("@lumi/") && !RuntimePackages.has(pkg))
   ) {
-    errors.push(
-      `${rel}: "${pkg}" is internal and cannot be imported by add-ons.`,
+    findings.advise(
+      "internal-package",
+      `${rel}: "${pkg}" is an internal host package and outside the add-on guideline.`,
     );
     return;
   }
@@ -159,7 +248,8 @@ function checkImport(
   if (requirements.some((requirement) => packageName(requirement) === pkg))
     return;
 
-  errors.push(
+  findings.advise(
+    "undeclared-package",
     `${rel}: "${pkg}" is not a host runtime package and is not listed in manifest requirements.`,
   );
 }
@@ -168,78 +258,91 @@ function checkUnscannableImports(
   source: string,
   file: string,
   root: string,
-  errors: string[],
+  findings: Findings,
 ): void {
   const rel = relative(root, file);
   if (MetaRequireRe.test(source)) {
-    errors.push(`${rel}: import.meta.require is not allowed in add-ons.`);
+    findings.advise(
+      "computed-import",
+      `${rel}: import.meta.require cannot be checked statically.`,
+    );
   }
   if (hasUnscannableCall(source, UnscannableDynamicImportRe)) {
-    errors.push(
-      `${rel}: dynamic import() with a computed specifier cannot be validated.`,
+    findings.advise(
+      "computed-import",
+      `${rel}: dynamic import() with a computed specifier cannot be checked statically.`,
     );
   }
   if (hasUnscannableCall(source, UnscannableRequireRe)) {
-    errors.push(
-      `${rel}: require() with a computed specifier cannot be validated.`,
+    findings.advise(
+      "computed-import",
+      `${rel}: require() with a computed specifier cannot be checked statically.`,
     );
   }
-}
-
-export interface ValidateAddonOptions {
-  readonly expectedName?: string;
 }
 
 export async function validateAddon(
   dir: string,
   options: ValidateAddonOptions = {},
-): Promise<string[]> {
-  const errors: string[] = [];
+): Promise<AddonValidation> {
+  const findings = new Findings();
   const root = resolve(dir);
   const rootInfo = await lstat(root).catch(() => null);
   if (!rootInfo?.isDirectory() || rootInfo.isSymbolicLink()) {
-    return ["add-on root must be a real directory, not a symbolic link."];
+    findings.block(
+      "root",
+      "add-on root must be a real directory, not a symbolic link.",
+    );
+    return findings.result(null);
   }
-  const manifestPath = join(root, "manifest.json");
 
   let manifest: ModuleManifest;
   try {
     manifest = validateManifest(
-      JSON.parse(await readFile(manifestPath, "utf-8")),
+      JSON.parse(await readFile(join(root, "manifest.json"), "utf-8")),
     );
   } catch (error) {
-    return [`manifest.json: ${errorMessage(error)}`];
+    findings.block("manifest", `manifest.json: ${errorMessage(error)}`);
+    return findings.result(null);
   }
 
   if (options.expectedName) {
     if (manifest.name !== options.expectedName) {
-      errors.push(
+      findings.block(
+        "manifest-name",
         `manifest name "${manifest.name}" must match the installed module name "${options.expectedName}".`,
       );
     }
   } else if (manifest.name !== basename(root)) {
-    errors.push(
-      `manifest name "${manifest.name}" must match the directory name.`,
+    findings.advise(
+      "manifest-name",
+      `manifest name "${manifest.name}" differs from the directory name.`,
     );
   }
 
   const entryFile = resolve(root, manifest.entry);
   const entryInfo = await lstat(entryFile).catch(() => null);
   if (!entryFile.startsWith(root + sep)) {
-    errors.push(`entry "${manifest.entry}" escapes the addon directory.`);
+    findings.block(
+      "entry",
+      `entry "${manifest.entry}" escapes the addon directory.`,
+    );
   } else if (!isScriptFile(entryFile)) {
-    errors.push(
+    findings.block(
+      "entry",
       `entry "${manifest.entry}" must be a JavaScript or TypeScript file.`,
     );
   } else if (!entryInfo?.isFile() || entryInfo.isSymbolicLink()) {
-    errors.push(
+    findings.block(
+      "entry",
       `entry "${manifest.entry}" does not exist or is not a regular file.`,
     );
   }
 
   for (const requirement of manifest.requirements) {
     if (!RequirementRe.test(requirement)) {
-      errors.push(
+      findings.block(
+        "requirement",
         `requirement "${requirement}" is not a registry package spec.`,
       );
       continue;
@@ -249,26 +352,25 @@ export async function validateAddon(
       ForbiddenPackages.has(pkg) ||
       (pkg.startsWith("@lumi/") && !RuntimePackages.has(pkg))
     ) {
-      errors.push(
-        `requirement "${requirement}" is an internal @lumi package and cannot be required by add-ons.`,
+      findings.advise(
+        "internal-requirement",
+        `requirement "${requirement}" is an internal @lumi package and outside the add-on guideline.`,
       );
     }
   }
 
-  for (const blocked of [
-    "node_modules",
-    ".npmrc",
-    "bunfig.toml",
-    "package.json",
-  ]) {
-    if (await pathExists(join(root, blocked))) {
-      errors.push(
-        `${blocked} may not be vendored; declare dependencies in manifest requirements.`,
-      );
+  if (!options.installed) {
+    for (const vendored of VendoredEntries) {
+      if (await pathExists(join(root, vendored))) {
+        findings.block(
+          "vendored",
+          `${vendored} may not be vendored; declare dependencies in manifest requirements.`,
+        );
+      }
     }
   }
 
-  const files = await walk(root, root, errors);
+  const files = await walk(root, root, findings);
   const transpiler = new Bun.Transpiler({ loader: "ts" });
   const sources = await Promise.all(
     files.map(async (file) => ({
@@ -277,11 +379,11 @@ export async function validateAddon(
     })),
   );
   for (const { file, source } of sources) {
-    checkUnscannableImports(source, file, root, errors);
+    checkUnscannableImports(source, file, root, findings);
     for (const imported of transpiler.scanImports(source)) {
-      checkImport(imported.path, file, root, manifest.requirements, errors);
+      checkImport(imported.path, file, root, manifest.requirements, findings);
     }
   }
 
-  return errors;
+  return findings.result(manifest);
 }

@@ -87,19 +87,32 @@ export function createRoleMenuHelpers(ctx: DbContext) {
       userId: string,
       roleId: string,
       expiresAt: Date,
+      groupId: string,
+      optionId: string | null,
     ) =>
       prisma.roleMenuTempRole.upsert({
         where: {
           guildId_userId_roleId: { guildId, userId, roleId },
         },
-        update: { expiresAt },
-        create: { guildId, userId, roleId, expiresAt },
+        update: { expiresAt, groupId, optionId },
+        create: { guildId, userId, roleId, expiresAt, groupId, optionId },
       }),
     listExpiredTempRoles: (now: Date) =>
       prisma.roleMenuTempRole.findMany({
         where: { expiresAt: { lte: now } },
         orderBy: { expiresAt: "asc" },
         take: 100,
+      }),
+    listGroupTempRoles: (groupId: string, take = 25) =>
+      prisma.roleMenuTempRole.findMany({
+        where: { groupId },
+        orderBy: { expiresAt: "asc" },
+        take,
+        select: {
+          userId: true,
+          roleId: true,
+          expiresAt: true,
+        },
       }),
     claimExpiredTempRole: (id: string, now: Date) =>
       prisma.roleMenuTempRole.deleteMany({

@@ -2,22 +2,25 @@
   "name": "@lumi/db",
   "version": "2.0.0",
   "private": true,
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "exports": {
-    ".": "./dist/index.js"
-  },
   "scripts": {
-    "build": "tsc",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev"
   },
+  "exports": {
+    ".": "./src/index.ts",
+    "./tickets": "./src/tickets/index.ts",
+    "./economy": "./src/economy/index.ts",
+    "./moderation": "./src/moderation/index.ts",
+    "./roles": "./src/roles/index.ts",
+    "./community": "./src/community/index.ts",
+    "./analytics": "./src/analytics/index.ts"
+  },
   "dependencies": {
-    "@lumi/foundation": "workspace:*",
-    "@prisma/client": "^7.10.1",
+    "@lumi/observability": "workspace:*",
     "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "pg": "^8.23.1",
     "prisma": "^7.10.1"
   },

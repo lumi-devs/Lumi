@@ -5,20 +5,15 @@ import {
   type Role,
 } from "discord.js";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 import {
   canManageMember,
   canManageRole,
   createScopedDataStore,
   createTypedStore,
-  defineListener,
-  hasPermitAccess,
-  invalidateTypedConfig,
   isDiscordErrorCode,
   isSnowflake,
   type ModuleServices,
   mapWithConcurrency,
-  readTypedConfig,
   requireGuild,
   requireGuildId,
   resolveBotMember,
@@ -28,31 +23,32 @@ import {
   safeFetchImage,
   type UnderlyingDataHelper,
 } from "../src/index.js";
+import { createMockModuleServices } from "../src/testing.js";
 
 function createMemoryHelper(): UnderlyingDataHelper {
   const store = new Map<string, unknown>();
-  const keyOf = (g: string, m: string, t: string, k: string) =>
-    `${g}\0${m}\0${t}\0${k}`;
+  const keyOf = (g: string | null, m: string, t: string, k: string) =>
+    `${g ?? ""}\0${m}\0${t}\0${k}`;
 
   return {
-    async get<T>(g: string, m: string, t: string, k: string) {
+    async get<T>(g: string | null, m: string, t: string, k: string) {
       return (store.get(keyOf(g, m, t, k)) as T | undefined) ?? null;
     },
-    async getMany<T>(g: string, m: string, t: string, keys: readonly string[]) {
+    async getMany<T>(g: string | null, m: string, t: string, keys: readonly string[]) {
       const result: Record<string, T | null> = {};
       for (const k of keys) {
         result[k] = (store.get(keyOf(g, m, t, k)) as T | undefined) ?? null;
       }
       return result;
     },
-    async set<T>(g: string, m: string, t: string, k: string, v: T) {
+    async set<T>(g: string | null, m: string, t: string, k: string, v: T) {
       store.set(keyOf(g, m, t, k), v);
     },
-    async delete(g: string, m: string, t: string, k: string) {
+    async delete(g: string | null, m: string, t: string, k: string) {
       return store.delete(keyOf(g, m, t, k)) ? 1 : 0;
     },
     async incr(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -66,7 +62,7 @@ function createMemoryHelper(): UnderlyingDataHelper {
       return next;
     },
     async incrBounded(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -85,14 +81,14 @@ function createMemoryHelper(): UnderlyingDataHelper {
       store.set(full, next);
       return { ok: true, value: next };
     },
-    async take<T>(g: string, m: string, t: string, k: string) {
+    async take<T>(g: string | null, m: string, t: string, k: string) {
       const full = keyOf(g, m, t, k);
       const val = (store.get(full) as T | undefined) ?? null;
       store.delete(full);
       return val;
     },
     async takeIf<T>(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -106,13 +102,18 @@ function createMemoryHelper(): UnderlyingDataHelper {
       return val;
     },
     async list<T>(query: {
-      guildId?: string;
+      guildId?: string | null;
       moduleName: string;
       targetId?: string;
       prefix?: string;
+      after?: { id: string };
       limit?: number;
     }) {
-      const results: Array<{ key: string; value: T }> = [];
+      const limit =
+        query.limit === undefined || !Number.isFinite(query.limit)
+          ? 1_000
+          : Math.max(1, Math.trunc(query.limit));
+      const results: Array<{ id: string; key: string; value: T }> = [];
       for (const [rawKey, value] of store) {
         const [g, m, t, k] = rawKey.split("\0") as [
           string,
@@ -120,16 +121,18 @@ function createMemoryHelper(): UnderlyingDataHelper {
           string,
           string,
         ];
-        if (query.guildId !== undefined && g !== query.guildId) continue;
+        if (query.guildId !== undefined && g !== (query.guildId ?? "")) continue;
         if (m !== query.moduleName) continue;
         if (query.targetId !== undefined && t !== query.targetId) continue;
         if (query.prefix !== undefined && !k.startsWith(query.prefix)) continue;
-        results.push({ key: k, value: value as T });
-        if (query.limit !== undefined && results.length >= query.limit) break;
+        if (query.after !== undefined && rawKey <= query.after.id) continue;
+        results.push({ id: rawKey, key: k, value: value as T });
       }
-      return results;
+      results.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const hasMore = results.length > limit;
+      return { rows: hasMore ? results.slice(0, limit) : results, hasMore };
     },
-    async deleteTarget(g: string, m: string, t: string) {
+    async deleteTarget(g: string | null, m: string, t: string) {
       let count = 0;
       for (const rawKey of [...store.keys()]) {
         const [rg, rm, rt] = rawKey.split("\0");
@@ -145,13 +148,15 @@ function createMemoryHelper(): UnderlyingDataHelper {
 
 describe("ScopedDataStore", () => {
   it("supports channel, role, custom scopes, incr, take, list, clear, and withLock", async () => {
-    const store = createScopedDataStore(createMemoryHelper(), "test-mod");
+    const store = createScopedDataStore(createMemoryHelper(), "test-mod", createMockModuleServices());
 
     const ch = store.channel("g1", "c1");
     await ch.set("topic", "general");
     expect(await ch.getOrDefault("missing", "fallback")).toBe("fallback");
     expect(await ch.incr("count", 3)).toBe(3);
-    expect(await ch.list("c")).toEqual([{ key: "count", value: 3 }]);
+    expect((await ch.list({ prefix: "c" })).rows).toEqual([
+      { id: "g1\0test-mod\0channel:c1\0count", key: "count", value: 3 },
+    ]);
     expect(await ch.take("topic")).toBe("general");
     expect(await ch.get("topic")).toBeNull();
     expect(await ch.clear()).toBe(1);
@@ -168,7 +173,7 @@ describe("ScopedDataStore", () => {
   });
 
   it("supports defineSchema and createTypedStore", async () => {
-    const store = createScopedDataStore(createMemoryHelper(), "cfg-mod");
+    const store = createScopedDataStore(createMemoryHelper(), "cfg-mod", createMockModuleServices());
     const defaults = { prefix: "!", maxItems: 5 };
     const typed = store.defineSchema(store.guild("g1"), defaults);
 
@@ -185,7 +190,7 @@ describe("ScopedDataStore", () => {
 
   it("isolates user('global') from global(), prevents custom/lock colon collisions, and serializes incr with ttlMs", async () => {
     const helper = createMemoryHelper();
-    const store = createScopedDataStore(helper, "iso-mod");
+    const store = createScopedDataStore(helper, "iso-mod", createMockModuleServices());
 
     await store.user("global").set("k", "user-val");
     await store.global().set("k", "global-val");
@@ -205,7 +210,7 @@ describe("ScopedDataStore", () => {
         return helper.get<T>(g, m, t, k);
       },
     };
-    const concurrentStore = createScopedDataStore(slowHelper, "ttl-incr");
+    const concurrentStore = createScopedDataStore(slowHelper, "ttl-incr", createMockModuleServices());
     const g = concurrentStore.guild("g1");
     const results = await Promise.all([
       g.incr("hits", 1, { ttlMs: 5_000 }),
@@ -218,7 +223,7 @@ describe("ScopedDataStore", () => {
 
   it("supports getMany, takeIf, and incrBounded with lock-guarded fallbacks", async () => {
     const helper = createMemoryHelper();
-    const store = createScopedDataStore(helper, "ext-mod");
+    const store = createScopedDataStore(helper, "ext-mod", createMockModuleServices());
     const g = store.guild("g1");
 
     await g.set("a", 1);
@@ -266,89 +271,10 @@ describe("Module Kit Helpers", () => {
     const fakeGuild = { id: "123456789012345678" } as Guild;
     expect(requireGuild({ guild: fakeGuild })).toBe(fakeGuild);
     expect(() => requireGuild({ guild: null }, "No guild")).toThrow("No guild");
-    expect(requireGuildId({ guildId: "123456789012345678" })).toBe(
-      "123456789012345678",
-    );
-    expect(() => requireGuildId({ guildId: null })).toThrow();
-  });
-
-  it("reads typed config with cache support", async () => {
-    let reads = 0;
-    const cacheMap = new Map<string, unknown>();
-    const services = {
-      moduleName: "my-mod",
-      moduleConfig: {
-        read: async () => {
-          reads += 1;
-          return { enabled: true };
-        },
-        save: async () => {},
-      },
-      cache: {
-        getOrLoad: async (
-          key: string,
-          _ttl: number,
-          loader: () => Promise<unknown>,
-        ) => {
-          if (cacheMap.has(key)) return cacheMap.get(key);
-          const loaded = await loader();
-          cacheMap.set(key, loaded);
-          return loaded;
-        },
-      },
-    } as unknown as ModuleServices;
-
-    const schema = z.object({
-      enabled: z.boolean().default(false),
-      limit: z.number().default(10),
-    });
-
-    expect(await readTypedConfig(services, schema)).toEqual({
-      enabled: true,
-      limit: 10,
-    });
-    expect(await readTypedConfig(services, schema)).toEqual({
-      enabled: true,
-      limit: 10,
-    });
-    expect(reads).toBe(1);
-  });
-
-  it("evaluates permit access respecting enforcePermits", async () => {
-    const calls: unknown[] = [];
-    const services = {
-      client: {},
-      config: {
-        get: async (_g: string, k: string) => k === "enforcePermits",
-      },
-      permits: {
-        explainPermit: async (opts: unknown) => {
-          calls.push(opts);
-          return { allowed: true };
-        },
-      },
-    } as unknown as ModuleServices;
-
-    const allowed = await hasPermitAccess(
-      services,
-      {
-        guildId: "g1",
-        guild: { ownerId: "o1" },
-        channelId: "c1",
-        user: { id: "u1" },
-        member: { roles: ["r1", "r2"] },
-      },
-      "mod.use",
-    );
-
-    expect(allowed).toBe(true);
-    expect(calls[0]).toMatchObject({
-      guildId: "g1",
-      userId: "u1",
-      roleIds: ["r1", "r2"],
-      permitNode: "mod.use",
-      managerBypass: false,
-    });
+    expect(requireGuildId("123456789012345678")).toBe("123456789012345678");
+    expect(requireGuildId(null)).toBeNull();
+    expect(requireGuildId("")).toBeNull();
+    expect(requireGuildId(undefined)).toBeNull();
   });
 
   it("checks role manageability", () => {
@@ -413,66 +339,6 @@ describe("Module Kit Helpers", () => {
     await expect(
       safeFetchImage("http://metadata.google.internal./computeMetadata/v1/"),
     ).rejects.toThrow();
-  });
-
-  it("supports readTypedConfig fallback, ttlMs, and invalidateTypedConfig", async () => {
-    let reads = 0;
-    let shouldFail = false;
-    const warnings: unknown[] = [];
-    const cacheMap = new Map<string, unknown>();
-    const services = {
-      moduleName: "cfg-mod",
-      moduleConfig: {
-        read: async () => {
-          reads += 1;
-          if (shouldFail) throw new Error("db down");
-          return { enabled: true };
-        },
-        save: async () => {},
-      },
-      cache: {
-        getOrLoad: async (
-          key: string,
-          _ttl: number,
-          loader: () => Promise<unknown>,
-        ) => {
-          if (cacheMap.has(key)) return cacheMap.get(key);
-          const loaded = await loader();
-          cacheMap.set(key, loaded);
-          return loaded;
-        },
-        delete: async (...keys: string[]) => {
-          for (const k of keys) cacheMap.delete(k);
-        },
-      },
-      observability: {
-        logger: {
-          warn: (...args: unknown[]) => warnings.push(args),
-        },
-      },
-    } as unknown as ModuleServices;
-
-    const schema = z.object({
-      enabled: z.boolean().default(false),
-    });
-
-    expect(
-      await readTypedConfig(services, schema, "main", "g1", { ttlMs: 1_000 }),
-    ).toEqual({ enabled: true });
-    expect(reads).toBe(1);
-
-    await invalidateTypedConfig(services, "main", "g1");
-    shouldFail = true;
-
-    const fallback = await readTypedConfig(services, schema, "main", "g1", {
-      fallback: { enabled: false },
-    });
-    expect(fallback).toEqual({ enabled: false });
-    expect(warnings.length).toBe(1);
-
-    await expect(
-      readTypedConfig(services, schema, "main", "g1"),
-    ).rejects.toThrow("db down");
   });
 
   it("resolves guilds, members, bot member, and checks member/role manageability", async () => {
@@ -588,15 +454,5 @@ describe("Module Kit Helpers", () => {
     expect(maxActive).toBeLessThanOrEqual(2);
     expect(out).toEqual(["0:20", "1:40", "2:60", "3:80", "4:100"]);
     expect(await mapWithConcurrency([], 3, async () => 1)).toEqual([]);
-
-    const listener = defineListener({
-      event: "messageCreate",
-      once: true,
-      async handler(message, _services) {
-        expect(typeof message.id).toBe("string");
-      },
-    });
-    expect(listener.event).toBe("messageCreate");
-    expect(listener.once).toBe(true);
   });
 });

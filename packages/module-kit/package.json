@@ -2,18 +2,12 @@
   "name": "@lumi/module-kit",
   "version": "2.0.0",
   "private": true,
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "exports": {
-    ".": "./dist/index.js",
-    "./testing": "./dist/testing.js"
-  },
   "scripts": {
-    "build": "tsc",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@lumi/module-contracts": "workspace:*",
     "discord.js": "^14.27.0"
   },
   "devDependencies": {

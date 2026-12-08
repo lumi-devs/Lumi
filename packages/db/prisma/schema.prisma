@@ -212,15 +212,17 @@ model TempVcConfig {
 }
 
 model TempVcChannel {
-  id        String    @id @default(cuid())
-  guildId   String    @map("guild_id")
-  channelId String    @unique @map("channel_id")
-  ownerId   String    @map("owner_id")
-  createdAt DateTime  @default(now()) @map("created_at")
-  expiresAt DateTime? @map("expires_at")
+  id             String    @id @default(cuid())
+  guildId        String    @map("guild_id")
+  channelId      String    @unique @map("channel_id")
+  ownerId        String    @map("owner_id")
+  panelMessageId String?   @map("panel_message_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  expiresAt      DateTime? @map("expires_at")
 
   @@index([guildId])
   @@index([guildId, ownerId])
+  @@index([expiresAt])
   @@map("tempvc_channels")
 }
 
@@ -277,19 +279,27 @@ model SecurityBackup {
 }
 
 
-model ModuleData {
-  id         String    @id @default(cuid())
-  guildId    String    @map("guild_id")
-  guild      Guild     @relation(fields: [guildId], references: [id], onDelete: Cascade)
-  moduleName String    @map("module_name") @db.VarChar(64)
-  targetId   String    @map("target_id") @db.VarChar(191)
-  key        String    @db.VarChar(128)
-  value      Json
-  expiresAt  DateTime? @map("expires_at")
-  createdAt  DateTime  @default(now()) @map("created_at")
-  updatedAt  DateTime  @updatedAt @map("updated_at")
+enum ModuleDataScope {
+  guild
+  user
+  global
 
-  @@unique([guildId, moduleName, targetId, key])
+  @@map("module_data_scope")
+}
+
+model ModuleData {
+  id         String          @id @default(cuid())
+  scope      ModuleDataScope
+  guildId    String?         @map("guild_id")
+  guild      Guild?          @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  moduleName String          @map("module_name") @db.VarChar(64)
+  targetId   String          @map("target_id") @db.VarChar(191)
+  key        String          @db.VarChar(128)
+  value      Json
+  expiresAt  DateTime?       @map("expires_at")
+  createdAt  DateTime        @default(now()) @map("created_at")
+  updatedAt  DateTime        @updatedAt @map("updated_at")
+
   @@index([guildId, moduleName])
   @@index([moduleName, targetId])
   @@index([expiresAt])
@@ -502,6 +512,8 @@ model RoleMenuTempRole {
   guildId   String   @map("guild_id")
   userId    String   @map("user_id")
   roleId    String   @map("role_id")
+  groupId   String   @map("group_id")
+  optionId  String?  @map("option_id")
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -521,9 +533,11 @@ model Reminder {
   deliveredAt   DateTime? @map("delivered_at")
   status        String    @default("pending")
   recurringCron String?   @map("recurring_cron")
+  claimedAt     DateTime? @map("claimed_at")
   createdAt     DateTime  @default(now()) @map("created_at")
 
   @@index([remindAt, status])
+  @@index([status, claimedAt])
   @@index([guildId, userId])
   @@map("reminders")
 }
@@ -594,15 +608,17 @@ model StatsEvent {
 
 // Role automation
 model AutorolePending {
-  id        String   @id @default(cuid())
-  guildId   String   @map("guild_id")
-  userId    String   @map("user_id")
-  roleIds   String[] @default([]) @map("role_ids")
-  assignAt  DateTime @map("assign_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  id            String   @id @default(cuid())
+  guildId       String   @map("guild_id")
+  userId        String   @map("user_id")
+  roleIds       String[] @default([]) @map("role_ids")
+  assignAt      DateTime @map("assign_at")
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+  attempts      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at")
 
   @@unique([guildId, userId])
-  @@index([assignAt])
+  @@index([nextAttemptAt])
   @@map("autorole_pending")
 }
 
@@ -637,19 +653,22 @@ model VoiceRoleSession {
 }
 
 model BulkRoleJob {
-  id        String   @id @default(cuid())
-  guildId   String   @map("guild_id")
-  roleId    String   @map("role_id")
-  action    String
-  filter    Json     @default("{}")
-  status    String   @default("pending")
-  total     Int      @default(0)
-  processed Int      @default(0)
-  failed    Int      @default(0)
-  lastError String?  @map("last_error")
-  createdBy String   @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(cuid())
+  guildId      String   @map("guild_id")
+  roleId       String   @map("role_id")
+  action       String
+  filter       Json     @default("{}")
+  targets      Json     @default("[]")
+  status       String   @default("pending")
+  total        Int      @default(0)
+  targetCursor Int      @default(0) @map("target_cursor")
+  processed    Int      @default(0)
+  failed       Int      @default(0)
+  attempts     Int      @default(0)
+  lastError    String?  @map("last_error")
+  createdBy    String   @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@index([guildId, status])
   @@map("bulk_role_jobs")

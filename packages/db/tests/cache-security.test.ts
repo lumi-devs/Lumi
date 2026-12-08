@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createStatsHelpers } from "../src/analytics/stats.js";
 import { createCacheFacade } from "../src/cache.js";
-import { createStatsHelpers } from "../src/helpers/stats.js";
 
 type FacadeRedis = NonNullable<Parameters<typeof createCacheFacade>[0]>;
 type StatsContext = Parameters<typeof createStatsHelpers>[0];

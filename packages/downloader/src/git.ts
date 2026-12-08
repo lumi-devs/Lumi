@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
 
@@ -11,7 +11,11 @@ const gitHttp = {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GitTimeoutMs);
     try {
-      return await http.request({ ...request, signal: controller.signal });
+      return await http.request({
+        ...request,
+        signal: controller.signal,
+        fetchOptions: { ...request.fetchOptions, followRedirects: false },
+      });
     } finally {
       clearTimeout(timer);
     }

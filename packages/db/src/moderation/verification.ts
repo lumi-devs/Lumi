@@ -18,8 +18,33 @@ export function createVerificationHelpers(ctx: DbContext) {
       });
       return count;
     },
-    async listTokensForUser(guildId: string, userId: string) {
-      return model.findMany({
+    findTokenByHash(tokenHash: string) {
+      return model.findUnique({
+        where: { tokenHash },
+        select: {
+          id: true,
+          guildId: true,
+          userId: true,
+          expiresAt: true,
+          usedAt: true,
+        },
+      });
+    },
+    async claimToken(id: string, at: Date) {
+      const { count } = await model.updateMany({
+        where: { id, usedAt: null },
+        data: { usedAt: at },
+      });
+      return count;
+    },
+    async releaseToken(id: string) {
+      const { count } = await model.updateMany({
+        where: { id },
+        data: { usedAt: null },
+      });
+      return count;
+    },
+    async listTokensForUser(guildId: string, userId: string) {      return model.findMany({
         where: { guildId, userId },
         select: {
           id: true,

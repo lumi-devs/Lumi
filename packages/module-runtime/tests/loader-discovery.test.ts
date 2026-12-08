@@ -75,24 +75,8 @@ describe("ModuleLoader nested discovery", () => {
           manifest: manifest("loader-valid", { category: "Testing" }),
         },
         {
-          directory: "loader-missing-entry",
-          manifest: {
-            apiVersion: 2,
-            name: "loader-missing-entry",
-            displayName: "Missing Entry",
-            emoji: "🧪",
-            description: "A manifest without an entry",
-            version: "1.0.0",
-          },
-        },
-        {
           directory: "category/nested-folder",
           manifest: manifest("loader-nested"),
-        },
-        {
-          directory: "loader-definition-mismatch",
-          manifest: manifest("loader-definition-mismatch"),
-          definitionName: "different-name",
         },
         {
           directory: "category/sub/deep-valid",
@@ -108,7 +92,7 @@ describe("ModuleLoader nested discovery", () => {
         },
       ]);
 
-      const loader = createModuleLoader();
+      const loader = createModuleLoader({ botVersion: "2.0.0" });
       loader.addRoot(root, "bundled");
       const discovered = await loader.discover();
 
@@ -119,7 +103,7 @@ describe("ModuleLoader nested discovery", () => {
         "loader-valid",
       ]);
 
-      const loaded = await loader.loadAll(discovered, {} as never);
+      const { loaded } = await loader.loadAll(discovered, {} as never);
       expect(loaded.map((module) => module.manifest.name)).toEqual([
         "loader-deep",
         "loader-dupe",
@@ -133,6 +117,50 @@ describe("ModuleLoader nested discovery", () => {
           origin: "bundled",
         }),
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("throws instead of silently skipping an invalid manifest", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lumi-discovery-"));
+    try {
+      await writeFirmware(root, [
+        {
+          directory: "loader-missing-entry",
+          manifest: {
+            apiVersion: 2,
+            name: "loader-missing-entry",
+            displayName: "Missing Entry",
+            emoji: "🧪",
+            description: "A manifest without an entry",
+            version: "1.0.0",
+          },
+        },
+      ]);
+
+      const loader = createModuleLoader({ botVersion: "2.0.0" });
+      loader.addRoot(root, "bundled");
+      await expect(loader.discover()).rejects.toThrow(/Invalid manifest/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("throws instead of silently skipping a definition name mismatch", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lumi-discovery-"));
+    try {
+      await writeFirmware(root, [
+        {
+          directory: "loader-definition-mismatch",
+          manifest: manifest("loader-definition-mismatch"),
+          definitionName: "different-name",
+        },
+      ]);
+
+      const loader = createModuleLoader({ botVersion: "2.0.0" });
+      loader.addRoot(root, "bundled");
+      await expect(loader.discover()).rejects.toThrow(/name mismatch/i);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

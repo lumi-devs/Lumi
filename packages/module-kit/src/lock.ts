@@ -1,4 +1,23 @@
-import type { ModuleServices } from "./types.js";
+import type { CacheFacade } from "@lumi/db";
+import type { ModuleLockService, ModuleServices } from "./types.js";
+
+export function createLocalLocks(): ModuleLockService {
+  return {
+    distributed: false,
+    takeLock: async () => null,
+    setNx: async () => true,
+    getString: async () => null,
+  };
+}
+
+export function createModuleLocks(cache: CacheFacade): ModuleLockService {
+  return {
+    distributed: cache.distributed,
+    takeLock: (key, ttlMs) => cache.takeLock(key, ttlMs),
+    setNx: (key, value, ttlMs) => cache.setNx(key, value, ttlMs),
+    getString: (key) => cache.getString(key),
+  };
+}
 
 export type LockRelease = () => Promise<void>;
 
@@ -32,14 +51,13 @@ export async function withKeyLock<T>(
   const { deadlineMs = 5_000, lockTtlMs = 30_000, pollMs = 20 } = options;
   const releaseLocal = await acquireLocal(key);
   try {
-    if (!services?.helpers?.cache?.distributed) return await task();
+    const locks = services?.locks;
+    if (!locks?.distributed) return await task();
 
     const deadline = Date.now() + deadlineMs;
     let release: LockRelease | null = null;
     while (!release && Date.now() < deadline) {
-      release = await services.helpers.cache
-        .takeLock(key, lockTtlMs)
-        .catch(() => null);
+      release = await locks.takeLock(key, lockTtlMs).catch(() => null);
       if (!release) {
         const { promise, resolve } = Promise.withResolvers<void>();
         setTimeout(resolve, pollMs);
@@ -66,8 +84,8 @@ export async function tryKeyLock(
   key: string,
   ttlMs: number,
 ): Promise<LockRelease | null> {
-  if (services?.helpers?.cache?.distributed) {
-    return services.helpers.cache.takeLock(key, ttlMs).catch(() => null);
+  if (services?.locks?.distributed) {
+    return services.locks.takeLock(key, ttlMs).catch(() => null);
   }
   if (LocalLocks.has(key)) return null;
   return acquireLocal(key);
@@ -259,7 +277,7 @@ export async function claimCooldown(
     return { ok: true, remainingMs: 0, expiresAt: Date.now() };
   }
 
-  const cache = services?.helpers?.cache;
+  const cache = services?.locks;
   if (cache?.distributed) {
     const now = Date.now();
     const expiresAt = now + ttlMs;

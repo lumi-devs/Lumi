@@ -57,7 +57,7 @@ describe("ModuleLoader disposers", () => {
     (globalThis as Record<string, unknown>)[CounterKey] = 0;
     try {
       await writeModuleFixture(root);
-      const loader = createModuleLoader();
+      const loader = createModuleLoader({ botVersion: "2.0.0" });
       loader.addRoot(root, "bundled");
       await loader.loadAll(await loader.discover(), {} as never);
 

@@ -1,0 +1,11 @@
+{
+  "name": "@lumi/module-contracts",
+  "version": "3.0.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5"
+  }
+}

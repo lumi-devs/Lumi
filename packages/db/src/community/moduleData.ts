@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { TTL } from "@lumi/module-kit";
+import { logger } from "@lumi/observability";
+import { Prisma } from "@prisma/client";
 import type { DbContext } from "../context.js";
 
+export type ModuleDataScope = "guild" | "user" | "global";
+
 export interface ModuleDataEntry<T = unknown> {
-  guildId: string;
+  id: string;
+  scope: ModuleDataScope;
+  guildId: string | null;
   moduleName: string;
   targetId: string;
   key: string;
@@ -12,13 +18,19 @@ export interface ModuleDataEntry<T = unknown> {
 }
 
 export interface ModuleDataQuery {
-  guildId?: string;
+  scope?: ModuleDataScope;
+  guildId?: string | null;
   moduleName: string;
   targetId?: string;
   key?: string;
   prefix?: string;
-  after?: { guildId: string; targetId: string; key: string };
+  after?: { id: string };
   limit?: number;
+}
+
+export interface ModuleDataListPage<T = unknown> {
+  rows: Array<ModuleDataEntry<T>>;
+  hasMore: boolean;
 }
 
 export interface ModuleDataSetOptions {
@@ -31,34 +43,52 @@ export interface ModuleDataIncrBounds {
   ttlMs?: number;
 }
 
+export interface ModuleDataSweepOptions {
+  retentionMs?: number;
+  batchSize?: number;
+  maxBatches?: number;
+}
+
 const DefaultLimit = 1_000;
 const MaxLimit = 5_000;
-const CacheTtlMs = 60_000;
-const VersionTtlMs = CacheTtlMs * 2;
-const NegativeTtlMs = 10_000;
+const ExpiredRetentionMs = 86_400_000;
+const SweepBatchSize = 5_000;
+const SweepMaxBatches = 20;
 const MaxL1Entries = 4096;
-const L1TtlMs = 10_000;
 
 interface L1CacheEntry {
   expiresAt: number;
   hit: boolean;
   value?: unknown;
-  guildId: string;
+  owner: string;
   moduleName: string;
   targetId: string;
 }
 
+function ownerOf(guildId: string | null): string {
+  return guildId ?? "";
+}
+
+export function moduleDataScopeFor(
+  guildId: string | null,
+  targetId: string,
+): ModuleDataScope {
+  if (guildId !== null) return "guild";
+  return targetId.startsWith("user:") ? "user" : "global";
+}
+
 function l1Key(
-  guildId: string,
+  guildId: string | null,
   moduleName: string,
   targetId: string,
   key: string,
 ): string {
-  return `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:${key.length}:${key}`;
+  const owner = ownerOf(guildId);
+  return `${owner.length}:${owner}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:${key.length}:${key}`;
 }
 
 function parseL1Key(memKey: string): {
-  guildId: string;
+  owner: string;
   moduleName: string;
   targetId: string;
   key: string;
@@ -82,7 +112,7 @@ function parseL1Key(memKey: string): {
   }
   if (pos !== memKey.length) return null;
   return {
-    guildId: segments[0]!,
+    owner: segments[0]!,
     moduleName: segments[1]!,
     targetId: segments[2]!,
     key: segments[3]!,
@@ -90,31 +120,59 @@ function parseL1Key(memKey: string): {
 }
 
 function l1Ttl(expiresAt: Date | null): number {
-  if (!expiresAt) return L1TtlMs;
-  return Math.max(1, Math.min(L1TtlMs, expiresAt.getTime() - Date.now()));
+  if (!expiresAt) return TTL.moduleDataL1;
+  return Math.max(1, Math.min(TTL.moduleDataL1, expiresAt.getTime() - Date.now()));
 }
 
 function cacheKey(
-  guildId: string,
+  guildId: string | null,
   moduleName: string,
   targetId: string,
   version: number,
   key: string,
 ): string {
-  return `module-data:${guildId}:${moduleName}:${targetId.length}:${targetId}:${version}:${key.length}:${key}`;
+  return `module-data:${ownerOf(guildId)}:${moduleName}:${targetId.length}:${targetId}:${version}:${key.length}:${key}`;
 }
 
 function versionKey(
-  guildId: string,
+  guildId: string | null,
   moduleName: string,
   targetId: string,
 ): string {
-  return `module-data-version:${guildId}:${moduleName}:${targetId.length}:${targetId}`;
+  return `module-data-version:${ownerOf(guildId)}:${moduleName}:${targetId.length}:${targetId}`;
 }
 
 function cacheTtl(expiresAt: Date | null): number {
-  if (!expiresAt) return CacheTtlMs;
-  return Math.max(1, Math.min(CacheTtlMs, expiresAt.getTime() - Date.now()));
+  if (!expiresAt) return TTL.moduleData;
+  return Math.max(1, Math.min(TTL.moduleData, expiresAt.getTime() - Date.now()));
+}
+
+function normalizeLimit(limit: number | undefined): number {
+  if (limit === undefined || !Number.isFinite(limit)) return DefaultLimit;
+  return Math.max(1, Math.min(MaxLimit, Math.trunc(limit)));
+}
+
+function guildPredicate(guildId: string | null): Prisma.Sql {
+  return guildId === null
+    ? Prisma.sql`"guild_id" IS NULL`
+    : Prisma.sql`"guild_id" = ${guildId}`;
+}
+
+function conflictTarget(guildId: string | null): Prisma.Sql {
+  return guildId === null
+    ? Prisma.sql`ON CONFLICT ("module_name", "target_id", "key") WHERE "guild_id" IS NULL`
+    : Prisma.sql`ON CONFLICT ("guild_id", "module_name", "target_id", "key") WHERE "guild_id" IS NOT NULL`;
+}
+
+const saturatedNamespaces = new Set<string>();
+
+function recordSaturation(moduleName: string, limit: number): void {
+  if (saturatedNamespaces.has(moduleName)) return;
+  saturatedNamespaces.add(moduleName);
+  logger.warn(
+    "module_data list page hit its limit; callers must paginate with the returned cursor",
+    { namespace: moduleName, limit },
+  );
 }
 
 export function createModuleDataHelpers(ctx: DbContext) {
@@ -149,7 +207,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
   }
 
   function invalidateL1Key(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
@@ -161,34 +219,36 @@ export function createModuleDataHelpers(ctx: DbContext) {
   }
 
   function invalidateL1Target(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
   ): void {
     mutationEpoch += 1;
+    const owner = ownerOf(guildId);
     for (const [memKey, entry] of l1Cache) {
       if (
-        entry.guildId === guildId &&
+        entry.owner === owner &&
         entry.moduleName === moduleName &&
         entry.targetId === targetId
       ) {
         l1Cache.delete(memKey);
       }
     }
-    const prefix = `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:`;
+    const prefix = `${owner.length}:${owner}:${moduleName.length}:${moduleName}:${targetId.length}:${targetId}:`;
     for (const memKey of inflight.keys()) {
       if (memKey.startsWith(prefix)) inflight.delete(memKey);
     }
   }
 
-  function invalidateL1Module(guildId: string, moduleName: string): void {
+  function invalidateL1Module(guildId: string | null, moduleName: string): void {
     mutationEpoch += 1;
+    const owner = ownerOf(guildId);
     for (const [memKey, entry] of l1Cache) {
-      if (entry.guildId === guildId && entry.moduleName === moduleName) {
+      if (entry.owner === owner && entry.moduleName === moduleName) {
         l1Cache.delete(memKey);
       }
     }
-    const prefix = `${guildId.length}:${guildId}:${moduleName.length}:${moduleName}:`;
+    const prefix = `${owner.length}:${owner}:${moduleName.length}:${moduleName}:`;
     for (const memKey of inflight.keys()) {
       if (memKey.startsWith(prefix)) inflight.delete(memKey);
     }
@@ -196,8 +256,9 @@ export function createModuleDataHelpers(ctx: DbContext) {
 
   function invalidateL1User(moduleName: string, userId: string): void {
     mutationEpoch += 1;
+    const targets = new Set([userId, `user:${userId}`]);
     for (const [memKey, entry] of l1Cache) {
-      if (entry.moduleName === moduleName && entry.targetId === userId) {
+      if (entry.moduleName === moduleName && targets.has(entry.targetId)) {
         l1Cache.delete(memKey);
       }
     }
@@ -206,7 +267,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
       if (
         parsed &&
         parsed.moduleName === moduleName &&
-        parsed.targetId === userId
+        targets.has(parsed.targetId)
       ) {
         inflight.delete(memKey);
       }
@@ -214,26 +275,19 @@ export function createModuleDataHelpers(ctx: DbContext) {
   }
 
   async function readRow(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
   ): Promise<{ value: unknown; expiresAt: Date | null } | null> {
-    return prisma.moduleData.findUnique({
-      where: {
-        guildId_moduleName_targetId_key: {
-          guildId,
-          moduleName,
-          targetId,
-          key,
-        },
-      },
+    return prisma.moduleData.findFirst({
+      where: { guildId, moduleName, targetId, key },
       select: { value: true, expiresAt: true },
     });
   }
 
   async function readVersion(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
   ): Promise<number> {
@@ -250,19 +304,19 @@ export function createModuleDataHelpers(ctx: DbContext) {
   }
 
   async function bumpVersion(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
   ): Promise<void> {
     try {
-      await cache.incr(versionKey(guildId, moduleName, targetId), VersionTtlMs);
+      await cache.incr(versionKey(guildId, moduleName, targetId), TTL.moduleDataVersion);
     } catch {
       return;
     }
   }
 
   async function dropCache(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     keys: readonly string[],
@@ -282,11 +336,12 @@ export function createModuleDataHelpers(ctx: DbContext) {
 
   return {
     async get<T>(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
     ): Promise<T | null> {
+      const owner = ownerOf(guildId);
       const memKey = l1Key(guildId, moduleName, targetId, key);
       const l1Hit = l1Get(memKey);
       if (l1Hit) {
@@ -321,15 +376,15 @@ export function createModuleDataHelpers(ctx: DbContext) {
               cached.expiresAtMs !== undefined
                 ? Math.max(
                     1,
-                    Math.min(L1TtlMs, cached.expiresAtMs - Date.now()),
+                    Math.min(TTL.moduleDataL1, cached.expiresAtMs - Date.now()),
                   )
-                : L1TtlMs;
+                : TTL.moduleDataL1;
             if (inflight.get(memKey) === flight.promise) {
               l1Set(memKey, {
                 expiresAt: Date.now() + remainingTtlMs,
                 hit: cached.hit,
                 ...(cached.hit ? { value: cached.value } : {}),
-                guildId,
+                owner,
                 moduleName,
                 targetId,
               });
@@ -350,7 +405,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
               expiresAt: Date.now() + l1Ttl(fallback.expiresAt),
               hit: true,
               value: fallback.value,
-              guildId,
+              owner,
               moduleName,
               targetId,
             });
@@ -366,33 +421,22 @@ export function createModuleDataHelpers(ctx: DbContext) {
           if (inflight.get(memKey) === flight.promise) {
             try {
               if (!row) {
-                await cache.set(cachedKey, { hit: false }, NegativeTtlMs);
+                await cache.set(cachedKey, { hit: false }, TTL.moduleDataNegative);
               } else {
                 await cache.del(cachedKey);
               }
-            } catch {
-              // ignore L2 cache error
-            }
+            } catch {}
           }
           if (row) {
             await prisma.moduleData
-              .delete({
-                where: {
-                  guildId_moduleName_targetId_key: {
-                    guildId,
-                    moduleName,
-                    targetId,
-                    key,
-                  },
-                },
-              })
+              .deleteMany({ where: { guildId, moduleName, targetId, key } })
               .catch(() => undefined);
           }
           if (inflight.get(memKey) === flight.promise) {
             l1Set(memKey, {
-              expiresAt: Date.now() + L1TtlMs,
+              expiresAt: Date.now() + TTL.moduleDataL1,
               hit: false,
-              guildId,
+              owner,
               moduleName,
               targetId,
             });
@@ -406,7 +450,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
             expiresAt: Date.now() + l1Ttl(row.expiresAt),
             hit: true,
             value,
-            guildId,
+            owner,
             moduleName,
             targetId,
           });
@@ -421,9 +465,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
               },
               cacheTtl(row.expiresAt),
             );
-          } catch {
-            // ignore cache write failure
-          }
+          } catch {}
         }
         return value;
       })();
@@ -440,13 +482,14 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async getMany<T>(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       keys: readonly string[],
     ): Promise<Record<string, T | null>> {
       const output: Record<string, T | null> = {};
       if (keys.length === 0) return output;
+      const owner = ownerOf(guildId);
 
       const uniqueKeys = [...new Set(keys)];
       const l1MissedKeys: string[] = [];
@@ -496,13 +539,13 @@ export function createModuleDataHelpers(ctx: DbContext) {
           output[key] = val;
           const remainingTtlMs =
             cached.expiresAtMs !== undefined
-              ? Math.max(1, Math.min(L1TtlMs, cached.expiresAtMs - nowMs))
-              : L1TtlMs;
+              ? Math.max(1, Math.min(TTL.moduleDataL1, cached.expiresAtMs - nowMs))
+              : TTL.moduleDataL1;
           l1Set(l1Key(guildId, moduleName, targetId, key), {
             expiresAt: nowMs + remainingTtlMs,
             hit: cached.hit,
             ...(cached.hit ? { value: cached.value } : {}),
-            guildId,
+            owner,
             moduleName,
             targetId,
           });
@@ -540,16 +583,16 @@ export function createModuleDataHelpers(ctx: DbContext) {
           output[key] = null;
           if (canWriteCache) {
             l1Set(memKey, {
-              expiresAt: Date.now() + L1TtlMs,
+              expiresAt: Date.now() + TTL.moduleDataL1,
               hit: false,
-              guildId,
+              owner,
               moduleName,
               targetId,
             });
             if (!row) {
               l2Writes.push(
                 cache
-                  .set(cKey, { hit: false }, NegativeTtlMs)
+                  .set(cKey, { hit: false }, TTL.moduleDataNegative)
                   .catch(() => undefined),
               );
             } else {
@@ -566,7 +609,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
             expiresAt: Date.now() + l1Ttl(row.expiresAt),
             hit: true,
             value,
-            guildId,
+            owner,
             moduleName,
             targetId,
           });
@@ -595,7 +638,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async set<T>(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
@@ -607,26 +650,23 @@ export function createModuleDataHelpers(ctx: DbContext) {
         options.ttlMs === undefined
           ? null
           : new Date(Date.now() + Math.max(1, options.ttlMs));
-      await prisma.moduleData.upsert({
-        where: {
-          guildId_moduleName_targetId_key: {
-            guildId,
-            moduleName,
-            targetId,
-            key,
-          },
-        },
-        update: { value: value as Prisma.InputJsonValue, expiresAt },
-        create: {
-          id: randomUUID(),
-          guildId,
-          moduleName,
-          targetId,
-          key,
-          value: value as Prisma.InputJsonValue,
-          expiresAt,
-        },
-      });
+      const scope = moduleDataScopeFor(guildId, targetId);
+      await prisma.$executeRaw(Prisma.sql`
+        INSERT INTO "module_data" (
+          "id", "scope", "guild_id", "module_name", "target_id", "key",
+          "value", "expires_at", "created_at", "updated_at"
+        )
+        VALUES (
+          ${randomUUID()}, ${scope}::"module_data_scope", ${guildId},
+          ${moduleName}, ${targetId}, ${key},
+          ${JSON.stringify(value)}::jsonb, ${expiresAt}::timestamp, NOW(), NOW()
+        )
+        ${conflictTarget(guildId)}
+        DO UPDATE SET
+          "value" = EXCLUDED."value",
+          "expires_at" = EXCLUDED."expires_at",
+          "updated_at" = NOW()
+      `);
       invalidateL1Key(guildId, moduleName, targetId, key);
       const version = await readVersion(guildId, moduleName, targetId);
       const expiresAtMs = expiresAt?.getTime();
@@ -646,7 +686,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async take<T>(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
@@ -654,14 +694,14 @@ export function createModuleDataHelpers(ctx: DbContext) {
       mutationEpoch += 1;
       const rows = await prisma.$queryRaw<
         Array<{ value: unknown; expiresAt: Date | null }>
-      >`
-        DELETE FROM module_data
-        WHERE guild_id = ${guildId}
-          AND module_name = ${moduleName}
-          AND target_id = ${targetId}
-          AND key = ${key}
-        RETURNING value, expires_at AS "expiresAt"
-      `;
+      >(Prisma.sql`
+        DELETE FROM "module_data"
+        WHERE ${guildPredicate(guildId)}
+          AND "module_name" = ${moduleName}
+          AND "target_id" = ${targetId}
+          AND "key" = ${key}
+        RETURNING "value", "expires_at" AS "expiresAt"
+      `);
       invalidateL1Key(guildId, moduleName, targetId, key);
       const row = rows[0];
       if (!row) {
@@ -676,7 +716,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async takeIf<T>(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
@@ -697,15 +737,15 @@ export function createModuleDataHelpers(ctx: DbContext) {
         mutationEpoch += 1;
         const deleted = await prisma.$queryRaw<
           Array<{ value: unknown; expiresAt: Date | null }>
-        >`
-          DELETE FROM module_data
-          WHERE guild_id = ${guildId}
-            AND module_name = ${moduleName}
-            AND target_id = ${targetId}
-            AND key = ${key}
-            AND value = ${JSON.stringify(row.value)}::jsonb
-          RETURNING value, expires_at AS "expiresAt"
-        `;
+        >(Prisma.sql`
+          DELETE FROM "module_data"
+          WHERE ${guildPredicate(guildId)}
+            AND "module_name" = ${moduleName}
+            AND "target_id" = ${targetId}
+            AND "key" = ${key}
+            AND "value" = ${JSON.stringify(row.value)}::jsonb
+          RETURNING "value", "expires_at" AS "expiresAt"
+        `);
         const taken = deleted[0];
         if (!taken) {
           return null;
@@ -724,15 +764,15 @@ export function createModuleDataHelpers(ctx: DbContext) {
       mutationEpoch += 1;
       const rows = await prisma.$queryRaw<
         Array<{ value: unknown; expiresAt: Date | null }>
-      >`
-        DELETE FROM module_data
-        WHERE guild_id = ${guildId}
-          AND module_name = ${moduleName}
-          AND target_id = ${targetId}
-          AND key = ${key}
-          AND value @> ${JSON.stringify(match)}::jsonb
-        RETURNING value, expires_at AS "expiresAt"
-      `;
+      >(Prisma.sql`
+        DELETE FROM "module_data"
+        WHERE ${guildPredicate(guildId)}
+          AND "module_name" = ${moduleName}
+          AND "target_id" = ${targetId}
+          AND "key" = ${key}
+          AND "value" @> ${JSON.stringify(match)}::jsonb
+        RETURNING "value", "expires_at" AS "expiresAt"
+      `);
       const row = rows[0];
       if (!row) {
         return null;
@@ -746,7 +786,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async delete(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
@@ -761,7 +801,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async deleteTarget(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
     ): Promise<number> {
@@ -784,14 +824,19 @@ export function createModuleDataHelpers(ctx: DbContext) {
       return result.count;
     },
 
-    async deleteModule(guildId: string, moduleName: string): Promise<number> {
+    async deleteModule(
+      guildId: string | null,
+      moduleName: string,
+    ): Promise<number> {
       mutationEpoch += 1;
-      const rows = await prisma.$queryRaw<Array<{ targetId: string }>>`
-        DELETE FROM module_data
-        WHERE guild_id = ${guildId}
-          AND module_name = ${moduleName}
-        RETURNING target_id AS "targetId"
-      `;
+      const rows = await prisma.$queryRaw<Array<{ targetId: string }>>(
+        Prisma.sql`
+          DELETE FROM "module_data"
+          WHERE ${guildPredicate(guildId)}
+            AND "module_name" = ${moduleName}
+          RETURNING "target_id" AS "targetId"
+        `,
+      );
       invalidateL1Module(guildId, moduleName);
       const targetIds = new Set(rows.map((row) => row.targetId));
       await Promise.all(
@@ -804,24 +849,24 @@ export function createModuleDataHelpers(ctx: DbContext) {
 
     async deleteForUser(moduleName: string, userId: string): Promise<number> {
       mutationEpoch += 1;
-      const rows = await prisma.$queryRaw<Array<{ guildId: string }>>`
-        DELETE FROM module_data
-        WHERE module_name = ${moduleName}
-          AND target_id = ${userId}
-        RETURNING guild_id AS "guildId"
-      `;
+      const rows = await prisma.$queryRaw<Array<{ guildId: string | null }>>(
+        Prisma.sql`
+          DELETE FROM "module_data"
+          WHERE "module_name" = ${moduleName}
+            AND ("target_id" = ${userId} OR "target_id" = ${`user:${userId}`})
+          RETURNING "guild_id" AS "guildId"
+        `,
+      );
       invalidateL1User(moduleName, userId);
-      const guildIds = new Set(rows.map((row) => row.guildId));
+      const owners = new Set(rows.map((row) => row.guildId));
       await Promise.all(
-        [...guildIds].map((guildId) =>
-          bumpVersion(guildId, moduleName, userId),
-        ),
+        [...owners].map((owner) => bumpVersion(owner, moduleName, userId)),
       );
       return rows.length;
     },
 
     async deleteForGuildUser(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       userId: string,
     ): Promise<number> {
@@ -844,7 +889,9 @@ export function createModuleDataHelpers(ctx: DbContext) {
       return result.count;
     },
 
-    async list<T>(query: ModuleDataQuery): Promise<Array<ModuleDataEntry<T>>> {
+    async list<T>(
+      query: ModuleDataQuery,
+    ): Promise<ModuleDataListPage<T>> {
       const now = new Date();
       const keyFilter =
         query.prefix !== undefined
@@ -852,37 +899,22 @@ export function createModuleDataHelpers(ctx: DbContext) {
           : query.key !== undefined
             ? query.key
             : undefined;
-      const after = query.after;
-      const cursor: Prisma.ModuleDataWhereInput | null = after
-        ? {
-            OR: [
-              { guildId: { gt: after.guildId } },
-              { guildId: after.guildId, targetId: { gt: after.targetId } },
-              {
-                guildId: after.guildId,
-                targetId: after.targetId,
-                key: { gt: after.key },
-              },
-            ],
-          }
-        : null;
+      const limit = normalizeLimit(query.limit);
       const rows = await prisma.moduleData.findMany({
         where: {
+          ...(query.scope !== undefined ? { scope: query.scope } : {}),
           ...(query.guildId !== undefined ? { guildId: query.guildId } : {}),
           moduleName: query.moduleName,
           ...(query.targetId !== undefined ? { targetId: query.targetId } : {}),
           ...(keyFilter !== undefined ? { key: keyFilter } : {}),
-          AND: [
-            { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-            ...(cursor ? [cursor] : []),
-          ],
+          ...(query.after !== undefined ? { id: { gt: query.after.id } } : {}),
+          AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }],
         },
-        orderBy: [{ guildId: "asc" }, { targetId: "asc" }, { key: "asc" }],
-        take:
-          query.limit === undefined || !Number.isFinite(query.limit)
-            ? DefaultLimit
-            : Math.max(1, Math.min(MaxLimit, Math.trunc(query.limit))),
+        orderBy: { id: "asc" },
+        take: limit + 1,
         select: {
+          id: true,
+          scope: true,
           guildId: true,
           moduleName: true,
           targetId: true,
@@ -891,18 +923,28 @@ export function createModuleDataHelpers(ctx: DbContext) {
           expiresAt: true,
         },
       });
-      return rows.map((row) => ({
-        guildId: row.guildId,
-        moduleName: row.moduleName,
-        targetId: row.targetId,
-        key: row.key,
-        value: row.value as T,
-        expiresAt: row.expiresAt,
-      }));
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      if (hasMore) {
+        recordSaturation(query.moduleName, limit);
+      }
+      return {
+        hasMore,
+        rows: page.map((row) => ({
+          id: row.id,
+          scope: row.scope as ModuleDataScope,
+          guildId: row.guildId,
+          moduleName: row.moduleName,
+          targetId: row.targetId,
+          key: row.key,
+          value: row.value as T,
+          expiresAt: row.expiresAt,
+        })),
+      };
     },
 
     async incr(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
@@ -925,37 +967,43 @@ export function createModuleDataHelpers(ctx: DbContext) {
         options?.ttlMs === undefined
           ? null
           : new Date(Date.now() + Math.max(1, options.ttlMs));
-      const rows = await prisma.$queryRaw<Array<{ value: bigint }>>`
-        INSERT INTO module_data (
-          id, guild_id, module_name, target_id, key, value, expires_at, created_at, updated_at
-        )
-        VALUES (
-          ${randomUUID()}, ${guildId}, ${moduleName}, ${targetId}, ${key},
-          to_jsonb(${step}::bigint), ${expiresAt}::timestamp, NOW(), NOW()
-        )
-        ON CONFLICT (guild_id, module_name, target_id, key) DO UPDATE
-        SET value = to_jsonb(
-          CASE
-            WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
-            THEN ${step}::bigint
-            ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::bigint, 0) + ${step}::bigint
-          END
-        ),
-        expires_at = CASE
-          WHEN ${expiresAt !== null} THEN ${expiresAt}::timestamp
-          WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW() THEN NULL
-          ELSE module_data.expires_at
-        END,
-        updated_at = NOW()
-        RETURNING (value #>> '{}')::bigint AS value
-      `;
+      const scope = moduleDataScopeFor(guildId, targetId);
+      const rows = await prisma.$queryRaw<Array<{ value: bigint }>>(
+        Prisma.sql`
+          INSERT INTO "module_data" (
+            "id", "scope", "guild_id", "module_name", "target_id", "key",
+            "value", "expires_at", "created_at", "updated_at"
+          )
+          VALUES (
+            ${randomUUID()}, ${scope}::"module_data_scope", ${guildId},
+            ${moduleName}, ${targetId}, ${key},
+            to_jsonb(${step}::bigint), ${expiresAt}::timestamp, NOW(), NOW()
+          )
+          ${conflictTarget(guildId)}
+          DO UPDATE SET
+            "value" = to_jsonb(
+              CASE
+                WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
+                THEN ${step}::bigint
+                ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::bigint, 0) + ${step}::bigint
+              END
+            ),
+            "expires_at" = CASE
+              WHEN ${expiresAt !== null} THEN ${expiresAt}::timestamp
+              WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW() THEN NULL
+              ELSE module_data.expires_at
+            END,
+            "updated_at" = NOW()
+          RETURNING ("value" #>> '{}')::bigint AS "value"
+        `,
+      );
       invalidateL1Key(guildId, moduleName, targetId, key);
       await dropCache(guildId, moduleName, targetId, [key]);
       return Number(rows[0]?.value ?? 0);
     },
 
     async incrBounded(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId: string,
       key: string,
@@ -983,89 +1031,79 @@ export function createModuleDataHelpers(ctx: DbContext) {
       const canInsert =
         (minBound === null || step >= minBound) &&
         (maxBound === null || step <= maxBound);
+      const scope = moduleDataScopeFor(guildId, targetId);
+      const withinBounds = Prisma.sql`
+        (
+          ${minBound}::numeric IS NULL OR (
+            CASE
+              WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
+              THEN ${step}::numeric
+              ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
+            END
+          ) >= ${minBound}::numeric
+        )
+        AND (
+          ${maxBound}::numeric IS NULL OR (
+            CASE
+              WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
+              THEN ${step}::numeric
+              ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
+            END
+          ) <= ${maxBound}::numeric
+        )
+      `;
 
       const rows = canInsert
-        ? await prisma.$queryRaw<Array<{ value: unknown }>>`
-            INSERT INTO module_data (
-              id, guild_id, module_name, target_id, key, value, expires_at, created_at, updated_at
+        ? await prisma.$queryRaw<Array<{ value: unknown }>>(Prisma.sql`
+            INSERT INTO "module_data" (
+              "id", "scope", "guild_id", "module_name", "target_id", "key",
+              "value", "expires_at", "created_at", "updated_at"
             )
             VALUES (
-              ${randomUUID()}, ${guildId}, ${moduleName}, ${targetId}, ${key},
+              ${randomUUID()}, ${scope}::"module_data_scope", ${guildId},
+              ${moduleName}, ${targetId}, ${key},
               to_jsonb(${step}::numeric), ${expiresAt}::timestamp, NOW(), NOW()
             )
-            ON CONFLICT (guild_id, module_name, target_id, key) DO UPDATE
-            SET value = to_jsonb(
+            ${conflictTarget(guildId)}
+            DO UPDATE SET
+              "value" = to_jsonb(
+                CASE
+                  WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
+                  THEN ${step}::numeric
+                  ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
+                END
+              ),
+              "expires_at" = CASE
+                WHEN ${expiresAt !== null} THEN ${expiresAt}::timestamp
+                WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW() THEN NULL
+                ELSE module_data.expires_at
+              END,
+              "updated_at" = NOW()
+            WHERE ${withinBounds}
+            RETURNING ("value" #>> '{}')::numeric AS "value"
+          `)
+        : await prisma.$queryRaw<Array<{ value: unknown }>>(Prisma.sql`
+            UPDATE "module_data"
+            SET "value" = to_jsonb(
               CASE
                 WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
                 THEN ${step}::numeric
                 ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
               END
             ),
-            expires_at = CASE
+            "expires_at" = CASE
               WHEN ${expiresAt !== null} THEN ${expiresAt}::timestamp
               WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW() THEN NULL
               ELSE module_data.expires_at
             END,
-            updated_at = NOW()
-            WHERE (
-              ${minBound}::numeric IS NULL OR (
-                CASE
-                  WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
-                  THEN ${step}::numeric
-                  ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
-                END
-              ) >= ${minBound}::numeric
-            )
-            AND (
-              ${maxBound}::numeric IS NULL OR (
-                CASE
-                  WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
-                  THEN ${step}::numeric
-                  ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
-                END
-              ) <= ${maxBound}::numeric
-            )
-            RETURNING (value #>> '{}')::numeric AS value
-          `
-        : await prisma.$queryRaw<Array<{ value: unknown }>>`
-            UPDATE module_data
-            SET value = to_jsonb(
-              CASE
-                WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
-                THEN ${step}::numeric
-                ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
-              END
-            ),
-            expires_at = CASE
-              WHEN ${expiresAt !== null} THEN ${expiresAt}::timestamp
-              WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW() THEN NULL
-              ELSE module_data.expires_at
-            END,
-            updated_at = NOW()
-            WHERE guild_id = ${guildId}
-              AND module_name = ${moduleName}
-              AND target_id = ${targetId}
-              AND key = ${key}
-              AND (
-                ${minBound}::numeric IS NULL OR (
-                  CASE
-                    WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
-                    THEN ${step}::numeric
-                    ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
-                  END
-                ) >= ${minBound}::numeric
-              )
-              AND (
-                ${maxBound}::numeric IS NULL OR (
-                  CASE
-                    WHEN module_data.expires_at IS NOT NULL AND module_data.expires_at <= NOW()
-                    THEN ${step}::numeric
-                    ELSE COALESCE(NULLIF(module_data.value #>> '{}', '')::numeric, 0) + ${step}::numeric
-                  END
-                ) <= ${maxBound}::numeric
-              )
-            RETURNING (value #>> '{}')::numeric AS value
-          `;
+            "updated_at" = NOW()
+            WHERE ${guildPredicate(guildId)}
+              AND "module_name" = ${moduleName}
+              AND "target_id" = ${targetId}
+              AND "key" = ${key}
+              AND ${withinBounds}
+            RETURNING ("value" #>> '{}')::numeric AS "value"
+          `);
 
       const row = rows[0];
       if (!row) {
@@ -1088,7 +1126,7 @@ export function createModuleDataHelpers(ctx: DbContext) {
     },
 
     async count(
-      guildId: string,
+      guildId: string | null,
       moduleName: string,
       targetId?: string,
     ): Promise<number> {
@@ -1100,6 +1138,34 @@ export function createModuleDataHelpers(ctx: DbContext) {
           OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
         },
       });
+    },
+
+    async sweepExpired(options: ModuleDataSweepOptions = {}): Promise<number> {
+      const retentionMs = options.retentionMs ?? ExpiredRetentionMs;
+      const batchSize = Math.max(
+        1,
+        Math.trunc(options.batchSize ?? SweepBatchSize),
+      );
+      const maxBatches = Math.max(
+        1,
+        Math.trunc(options.maxBatches ?? SweepMaxBatches),
+      );
+      const cutoff = new Date(Date.now() - retentionMs);
+      let total = 0;
+      for (let batch = 0; batch < maxBatches; batch++) {
+        const deleted = await prisma.$executeRaw(Prisma.sql`
+          DELETE FROM "module_data"
+          WHERE "id" IN (
+            SELECT "id" FROM "module_data"
+            WHERE "expires_at" IS NOT NULL AND "expires_at" < ${cutoff}
+            ORDER BY "expires_at"
+            LIMIT ${batchSize}
+          )
+        `);
+        total += deleted;
+        if (deleted < batchSize) break;
+      }
+      return total;
     },
   };
 }

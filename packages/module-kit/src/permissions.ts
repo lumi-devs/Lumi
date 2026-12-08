@@ -17,13 +17,14 @@ const flagNamesByBit: ReadonlyArray<readonly [string, bigint]> = (() => {
 
 /**
  * Returns the Discord permission flag names required by `required` that are not
- * satisfied by `held`.
+ * satisfied by `held`. An `Administrator` holder is missing nothing.
  */
 export function findMissingPermissions(
   required: readonly PermissionResolvable[],
   held: PermissionChecker | null | undefined,
 ): string[] {
   if (required.length === 0) return [];
+  if (held?.has(PermissionsBitField.Flags.Administrator)) return [];
   const requiredBits = PermissionsBitField.resolve(
     required as PermissionResolvable[],
   );

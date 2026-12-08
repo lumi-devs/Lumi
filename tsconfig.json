@@ -23,24 +23,36 @@
     "noEmit": true,
 
     "paths": {
-      "@lumi/core": ["./src/core"],
       "@lumi/admin": ["./src/admin"],
       "@lumi/permits": ["./packages/permits/src"],
       "@lumi/cache": ["./packages/cache/src"],
       "@lumi/redis": ["./packages/redis/src"],
       "@lumi/db": ["./packages/db/src"],
-      "@lumi/foundation": ["./packages/foundation/src"],
+      "@lumi/db/analytics": ["./packages/db/src/analytics"],
+      "@lumi/db/community": ["./packages/db/src/community"],
+      "@lumi/db/economy": ["./packages/db/src/economy"],
+      "@lumi/db/moderation": ["./packages/db/src/moderation"],
+      "@lumi/db/roles": ["./packages/db/src/roles"],
+      "@lumi/db/tickets": ["./packages/db/src/tickets"],
       "@lumi/ui": ["./packages/ui/src"],
       "@lumi/observability": ["./packages/observability/src"],
       "@lumi/scheduler": ["./packages/scheduler/src"],
       "@lumi/cron": ["./packages/cron/src"],
+      "@lumi/module-contracts": ["./packages/module-contracts/src"],
+      "@lumi/module-contracts/manifest": ["./packages/module-contracts/src/manifest.ts"],
       "@lumi/module-kit": ["./packages/module-kit/src"],
       "@lumi/module-kit/testing": ["./packages/module-kit/src/testing.ts"],
       "@lumi/module-runtime": ["./packages/module-runtime/src"],
-      "@lumi/downloader": ["./packages/downloader/src"],
-      "@lumi/audio": ["./packages/audio/src"],
-      "@lumi/clustering": ["./packages/clustering/src"]
+      "@lumi/downloader": ["./packages/downloader/src"]
     }
   },
-  "exclude": ["node_modules", "dist", "build", "apps/dashboard"]
+  "include": [
+    "src/**/*.ts",
+    "packages/**/*.ts",
+    "modules/**/*.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts",
+    "prisma.config.ts"
+  ],
+  "exclude": ["node_modules", "dist", "build", "apps/dashboard", "data", ".lumi-audio"]
 }

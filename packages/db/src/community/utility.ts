@@ -1,4 +1,4 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import type { AfkEntry, Prisma } from "@prisma/client";
 import { createTieredRecordCache } from "../cache.js";
 import type { DbContext } from "../context.js";
@@ -21,7 +21,28 @@ interface CachedTempVcRecord {
   guildId: string;
   channelId: string;
   ownerId: string;
+  panelMessageId: string | null;
   expiresAt: Date | string | null;
+}
+
+interface TempVcRow {
+  guildId: string;
+  channelId: string;
+  ownerId: string;
+  panelMessageId: string | null;
+  expiresAt: Date | null;
+}
+
+const TempVcSweepPageSize = 200;
+
+function toCachedTempVcRecord(row: TempVcRow): CachedTempVcRecord {
+  return {
+    guildId: row.guildId,
+    channelId: row.channelId,
+    ownerId: row.ownerId,
+    panelMessageId: row.panelMessageId,
+    expiresAt: row.expiresAt,
+  };
 }
 
 export interface ReminderCreateInput {
@@ -211,7 +232,7 @@ export function createUtilityHelpers(ctx: DbContext) {
             userId: reminder.userId,
             status: { notIn: [...TerminalReminderStatuses] },
           },
-          data: { status: "cancelled" },
+          data: { status: "cancelled", claimedAt: null },
         }),
       clear: (guildId: string, userId: string) =>
         prisma.reminder.updateMany({
@@ -220,7 +241,7 @@ export function createUtilityHelpers(ctx: DbContext) {
             userId,
             status: { notIn: [...TerminalReminderStatuses] },
           },
-          data: { status: "cancelled" },
+          data: { status: "cancelled", claimedAt: null },
         }),
       snooze: (
         reminder: { id: string; guildId: string; userId: string },
@@ -233,15 +254,18 @@ export function createUtilityHelpers(ctx: DbContext) {
             userId: reminder.userId,
             status: { notIn: [...TerminalReminderStatuses] },
           },
-          data: { remindAt, status: "pending" },
+          data: { remindAt, status: "pending", claimedAt: null },
         }),
       reclaimStale: (staleBefore: Date) =>
         prisma.reminder.updateMany({
           where: {
             status: "processing",
-            remindAt: { lte: staleBefore },
+            OR: [
+              { claimedAt: { lte: staleBefore } },
+              { claimedAt: null },
+            ],
           },
-          data: { status: "pending" },
+          data: { status: "pending", claimedAt: null },
         }),
       findDue: (where: unknown, limit = 100) =>
         prisma.reminder.findMany({
@@ -249,10 +273,10 @@ export function createUtilityHelpers(ctx: DbContext) {
           orderBy: { remindAt: "asc" },
           take: limit,
         }),
-      claim: (id: string, status: string) =>
+      claim: (id: string, status: string, claimedAt: Date) =>
         prisma.reminder.updateMany({
           where: { id, status },
-          data: { status: "processing" },
+          data: { status: "processing", claimedAt },
         }),
       markDelivered: (
         id: string,
@@ -265,14 +289,24 @@ export function createUtilityHelpers(ctx: DbContext) {
           data: {
             status: recurring ? "pending" : "delivered",
             deliveredAt,
+            claimedAt: null,
             ...(recurring ? { remindAt: nextRemindAt } : {}),
           },
         });
       },
+      markFailed: (id: string, deliveredAt?: Date | null) =>
+        prisma.reminder.updateMany({
+          where: { id, status: "processing" },
+          data: {
+            status: "failed",
+            claimedAt: null,
+            ...(deliveredAt ? { deliveredAt } : {}),
+          },
+        }),
       markRetry: (id: string, data: Prisma.ReminderUpdateManyMutationInput) =>
         prisma.reminder.updateMany({
           where: { id, status: "processing" },
-          data,
+          data: { ...data, claimedAt: null },
         }),
       deleteRetention: (where: unknown) =>
         prisma.reminder.deleteMany({
@@ -290,29 +324,23 @@ export function createUtilityHelpers(ctx: DbContext) {
           const row = await prisma.tempVcChannel.findUnique({
             where: { channelId },
           });
-          return row
-            ? {
-                guildId: row.guildId,
-                channelId: row.channelId,
-                ownerId: row.ownerId,
-                expiresAt: row.expiresAt,
-              }
-            : null;
+          return row ? toCachedTempVcRecord(row) : null;
         }),
       listOwned: (guildId: string, ownerId: string) =>
         prisma.tempVcChannel.findMany({
           where: { guildId, ownerId },
           orderBy: { createdAt: "desc" },
         }),
+      listGuildPage: (guildId: string, afterId: string | null) =>
+        prisma.tempVcChannel.findMany({
+          where: { guildId, ...(afterId ? { id: { gt: afterId } } : {}) },
+          orderBy: { id: "asc" },
+          take: TempVcSweepPageSize,
+        }),
       create: async (data: Prisma.TempVcChannelUncheckedCreateInput) => {
         try {
           const row = await prisma.tempVcChannel.create({ data });
-          await tempVcCache.set(row.channelId, {
-            guildId: row.guildId,
-            channelId: row.channelId,
-            ownerId: row.ownerId,
-            expiresAt: row.expiresAt,
-          });
+          await tempVcCache.set(row.channelId, toCachedTempVcRecord(row));
           return true;
         } catch (error) {
           if (isPrismaErrorCode(error, "P2002")) return false;
@@ -325,12 +353,7 @@ export function createUtilityHelpers(ctx: DbContext) {
             where: { channelId },
             data: data as Prisma.TempVcChannelUpdateInput,
           });
-          await tempVcCache.set(channelId, {
-            guildId: row.guildId,
-            channelId: row.channelId,
-            ownerId: row.ownerId,
-            expiresAt: row.expiresAt,
-          });
+          await tempVcCache.set(channelId, toCachedTempVcRecord(row));
           return true;
         } catch (error) {
           if (isPrismaErrorCode(error, "P2025")) {
@@ -339,6 +362,28 @@ export function createUtilityHelpers(ctx: DbContext) {
           }
           throw error;
         }
+      },
+      compareAndSetOwner: async (
+        channelId: string,
+        expectedOwnerId: string,
+        ownerId: string,
+      ) => {
+        const result = await prisma.tempVcChannel.updateMany({
+          where: { channelId, ownerId: expectedOwnerId },
+          data: { ownerId },
+        });
+        if (result.count === 0) {
+          await tempVcCache.invalidate(channelId);
+          return false;
+        }
+        const row = await prisma.tempVcChannel.findUnique({
+          where: { channelId },
+        });
+        await tempVcCache.set(
+          channelId,
+          row ? toCachedTempVcRecord(row) : null,
+        );
+        return true;
       },
       delete: async (channelId: string) => {
         try {
@@ -365,11 +410,26 @@ export function createUtilityHelpers(ctx: DbContext) {
         );
         return result;
       },
+      deleteByGuild: async (guildId: string) => {
+        const owned = await prisma.tempVcChannel.findMany({
+          where: { guildId },
+          select: { channelId: true },
+        });
+        const result = await prisma.tempVcChannel.deleteMany({
+          where: { guildId },
+        });
+        await Promise.all(
+          owned.map((item) => tempVcCache.set(item.channelId, null)),
+        );
+        return result;
+      },
       count: (where: Prisma.TempVcChannelWhereInput) =>
         prisma.tempVcChannel.count({ where }),
       listExpired: () =>
         prisma.tempVcChannel.findMany({
           where: { expiresAt: { not: null, lte: new Date() } },
+          orderBy: { expiresAt: "asc" },
+          take: TempVcSweepPageSize,
         }),
       claimCreateCooldown: async (key: string, cooldownMs: number) => {
         try {

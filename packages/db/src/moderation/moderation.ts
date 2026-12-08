@@ -91,11 +91,6 @@ export function createModerationHelpers(ctx: DbContext) {
       }
       throw new Error("Failed to allocate a moderation case number");
     },
-    update: (id: string, patch: ModerationCaseUpdate) =>
-      prisma.moderationCase.update({
-        where: { id },
-        data: patch,
-      }),
     amend: async (
       guildId: string,
       caseNumber: number,
@@ -128,6 +123,15 @@ export function createModerationHelpers(ctx: DbContext) {
     close: (id: string) =>
       prisma.moderationCase.update({
         where: { id },
+        data: { active: false },
+      }),
+    closeExpiredTimeouts: (now: Date) =>
+      prisma.moderationCase.updateMany({
+        where: {
+          type: moderationCaseType("timeout"),
+          active: true,
+          expiresAt: { lte: now },
+        },
         data: { active: false },
       }),
     countForTarget: (guildId: string, targetId: string) =>

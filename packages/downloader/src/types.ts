@@ -1,3 +1,5 @@
+import type { AddonFinding } from "./validate.js";
+
 export interface ModuleInfo {
   readonly name: string;
   readonly displayName: string;
@@ -50,6 +52,18 @@ export interface AutoUpdateReport {
   readonly checked: number;
   readonly updated: readonly string[];
   readonly failures: readonly UpdateFailure[];
+}
+
+export interface AddonInstallReport {
+  readonly name: string;
+  readonly advisory: readonly AddonFinding[];
+}
+
+export interface AddonFindingSummary {
+  readonly name: string;
+  readonly blocked: number;
+  readonly advisory: number;
+  readonly reasons: readonly string[];
 }
 
 export interface AddonRuntime {

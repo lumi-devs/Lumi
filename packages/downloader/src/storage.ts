@@ -3,6 +3,7 @@ import { lstatSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type ModuleManifest, validateManifest } from "@lumi/module-runtime";
+import { isMissingPath } from "./fs.js";
 import { RequirementRe } from "./validate.js";
 
 const InstallTimeoutMs = 120_000;
@@ -73,9 +74,27 @@ export class AddonStorage {
     }
   }
 
-  async commitModule(staging: string, target: string): Promise<void> {
-    await rm(target, { recursive: true, force: true });
-    await rename(staging, target);
+  async commitModule(source: string, target: string): Promise<void> {
+    const previous = `${target}.old`;
+    await rm(previous, { recursive: true, force: true });
+    const displaced = await rename(target, previous).then(
+      () => true,
+      (error: unknown) => {
+        if (isMissingPath(error)) return false;
+        throw error;
+      },
+    );
+    try {
+      await rename(source, target);
+    } catch (error) {
+      if (displaced) {
+        await rename(previous, target).catch(() => undefined);
+      }
+      throw error;
+    }
+    if (displaced) {
+      await rm(previous, { recursive: true, force: true });
+    }
   }
 
   async installRequirements(

@@ -7,24 +7,15 @@ const available = (versions: Record<string, string>) =>
 describe("checkDependencies", () => {
   it("accepts a satisfied semver range", () => {
     expect(
-      checkDependencies(
-        "afk",
-        { utility: "^2.0.0" },
-        available({ utility: "2.3.1" }),
-      ),
+      checkDependencies({ utility: "^2.0.0" }, available({ utility: "2.3.1" })),
     ).toEqual([]);
   });
 
   it("reports an unsatisfied semver range", () => {
     expect(
-      checkDependencies(
-        "afk",
-        { utility: "^2.0.0" },
-        available({ utility: "1.5.0" }),
-      ),
+      checkDependencies({ utility: "^2.0.0" }, available({ utility: "1.5.0" })),
     ).toEqual([
       {
-        module: "afk",
         dependency: "utility",
         reason: "unsatisfied",
         required: "^2.0.0",
@@ -35,7 +26,7 @@ describe("checkDependencies", () => {
 
   it("reports a missing dependency", () => {
     expect(
-      checkDependencies("afk", { utility: "^2.0.0" }, available({})),
-    ).toEqual([{ module: "afk", dependency: "utility", reason: "missing" }]);
+      checkDependencies({ utility: "^2.0.0" }, available({})),
+    ).toEqual([{ dependency: "utility", reason: "missing" }]);
   });
 });

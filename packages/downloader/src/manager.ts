@@ -1,16 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { errorMessage } from "@lumi/foundation";
+import { errorMessage } from "@lumi/module-kit";
 import type { ModuleManifest } from "@lumi/module-runtime";
 import type { PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
+import { z } from "zod";
 import { isMissingPath, pathExists } from "./fs.js";
 import { checkout, clone, fetch, head, originUrl } from "./git.js";
 import { assertSafeRepoUrl } from "./network.js";
 import { repoNameFromUrl } from "./repoName.js";
 import { AddonStorage, NameRe } from "./storage.js";
 import type {
+  AddonFindingSummary,
+  AddonInstallReport,
   AddonLogger,
   AddonNotifier,
   AddonRuntime,
@@ -23,10 +26,32 @@ import type {
   RepoUpdateResult,
   UpdateFailure,
 } from "./types.js";
-import { validateAddon } from "./validate.js";
+import {
+  type AddonFinding,
+  describeFindings,
+  validateAddon,
+} from "./validate.js";
 
-const AutoUpdateKey = "lumi:addons:autoupdate";
+const AutoUpdateStateKey = "lumi:addons:autoupdate:state";
+const AutoUpdateLockKey = "lumi:addons:autoupdate:lock";
+const AutoUpdateLockTtlMs = 15 * 60_000;
+const ReleaseLockScript =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 const BranchRe = /^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_.-]+)*$/;
+
+const AutoUpdatePatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    intervalMinutes: z.number().int().min(5).max(10080).optional(),
+    lastCheckedAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  })
+  .strict();
+
+const StoredAutoUpdateSchema = z.object({
+  enabled: z.enum(["true", "false"]).optional(),
+  intervalMinutes: z.string().regex(/^\d{1,5}$/).optional(),
+  lastCheckedAt: z.iso.datetime({ offset: true }).optional(),
+});
 
 function isValidBranchName(ref: string): boolean {
   if (!BranchRe.test(ref) || ref.includes("..")) return false;
@@ -72,7 +97,6 @@ export class AddonManager {
   private readonly logger: AddonLogger;
   private readonly notify?: AddonNotifier;
   private queue: Promise<unknown> = Promise.resolve();
-  private autoUpdateRunning = false;
 
   constructor(options: AddonManagerOptions) {
     this.prisma = options.prisma;
@@ -258,7 +282,10 @@ export class AddonManager {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  async install(repoName: string, moduleName: string): Promise<void> {
+  async install(
+    repoName: string,
+    moduleName: string,
+  ): Promise<AddonInstallReport> {
     assertModuleName(moduleName);
 
     return this.run(async () => {
@@ -271,36 +298,41 @@ export class AddonManager {
         );
       }
 
-      const errors = await validateAddon(source);
-      if (errors.length > 0) {
-        throw new Error(
-          `Validation failed:\n${errors.map((error) => `• ${error}`).join("\n")}`,
-        );
-      }
-
-      const manifest = await this.storage.readManifest(source);
-      const existing = await this.prisma.downloaderModule.findUnique({
-        where: { name: manifest.name },
-        include: { repo: true },
-      });
-      if (existing) {
-        throw new Error(
-          `"${manifest.name}" is already installed from "${existing.repo.name}".`,
-        );
-      }
-      if (this.runtime.has(manifest.name)) {
-        throw new Error(
-          `"${manifest.name}" is already provided by a bundled module.`,
-        );
-      }
-
-      await this.assertNoConflicts(manifest);
-
+      const { staging, manifest, advisory } = await this.stageAndValidate(
+        source,
+        moduleName,
+      );
       const target = this.storage.addonDir(manifest.name);
-      let committed = false;
+
       try {
-        await this.stageAndInstall(source, target, manifest);
-        committed = true;
+        const existing = await this.prisma.downloaderModule.findUnique({
+          where: { name: manifest.name },
+          include: { repo: true },
+        });
+        if (existing) {
+          throw new Error(
+            `"${manifest.name}" is already installed from "${existing.repo.name}".`,
+          );
+        }
+        if (this.runtime.has(manifest.name)) {
+          throw new Error(
+            `"${manifest.name}" is already provided by a bundled module.`,
+          );
+        }
+
+        await this.assertNoConflicts(manifest);
+        await this.storage.installRequirements(
+          staging,
+          manifest.requirements,
+          manifest.name,
+        );
+        await this.storage.commitModule(staging, target);
+      } catch (error) {
+        await rm(staging, { recursive: true, force: true });
+        throw error;
+      }
+
+      try {
         await this.prisma.downloaderModule.create({
           data: {
             name: manifest.name,
@@ -309,11 +341,22 @@ export class AddonManager {
             commit: repo.commit,
           },
         });
+      } catch (error) {
+        await rm(target, { recursive: true, force: true });
+        throw error;
+      }
+
+      try {
         await this.runtime.mount(manifest.name);
       } catch (error) {
-        if (committed) {
-          await rm(target, { recursive: true, force: true });
-        }
+        await this.runtime.unmount(manifest.name).catch(() => undefined);
+        await rm(target, { recursive: true, force: true }).catch(
+          (cleanupError: unknown) => {
+            this.logger.warn(
+              `Could not remove the files of ${manifest.name}: ${errorMessage(cleanupError)}`,
+            );
+          },
+        );
         await this.prisma.downloaderModule
           .delete({ where: { name: manifest.name } })
           .catch((cleanupError: unknown) => {
@@ -325,30 +368,33 @@ export class AddonManager {
       }
 
       this.logger.info(`Installed ${manifest.name} from ${repoName}.`);
+      return { name: manifest.name, advisory };
     });
   }
 
-  private async stageAndInstall(
+  private async stageAndValidate(
     source: string,
-    target: string,
-    manifest: ModuleManifest,
-  ): Promise<void> {
+    expectedName: string,
+  ): Promise<{
+    staging: string;
+    manifest: ModuleManifest;
+    advisory: readonly AddonFinding[];
+  }> {
     const staging = await this.storage.stageModule(source);
     try {
-      const stagedErrors = await validateAddon(staging, {
-        expectedName: manifest.name,
+      const { blocked, advisory, manifest } = await validateAddon(staging, {
+        expectedName,
       });
-      if (stagedErrors.length > 0) {
+      if (blocked.length > 0 || !manifest) {
         throw new Error(
-          `Validation failed after staging:\n${stagedErrors.map((error) => `• ${error}`).join("\n")}`,
+          `Validation failed:\n${
+            blocked.length > 0
+              ? describeFindings(blocked)
+              : "• manifest.json could not be read."
+          }`,
         );
       }
-      await this.storage.installRequirements(
-        staging,
-        manifest.requirements,
-        manifest.name,
-      );
-      await this.storage.commitModule(staging, target);
+      return { staging, manifest, advisory };
     } catch (error) {
       await rm(staging, { recursive: true, force: true });
       throw error;
@@ -370,11 +416,10 @@ export class AddonManager {
     for (const appliedModule of applied) {
       try {
         const target = this.storage.addonDir(appliedModule.name);
-        await rm(target, { recursive: true, force: true });
-        await cp(this.storage.backupDir(appliedModule.name), target, {
-          recursive: true,
-          force: true,
-        });
+        await this.storage.commitModule(
+          this.storage.backupDir(appliedModule.name),
+          target,
+        );
         await this.prisma.downloaderModule.update({
           where: { name: appliedModule.name },
           data: {
@@ -448,11 +493,7 @@ export class AddonManager {
   async uninstall(moduleName: string): Promise<void> {
     return this.run(async () => {
       assertModuleName(moduleName);
-      await this.runtime.unmount(moduleName).catch((error) => {
-        this.logger.warn(
-          `Could not unmount ${moduleName}: ${errorMessage(error)}`,
-        );
-      });
+      await this.runtime.unmount(moduleName);
       await rm(this.storage.addonDir(moduleName), {
         recursive: true,
         force: true,
@@ -461,13 +502,7 @@ export class AddonManager {
         recursive: true,
         force: true,
       });
-      await this.prisma.downloaderModule
-        .delete({ where: { name: moduleName } })
-        .catch((error: unknown) => {
-          this.logger.warn(
-            `Could not remove the install record for ${moduleName}: ${errorMessage(error)}`,
-          );
-        });
+      await this.prisma.downloaderModule.delete({ where: { name: moduleName } });
     });
   }
 
@@ -492,6 +527,31 @@ export class AddonManager {
       installedAt: row.installedAt,
       repoName: row.repo.name,
     }));
+  }
+
+  /** Runs the same validator the installer uses against each installed add-on. */
+  async listFindings(): Promise<AddonFindingSummary[]> {
+    const rows = await this.listInstalled();
+    return Promise.all(
+      rows.map(async (row): Promise<AddonFindingSummary> => {
+        try {
+          const { blocked, advisory } = await validateAddon(
+            this.storage.addonDir(row.name),
+            { installed: true },
+          );
+          return {
+            name: row.name,
+            blocked: blocked.length,
+            advisory: advisory.length,
+            reasons: [...blocked, ...advisory]
+              .slice(0, 3)
+              .map((finding) => finding.reason),
+          };
+        } catch {
+          return { name: row.name, blocked: 0, advisory: 0, reasons: [] };
+        }
+      }),
+    );
   }
 
   async updateRepo(name: string): Promise<RepoUpdateResult> {
@@ -549,16 +609,6 @@ export class AddonManager {
 
       for (const trackedModule of tracked) {
         const source = join(dir, trackedModule.name);
-        const errors = await validateAddon(source).catch((error) => [
-          errorMessage(error),
-        ]);
-        if (errors.length > 0) {
-          failures.push({
-            module: trackedModule.name,
-            error: errors.join("; "),
-          });
-          continue;
-        }
         try {
           const manifest = await this.storage.readManifest(source);
           await this.assertNoConflicts(manifest);
@@ -610,8 +660,21 @@ export class AddonManager {
         });
         try {
           const source = join(dir, trackedModule.name);
-          const manifest = await this.storage.readManifest(source);
-          await this.stageAndInstall(source, target, manifest);
+          const { staging, manifest } = await this.stageAndValidate(
+            source,
+            trackedModule.name,
+          );
+          try {
+            await this.storage.installRequirements(
+              staging,
+              manifest.requirements,
+              manifest.name,
+            );
+            await this.storage.commitModule(staging, target);
+          } catch (error) {
+            await rm(staging, { recursive: true, force: true });
+            throw error;
+          }
           await this.prisma.downloaderModule.update({
             where: { name: trackedModule.name },
             data: { version: manifest.version, commit: newCommit },
@@ -670,36 +733,79 @@ export class AddonManager {
   }
 
   async getAutoUpdate(): Promise<AutoUpdateState> {
-    const raw = await this.redis.get(AutoUpdateKey);
-    if (!raw) return { ...DefaultAutoUpdate };
-    try {
-      const parsed = JSON.parse(raw) as Partial<AutoUpdateState> | null;
-      if (!parsed || typeof parsed !== "object")
-        return { ...DefaultAutoUpdate };
-      return { ...DefaultAutoUpdate, ...parsed };
-    } catch (error) {
+    const raw = await this.redis.hgetall(AutoUpdateStateKey);
+    const stored = StoredAutoUpdateSchema.safeParse(
+      Object.fromEntries(
+        Object.entries(raw).filter(([, value]) => value.length > 0),
+      ),
+    );
+    if (!stored.success) {
       this.logger.warn(
-        `Ignoring unreadable auto-update state: ${errorMessage(error)}`,
+        `Ignoring invalid auto-update state: ${stored.error.message}`,
       );
       return { ...DefaultAutoUpdate };
     }
+    return {
+      enabled:
+        stored.data.enabled === undefined
+          ? DefaultAutoUpdate.enabled
+          : stored.data.enabled === "true",
+      intervalMinutes:
+        stored.data.intervalMinutes === undefined
+          ? DefaultAutoUpdate.intervalMinutes
+          : Number(stored.data.intervalMinutes),
+      lastCheckedAt: stored.data.lastCheckedAt ?? null,
+    };
   }
 
   async setAutoUpdate(
     patch: Partial<AutoUpdateState>,
   ): Promise<AutoUpdateState> {
-    const next = { ...(await this.getAutoUpdate()), ...patch };
-    await this.redis.set(AutoUpdateKey, JSON.stringify(next));
-    return next;
+    const next = AutoUpdatePatchSchema.parse(patch);
+    const fields: Record<string, string> = {};
+    if (next.enabled !== undefined) fields.enabled = String(next.enabled);
+    if (next.intervalMinutes !== undefined) {
+      fields.intervalMinutes = String(next.intervalMinutes);
+    }
+    if (next.lastCheckedAt !== undefined) {
+      fields.lastCheckedAt = next.lastCheckedAt ?? "";
+    }
+    if (Object.keys(fields).length > 0) {
+      await this.redis.hset(AutoUpdateStateKey, fields);
+    }
+    return this.getAutoUpdate();
+  }
+
+  private async acquireAutoUpdateLock(): Promise<(() => Promise<void>) | null> {
+    const token = randomUUID();
+    const acquired = await this.redis.set(
+      AutoUpdateLockKey,
+      token,
+      "PX",
+      AutoUpdateLockTtlMs,
+      "NX",
+    );
+    if (acquired !== "OK") return null;
+    return async () => {
+      try {
+        await this.redis.eval(ReleaseLockScript, 1, AutoUpdateLockKey, token);
+      } catch (error) {
+        this.logger.warn(
+          `Could not release the auto-update lock: ${errorMessage(error)}`,
+        );
+      }
+    };
   }
 
   async autoUpdate(): Promise<AutoUpdateReport | null> {
-    if (this.autoUpdateRunning) return null;
-    this.autoUpdateRunning = true;
+    const state = await this.getAutoUpdate();
+    if (!state.enabled) return null;
+    const release = await this.acquireAutoUpdateLock();
+    if (!release) return null;
     try {
       return await this.runAutoUpdate();
     } finally {
-      this.autoUpdateRunning = false;
+      await release();
     }
   }
 

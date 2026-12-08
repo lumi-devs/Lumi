@@ -237,6 +237,40 @@ export function createTicketsHelpers(ctx: DbContext) {
         },
       }),
 
+    /**
+     * Inserts a batch of archived messages for one ticket, skipping ids that are
+     * already archived. `TicketMessage` has no unique index on
+     * `(ticketId, messageId)`, so existing ids are filtered explicitly and
+     * `skipDuplicates` guards a future constraint.
+     */
+    createMessages: async (data: readonly TicketMessageCreateData[]) => {
+      if (data.length === 0) return 0;
+      const ticketId = data[0]!.ticketId;
+      const messageIds = data.flatMap((row) =>
+        row.messageId ? [row.messageId] : [],
+      );
+      const existing =
+        messageIds.length > 0
+          ? await prisma.ticketMessage.findMany({
+              where: { ticketId, messageId: { in: messageIds } },
+              select: { messageId: true },
+            })
+          : [];
+      const seen = new Set(existing.map((row) => row.messageId));
+      const fresh = data.filter(
+        (row) => !row.messageId || !seen.has(row.messageId),
+      );
+      if (fresh.length === 0) return 0;
+      const result = await prisma.ticketMessage.createMany({
+        data: fresh.map((row) => ({
+          ...row,
+          attachments: row.attachments as Prisma.InputJsonValue,
+        })),
+        skipDuplicates: true,
+      });
+      return result.count;
+    },
+
     listNotes: (ticketId: string) =>
       prisma.ticketNote.findMany({
         where: { ticketId },
@@ -255,6 +289,30 @@ export function createTicketsHelpers(ctx: DbContext) {
     updateTicket: (ticketId: string, data: Prisma.TicketUpdateInput) =>
       prisma.ticket.update({
         where: { id: ticketId },
+        data,
+      }),
+
+    /**
+     * Conditional open→closed transition. Returns `count: 0` when another
+     * actor (or replica) already closed the ticket, so callers can bail before
+     * producing a second transcript, upload, or feedback prompt.
+     */
+    closeTicketIfOpen: (
+      ticketId: string,
+      data: Prisma.TicketUpdateManyMutationInput,
+    ) =>
+      prisma.ticket.updateMany({
+        where: { id: ticketId, status: "open" },
+        data,
+      }),
+
+    /** Conditional close used when the ticket thread no longer exists. */
+    closeTicketByChannel: (
+      channelId: string,
+      data: Prisma.TicketUpdateManyMutationInput,
+    ) =>
+      prisma.ticket.updateMany({
+        where: { channelId, status: "open" },
         data,
       }),
 
@@ -397,10 +455,30 @@ export function createTicketsHelpers(ctx: DbContext) {
       return Boolean(row);
     },
 
+    listTagApplicationTagIds: async (ticketId: string) => {
+      const rows = await prisma.ticketTagApplication.findMany({
+        where: { ticketId },
+        select: { tagId: true },
+      });
+      return rows.map((row) => row.tagId);
+    },
+
     createTagApplication: async (ticketId: string, tagId: string) => {
       await prisma.ticketTagApplication.create({
         data: { ticketId, tagId },
       });
+    },
+
+    createTagApplications: async (
+      ticketId: string,
+      tagIds: readonly string[],
+    ) => {
+      if (tagIds.length === 0) return 0;
+      const result = await prisma.ticketTagApplication.createMany({
+        data: tagIds.map((tagId) => ({ ticketId, tagId })),
+        skipDuplicates: true,
+      });
+      return result.count;
     },
 
     listTicketsForUser: (guildId: string, userId: string) =>

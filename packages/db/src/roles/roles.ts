@@ -2,11 +2,17 @@ import type { Prisma, VoiceRole } from "@prisma/client";
 import { createTieredRecordCache } from "../cache.js";
 import type { DbContext } from "../context.js";
 
-export interface AutorolePendingAddInput {
+export interface AutorolePendingUpsertInput {
   guildId: string;
   userId: string;
   roleIds: string[];
   assignAt: Date;
+  nextAttemptAt: Date;
+}
+
+export interface AutorolePendingAttemptInput {
+  attempts: number;
+  nextAttemptAt: Date;
 }
 
 export interface AutoroleDueFilters {
@@ -19,21 +25,28 @@ export interface BulkRoleJobAddInput {
   roleId: string;
   action: string;
   filter: unknown;
+  targets: string[];
   total: number;
   createdBy: string;
 }
 
 export interface BulkRoleJobUpdateInput {
   status?: string;
+  targetCursor?: number;
   processed?: number;
   failed?: number;
+  attempts?: number;
   total?: number;
   lastError?: string | null;
 }
 
-export interface BulkRoleJobIncrementInput {
-  status?: string;
-  lastError?: string | null;
+export interface BulkRoleJobProgressInput {
+  status: string;
+  targetCursor: number;
+  processed: number;
+  failed: number;
+  attempts: number;
+  lastError: string | null;
 }
 
 export interface VoiceRoleMappingInput {
@@ -83,24 +96,26 @@ export function createRoleHelpers(ctx: DbContext) {
             },
           })
           .catch(() => null),
-      updatePending: (
-        id: string,
-        input: { roleIds: string[]; assignAt: Date },
-      ) =>
-        prisma.autorolePending.update({
-          where: { id },
-          data: {
+      upsertPending: (input: AutorolePendingUpsertInput) =>
+        prisma.autorolePending.upsert({
+          where: {
+            guildId_userId: {
+              guildId: input.guildId,
+              userId: input.userId,
+            },
+          },
+          update: {
             roleIds: input.roleIds,
             assignAt: input.assignAt,
+            nextAttemptAt: input.nextAttemptAt,
+            attempts: 0,
           },
-        }),
-      createPending: (input: AutorolePendingAddInput) =>
-        prisma.autorolePending.create({
-          data: {
+          create: {
             guildId: input.guildId,
             userId: input.userId,
             roleIds: input.roleIds,
             assignAt: input.assignAt,
+            nextAttemptAt: input.nextAttemptAt,
           },
         }),
       listDue: (
@@ -110,12 +125,34 @@ export function createRoleHelpers(ctx: DbContext) {
       ) =>
         prisma.autorolePending.findMany({
           where: {
-            assignAt: { lte: new Date(nowMs) },
+            nextAttemptAt: { lte: new Date(nowMs) },
             ...(filters.guildId ? { guildId: filters.guildId } : {}),
             ...(filters.userId ? { userId: filters.userId } : {}),
           },
-          orderBy: { assignAt: "asc" },
+          orderBy: { nextAttemptAt: "asc" },
           take: limit,
+        }),
+      recordAttempt: (id: string, input: AutorolePendingAttemptInput) =>
+        prisma.autorolePending
+          .update({
+            where: { id },
+            data: {
+              attempts: input.attempts,
+              nextAttemptAt: input.nextAttemptAt,
+            },
+          })
+          .catch(() => null),
+      defer: (id: string, nextAttemptAt: Date) =>
+        prisma.autorolePending
+          .update({
+            where: { id },
+            data: { nextAttemptAt },
+          })
+          .catch(() => null),
+      release: (guildId: string, now: Date) =>
+        prisma.autorolePending.updateMany({
+          where: { guildId },
+          data: { nextAttemptAt: now },
         }),
       count: (guildId: string) =>
         prisma.autorolePending.count({ where: { guildId } }),
@@ -136,6 +173,7 @@ export function createRoleHelpers(ctx: DbContext) {
             roleId: input.roleId,
             action: input.action,
             filter: input.filter as Prisma.InputJsonValue,
+            targets: input.targets,
             status: "pending",
             total: input.total,
             createdBy: input.createdBy,
@@ -187,8 +225,11 @@ export function createRoleHelpers(ctx: DbContext) {
       ): Promise<void> {
         const update: Prisma.BulkRoleJobUpdateInput = {};
         if (input.status !== undefined) update.status = input.status;
+        if (input.targetCursor !== undefined)
+          update.targetCursor = input.targetCursor;
         if (input.processed !== undefined) update.processed = input.processed;
         if (input.failed !== undefined) update.failed = input.failed;
+        if (input.attempts !== undefined) update.attempts = input.attempts;
         if (input.total !== undefined) update.total = input.total;
         if (input.lastError !== undefined) update.lastError = input.lastError;
         if (Object.keys(update).length === 0) return;
@@ -196,25 +237,24 @@ export function createRoleHelpers(ctx: DbContext) {
           .update({ where: { id: jobId }, data: update })
           .catch(() => undefined);
       },
-      async increment(
+      async recordProgress(
         jobId: string,
-        succeeded: number,
-        failed: number,
-        input: BulkRoleJobIncrementInput = {},
+        input: BulkRoleJobProgressInput,
       ): Promise<void> {
-        const update: Prisma.BulkRoleJobUpdateInput = {};
-        if (succeeded > 0) update.processed = { increment: succeeded };
-        if (failed > 0) update.failed = { increment: failed };
-        if (input.status !== undefined) update.status = input.status;
-        if (input.lastError !== undefined) update.lastError = input.lastError;
-        if (Object.keys(update).length === 0) return;
         await prisma.bulkRoleJob
           .updateMany({
             where: {
               id: jobId,
               status: { notIn: ["completed", "cancelled", "failed"] },
             },
-            data: update,
+            data: {
+              status: input.status,
+              targetCursor: input.targetCursor,
+              processed: input.processed,
+              failed: input.failed,
+              attempts: input.attempts,
+              lastError: input.lastError,
+            },
           })
           .catch(() => undefined);
       },
@@ -285,9 +325,6 @@ export function createRoleHelpers(ctx: DbContext) {
         guildId: string,
         channelId: string,
       ): Promise<boolean> {
-        await prisma.voiceRoleSession
-          .deleteMany({ where: { guildId, channelId } })
-          .catch(() => undefined);
         const result = await prisma.voiceRole.deleteMany({
           where: { guildId, channelId },
         });
@@ -347,6 +384,17 @@ export function createRoleHelpers(ctx: DbContext) {
       findSessions: (guildId: string, userId: string, channelId: string) =>
         prisma.voiceRoleSession.findMany({
           where: { guildId, userId, channelId },
+        }),
+      findSessionsForChannel: (guildId: string, channelId: string) =>
+        prisma.voiceRoleSession.findMany({
+          where: { guildId, channelId },
+          orderBy: { joinedAt: "asc" },
+        }),
+      listSessions: (guildId: string, limit: number) =>
+        prisma.voiceRoleSession.findMany({
+          where: { guildId },
+          orderBy: { joinedAt: "asc" },
+          take: limit,
         }),
       listSessionsForUser: (guildId: string, userId: string) =>
         prisma.voiceRoleSession.findMany({

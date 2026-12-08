@@ -1,11 +1,12 @@
 import type { NamespacedCache } from "@lumi/cache";
-import type { CacheFacade, DbHelpers } from "@lumi/db";
-import type { Logger } from "@lumi/foundation";
+import type { CacheFacade, DatabaseServices } from "@lumi/db";
+import type { Logger } from "@lumi/observability";
 import type { PermitRepository } from "@lumi/permits";
 import type { DistributedScheduler } from "@lumi/scheduler";
 import type * as Ui from "@lumi/ui";
 import { type Client, PermissionFlagsBits } from "discord.js";
 import { createScopedDataStore, type UnderlyingDataHelper } from "./data.js";
+import { createModuleLocks } from "./lock.js";
 import type {
   ModuleConfigAccess,
   ModuleConfigService,
@@ -23,10 +24,13 @@ function isExpired(entry: { expiresAt: number | null }): boolean {
 }
 
 export interface MockModuleDataHelper extends UnderlyingDataHelper {
-  deleteModule(guildId: string, moduleName: string): Promise<number>;
+  deleteModule(
+    guildId: string | null,
+    moduleName: string,
+  ): Promise<number>;
   deleteForUser(moduleName: string, userId: string): Promise<number>;
   deleteForGuildUser(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     userId: string,
   ): Promise<number>;
@@ -34,8 +38,8 @@ export interface MockModuleDataHelper extends UnderlyingDataHelper {
 
 function createInMemoryModuleData(): MockModuleDataHelper {
   const store = new Map<string, StoredEntry<unknown>>();
-  const keyOf = (g: string, m: string, t: string, k: string) =>
-    `${g}\0${m}\0${t}\0${k}`;
+  const keyOf = (g: string | null, m: string, t: string, k: string) =>
+    `${g ?? ""}\0${m}\0${t}\0${k}`;
 
   function getEntry(fullKey: string): StoredEntry<unknown> | undefined {
     const entry = store.get(fullKey);
@@ -48,13 +52,13 @@ function createInMemoryModuleData(): MockModuleDataHelper {
   }
 
   return {
-    async get<T>(g: string, m: string, t: string, k: string) {
+    async get<T>(g: string | null, m: string, t: string, k: string) {
       const entry = getEntry(keyOf(g, m, t, k));
       return entry ? (entry.value as T) : null;
     },
 
     async getMany<T>(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       keys: readonly string[],
@@ -68,7 +72,7 @@ function createInMemoryModuleData(): MockModuleDataHelper {
     },
 
     async set<T>(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -80,12 +84,12 @@ function createInMemoryModuleData(): MockModuleDataHelper {
       store.set(keyOf(g, m, t, k), { value: v, expiresAt });
     },
 
-    async delete(g: string, m: string, t: string, k: string) {
+    async delete(g: string | null, m: string, t: string, k: string) {
       return store.delete(keyOf(g, m, t, k)) ? 1 : 0;
     },
 
     async incr(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -106,7 +110,7 @@ function createInMemoryModuleData(): MockModuleDataHelper {
     },
 
     async incrBounded(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -141,7 +145,7 @@ function createInMemoryModuleData(): MockModuleDataHelper {
     },
 
     async takeIf<T>(
-      g: string,
+      g: string | null,
       m: string,
       t: string,
       k: string,
@@ -157,14 +161,19 @@ function createInMemoryModuleData(): MockModuleDataHelper {
     },
 
     async list<T>(query: {
-      guildId?: string;
+      guildId?: string | null;
       moduleName: string;
       targetId?: string;
       key?: string;
       prefix?: string;
+      after?: { id: string };
       limit?: number;
     }) {
-      const results: Array<{ key: string; value: T }> = [];
+      const limit =
+        query.limit === undefined || !Number.isFinite(query.limit)
+          ? 1_000
+          : Math.max(1, Math.trunc(query.limit));
+      const results: Array<{ id: string; key: string; value: T }> = [];
       for (const [rawKey, entry] of [...store.entries()]) {
         if (isExpired(entry)) {
           store.delete(rawKey);
@@ -176,18 +185,20 @@ function createInMemoryModuleData(): MockModuleDataHelper {
           string,
           string,
         ];
-        if (query.guildId !== undefined && g !== query.guildId) continue;
+        if (query.guildId !== undefined && g !== (query.guildId ?? "")) continue;
         if (m !== query.moduleName) continue;
         if (query.targetId !== undefined && t !== query.targetId) continue;
         if (query.key !== undefined && k !== query.key) continue;
         if (query.prefix !== undefined && !k.startsWith(query.prefix)) continue;
-        results.push({ key: k, value: entry.value as T });
-        if (query.limit !== undefined && results.length >= query.limit) break;
+        if (query.after !== undefined && rawKey <= query.after.id) continue;
+        results.push({ id: rawKey, key: k, value: entry.value as T });
       }
-      return results;
+      results.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const hasMore = results.length > limit;
+      return { rows: hasMore ? results.slice(0, limit) : results, hasMore };
     },
 
-    async deleteTarget(g: string, m: string, t: string) {
+    async deleteTarget(g: string | null, m: string, t: string) {
       let count = 0;
       for (const rawKey of [...store.keys()]) {
         const [rg, rm, rt] = rawKey.split("\0");
@@ -199,7 +210,7 @@ function createInMemoryModuleData(): MockModuleDataHelper {
       return count;
     },
 
-    async deleteModule(g: string, m: string) {
+    async deleteModule(g: string | null, m: string) {
       let count = 0;
       for (const rawKey of [...store.keys()]) {
         const [rg, rm] = rawKey.split("\0");
@@ -223,7 +234,7 @@ function createInMemoryModuleData(): MockModuleDataHelper {
       return count;
     },
 
-    async deleteForGuildUser(g: string, m: string, userId: string) {
+    async deleteForGuildUser(g: string | null, m: string, userId: string) {
       let count = 0;
       for (const rawKey of [...store.keys()]) {
         const [rg, rm, rt] = rawKey.split("\0");
@@ -243,7 +254,6 @@ function createInMemoryModuleData(): MockModuleDataHelper {
 
 function createInMemoryNamespacedCache(): NamespacedCache<unknown> {
   const store = new Map<string, StoredEntry<unknown>>();
-  const listeners = new Set<(keys: readonly string[]) => void>();
 
   function getEntry(key: string): StoredEntry<unknown> | undefined {
     const entry = store.get(key);
@@ -256,13 +266,6 @@ function createInMemoryNamespacedCache(): NamespacedCache<unknown> {
   }
 
   const cache: NamespacedCache<unknown> = {
-    async get<V = unknown>(key: string): Promise<V | null> {
-      const entry = getEntry(key);
-      return entry ? (entry.value as V | null) : null;
-    },
-    async has(key) {
-      return getEntry(key) !== undefined;
-    },
     async getOrLoad<V = unknown>(
       key: string,
       ttlMs: number,
@@ -279,85 +282,22 @@ function createInMemoryNamespacedCache(): NamespacedCache<unknown> {
       }
       return loaded;
     },
-    async getMany<V = unknown>(
-      keys: readonly string[],
-    ): Promise<Map<string, V | null>> {
-      const result = new Map<string, V | null>();
-      for (const key of keys) {
-        const entry = getEntry(key);
-        result.set(key, entry ? (entry.value as V | null) : null);
-      }
-      return result;
-    },
-    async getManyOrLoad<V = unknown>(
-      keys: readonly string[],
-      ttlMs: number,
-      batchLoader: (
-        missingKeys: readonly string[],
-      ) => Promise<Record<string, V> | Map<string, V>>,
-    ): Promise<Record<string, V | null>> {
-      const result: Record<string, V | null> = {};
-      const missing: string[] = [];
-      for (const key of keys) {
-        const entry = getEntry(key);
-        if (entry !== undefined) {
-          result[key] = entry.value as V | null;
-        } else {
-          missing.push(key);
-        }
-      }
-      if (missing.length > 0) {
-        const loaded = await batchLoader(missing);
-        const entries =
-          loaded instanceof Map
-            ? [...loaded.entries()]
-            : Object.entries(loaded);
-        for (const [k, v] of entries) {
-          result[k] = v;
-          await cache.set(k, v, ttlMs);
-        }
-        for (const k of missing) {
-          if (!(k in result)) {
-            result[k] = null;
-          }
-        }
-      }
-      return result;
-    },
     async set(key, value, ttlMs) {
       store.set(key, {
         value,
         expiresAt: ttlMs !== undefined ? Date.now() + Math.max(1, ttlMs) : null,
       });
     },
-    async setMany(entries, defaultTtlMs = 60_000) {
-      for (const entry of entries) {
-        await cache.set(entry.key, entry.value, entry.ttlMs ?? defaultTtlMs);
-      }
-    },
     async delete(...keys) {
       for (const key of keys) {
         store.delete(key);
       }
-      for (const listener of listeners) {
-        listener(keys);
-      }
-    },
-    async clear() {
-      const keys = [...store.keys()];
-      store.clear();
-      for (const listener of listeners) {
-        listener(keys);
-      }
-    },
-    onInvalidate(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
     },
     namespace() {
       return cache;
+    },
+    close() {
+      store.clear();
     },
   };
 
@@ -506,9 +446,9 @@ function createNoopLogger(): Logger {
 
 export interface MockModuleServicesOverrides extends Omit<
   Partial<ModuleServices>,
-  "helpers" | "observability" | "modules" | "moduleConfig" | "client"
+  "db" | "observability" | "modules" | "moduleConfig" | "client"
 > {
-  helpers?: Partial<DbHelpers> & {
+  db?: Partial<DatabaseServices> & {
     cache?: Partial<CacheFacade>;
     moduleData?: Partial<MockModuleDataHelper>;
   };
@@ -523,7 +463,7 @@ export interface MockModuleServicesOverrides extends Omit<
 
 /**
  * Creates a full in-memory `ModuleServices` mock for unit testing modules and
- * helpers without database, Redis, or Discord gateway connections.
+ * database without a Postgres pool, Redis connection, or Discord gateway.
  */
 export function createMockModuleServices(
   overrides: MockModuleServicesOverrides = {},
@@ -533,20 +473,20 @@ export function createMockModuleServices(
   const baseModuleData = createInMemoryModuleData();
   const moduleData = {
     ...baseModuleData,
-    ...overrides.helpers?.moduleData,
+    ...overrides.db?.moduleData,
   };
 
   const baseCacheFacade = createInMemoryCacheFacade();
   const cacheFacade: CacheFacade = {
     ...baseCacheFacade,
-    ...overrides.helpers?.cache,
+    ...overrides.db?.cache,
   };
 
-  const helpers = {
-    ...overrides.helpers,
+  const db = {
+    ...overrides.db,
     cache: cacheFacade,
     moduleData,
-  } as unknown as DbHelpers;
+  } as unknown as DatabaseServices;
 
   const guildConfigStore = new Map<string, Record<string, unknown>>();
   const config: ModuleConfigAccess = overrides.config ?? {
@@ -631,12 +571,10 @@ export function createMockModuleServices(
     },
     client,
     modules,
-    helpers,
+    db,
+    locks: createModuleLocks(cacheFacade),
     cache,
     moduleName,
-    ...(overrides.invalidation !== undefined
-      ? { invalidation: overrides.invalidation }
-      : {}),
     ...(overrides.paths !== undefined ? { paths: overrides.paths } : {}),
     ...(overrides.capabilities !== undefined
       ? { capabilities: overrides.capabilities }

@@ -1,79 +1,36 @@
+import type {
+  ScopedDataAccessor,
+  ScopedDataListOptions,
+  ScopedDataListPage,
+  ScopedDataStore,
+  TypedDataStore,
+} from "@lumi/module-contracts";
 import { withKeyLock } from "./lock.js";
 import type { ModuleServices } from "./types.js";
 
-export interface ScopedDataAccessor {
-  get<T>(key: string, defaultValue?: T): Promise<T | null>;
-  getMany<T>(keys: readonly string[]): Promise<Map<string, T | null>>;
-  getOrDefault<T>(key: string, defaultValue: T): Promise<T>;
-  set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>;
-  delete(key: string): Promise<boolean>;
-  incr(
-    key: string,
-    delta?: number,
-    options?: { ttlMs?: number },
-  ): Promise<number>;
-  incrBounded(
-    key: string,
-    delta: number,
-    options: { min?: number; max?: number; ttlMs?: number },
-  ): Promise<{ ok: boolean; value: number }>;
-  take<T>(key: string): Promise<T | null>;
-  takeIf<T>(key: string, predicate: (value: T) => boolean): Promise<T | null>;
-  list<T>(
-    prefix?: string,
-    limit?: number,
-  ): Promise<Array<{ key: string; value: T }>>;
-  clear(): Promise<number>;
-  withLock<T>(key: string, fn: () => Promise<T>, ttlMs?: number): Promise<T>;
-}
-
-export interface TypedDataStore<S extends Record<string, unknown>> {
-  get<K extends keyof S & string>(key: K): Promise<S[K]>;
-  set<K extends keyof S & string>(
-    key: K,
-    value: S[K],
-    options?: { ttlMs?: number },
-  ): Promise<void>;
-  delete<K extends keyof S & string>(key: K): Promise<boolean>;
-  update<K extends keyof S & string>(
-    key: K,
-    updater: (current: S[K]) => S[K] | Promise<S[K]>,
-    options?: { ttlMs?: number },
-  ): Promise<S[K]>;
-  getAll(): Promise<S>;
-  reset<K extends keyof S & string>(key: K): Promise<void>;
-  clear(): Promise<number>;
-}
-
-export interface ScopedDataStore {
-  guild(guildId: string): ScopedDataAccessor;
-  user(userId: string): ScopedDataAccessor;
-  member(guildId: string, userId: string): ScopedDataAccessor;
-  channel(guildId: string, channelId: string): ScopedDataAccessor;
-  role(guildId: string, roleId: string): ScopedDataAccessor;
-  global(): ScopedDataAccessor;
-  custom(namespace: string, ...ids: string[]): ScopedDataAccessor;
-  defineSchema<S extends Record<string, unknown>>(
-    scope: ScopedDataAccessor,
-    defaults: S,
-  ): TypedDataStore<S>;
-}
+export type {
+  ScopedDataAccessor,
+  ScopedDataListOptions,
+  ScopedDataListPage,
+  ScopedDataStore,
+  TypedDataStore,
+} from "@lumi/module-contracts";
 
 export interface UnderlyingDataHelper {
   get<T>(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
   ): Promise<T | null>;
   getMany?<T>(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     keys: readonly string[],
   ): Promise<Record<string, T | null>>;
   set<T>(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
@@ -81,13 +38,13 @@ export interface UnderlyingDataHelper {
     options?: { ttlMs?: number },
   ): Promise<void>;
   delete(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
   ): Promise<number | boolean>;
   incr?(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
@@ -95,7 +52,7 @@ export interface UnderlyingDataHelper {
     options?: { ttlMs?: number },
   ): Promise<number>;
   incrBounded?(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
@@ -103,54 +60,39 @@ export interface UnderlyingDataHelper {
     options: { min?: number; max?: number; ttlMs?: number },
   ): Promise<{ ok: boolean; value: number }>;
   take?<T>(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
   ): Promise<T | null>;
   takeIf?<T>(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
     key: string,
     predicate: (value: T) => boolean,
   ): Promise<T | null>;
   list?<T>(query: {
-    guildId?: string;
+    guildId?: string | null;
     moduleName: string;
     targetId?: string;
     key?: string;
     prefix?: string;
+    after?: { id: string };
     limit?: number;
-  }): Promise<Array<{ key: string; value: T }>>;
+  }): Promise<{
+    rows: Array<{ id: string; key: string; value: T }>;
+    hasMore: boolean;
+  }>;
   deleteTarget?(
-    guildId: string,
+    guildId: string | null,
     moduleName: string,
     targetId: string,
   ): Promise<number>;
 }
 
-export type ScopedDataLockFn = <T>(
-  key: string,
-  fn: () => Promise<T>,
-  ttlMs?: number,
-) => Promise<T>;
-
-export interface ScopedDataOptions {
-  services?: ModuleServices;
-  lock?: ScopedDataLockFn;
-}
-
 function encodeSegments(segments: readonly string[]): string {
   return segments.map((s) => `${s.length}:${s}`).join(":");
-}
-
-function isModuleServices(
-  value: ScopedDataOptions | ModuleServices | undefined,
-): value is ModuleServices {
-  return Boolean(
-    value && typeof value === "object" && "helpers" in value && value.helpers,
-  );
 }
 
 /**
@@ -188,12 +130,20 @@ export function createTypedStore<S extends Record<string, unknown>>(
       });
     },
     async getAll(): Promise<S> {
-      const entries = await accessor.list<unknown>();
-      const byKey = new Map(entries.map((entry) => [entry.key, entry.value]));
-      const result: Record<string, unknown> = {};
-      for (const key of Object.keys(defaults)) {
-        const val = byKey.get(key);
-        result[key] = val !== undefined ? val : defaults[key];
+      const result: Record<string, unknown> = { ...defaults };
+      let after: string | undefined;
+      for (;;) {
+        const page = await accessor.list<unknown>(
+          after !== undefined ? { after } : undefined,
+        );
+        for (const row of page.rows) {
+          if (Object.hasOwn(defaults, row.key)) {
+            result[row.key] = row.value;
+          }
+        }
+        const next = page.rows.at(-1)?.id;
+        if (!page.hasMore || next === undefined) break;
+        after = next;
       }
       return result as S;
     },
@@ -209,12 +159,12 @@ export function createTypedStore<S extends Record<string, unknown>>(
 export function createScopedDataStore(
   helper: UnderlyingDataHelper,
   moduleName: string,
-  options?: ScopedDataOptions | ModuleServices,
+  services: ModuleServices,
 ): ScopedDataStore {
-  const services = isModuleServices(options) ? options : options?.services;
-  const customLock = isModuleServices(options) ? undefined : options?.lock;
-
-  const accessor = (guildId: string, targetId: string): ScopedDataAccessor => {
+  const accessor = (
+    guildId: string | null,
+    targetId: string,
+  ): ScopedDataAccessor => {
     const self: ScopedDataAccessor = {
       async get<T>(key: string, defaultValue?: T): Promise<T | null> {
         const val = await helper.get<T>(guildId, moduleName, targetId, key);
@@ -315,20 +265,33 @@ export function createScopedDataStore(
       },
 
       async list<T>(
-        prefix?: string,
-        limit?: number,
-      ): Promise<Array<{ key: string; value: T }>> {
+        listOptions?: ScopedDataListOptions,
+      ): Promise<ScopedDataListPage<T>> {
         if (!helper.list) {
           throw new Error("UnderlyingDataHelper.list is not implemented");
         }
-        const rows = await helper.list<T>({
+        const page = await helper.list<T>({
           guildId,
           moduleName,
           targetId,
-          ...(prefix !== undefined ? { prefix } : {}),
-          ...(limit !== undefined ? { limit } : {}),
+          ...(listOptions?.prefix !== undefined
+            ? { prefix: listOptions.prefix }
+            : {}),
+          ...(listOptions?.limit !== undefined
+            ? { limit: listOptions.limit }
+            : {}),
+          ...(listOptions?.after !== undefined
+            ? { after: { id: listOptions.after } }
+            : {}),
         });
-        return rows.map((row) => ({ key: row.key, value: row.value }));
+        return {
+          hasMore: page.hasMore,
+          rows: page.rows.map((row) => ({
+            id: row.id,
+            key: row.key,
+            value: row.value,
+          })),
+        };
       },
 
       async clear(): Promise<number> {
@@ -345,12 +308,9 @@ export function createScopedDataStore(
         fn: () => Promise<T>,
         ttlMs?: number,
       ): Promise<T> {
-        const lockKey = `module-data-lock:${encodeSegments([moduleName, guildId, targetId, key])}`;
-        if (customLock) {
-          return customLock(lockKey, fn, ttlMs);
-        }
+        const lockKey = `module-data-lock:${encodeSegments([moduleName, guildId ?? "", targetId, key])}`;
         return withKeyLock(
-          services as ModuleServices,
+          services,
           lockKey,
           fn,
           ttlMs !== undefined ? { lockTtlMs: ttlMs } : undefined,
@@ -362,15 +322,15 @@ export function createScopedDataStore(
 
   return {
     guild: (guildId: string) => accessor(guildId, "guild"),
-    user: (userId: string) => accessor("global", `user:${userId}`),
+    user: (userId: string) => accessor(null, `user:${userId}`),
     member: (guildId: string, userId: string) => accessor(guildId, userId),
     channel: (guildId: string, channelId: string) =>
       accessor(guildId, `channel:${channelId}`),
     role: (guildId: string, roleId: string) =>
       accessor(guildId, `role:${roleId}`),
-    global: () => accessor("global", "global"),
+    global: () => accessor(null, "global"),
     custom: (namespace: string, ...ids: string[]) =>
-      accessor("custom", encodeSegments([namespace, ...ids])),
+      accessor(null, `custom:${encodeSegments([namespace, ...ids])}`),
     defineSchema: <S extends Record<string, unknown>>(
       scope: ScopedDataAccessor,
       defaults: S,

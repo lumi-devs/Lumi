@@ -8,14 +8,14 @@ import {
 } from "../src/lock.js";
 import type { ModuleServices } from "../src/types.js";
 
-type LockCache = ModuleServices["helpers"]["cache"];
+type LockCache = ModuleServices["locks"];
 
 function services(
   distributed: boolean,
   takeLock: LockCache["takeLock"] = async () => null,
 ): ModuleServices {
   return {
-    helpers: { cache: { distributed, takeLock } },
+    locks: { distributed, takeLock },
   } as unknown as ModuleServices;
 }
 
@@ -186,16 +186,14 @@ describe("claimCooldown", () => {
   it("uses distributed setNx/getString when distributed cache is enabled", async () => {
     const store = new Map<string, string>();
     const distributed = {
-      helpers: {
-        cache: {
-          distributed: true,
-          setNx: async (k: string, v: string) => {
-            if (store.has(k)) return false;
-            store.set(k, v);
-            return true;
-          },
-          getString: async (k: string) => store.get(k) ?? null,
+      locks: {
+        distributed: true,
+        setNx: async (k: string, v: string) => {
+          if (store.has(k)) return false;
+          store.set(k, v);
+          return true;
         },
+        getString: async (k: string) => store.get(k) ?? null,
       },
     } as unknown as ModuleServices;
 

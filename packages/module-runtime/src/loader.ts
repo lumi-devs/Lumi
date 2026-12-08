@@ -1,14 +1,15 @@
 import type { Dirent } from "node:fs";
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { logger } from "@lumi/foundation";
 import {
   createScopedDataStore,
   type Disposer,
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
+import { logger } from "@lumi/observability";
 import { type ModuleManifest, validateManifest } from "./manifest.js";
+import { satisfiesRange } from "./semver.js";
 
 export type ModuleSummary = Pick<
   ModuleManifest,
@@ -25,15 +26,71 @@ export type ModuleSummary = Pick<
 };
 
 export interface ModuleLoaderOptions {
-  botVersion?: string;
+  botVersion: string;
 }
+
+export interface AddonFinding {
+  readonly code: string;
+  readonly reason: string;
+}
+
+export interface AddonValidation {
+  readonly blocked: readonly AddonFinding[];
+  readonly advisory: readonly AddonFinding[];
+}
+
+export interface AddonValidatorOptions {
+  readonly expectedName?: string;
+  readonly installed: boolean;
+}
+
+export type AddonValidator = (
+  dir: string,
+  options: AddonValidatorOptions,
+) => Promise<AddonValidation>;
 
 export interface LoadedModule {
   manifest: ModuleManifest;
   definition: ModuleDefinition;
   path: string;
   origin: "bundled" | "addon";
-  guildsDisabled: Set<string>;
+}
+
+export interface ModuleLoadFailure {
+  readonly module: string;
+  readonly error: string;
+}
+
+export interface ModuleLoadResult {
+  readonly loaded: LoadedModule[];
+  readonly failed: ModuleLoadFailure[];
+}
+
+export class ModuleLoadError extends Error {
+  constructor(readonly failed: readonly ModuleLoadFailure[]) {
+    super(
+      `Failed to load ${failed.length} module(s): ${failed
+        .map((failure) => `${failure.module} (${failure.error})`)
+        .join("; ")}`,
+    );
+    this.name = "ModuleLoadError";
+  }
+}
+
+export interface EnablementSeed {
+  /** Module names that are loaded (or discovered) for this process. */
+  readonly moduleNames: readonly string[];
+  /** Guild ids known to the bot; anything else is disabled. */
+  readonly guildIds: readonly string[];
+  /** Explicit `GuildModule(enabled=false)` rows. */
+  readonly disabled: ReadonlyArray<{
+    readonly guildId: string;
+    readonly module: string;
+  }>;
+}
+
+function enablementKey(guildId: string, moduleName: string): string {
+  return `${guildId}:${moduleName}`;
 }
 
 export function isMissingPath(error: unknown): boolean {
@@ -48,95 +105,6 @@ function importKey(entryPath: string): string {
 
 let importGeneration = 0;
 
-interface SemverApi {
-  satisfies: (version: string, range: string) => boolean;
-}
-
-function semverApi(): SemverApi | undefined {
-  const runtime = globalThis as { Bun?: { semver?: SemverApi } };
-  return runtime.Bun?.semver;
-}
-
-interface ParsedVersion {
-  major: number;
-  minor: number;
-  patch: number;
-}
-
-function parseVersion(value: string): ParsedVersion | null {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(value.trim());
-  if (!match) return null;
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-  };
-}
-
-function compareVersions(a: ParsedVersion, b: ParsedVersion): number {
-  if (a.major !== b.major) return a.major - b.major;
-  if (a.minor !== b.minor) return a.minor - b.minor;
-  return a.patch - b.patch;
-}
-
-function matchesComparator(
-  version: ParsedVersion,
-  comparator: string,
-): boolean {
-  const operator = /^(>=|<=|>|<|=|\^|~)/.exec(comparator)?.[1] ?? "";
-  const target = parseVersion(comparator.slice(operator.length));
-  if (!target) return false;
-  const order = compareVersions(version, target);
-  switch (operator) {
-    case "^":
-      if (target.major > 0) return version.major === target.major && order >= 0;
-      if (target.minor > 0) {
-        return (
-          version.major === 0 && version.minor === target.minor && order >= 0
-        );
-      }
-      return order === 0;
-    case "~":
-      return (
-        version.major === target.major &&
-        version.minor === target.minor &&
-        order >= 0
-      );
-    case ">=":
-      return order >= 0;
-    case ">":
-      return order > 0;
-    case "<=":
-      return order <= 0;
-    case "<":
-      return order < 0;
-    default:
-      return order === 0;
-  }
-}
-
-function satisfiesRange(version: string, range: string): boolean {
-  const api = semverApi();
-  if (api) return api.satisfies(version, range);
-
-  const parsed = parseVersion(version);
-  if (!parsed) return false;
-  const alternatives = range
-    .split("||")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (alternatives.length === 0) return true;
-  return alternatives.some((alternative) =>
-    alternative
-      .split(/\s+/)
-      .every((comparator) =>
-        comparator === "*" || comparator === "x" || comparator === "X"
-          ? true
-          : matchesComparator(parsed, comparator),
-      ),
-  );
-}
-
 function normalizeVersionBound(
   bound: string,
   defaultOperator: ">=" | "<=",
@@ -150,9 +118,8 @@ function normalizeVersionBound(
 
 function checkBotVersionCompatibility(
   manifest: ModuleManifest,
-  botVersion?: string,
+  botVersion: string,
 ): string | null {
-  if (!botVersion) return null;
   if (manifest.minBotVersion) {
     const range = normalizeVersionBound(manifest.minBotVersion, ">=");
     if (!satisfiesRange(botVersion, range)) {
@@ -169,9 +136,8 @@ function checkBotVersionCompatibility(
 }
 
 export type DependencyIssue =
-  | { module: string; dependency: string; reason: "missing" }
+  | { dependency: string; reason: "missing" }
   | {
-      module: string;
       dependency: string;
       reason: "unsatisfied";
       required: string;
@@ -179,7 +145,6 @@ export type DependencyIssue =
     };
 
 export function checkDependencies(
-  moduleName: string,
   dependencies: Readonly<Record<string, string>>,
   available: ReadonlyMap<string, string>,
 ): DependencyIssue[] {
@@ -187,10 +152,9 @@ export function checkDependencies(
   for (const [dependency, range] of Object.entries(dependencies)) {
     const found = available.get(dependency);
     if (found === undefined) {
-      issues.push({ module: moduleName, dependency, reason: "missing" });
+      issues.push({ dependency, reason: "missing" });
     } else if (!satisfiesRange(found, range)) {
       issues.push({
-        module: moduleName,
         dependency,
         reason: "unsatisfied",
         required: range,
@@ -201,6 +165,16 @@ export function checkDependencies(
   return issues;
 }
 
+function describeDependencyIssues(issues: readonly DependencyIssue[]): string {
+  return issues
+    .map((issue) =>
+      issue.reason === "missing"
+        ? `${issue.dependency} is not loaded`
+        : `${issue.dependency}@${issue.required} (found ${issue.found})`,
+    )
+    .join(", ");
+}
+
 export class ModuleLoader {
   private modules = new Map<string, LoadedModule>();
   private moduleServices = new Map<string, ModuleServices>();
@@ -208,32 +182,83 @@ export class ModuleLoader {
   private roots: Array<{ path: string; origin: "bundled" | "addon" }> = [];
   private services: ModuleServices | null = null;
   private dependents = new Map<string, Set<string>>();
-  private readonly botVersion?: string;
-  private servicesResolver?: (moduleName: string) => ModuleServices;
+  private readonly botVersion: string;
+  private servicesResolver?: (
+    moduleName: string,
+    origin: "bundled" | "addon",
+  ) => ModuleServices;
+  private addonValidator?: AddonValidator;
+  private knownModules = new Set<string>();
+  private knownGuilds = new Set<string>();
+  private disabledModules = new Set<string>();
 
-  constructor(options: ModuleLoaderOptions = {}) {
+  constructor(options: ModuleLoaderOptions) {
+    if (!options.botVersion) {
+      throw new Error(
+        "ModuleLoader requires the bot version so manifest version bounds are enforced.",
+      );
+    }
     this.botVersion = options.botVersion;
   }
 
-  setServicesResolver(resolver: (moduleName: string) => ModuleServices): void {
+  setServicesResolver(
+    resolver: (moduleName: string, origin: "bundled" | "addon") => ModuleServices,
+  ): void {
     this.servicesResolver = resolver;
+  }
+
+  setAddonValidator(validator: AddonValidator): void {
+    this.addonValidator = validator;
+  }
+
+  private async assertAddonValid(
+    dir: string,
+    manifest: ModuleManifest,
+  ): Promise<void> {
+    const validator = this.addonValidator;
+    if (!validator) {
+      throw new Error(
+        `Add-on "${manifest.name}" cannot be loaded without an add-on validator.`,
+      );
+    }
+    const { blocked, advisory } = await validator(dir, { installed: true });
+    if (advisory.length > 0) {
+      logger.warn(
+        `Add-on "${manifest.name}" has ${advisory.length} guideline finding(s): ${advisory
+          .map((finding) => finding.reason)
+          .join("; ")}`,
+      );
+    }
+    if (blocked.length > 0) {
+      throw new Error(
+        `Add-on "${manifest.name}" failed validation: ${blocked
+          .map((finding) => finding.reason)
+          .join("; ")}`,
+      );
+    }
   }
 
   private resolveModuleServices(
     name: string,
     base: ModuleServices,
+    origin: "bundled" | "addon",
   ): ModuleServices {
     if (this.servicesResolver) {
-      return this.servicesResolver(name);
+      return this.servicesResolver(name, origin);
     }
-    return {
+    const view: ModuleServices = {
       ...base,
       moduleName: name,
-      data: base.helpers?.moduleData
-        ? createScopedDataStore(base.helpers.moduleData, name, base)
+      data: base.db?.moduleData
+        ? createScopedDataStore(base.db.moduleData, name, base)
         : base.data,
     };
+    if (origin === "addon") {
+      view.db = { cache: base.db.cache } as ModuleServices["db"];
+    }
+    return view;
   }
+
   private requireServices(): ModuleServices {
     if (!this.services) {
       throw new Error(
@@ -253,6 +278,7 @@ export class ModuleLoader {
     this.modules.delete(moduleName);
     this.moduleServices.delete(moduleName);
     this.moduleDisposers.delete(moduleName);
+    this.knownModules.delete(moduleName);
     this.dependents.delete(moduleName);
     for (const set of this.dependents.values()) {
       set.delete(moduleName);
@@ -299,28 +325,17 @@ export class ModuleLoader {
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
-  async discoverModule(
-    dir: string,
-    origin: "bundled" | "addon",
-  ): Promise<LoadedModule | null> {
-    const manifest = await this.readManifest(dir);
-    if (!manifest) return null;
-    return this.buildLoadedModule(dir, origin, manifest);
-  }
-
   private async buildLoadedModule(
     dir: string,
     origin: "bundled" | "addon",
     manifest: ModuleManifest,
-  ): Promise<LoadedModule | null> {
-    const definition = await this.loadDefinition(dir, manifest);
-    if (!definition) return null;
+  ): Promise<LoadedModule> {
+    const definition = await this.loadDefinition(dir, manifest, origin);
     return {
       manifest,
       definition,
       path: dir,
       origin,
-      guildsDisabled: new Set(),
     };
   }
 
@@ -360,10 +375,9 @@ export class ModuleLoader {
         continue;
       }
 
-      const loaded = await this.buildLoadedModule(modulePath, origin, manifest);
-      if (!loaded) continue;
-
-      discovered.push(loaded);
+      discovered.push(
+        await this.buildLoadedModule(modulePath, origin, manifest),
+      );
     }
   }
 
@@ -381,8 +395,7 @@ export class ModuleLoader {
     try {
       return validateManifest(JSON.parse(content));
     } catch (error) {
-      logger.error(`Invalid manifest in ${dir}:`, error);
-      return null;
+      throw new Error(`Invalid manifest in ${dir}`, { cause: error });
     }
   }
 
@@ -395,13 +408,17 @@ export class ModuleLoader {
   private async loadDefinition(
     dir: string,
     manifest: ModuleManifest,
-  ): Promise<ModuleDefinition | null> {
+    origin: "bundled" | "addon",
+  ): Promise<ModuleDefinition> {
+    if (origin === "addon") {
+      await this.assertAddonValid(dir, manifest);
+    }
+
     const entryPath = this.entryPath(dir, manifest.entry);
     if (!entryPath) {
-      logger.error(
+      throw new Error(
         `Module ${manifest.name} has an unsafe entry path "${manifest.entry}".`,
       );
-      return null;
     }
 
     try {
@@ -410,10 +427,9 @@ export class ModuleLoader {
         realpath(entryPath),
       ]);
       if (!realEntry.startsWith(realRoot + sep)) {
-        logger.error(
+        throw new Error(
           `Module ${manifest.name} entry "${manifest.entry}" resolves outside the module directory.`,
         );
-        return null;
       }
 
       const mod = (await import(importKey(realEntry))) as {
@@ -421,19 +437,19 @@ export class ModuleLoader {
       };
       const definition = mod.default;
       if (!definition) {
-        logger.error(`Module ${manifest.name} has no default export.`);
-        return null;
+        throw new Error(`Module ${manifest.name} has no default export.`);
       }
       if (definition.name !== manifest.name) {
-        logger.error(
+        throw new Error(
           `Module name mismatch: ${definition.name} !== ${manifest.name}.`,
         );
-        return null;
       }
       return definition;
     } catch (error) {
-      logger.error(`Failed to load module ${manifest.name}:`, error);
-      return null;
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to load module ${manifest.name}: ${detail}`, {
+        cause: error,
+      });
     }
   }
 
@@ -462,54 +478,47 @@ export class ModuleLoader {
     module: LoadedModule,
     services: ModuleServices,
     available: ReadonlyMap<string, string>,
-  ): Promise<LoadedModule | null> {
+  ): Promise<LoadedModule> {
     const name = module.manifest.name;
-    if (this.modules.has(name)) return null;
+    if (this.modules.has(name)) {
+      throw new Error(`Module "${name}" is already loaded.`);
+    }
 
     const versionIssue = checkBotVersionCompatibility(
       module.manifest,
       this.botVersion,
     );
     if (versionIssue) {
-      logger.error(`Module ${name} ${versionIssue}, skipping.`);
-      return null;
+      throw new Error(`Module "${name}" ${versionIssue}.`);
     }
 
     const conflict = this.findConflict(name, module.manifest, available);
     if (conflict) {
-      logger.warn(`Module ${name} conflicts with ${conflict}, skipping.`);
-      return null;
+      throw new Error(`Module "${name}" conflicts with "${conflict}".`);
     }
 
     const dependencyIssues = checkDependencies(
-      name,
       module.manifest.dependencies,
       available,
     );
-    let hasUnsatisfied = false;
-    for (const issue of dependencyIssues) {
-      if (issue.reason === "missing") {
-        logger.warn(
-          `Module ${name} depends on missing module ${issue.dependency}.`,
-        );
-      } else {
-        hasUnsatisfied = true;
-        logger.warn(
-          `Module ${name} requires ${issue.dependency}@${issue.required} but found ${issue.found}, skipping.`,
-        );
-      }
-    }
-    if (hasUnsatisfied) {
-      return null;
+    if (dependencyIssues.length > 0) {
+      throw new Error(
+        `Module "${name}" has unmet dependencies: ${describeDependencyIssues(dependencyIssues)}.`,
+      );
     }
 
-    const moduleServices = this.resolveModuleServices(name, services);
+    const moduleServices = this.resolveModuleServices(
+      name,
+      services,
+      module.origin,
+    );
     let disposers: Disposer[] = [];
     try {
       disposers = await module.definition.onLoad(moduleServices);
     } catch (error) {
-      logger.error(`Failed to initialize module ${name}:`, error);
-      return null;
+      throw new Error(`Module "${name}" failed to initialize`, {
+        cause: error,
+      });
     }
 
     for (const dep of Object.keys(module.manifest.dependencies)) {
@@ -518,45 +527,57 @@ export class ModuleLoader {
     this.moduleServices.set(name, moduleServices);
     this.modules.set(name, module);
     this.moduleDisposers.set(name, Array.isArray(disposers) ? disposers : []);
+    this.knownModules.add(name);
     return module;
   }
 
   async loadOne(
     module: LoadedModule,
     services: ModuleServices,
-  ): Promise<LoadedModule | null> {
+  ): Promise<LoadedModule> {
     this.services = services;
     const available = new Map<string, string>();
     for (const [name, existing] of this.modules) {
       available.set(name, existing.manifest.version);
     }
-    available.set(module.manifest.name, module.manifest.version);
     return this.loadSingleModule(module, services, available);
   }
 
   async loadAll(
     discovered: LoadedModule[],
     services: ModuleServices,
-  ): Promise<LoadedModule[]> {
+  ): Promise<ModuleLoadResult> {
     this.services = services;
     const { ordered, cyclic } = this.sortModules(discovered);
-    for (const name of cyclic) {
-      logger.error(`Module ${name} is part of a dependency cycle; skipping.`);
+    if (cyclic.length > 0) {
+      throw new Error(
+        `Module dependency cycle detected: ${cyclic.join(", ")}.`,
+      );
     }
 
     const available = new Map<string, string>();
     for (const [name, existing] of this.modules) {
       available.set(name, existing.manifest.version);
     }
+
+    const failed: ModuleLoadFailure[] = [];
     for (const module of ordered) {
-      available.set(module.manifest.name, module.manifest.version);
+      try {
+        await this.loadSingleModule(module, services, available);
+        available.set(module.manifest.name, module.manifest.version);
+      } catch (error) {
+        failed.push({
+          module: module.manifest.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
-    for (const module of ordered) {
-      await this.loadSingleModule(module, services, available);
+    if (failed.length > 0) {
+      throw new ModuleLoadError(failed);
     }
 
-    return Array.from(this.modules.values());
+    return { loaded: Array.from(this.modules.values()), failed: [] };
   }
 
   private sortModules(modules: LoadedModule[]): {
@@ -609,29 +630,54 @@ export class ModuleLoader {
     return { ordered, cyclic };
   }
 
-  async setEnabled(
+  /**
+   * Seeds the enablement projection from `GuildModule` before any module
+   * `onLoad` runs. Guilds without explicit disabled rows default to enabled;
+   * anything not seeded is fail-closed.
+   */
+  seedEnablement(seed: EnablementSeed): void {
+    this.knownModules = new Set(seed.moduleNames);
+    this.knownGuilds = new Set(seed.guildIds);
+    this.disabledModules = new Set(
+      seed.disabled.map(({ guildId, module }) =>
+        enablementKey(guildId, module),
+      ),
+    );
+  }
+
+  /** Replaces the enablement state for one guild from its `GuildModule` rows. */
+  applyGuildEnablement(
+    guildId: string,
+    disabledModules: readonly string[],
+  ): void {
+    this.knownGuilds.add(guildId);
+    const prefix = `${guildId}:`;
+    for (const key of this.disabledModules) {
+      if (key.startsWith(prefix)) this.disabledModules.delete(key);
+    }
+    for (const moduleName of disabledModules) {
+      this.disabledModules.add(enablementKey(guildId, moduleName));
+    }
+  }
+
+  setEnabled(
     moduleName: string,
     guildId: string,
     enabled: boolean,
   ): Promise<void> {
-    const module = this.modules.get(moduleName);
-    if (!module) return;
-
-    if (enabled) {
-      module.guildsDisabled.delete(guildId);
-    } else {
-      module.guildsDisabled.add(guildId);
+    if (this.knownModules.has(moduleName)) {
+      this.knownGuilds.add(guildId);
+      const key = enablementKey(guildId, moduleName);
+      if (enabled) this.disabledModules.delete(key);
+      else this.disabledModules.add(key);
     }
+    return Promise.resolve();
   }
 
   isEnabled(guildId: string, moduleName: string): boolean {
-    const module = this.modules.get(moduleName);
-    if (!module) return false;
-    return !module.guildsDisabled.has(guildId);
-  }
-
-  isActive(guildId: string, moduleName: string): boolean {
-    return this.isEnabled(guildId, moduleName);
+    if (!this.knownModules.has(moduleName)) return false;
+    if (!this.knownGuilds.has(guildId)) return false;
+    return !this.disabledModules.has(enablementKey(guildId, moduleName));
   }
 
   async reload(moduleName: string): Promise<void> {
@@ -673,32 +719,28 @@ export class ModuleLoader {
     }
 
     const dependencyIssues = checkDependencies(
-      moduleName,
       freshManifest.dependencies,
       available,
     );
-    for (const issue of dependencyIssues) {
-      if (issue.reason === "missing") {
-        logger.warn(
-          `Module ${moduleName} depends on missing module ${issue.dependency}.`,
-        );
-      } else {
-        throw new Error(
-          `Module "${moduleName}" requires ${issue.dependency}@${issue.required} but found ${issue.found}.`,
-        );
-      }
-    }
-
-    const definition = await this.loadDefinition(module.path, freshManifest);
-    if (!definition) {
+    if (dependencyIssues.length > 0) {
       throw new Error(
-        `Failed to reload module "${moduleName}": invalid definition.`,
+        `Module "${moduleName}" has unmet dependencies: ${describeDependencyIssues(dependencyIssues)}.`,
       );
     }
 
+    const definition = await this.loadDefinition(
+      module.path,
+      freshManifest,
+      module.origin,
+    );
+
     const services =
       this.moduleServices.get(moduleName) ??
-      this.resolveModuleServices(moduleName, this.requireServices());
+      this.resolveModuleServices(
+        moduleName,
+        this.requireServices(),
+        module.origin,
+      );
 
     const previousManifest = module.manifest;
     const previousDefinition = module.definition;
@@ -842,7 +884,7 @@ export class ModuleLoader {
 }
 
 export function createModuleLoader(
-  options?: ModuleLoaderOptions,
+  options: ModuleLoaderOptions,
 ): ModuleLoader {
   return new ModuleLoader(options);
 }

@@ -1,6 +1,8 @@
 export { AddonManager, type AddonManagerOptions } from "./manager.js";
 export { repoNameFromUrl } from "./repoName.js";
 export type {
+  AddonFindingSummary,
+  AddonInstallReport,
   AddonLogger,
   AddonNotifier,
   AddonRuntime,
@@ -13,4 +15,11 @@ export type {
   RepoUpdateResult,
   UpdateFailure,
 } from "./types.js";
-export { validateAddon } from "./validate.js";
+export {
+  type AddonFinding,
+  type AddonFindingSeverity,
+  type AddonValidation,
+  describeFindings,
+  type ValidateAddonOptions,
+  validateAddon,
+} from "./validate.js";

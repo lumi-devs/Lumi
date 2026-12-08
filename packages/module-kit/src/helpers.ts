@@ -3,17 +3,14 @@ import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
 import {
-  type ClientEvents,
   type Guild,
   type GuildMember,
   PermissionFlagsBits,
   type Role,
 } from "discord.js";
-import type { ZodType } from "zod";
-import type { ListenerDefinition, ModuleServices } from "./types.js";
+import type { ModuleServices } from "./types.js";
 
 const SnowflakePattern = /^\d{17,20}$/;
-const ConfigCacheTtlMs = 10_000;
 const DefaultMaxImageBytes = 8 * 1024 * 1024;
 const DefaultFetchTimeoutMs = 10_000;
 const MaxRedirects = 3;
@@ -40,146 +37,35 @@ export function requireGuild(
 }
 
 /**
- * Returns `interaction.guildId` or throws an `Error` if the interaction
- * occurred outside a guild.
+ * Returns `guildId` when it is a non-empty string, otherwise `null`.
  */
 export function requireGuildId(
-  interaction: { guildId: string | null },
-  message = "This command can only be used in a server.",
-): string {
-  if (!interaction.guildId) {
-    throw new Error(message);
-  }
-  return interaction.guildId;
+  guildId: string | null | undefined,
+): string | null {
+  return typeof guildId === "string" && guildId.length > 0 ? guildId : null;
 }
 
-export interface ReadTypedConfigOptions<T> {
-  ttlMs?: number;
-  fallback?: T;
-}
-
-function typedConfigCacheKey(
-  moduleName: string,
-  guildId: string,
-  key?: string,
-): string {
-  return `module-config:${moduleName}:${guildId}:${key ?? "__all__"}`;
+export interface IdListOptions {
+  readonly unique?: boolean;
 }
 
 /**
- * Reads and validates module config using the provided Zod schema, leveraging
- * `services.cache` when available. Logs and returns `options.fallback` if
- * reading or validation fails and a fallback is provided.
+ * Filters `value` down to valid snowflake IDs, optionally deduplicated.
  */
-export async function readTypedConfig<T>(
-  services: ModuleServices,
-  schema: ZodType<T>,
-  key?: string,
-  guildId = "global",
-  options?: ReadTypedConfigOptions<T>,
-): Promise<T> {
-  const moduleName = services.moduleName ?? "default";
-  const ttlMs = options?.ttlMs ?? ConfigCacheTtlMs;
-  const cacheKey = typedConfigCacheKey(moduleName, guildId, key);
-
-  try {
-    const loader = async (): Promise<unknown> =>
-      services.moduleConfig.read(guildId, moduleName, key);
-
-    const raw = services.cache
-      ? await services.cache.getOrLoad(cacheKey, ttlMs, loader)
-      : await loader();
-
-    return schema.parse(raw ?? {});
-  } catch (error) {
-    services.observability?.logger?.warn?.("readTypedConfig failed", {
-      moduleName,
-      guildId,
-      key,
-      error,
-    });
-    if (options?.fallback !== undefined) {
-      return options.fallback;
-    }
-    throw error;
-  }
+export function asIdList(
+  value: unknown,
+  options: IdListOptions = {},
+): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = value.filter(isSnowflake);
+  return options.unique === true ? [...new Set(ids)] : ids;
 }
 
 /**
- * Invalidates the cached entry for `readTypedConfig`.
+ * Clamps `value` to the inclusive `[min, max]` range.
  */
-export async function invalidateTypedConfig(
-  services: ModuleServices,
-  key?: string,
-  guildId = "global",
-): Promise<void> {
-  if (!services.cache) return;
-  const moduleName = services.moduleName ?? "default";
-  await services.cache.delete(typedConfigCacheKey(moduleName, guildId, key));
-}
-
-function extractMemberRoleIds(member: unknown): string[] {
-  if (!member || typeof member !== "object") return [];
-  const roles = (member as { roles?: unknown }).roles;
-  if (Array.isArray(roles)) {
-    return roles.filter((r): r is string => typeof r === "string");
-  }
-  if (roles && typeof roles === "object" && "cache" in roles) {
-    const cache = (roles as { cache?: { keys?: () => Iterable<string> } })
-      .cache;
-    if (cache && typeof cache.keys === "function") {
-      return Array.from(cache.keys());
-    }
-  }
-  return [];
-}
-
-export interface PermitInteractionLike {
-  guildId: string | null;
-  guild?: { ownerId?: string } | null;
-  channelId?: string | null;
-  user: { id: string };
-  member?: unknown;
-}
-
-/**
- * Consistently evaluates a permit node against `services.permits.explainPermit`,
- * respecting the guild's `enforcePermits` setting.
- */
-export async function hasPermitAccess(
-  services: ModuleServices,
-  interaction: PermitInteractionLike,
-  node: string,
-): Promise<boolean> {
-  if (!interaction.guildId) return false;
-  try {
-    const enforcePermits =
-      (await services.config.get(interaction.guildId, "enforcePermits")) ===
-      true;
-    const result = await services.permits.explainPermit(
-      {
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        roleIds: extractMemberRoleIds(interaction.member),
-        ...(interaction.channelId ? { channelId: interaction.channelId } : {}),
-        ...(interaction.guild?.ownerId
-          ? { guildOwnerId: interaction.guild.ownerId }
-          : {}),
-        permitNode: node,
-        managerBypass: !enforcePermits,
-      },
-      services.client,
-    );
-    return result?.allowed === true;
-  } catch (error) {
-    services.observability?.logger?.warn?.("permit access check failed", {
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      node,
-      error,
-    });
-    return false;
-  }
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
 }
 
 /**
@@ -367,22 +253,6 @@ export async function mapWithConcurrency<T, R>(
 
   await Promise.all(workers);
   return results;
-}
-
-export interface TypedListenerDefinition<E extends keyof ClientEvents> {
-  event: E;
-  once?: boolean;
-  handler: (...args: [...ClientEvents[E], ModuleServices]) => Promise<void>;
-}
-
-/**
- * Defines a typed Discord.js event listener while returning a
- * `ListenerDefinition` compatible with `ModuleDefinition.listeners`.
- */
-export function defineListener<E extends keyof ClientEvents>(
-  def: TypedListenerDefinition<E>,
-): ListenerDefinition {
-  return def as unknown as ListenerDefinition;
 }
 
 function isBlockedIpv4(ip: string): boolean {

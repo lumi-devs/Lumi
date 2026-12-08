@@ -1,22 +1,25 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import { Pool } from "pg";
+import { createStatsHelpers } from "./analytics/index.js";
 import { createCacheFacade } from "./cache.js";
+import {
+  createAudioHelpers,
+  createLevelingHelpers,
+  createModuleDataHelpers,
+  createUtilityHelpers,
+} from "./community/index.js";
 import type { DbContext } from "./context.js";
-import { createAudioHelpers } from "./helpers/audio.js";
-import { createEconomyHelpers } from "./helpers/economy.js";
-import { createLevelingHelpers } from "./helpers/leveling.js";
-import { createModerationHelpers } from "./helpers/moderation.js";
-import { createModuleDataHelpers } from "./helpers/moduleData.js";
-import { createRoleMenuHelpers } from "./helpers/roleMenus.js";
-import { createRoleHelpers } from "./helpers/roles.js";
-import { createSecurityHelpers } from "./helpers/security.js";
-import { createStatsHelpers } from "./helpers/stats.js";
-import { createTicketsHelpers } from "./helpers/tickets.js";
-import { createUtilityHelpers } from "./helpers/utility.js";
-import { createVerificationHelpers } from "./helpers/verification.js";
+import { createEconomyHelpers } from "./economy/index.js";
+import {
+  createModerationHelpers,
+  createSecurityHelpers,
+  createVerificationHelpers,
+} from "./moderation/index.js";
+import { createRoleHelpers, createRoleMenuHelpers } from "./roles/index.js";
+import { createTicketsHelpers } from "./tickets/index.js";
 
 let defaultPool: Pool | null = null;
 let defaultPrisma: PrismaClient | null = null;
@@ -76,7 +79,7 @@ export async function disconnectDatabase(): Promise<void> {
   }
 }
 
-export function createDbHelpers(redis?: Redis) {
+export function createDatabaseServices(redis?: Redis) {
   const ctx: DbContext = {
     prisma,
     cache: createCacheFacade(redis),
@@ -99,7 +102,7 @@ export function createDbHelpers(redis?: Redis) {
   };
 }
 
-export type DbHelpers = ReturnType<typeof createDbHelpers>;
+export type DatabaseServices = ReturnType<typeof createDatabaseServices>;
 
 export type {
   CacheFacade,
@@ -108,28 +111,3 @@ export type {
 } from "./cache.js";
 export { createCacheFacade, createTieredRecordCache } from "./cache.js";
 export type { DbContext } from "./context.js";
-export type { AudioTrackRecord } from "./helpers/audio.js";
-export type {
-  EconomyBalanceSnapshot,
-  EconomyBankInput,
-  EconomyCreditOptions,
-  EconomyDebitOptions,
-  EconomyFailureReason,
-  EconomyGuard,
-  EconomyOperationResult,
-  EconomyRewardField,
-  EconomyTransferInput,
-  EconomyWalletLedger,
-} from "./helpers/economy.js";
-export type { LevelingXpInput } from "./helpers/leveling.js";
-export type {
-  ModerationCaseInput,
-  ModerationCaseKind,
-  ModerationCaseUpdate,
-} from "./helpers/moderation.js";
-export type {
-  ModuleDataEntry,
-  ModuleDataQuery,
-  ModuleDataSetOptions,
-} from "./helpers/moduleData.js";
-export type { StatsSeriesPoint, StatsSnapshotCounts } from "./helpers/stats.js";

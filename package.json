@@ -8,8 +8,8 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "lint": "biome lint .",
+    "typecheck": "tsc --noEmit && bun run dashboard:typecheck",
+    "lint": "biome check .",
     "lint:fix": "biome lint --write .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -29,25 +29,20 @@
     "db:generate": "prisma generate && bun scripts/sync-prisma.ts",
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
-    "cluster": "bun src/cluster.ts",
     "dev:bot": "bun --watch src/index.ts",
-    "dev:cluster": "bun --watch src/cluster.ts",
     "dashboard:dev": "cd apps/dashboard && ./node_modules/.bin/vite dev --host 0.0.0.0 --port 4173",
     "dashboard:sync": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync",
     "dashboard:build": "cd apps/dashboard && ./node_modules/.bin/vite build",
-    "dashboard:typecheck": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && ./node_modules/.bin/svelte-check --tsconfig ./tsconfig.json && ./node_modules/.bin/tsc --noEmit"
+    "dashboard:typecheck": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && ./node_modules/.bin/svelte-check --tsconfig ./tsconfig.json && ./node_modules/.bin/tsc --noEmit",
+    "verify": "bun run typecheck && biome check . && bun run test"
   },
   "dependencies": {
-    "@discordjs/voice": "^0.19.2",
-    "@distube/ytdl-core": "^5.2.2",
     "@prisma/client": "^7.10.1",
     "canvas": "^3.2.3",
     "discord.js": "^14.28.1",
     "ioredis": "^6.1.1",
     "isomorphic-git": "^1.45.1",
-    "libsodium-wrappers": "^0.8.4",
     "makeitaquote": "^12.1.7",
-    "opusscript": "^0.1.1",
     "prisma": "^7.10.1",
     "shoukaku": "^4.3.0",
     "zod": "^4.6.7"
