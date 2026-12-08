@@ -1,12 +1,11 @@
 # Writing a third-party add-on
 
-An add-on is a module that lives in `data/addons/<name>/` instead of `modules/`. It uses exactly the
-same SDK as a first-party module (`defineModule`, `ModuleServices`, `@lumi/ui`) and follows the same
-manifest. What differs is trust: an add-on arrives from a git repository you did not write, so the
-installer validates it and the loader treats it as untrusted.
+An add-on is a module that lives in `data/addons/<name>/` instead of `modules/`. It uses the same
+service object and UI builders as a built-in module, with one difference: an add-on comes from a
+repository you did not write, so the installer validates it before it can load.
 
-Read [module.md](./module.md) first. This page covers only what changes for add-ons plus the rules a
-reviewer will apply. Packaging and distribution are in [packaging.md](./packaging.md).
+Read [module.md](./module.md) first. This page covers what changes for add-ons and the rules the
+validator applies. Packaging and distribution are in [packaging.md](./packaging.md).
 
 ---
 
@@ -117,7 +116,7 @@ into two severities.
 | Code | Cause |
 | :--- | :--- |
 | `builtin` | Imports a Node/Bun builtin outside `crypto`, `path`, `util`, `buffer`, `events`, `stream`, `url`, `assert`. |
-| `internal-package` | Imports an internal host package other than `@lumi/module-kit` and `@lumi/ui`. |
+| `internal-package` | Imports an internal host package other than `@lumi/addon-kit`, `@lumi/module-kit`, and `@lumi/ui`. |
 | `undeclared-package` | Imports a package that is not a host runtime package and is not in `requirements`. |
 | `computed-import` | Uses `import()` / `require()` with a non-literal specifier, or `import.meta.require`. |
 | `manifest-name` | Pre-install directory name differs from `manifest.name`. |
@@ -126,9 +125,9 @@ into two severities.
 | `path-unreadable` | A path could not be inspected. |
 
 Host runtime packages, importable without a `requirements` entry: `discord.js`,
-`@discordjs/builders`, `@discordjs/formatters`, `zod`, `@lumi/module-kit`, `@lumi/ui`. Anything else
-must be declared. `canvas` resolves from the host but is not on the allowlist, so importing it is an
-advisory; avoid it.
+`@discordjs/builders`, `@discordjs/formatters`, `zod`, `@lumi/addon-kit`, `@lumi/module-kit`,
+`@lumi/ui`. Anything else must be declared. `canvas` resolves from the host but is not on the
+allowlist, so importing it is an advisory; avoid it.
 
 ---
 
@@ -240,12 +239,12 @@ directory on every test run, so this example is guaranteed to install cleanly.
 import {
   type CommandDefinition,
   type ComponentHandlerDefinition,
-  defineModule,
   type ListenerDefinition,
   type ModuleDataLifecycle,
   type ModuleServices,
   type TaskDefinition,
 } from "@lumi/module-kit";
+import { defineAddon } from "@lumi/addon-kit";
 import { ephemeralCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
@@ -259,7 +258,6 @@ const PermitNode = "authoring-addon.greet";
 async function greeting(services: ModuleServices, guildId: string): Promise<string> {
   const stored = await services.moduleConfig.read(
     guildId,
-    services.moduleName ?? "authoring-addon",
     "authoring-addon",
   );
   return ConfigSchema.parse(stored ?? {}).greeting;
@@ -280,7 +278,7 @@ const helloCommand: CommandDefinition = {
     }
 
     const count = await services.data.guild(guildId).incr("greetings", 1);
-    await services.cache.set(`greetings:${guildId}`, count, 30_000);
+    await services.cache?.set(`greetings:${guildId}`, count, 30_000);
     await interaction.reply(
       ephemeralCard(
         makeSuccessCard("Add-on speaking", [

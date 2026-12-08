@@ -1,12 +1,12 @@
 import {
   type CommandDefinition,
   type ComponentHandlerDefinition,
-  defineModule,
   type ListenerDefinition,
   type ModuleDataLifecycle,
   type ModuleServices,
   type TaskDefinition,
 } from "@lumi/module-kit";
+import { defineAddon } from "@lumi/addon-kit";
 import { ephemeralCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
@@ -32,7 +32,7 @@ const helloCommand: CommandDefinition = {
   requiredPermit: PermitNode,
   async execute(interaction, services) {
     const guildId = interaction.guildId;
-    if (!guildId || !services.data || !services.cache) {
+    if (!guildId) {
       await interaction.reply(
         ephemeralCard(makeInfoCard("Unavailable", "This command needs a server.")),
       );
@@ -40,7 +40,7 @@ const helloCommand: CommandDefinition = {
     }
 
     const count = await services.data.guild(guildId).incr("greetings", 1);
-    await services.cache.set(`greetings:${guildId}`, count, 30_000);
+    await services.cache?.set(`greetings:${guildId}`, count, 30_000);
     await interaction.reply(
       ephemeralCard(
         makeSuccessCard("Add-on speaking", [
@@ -65,7 +65,7 @@ const ackComponent: ComponentHandlerDefinition = {
 const welcomeListener: ListenerDefinition = {
   event: "guildMemberAdd",
   async handler(member: GuildMember, services: ModuleServices) {
-    if (!services.data || member.user.bot) return;
+    if (member.user.bot) return;
     await services.data
       .member(member.guild.id, member.id)
       .set("welcomedAt", Date.now());
@@ -85,15 +85,17 @@ const resetTask: TaskDefinition = {
 
 const dataLifecycle: ModuleDataLifecycle = {
   async exportUserData(services, guildId, userId) {
-    return services.data?.member(guildId, userId).get("welcomedAt") ?? null;
+    return services.data.member(guildId, userId).get("welcomedAt");
   },
   async deleteUserData(services, guildId, userId) {
-    const existed = await services.data?.member(guildId, userId).delete("welcomedAt");
+    const existed = await services.data
+      .member(guildId, userId)
+      .delete("welcomedAt");
     return { deleted: existed ? 1 : 0 };
   },
 };
 
-export default defineModule({
+export default defineAddon({
   name: "authoring-addon",
   displayName: "Authoring Add-on",
   emoji: "🔌",
@@ -106,11 +108,4 @@ export default defineModule({
   listeners: [welcomeListener],
   tasks: [resetTask],
   permitNodes: [PermitNode],
-  async onLoad(services) {
-    services.observability.logger.info("[authoring-addon] loaded");
-    return [];
-  },
-  async onUnload(services) {
-    services.observability.logger.info("[authoring-addon] unloaded");
-  },
 });

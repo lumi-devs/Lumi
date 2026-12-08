@@ -1,33 +1,31 @@
-# Lumi v2 documentation
+# Lumi documentation
 
-Lumi v2 is a self-hosted Discord bot built on Bun, TypeScript, PostgreSQL 18 with Prisma, Redis 8, and
-an optional SvelteKit dashboard.
+Lumi is a self-hosted Discord bot for moderation, security, tickets, role automation, and community
+features. It runs on Bun with PostgreSQL and Redis, and ships with an optional web dashboard.
 
 ## Start here
 
-- **[Setup](../SETUP.md)**: Docker quick start, environment variables, day-2 operations, and common failures.
-- **[Architecture overview](./architecture/overview.md)**: monorepo layout, caching, module runtime, and the dashboard boundary.
+- [Setup](../SETUP.md): install with Docker, configure `.env`, sign in to the dashboard, and fix
+  common problems.
+- [Architecture overview](./architecture/overview.md): how the pieces fit together.
 
-## Authoring
+## Writing extensions
 
-- **[First-party module](./authoring/module.md)**: `manifest.json`, `defineModule`, config schema, commands, components, listeners, tasks, permits, `dataLifecycle`, testing, and a runnable example.
-- **[Third-party add-on](./authoring/addon.md)**: the same surface, the validator's blocked and advisory findings, what is not isolated, and install/update/pin.
-- **[Packaging](./authoring/packaging.md)**: required files, `requirements` specs, archive layout, version rules, and the `addon:validate` flow.
+- [Built-in module](./authoring/module.md): create a module in `modules/`.
+- [Add-on](./authoring/addon.md): create an add-on that operators can install from a repository.
+- [Packaging](./authoring/packaging.md): version, validate, and distribute an add-on.
 
 ## Reference
 
-- **[`@lumi/module-kit`](./developers/module-kit.md)**: `ScopedDataStore`, `ModuleServices`, components routing, helpers, locks, and test mocks.
-- **[Permits and RPC](./developers/permits-and-rpc.md)**: permit evaluation and the internal HTTP contract.
-- **[Version guarantees](./developers/version-guarantees.md)**: `apiVersion: 3` compatibility policy.
-- **[Security and moderation](./developers/security-and-moderation.md)**: regex safety, lock TTLs, role hierarchy, and hardening.
+- [Module kit](./developers/module-kit.md): the service object, data scopes, locks, and test mocks.
+- [Permits and RPC](./developers/permits-and-rpc.md): how permission checks and the dashboard API work.
+- [Version guarantees](./developers/version-guarantees.md): what `apiVersion` means for compatibility.
+- [Security and moderation](./developers/security-and-moderation.md): regex limits, lock TTLs, and
+  role hierarchy checks.
+- [Deployment](./operations/deployment.md): production Compose, health checks, metrics, and sharding.
 
-## Operations
+## For contributors
 
-- **[Deployment](./operations/deployment.md)**: Compose layout, migrations, health probes, metrics, sharding, and dashboard deployment.
-
-## Contributor material
-
-- **[AGENTS.md](../AGENTS.md)**: repository invariants and verification commands.
-- **[agents/00-index.md](../agents/00-index.md)**: internal architecture notes, domain notes, and workflows.
-- **[agents/audits.md](../agents/audits.md)**: current audit notes. Historical scouts are archived under `.planning/audit-2026-12/`.
-- **[Reference bot map](./architecture/reference-bots-map.md)**: patterns Lumi v2 borrows from YAGPDB, Red-DiscordBot, and Skyra.
+- [AGENTS.md](../AGENTS.md): repository rules and the commands to verify a change.
+- [agents/00-index.md](../agents/00-index.md): internal architecture and workflow notes.
+- [Reference bot map](./architecture/reference-bots-map.md): patterns borrowed from other bots.

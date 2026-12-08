@@ -118,8 +118,8 @@ export default definition;
 
 `defineModule()` is an identity function that preserves the literal type, so a typo in a field name
 fails the build rather than the boot. `name`, `displayName`, `emoji`, `description`, `version`,
-`config`, `commands`, `listeners`, `tasks`, `onLoad`, and `onUnload` are required; everything else is
-optional.
+`config`, `commands`, `listeners`, and `tasks` are required. `onLoad` and `onUnload` are optional, so
+a module with nothing to set up can leave them out.
 
 | Hook | Contract |
 | :--- | :--- |
@@ -439,10 +439,10 @@ Any module that stores user-scoped state must implement both hooks:
 ```ts
 const dataLifecycle: ModuleDataLifecycle = {
   async exportUserData(services, guildId, userId) {
-    return services.data?.guild(guildId).get(`profile:${userId}`) ?? null;
+    return services.data.guild(guildId).get(`profile:${userId}`);
   },
   async deleteUserData(services, guildId, userId) {
-    const existed = await services.data?.guild(guildId).delete(`profile:${userId}`);
+    const existed = await services.data.guild(guildId).delete(`profile:${userId}`);
     return { deleted: existed ? 1 : 0 };
   },
 };
