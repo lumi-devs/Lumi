@@ -4,6 +4,7 @@ import type {
 } from "@lumi/module-contracts";
 
 export type {
+  AddonServices,
   ModuleShopService,
   ShopPerkDefinition,
   ShopPerkGrantResult,
