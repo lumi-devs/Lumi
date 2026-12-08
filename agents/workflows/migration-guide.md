@@ -118,7 +118,7 @@ export default defineModule({
 bun run db:migrate
 
 # 3. Use helpers, not Prisma directly
-const user = await services.helpers.economy.findUser(guildId, userId);
+const user = await services.db.economy.findUser(guildId, userId);
 ```
 
 ### 5. Cache: Two-Tier with Invalidation
@@ -252,8 +252,8 @@ For each v1 custom module:
 ```bash
 # Docker Compose (prebuilt image)
 docker compose pull
-docker compose --profile migrate run --rm migrate
 docker compose up -d
+docker compose logs migrate
 
 # Or bare metal
 bun run build

@@ -73,22 +73,21 @@ Rejected by validation:
 Allowed runtime imports:
 
 - `discord.js`, `@discordjs/builders`, `@discordjs/formatters`, `zod`
-- `@lumi/module-kit`, `@lumi/ui`, `@lumi/foundation`
+- `@lumi/module-kit`, `@lumi/ui`
 - `node:*`, `bun`, `bun:*`
 - Anything declared in `requirements`
 
 ## Services
 
-Add-ons receive the same `ModuleServices` bag as bundled modules: `client`,
-`permits`, `config` (a `ModuleConfigAccess`), `moduleConfig`, `modules`
-(`{ isEnabled }`), `scheduler`, `ui`, `discord`, `observability`
-(`{ healthMonitor, logger }`), `helpers`, `data` (a `ScopedDataStore`), and an optional `moduleName`.
-Database and cache access goes through the `helpers` namespaces (`economy`,
-`leveling`, `stats`, `tickets`, `roleMenus`, `roles`,
-`security`, `verification`, `utility`, `moduleData`, `cache`). `prisma`, `redis`, the raw cache
-client, `moduleLoader`, `moduleManager`, `configService`, and `addons` are not
-part of the add-on services contract. See
-[services.md](./services.md).
+Add-ons receive the same `ModuleServices` bag as bundled modules: `client`, `permits`, `config` (a
+`ModuleConfigAccess`), `moduleConfig`, `modules` (`{ isEnabled }`), `scheduler`, `ui`, `discord`,
+`observability` (`{ healthMonitor, logger }`), `helpers`, `data` (a `ScopedDataStore`), `cache` (a
+`NamespacedCache` already scoped to `mod:<name>`), and an optional `moduleName`. Database access goes
+through the `helpers` namespaces (`economy`, `leveling`, `stats`, `tickets`, `roleMenus`, `roles`,
+`security`, `verification`, `utility`, `audio`, `moduleData`); add-on caching uses `services.cache`.
+First-party modules use `services.db.cache` instead. `prisma`, `redis`, the raw cache client,
+`moduleLoader`, `moduleManager`, `configService`, and `addons` are not part of the add-on services
+contract. See [services.md](../architecture/services.md).
 
 ### Scoped Data Store (`services.data`)
 
@@ -112,7 +111,25 @@ await services.data?.global().set("maintenance", false);
 
 // Deleting keys:
 await services.data?.guild(guildId).delete("welcomeMessage");
+
+// Paginated listings: rows is empty when the page has no matches.
+let after: string | undefined;
+for (;;) {
+  const page = await services.data!.guild(guildId).list<{ score: number }>({
+    prefix: "score:",
+    limit: 500,
+    ...(after ? { after } : {}),
+  });
+  for (const row of page.rows) console.log(row.key, row.value);
+  if (!page.hasMore) break;
+  after = page.rows.at(-1)?.id;
+}
 ```
+
+`guild()`, `member()`, `channel()`, and `role()` accessors persist with
+`scope: "guild"`; `user()` and `global()` persist without a guild, so they
+survive guild removal. To read-modify-write a key, use
+`services.data.guild(guildId).withLock(key, task)`.
 
 ## Developer Experience & Tooling
 
@@ -126,9 +143,10 @@ Generate a full production-ready, typed add-on directory with compliant `manifes
 bun run addon:create my-addon --category Community
 ```
 
-### 2. Local Symlink Linking & Unlinking
+### 2. Local add-on copying and removal
 
-Link external/local add-on development checkouts directly into `data/addons/` without copying files or committing early:
+Copy a local add-on into `data/addons/` for development. Discovery skips symlinks, so the command
+copies the directory; re-run it after editing the source:
 
 ```bash
 bun run addon:link /path/to/my-addon
@@ -159,7 +177,7 @@ Supports autocomplete on all currently loaded modules and add-ons.
 ## Local development
 
 ```bash
-# 1. Link the add-on into the loader root
+# 1. Copy the add-on into the loader root
 bun run addon:link ../my-addon
 
 # 2. If the bot is already running, reload live in Discord:

@@ -5,11 +5,13 @@ Package: `@lumi/db` (`packages/db`). Postgres + Prisma 7 + `@prisma/adapter-pg`.
 ## Layout
 
 - `packages/db/src/index.ts` — builds the `pg.Pool`, the `PrismaPg` adapter, and
-  the `prisma` singleton; exports `createDbHelpers(redis)`.
+  the `prisma` singleton; exports `createDbHelpers(redis)`. The bare specifier is
+  client + context only.
 - `packages/db/src/cache.ts` — the Redis-backed `CacheFacade` used by helpers.
-- `packages/db/src/helpers/` — domain helpers: `leveling`, `economy`, `stats`,
-  `tickets`, `roleMenus`, `roles`, `security`,
-  `verification`, `utility`, plus the `cache` namespace.
+- Domain subpaths, each its own directory with a barrel: `@lumi/db/tickets`,
+  `@lumi/db/economy`, `@lumi/db/moderation` (`moderation`, `security`,
+  `verification`), `@lumi/db/roles` (`roles`, `roleMenus`), `@lumi/db/community`
+  (`audio`, `leveling`, `utility`, `moduleData`), `@lumi/db/analytics` (`stats`).
 - `packages/db/prisma/schema.prisma` — models.
 - `packages/db/prisma/migrations/` — versioned SQL migrations.
 - `prisma.config.ts` (repo root) — points the Prisma CLI at the schema and
@@ -36,14 +38,19 @@ migration.
 ## Helpers
 
 `createCoreServices()` builds one helper tree and exposes it as
-`services.helpers`. It is the only database/cache surface available to modules
+`services.db`. It is the only database/cache surface available to modules
 and add-ons:
 
 ```ts
-services.helpers.economy.getBalance(guildId, userId);
-services.helpers.leveling.addXp(guildId, userId, { xp, totalXp });
-services.helpers.tickets.findTicketByChannel(channelId);
-services.helpers.cache.incr(`key`, 60_000);
+services.db.economy.getBalance(guildId, userId);
+services.db.leveling.applyXpBatch([
+  { guildId, userId, xp, messageCount: 1, voiceMinutes: 0, lastXpAt: new Date() },
+]);
+services.db.stats.addMessageCounts([
+  { guildId, channelId, userId, bucketStart, count },
+]);
+services.db.tickets.findTicketByChannel(channelId);
+services.db.cache.incr(`key`, 60_000);
 ```
 
 Helpers own Prisma access, validation, transactions, cache invalidation, and
@@ -55,7 +62,8 @@ the Redis key layout. Modules never import `@prisma/client`, `@lumi/db`,
 
 Persistence lives with its domain:
 
-- `packages/db/src/helpers/` — the module-facing database/cache API.
+- `packages/db/src/<domain>/` — the module-facing database/cache API, one
+  subpath export per domain.
 - `packages/permits/src/repository.ts` — `PermitRepository`: permits,
   assignments, the per-target Redis quarantine marker, audit log, export/import.
 - `src/admin/services/ConfigService.ts` — per-guild settings stored as JSON in

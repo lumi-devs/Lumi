@@ -13,16 +13,20 @@ them, or add compatibility re-exports.
 `BotServices` intentionally has fields that modules must never see:
 `redis`, `prisma`, `moduleLoader`, `moduleManager`, `addons`, `configService`.
 
-`ModuleServices` is the boundary. It exposes `client`, `permits`, `config`
-(a `ModuleConfigAccess`, not the internal `ConfigService`), `moduleConfig`, `ui`,
-`scheduler`, `observability`, `modules`, `helpers`, `discord`, and an optional
-`moduleName` when the host is running code on behalf of a module.
+`ModuleServices` is the boundary. Its authoritative shape is the interface in
+`packages/module-kit/src/types.ts`; do not restate it from memory. Required members are `discord`,
+`permits`, `config` (a `ModuleConfigAccess`, not the internal `ConfigService`), `moduleConfig`, `ui`,
+`scheduler`, `observability` (`logger` plus optional `healthMonitor`), `client`, `modules`, and
+`helpers`. Optional members are `data` (`ScopedDataStore`), `cache` (`NamespacedCache` scoped to
+`mod:<name>`), `paths`, `capabilities`, `modlog`, `rpc`, and `moduleName`.
 
-`helpers` includes typed namespaces (`economy`, `leveling`, `stats`, `tickets`,
-`roleMenus`, `roles`, `security`, `verification`, `utility`,
-`moderation`) plus `moduleData`, a generic durable per-guild key/value store, and
-`cache`. See [module-data.md](./module-data.md) before adding a new table for
-feature-local state.
+`helpers` is `DbHelpers`: typed namespaces (`audio`, `economy`, `leveling`, `moderation`, `roleMenus`,
+`roles`, `security`, `stats`, `tickets`, `utility`, `verification`), plus `moduleData` and `cache`
+(`CacheFacade`). See [module-data.md](./module-data.md) before adding a new table for feature-local
+state.
+
+First-party modules cache through `services.db.cache` (not namespaced, prefix keys yourself).
+Add-ons use `services.cache` (already scoped to `mod:<name>`).
 
 ## The single projection
 
@@ -37,13 +41,23 @@ const view: ModuleServices = {
   moduleConfig: services.moduleConfig,
   ui: services.ui,
   scheduler: services.scheduler,
-  observability: services.observability,
+  observability,
   modules: services.modules,
-  helpers: services.helpers,
+  db: services.db,
   discord: services.discord,
+  cache,
+  paths,
+  capabilities,
+  modlog,
+  ...(moduleName != null ? { moduleName } : {}),
 };
-return moduleName == null ? view : { ...view, moduleName };
 ```
+
+`observability` is `services.observability` with the logger wrapped by `createModuleLogger`.
+`cache` is `services.cacheRoot` namespaced to `mod:` plus the module name. `paths` is
+`createModulePaths(moduleName)`. `capabilities` is `services.capabilities.forModule(moduleName)`.
+`data` is added afterwards via `createScopedDataStore(services.db.moduleData, moduleName, view)`,
+and `rpc` is added when `services.rpcRegistry` exists.
 
 Rules:
 
@@ -94,9 +108,9 @@ only used for one operation (see `modules` / `ModuleRegistryAccess`).
 4. Assembles a single `BotServices` object and passes it down.
 5. Wires the process at the edges using focused helpers so `main()` stays
    linear:
-   - `registerClientEvents()` — `src/core/clientEvents.ts`
-   - `createRpcRouter()` — `src/core/rpcRouter.ts`
-   - `registerShutdownHandlers()` — `src/core/shutdown.ts`
+   - `registerClientEvents()`: `src/core/clientEvents.ts`
+   - `createRpcRouter()`: `src/core/rpcRouter.ts`
+   - `createShutdownCoordinator()`: `src/core/shutdown.ts` (phase-aware teardown)
 
 Nothing else may construct these services. Packages receive their dependencies
 as constructor/function arguments and never import `src/`.

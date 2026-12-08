@@ -17,14 +17,23 @@ Built-in permits are created with fixed guild numbers:
 | #   | Name          | Nodes     | Security whitelist                                        |
 | --- | ------------- | --------- | --------------------------------------------------------- |
 | 1   | Extra Owner   | `*`       | `security.total`, `security.antinuke`, `security.automod` |
-| 2   | Trusted Admin | `admin.*` | `security.total`, `security.antinuke`, `security.automod` |
+| 2   | Trusted Admin | `admin.*` | none                                                      |
 
 Custom permits always receive number 3 or higher. Only bot owners can create,
-edit, assign, or delete a permit containing `*`; guild Extra Owner holders cannot
-create another Extra Owner. Built-in permits cannot be edited, deleted, moved, or
-assigned to roles/channels (users only).
+edit, assign, or delete a permit containing `*` or any security whitelist scope;
+guild Extra Owner holders cannot create another Extra Owner. The repository
+enforces this rule, so a hidden UI control is not the only barrier. Built-in
+permits cannot be edited, deleted, moved, or assigned to roles/channels (users
+only).
 
 ## Evaluation
+
+`@lumi/permits` exposes one gate: `hasPermitAccess(services, actor, node,
+{ memberPermissions })`. It resolves `enforcePermits` itself, strips the
+`@everyone` role id from the actor's role list, forwards `memberPermissions`
+(required, never a Discord cache lookup), and turns a thrown evaluator error into
+a deny with a warning. `hasAdminAccess` is the same gate for `admin.*`. No module
+re-implements this check.
 
 `evaluatePermit(options, container)` resolves one node (`mod.ban`, `admin.*`)
 for one user, channel, and member. Tiers run in this order and the first
@@ -42,8 +51,6 @@ wins; later tiers are still rendered for Explain Check.
 
 `PermitRepository.explainPermitNodes` evaluates a whole node catalog from one
 permit-chain fetch. Single-node checks use `evaluatePermit`.
-`PermitRepository.hasGrantNode` walks only the custom tiers, so it can distinguish
-an `Extra Owner` grant from a Discord manager or guild owner.
 
 ## Quarantine
 
@@ -74,8 +81,15 @@ quarantine suspends custom grants.
 - Built-in permits are seeded on guild join and ready backfill. Never seed them
   from a read path.
 - Only bot owners (`OWNER_IDS`) can create, edit, assign, or delete a permit
-  containing `*`. Guild `Extra Owner` holders cannot create another Extra Owner.
-  The dashboard enforces the same rule.
+  containing `*` or a security whitelist scope. The repository rejects the
+  mutation unless the caller passes `privileged: true` after proving bot
+  ownership, and unknown whitelist scopes are rejected. Guild `Extra Owner`
+  holders cannot create another Extra Owner.
+- Every mutating repository method takes `guildId` and scopes its write with it;
+  a permit id from another guild can never be read or written.
+- The permit chain is cached per guild in the `permits` cache namespace (60 s)
+  and invalidated by exact key on every mutation. Evaluation adds at most one
+  Redis round-trip (`quarantine`) on a warm path.
 - Add-on management is separate from admin-panel access: it requires a bot owner
   (`OWNER_IDS`). `Extra Owner` (`*`) and `Trusted Admin` (`admin.*`) can open the
   hub but cannot add repositories, install modules, or change updates.
@@ -86,11 +100,12 @@ quarantine suspends custom grants.
 
 `whitelistScopes` lets a permit bypass security systems without granting an
 arbitrary `*` node. `security.total` covers every security scope;
-`security.antinuke` and `security.automod` cover one subsystem. The security
-modules call `PermitRepository.hasWhitelistScope` after normal node checks, so a
-Trusted Admin permit bypasses anti-nuke and automod while still only holding
-`admin.*`. A quarantined member never receives whitelist scopes. Custom permits
-can add scopes through the edit dialog, import/export, or the dashboard.
+`security.antinuke` and `security.automod` cover one subsystem. `hasPermitAccess`
+falls back to `PermitRepository.hasWhitelistScope` for nodes such as
+`security.antinuke.bypass` and `automod.bypass`, so a permit holding a scope
+bypasses that subsystem even when its nodes do not name the bypass node. A
+quarantined member never receives whitelist scopes. Custom permits can add scopes
+through the edit dialog or the dashboard.
 
 ## Panel
 
@@ -125,7 +140,7 @@ autocomplete include their nodes.
 
 Do not rely on synchronous `guild.members.me` alone for Discord permission or
 role-hierarchy checks (`nick`, `quarantine`, `role-menus`, `backup` restore,
-`betrayal`, `reminders`, `audio` bitrate). In large or uncached guilds
+`reminders`, `audio` bitrate). In large or uncached guilds
 `guild.members.me` can be `null`, which causes `!me?.permissions.has(...)` to
 falsely report missing permissions. Always resolve the bot member with
 `botMember(guild)` (`modules/shared/roles.ts`) or `resolveBotMember(guild)`

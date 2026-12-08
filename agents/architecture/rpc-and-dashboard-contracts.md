@@ -147,21 +147,21 @@ interface ConfigField {
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
 │  │ ConfigService (Bot)                                                  │   │
 │  │   - Cache: NamespacedCache<GuildSettings> (L1 LRU + L2 Redis)        │   │
-│  │   - TTL: 60 seconds                                                  │   │
-│  │   - invalidate() called on mutate → **NOT SUBSCRIBED TO BUS** ❌    │   │
+│  │   - TTL: TTL.guildConfig                                            │   │
+│  │   - delete() on mutate → Cache publishes the qualified key ✅      │   │
 │  └──────────────────────────────────────────────────────────────────────┘   │
 │                                                                             │
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
 │  │ InvalidationBus (@lumi/redis)                                        │   │
 │  │   - Channel: "lumi:invalidation"                                     │   │
-│  │   - Message: { namespace, keys[], timestamp }                        │   │
+│  │   - Message: { keys[], timestamp }                                   │   │
 │  │   - Publisher + Subscriber Redis connections                         │   │
-│  │   - Local listener registry per namespace                            │   │
+│  │   - One local listener registry                                      │   │
 │  └──────────────────────────────────────────────────────────────────────┘   │
 │                                                                             │
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
-│  │ ModuleLoader.setEnabled() → publishes to "modules" namespace         │   │
-│  │   if (invalidation) await invalidation.invalidate("modules", [guildId])│
+│  │ ModuleManager.setEnabled() → publishes the module key                │   │
+│  │   invalidate([`modules:${guildId}:${module}:${enabled ? 1 : 0}`])    │   │
 │  └──────────────────────────────────────────────────────────────────────┘   │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -276,43 +276,23 @@ interface InvalidationMessage {
 
 **Location**: `lumi-v2/src/core/ConfigService.ts`
 
-**Problem**: `ConfigService` accepts an optional `invalidation: InvalidationBus` in options and calls `invalidation.invalidate("config", [guildId])` on mutation (line 73), but **never subscribes** to the bus to receive invalidations from other instances or from the Dashboard.
+**Problem**: `ConfigService` used to accept an optional `invalidation: InvalidationBus` and call `invalidation.invalidate("config", [guildId])` on mutation, but never subscribed to a namespace the publisher used, so the event could not reach another replica.
 
-**Evidence**:
+**Evidence**: the label `Cache` published (`lumi:config`) never matched the
+namespace `ConfigService` subscribed to (`config`), so the subscriber never fired.
+
+**Resolution (shipped)**: the subscriber, the `invalidation` option and the
+compensating publish are deleted. `Cache.delete()` already publishes the fully
+qualified key (`lumi:config:<guildId>`), which every replica's cache subscribes
+to, so cross-replica config invalidation is the cache's job alone:
 
 ```typescript
-// ConfigService.ts:72-73 - Publishes but doesn't subscribe
+// ConfigService.mutate()
 await this.options.cache?.delete(guildId);
-await this.options.invalidation?.invalidate("config", [guildId]);
 ```
 
-**Impact**:
-
-- Bot instances serve stale config for up to 60s (TTL) after Dashboard changes
-- No cross-instance cache coherence for config changes
-- Dashboard's `invalidateGuildConfig()` RPC only clears Dashboard's own cache
-
-**Resolution**:
-
-```typescript
-// In ConfigService constructor:
-constructor(private readonly options: ConfigServiceOptions) {
-  if (options.invalidation) {
-    this.unsubscribeConfig = options.invalidation.subscribe("config", (keys) => {
-      for (const key of keys) {
-        this.options.cache?.delete(key);
-      }
-    });
-  }
-}
-
-// Add cleanup:
-private unsubscribeConfig?: () => void;
-
-async close(): Promise<void> {
-  this.unsubscribeConfig?.();
-}
-```
+`InvalidationMessage` no longer carries a namespace; the message is
+`{ keys, timestamp }` and receivers match on the key.
 
 ---
 
@@ -320,25 +300,19 @@ async close(): Promise<void> {
 
 **Location**: `lumi-v2/apps/dashboard/src/lib/server/settings.ts:63`, `lumi-v2/apps/dashboard/src/routes/guilds/[guildId]/modules/[module]/+page.server.ts:226`
 
-**Problem**: Dashboard calls `invalidateGuildConfig(guildId)` after config writes, which calls `POST /api/v1/guilds/:id/config/invalidate` on the bot. This endpoint only calls `configCache.delete(guildId)` — the **Dashboard's** cache. It does NOT publish to the invalidation bus.
+**Problem**: Dashboard calls `invalidateGuildConfig(guildId)` after config writes, which calls `POST /api/v1/guilds/:id/config/invalidate` on the bot.
 
-**Impact**: Bot's ConfigService cache never invalidated on config changes.
-
-**Resolution**: Change the bot's config invalidate handler to publish to the bus:
+**Resolution (shipped)**: the handler deletes the bot's own cached key, and
+`Cache.delete()` publishes `lumi:config:<guildId>` to every replica. No extra
+publish and no `invalidation` option:
 
 ```typescript
-// rpcRoutes.ts createConfigHandler - ADD invalidation bus parameter
 export interface ConfigRouteOptions {
   configCache: { delete(...keys: string[]): Promise<void> };
-  invalidation?: InvalidationBus; // ADD THIS
   token: string | undefined;
 }
 
-// In handler:
-await configCache.delete(match[1]!);
-if (invalidation) {
-  await invalidation.invalidate("config", [match[1]!]); // PUBLISH TO BUS
-}
+await configCache.delete(guildId);
 finish(200, { ok: true });
 ```
 
@@ -386,10 +360,10 @@ finish(200, { ok: true });
 
 **Locations**:
 
-- `lumi-v2/src/core/rpcRoutes.ts:149` — `/^\/api\/v1\/guilds\/([0-9]+)\/modules$/`
-- `lumi-v2/src/core/rpcRoutes.ts:164` — `/^\/api\/v1\/guilds\/([0-9]+)\/modules\/([^/]+)\/state$/`
-- `lumi-v2/src/core/rpcRoutes.ts:249` — `/^\/api\/v1\/guilds\/([0-9]+)\/config\/invalidate$/`
-- `lumi-v2/src/core/rpcRoutes.ts:565` — `/^\/api\/v1\/guilds\/([0-9]+)\/backups\/([^/]+)\/(preview|restore)$/`
+- `src/core/rpc/guilds.ts` (`createModuleHandler`) — `/^\/api\/v1\/guilds\/([0-9]+)\/modules$/`
+- `src/core/rpc/guilds.ts` (`createModuleHandler`) — `/^\/api\/v1\/guilds\/([0-9]+)\/modules\/([^/]+)\/state$/`
+- `src/core/rpc/guilds.ts` (`createConfigHandler`) — `/^\/api\/v1\/guilds\/([0-9]+)\/config\/invalidate$/`
+- `modules/security/backups/index.ts` (`rpcRoutes`) — `/api/v1/guilds/:guildId/backups/:backupId/preview` and `/restore`
 - `lumi-v2/apps/dashboard/src/routes/guilds/[guildId]/modules/+page.server.ts:12` — `z.string().regex(/^[a-z][a-z0-9-]*$/)`
 - `lumi-v2/apps/dashboard/src/lib/server/rpc.ts:316` — `/api/v1/guilds/${encodeURIComponent(guildId)}/config/invalidate`
 
@@ -485,21 +459,22 @@ const settings = await this.options.prisma.$transaction(
 
 ### 3.7 VIOLATION: Bot Module Enable Publishes Invalidation But Config Changes Don't
 
-**Location**: `lumi-v2/src/core/rpcRoutes.ts:215-216`
+**Location**: `src/core/rpc/guilds.ts` (module state handler)
 
-**Problem**: Module enable/disable correctly publishes to `modules` namespace:
+**Problem**: Module enable/disable correctly publishes; config changes did not.
+
+**Resolution (shipped)**: both publish a fully qualified key on the same bus, and
+receivers match the key rather than a second namespace label:
 
 ```typescript
 await moduleLoader.setEnabled(moduleName, guildId, enabled);
 await syncCommands?.(guildId);
-if (invalidation) {
-  await invalidation.invalidate("modules", [guildId]);
-}
+await invalidation?.invalidate([
+  `modules:${guildId}:${moduleName}:${enabled ? "1" : "0"}`,
+]);
 ```
 
-But config changes (via `POST /config/invalidate`) don't publish to `config` namespace.
-
-**Resolution**: Add invalidation bus to config handler (see 3.2).
+Config changes travel through `Cache.delete()` (see 3.2).
 
 ---
 
@@ -522,7 +497,7 @@ But config changes (via `POST /config/invalidate`) don't publish to `config` nam
 
 ### 3.9 VIOLATION: Backup Restore Bypasses ConfigService/Invalidation
 
-**Location**: `lumi-v2/src/core/rpcRoutes.ts:625`
+**Location**: `modules/security/backups/index.ts` (restore route)
 
 **Problem**: `restoreBackup()` writes directly to Prisma (roles, channels, guild settings) but does not invalidate any caches.
 
@@ -735,4 +710,4 @@ interface AddonCatalog {
 
 ---
 
-_Generated from code analysis of `lumi-v2/src/core/rpcRoutes.ts`, `lumi-v2/src/core/rpcRouter.ts`, `lumi-v2/apps/dashboard/`, and related packages._
+_Generated from code analysis of `src/core/rpcRouter.ts`, `src/core/rpc/*.ts`, `apps/dashboard/`, and related packages._

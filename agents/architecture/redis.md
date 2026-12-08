@@ -34,10 +34,14 @@ plain keys, not cached values: the global dispatcher may run on any replica.
 
 ## Invalidation
 
-`InvalidationBus` owns channel `lumi:invalidation`. `invalidate(namespace, keys)`:
+`InvalidationBus` owns channel `lumi:invalidation`. `invalidate(keys)`:
 
 1. notifies local listeners synchronously,
-2. publishes `{ namespace, keys, timestamp }`.
+2. publishes `{ keys, timestamp }`.
+
+Keys are fully qualified (`<namespace>:<key>`), so the message carries no second
+namespace label that could disagree with the key. Receivers match on the key
+(`Cache` drops the L1 entry; `ModuleHost` matches `modules:<guild>:<module>:<0|1>`).
 
 The bus does not delete Redis keys. `Cache.delete(...keys)` performs the `DEL`
 and then calls `invalidate`, so the write path owns both removal and fan-out.

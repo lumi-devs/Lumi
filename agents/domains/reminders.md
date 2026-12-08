@@ -25,34 +25,36 @@ All command responses are ephemeral Components V2 cards from `@lumi/ui`.
 
 ## Behaviour
 
-- Every command rejects DMs, missing guild IDs, a disabled module, and a
-  disabled `enabled` setting.
+- Every command rejects DMs, missing guild IDs, and a disabled module.
 - Creating a reminder enforces `maxPerUser` against the caller's active rows.
 - The fallback channel is validated as text-based and requires the bot to have
   View Channel and Send Messages there.
 - Delivery runs every minute (`*/1 * * * *`). The scheduler's Redis lock prevents
   concurrent runs; each row is then claimed with a conditional
-  `pending|retry:N -> processing` update.
+  `pending|retry:N -> processing` update that stamps `claimedAt`.
 - Delivery order is DM first, then the original channel, then
   `fallbackChannelId`, when `dmFallback` is enabled.
 - Successful delivery sets `deliveredAt` and marks the row `delivered`.
   Recurring rows return to `pending` with `remindAt` set to the next cron
-  occurrence.
+  occurrence. A recurring row whose cron has no further occurrence becomes
+  `failed` (the message was still sent once).
 - Failed delivery increments a retry counter (`retry:1`, `retry:2`) with a
   backoff of 5 and 10 minutes. After three failed attempts the row becomes
-  `failed`. Rows left in `processing` for more than 15 minutes are reclaimed.
-- Retention cleanup runs hourly (`*/60 * * * *`) and deletes delivered rows whose
-  `deliveredAt`, and cancelled/failed rows whose `createdAt`, are older than
-  `retentionDays`.
-- Recurring reminders run in UTC. Invalid or impossible cron expressions are
-  rejected at creation.
+  `failed`. Rows left in `processing` for more than 15 minutes are reclaimed
+  based on `claimedAt`, not `remindAt`, and every terminal transition clears
+  `claimedAt`.
+- Retention cleanup runs hourly (`0 * * * *`) and deletes rows older than the
+  fixed 30-day window in one global statement: delivered rows by `deliveredAt`,
+  cancelled/failed rows by `createdAt`. It does not depend on the guild cache.
+- Recurring reminders run in UTC. Cron expressions without any occurrence in the
+  next 12 months are rejected at creation.
 
 ## Database
 
 Uses the existing `Reminder` model (`reminders` table):
 
 - `id`, `guildId`, `userId`, `channelId`, `message`, `remindAt`
-- `deliveredAt`, `status`, `recurringCron`, `createdAt`
+- `deliveredAt`, `status`, `recurringCron`, `claimedAt`, `createdAt`
 
 Statuses: `pending`, `processing`, `retry:<n>`, `delivered`, `cancelled`,
 `failed`.
@@ -61,14 +63,12 @@ Statuses: `pending`, `processing`, `retry:<n>`, `delivered`, `cancelled`,
 
 Stored per guild under `reminders`:
 
-| Key                 | Type    | Default | Purpose                                      |
-| ------------------- | ------- | ------- | -------------------------------------------- |
-| `enabled`           | boolean | `true`  | Deliver reminders for the guild              |
-| `maxPerUser`        | number  | `25`    | Maximum active reminders per member          |
-| `dmFallback`        | boolean | `true`  | Fall back to channels when DMs fail          |
-| `fallbackChannelId` | channel | none    | Final channel fallback                       |
-| `retentionDays`     | number  | `30`    | Days to keep delivered/cancelled/failed rows |
-| `allowRecurring`    | boolean | `false` | Allow cron-based recurring reminders         |
+| Key                 | Type    | Default | Purpose                                |
+| ------------------- | ------- | ------- | -------------------------------------- |
+| `maxPerUser`        | number  | `25`    | Maximum active reminders per member    |
+| `dmFallback`        | boolean | `true`  | Fall back to channels when DMs fail    |
+| `fallbackChannelId` | channel | none    | Final channel fallback                 |
+| `allowRecurring`    | boolean | `false` | Allow cron-based recurring reminders   |
 
 ## Permissions
 

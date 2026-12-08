@@ -19,7 +19,7 @@
 - Represent expected, user-facing failures as thrown `Error`s and reply with
   `commandErrorCard(error)` / `makeErrorCard(...)`; there is no `UserError` class.
 - Convert Discord REST codes to friendly text in `src/core/errors.ts`.
-- Format unknown errors with `errorMessage(error)` from `@lumi/foundation`; do
+- Format unknown errors with `errorMessage(error)` from `@lumi/module-kit`; do
   not repeat the `Error`/`String` branch locally.
 - Log unexpected errors with structured context (`{ error, module, key }`).
 - Never swallow an error silently. If a failure must not break the caller, catch,
@@ -28,7 +28,7 @@
 
 ## Logging
 
-`createLogger({ name })` from `@lumi/foundation`. Use structured fields:
+`createLogger(name)` from `@lumi/observability`. Use structured fields:
 
 ```ts
 logger.warn({ module: "afk", guildId }, "afk entry missing");

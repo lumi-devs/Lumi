@@ -41,8 +41,8 @@ Build fixture roots with `mkdtemp`, write `manifest.json` + entry files, and dri
 `ModuleLoader` with a fake `LumiServices`. Cover:
 
 - dependency ordering
-- missing dependency warning (the module still loads)
-- unsatisfied version range skips the module
+- missing dependency throws
+- unsatisfied version range throws
 - command and listener ownership, reserved command collisions, builder mismatches
 - disabled module not loaded
 - reload unloads listeners/commands first

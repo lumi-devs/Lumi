@@ -4,16 +4,16 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 
 ## 1. Repository Map & Read Order
 
-- `src/` — Bot entrypoint (`src/index.ts`), DI container (`src/container.ts`), core runtime (`src/core/`), admin panel router (`src/admin/panel/`).
-- `packages/` — Workspace libraries:
-  - `@lumi/foundation`, `@lumi/logger`, `@lumi/observability`
+- `src/`: Bot entrypoint (composition root `main()` in `src/index.ts`, service construction in `src/core/services.ts`, module projection in `servicesForModule()`), core runtime (`src/core/`), admin panel router (`src/admin/panel/`).
+- `packages/`: Workspace libraries:
+  - `@lumi/observability` (metrics, health, logging)
   - `@lumi/db` (Prisma + `DbHelpers` + `moduleData`), `@lumi/redis`, `@lumi/cache` (`NamespacedCache`)
   - `@lumi/permits`, `@lumi/scheduler`, `@lumi/cron`, `@lumi/ui` (Components V2)
   - `@lumi/module-runtime` (DAG loader, manifest schema), `@lumi/module-kit` (module SDK + `testing`), `@lumi/downloader` (addon git/sandbox)
-- `modules/<category>/<module>/` — First-party toggleable modules (`manifest.json`, entry, optional `admin.ts`).
-- `apps/dashboard/` — SvelteKit SSR dashboard (communicates with bot via internal HTTP RPC).
-- `agents/00-index.md` — Canonical internal architecture & domain index.
-- `docs/README.md` — Public operator & module-author docs.
+- `modules/<category>/<module>/`: First-party toggleable modules (`manifest.json`, entry, optional `admin.ts`).
+- `apps/dashboard/`: SvelteKit SSR dashboard (communicates with bot via internal HTTP RPC).
+- `agents/00-index.md`: Internal architecture, domain, convention, and workflow index.
+- `docs/README.md`: Public operator & module-author docs.
 
 **Doc sync rule:** If a change alters a documented contract, update the matching `agents/*.md` doc (and `agents/00-index.md` if adding/removing a subsystem) in the same change.
 
@@ -43,17 +43,22 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 ### UI, DB, and Cache
 
 - **Components V2 only (`@lumi/ui`):** **Never use `EmbedBuilder` or pass `embeds:`** to Discord API calls. All user-facing replies use `makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard`, `makeWarningCard` with `MessageFlags.IsComponentsV2`, or `ephemeralCard()`.
-- **Database:** PostgreSQL via Prisma with versioned migrations only (never idempotent DDL). `module_data.target_id` is `VARCHAR(191)` to support composite target keys.
-- **Redis & Cache:** Single Redis endpoint (no Cluster/Sentinel). Multi-replica consistency via exact-key pub/sub invalidation. Every cache read requires an explicit namespace; never derive metrics labels from key segments.
+- **Database:** PostgreSQL via Prisma with versioned migrations only (never idempotent DDL). `module_data.target_id` is `VARCHAR(191)` to support composite target keys; its `scope` column (`guild | user | global`) is check-constrained against `guild_id` nullability and uses partial unique indexes per scope.
+- **Redis & Cache:** Single Redis endpoint (no Cluster/Sentinel). Multi-replica consistency via exact-key pub/sub invalidation. Core cache reads use an explicit namespace (`namespace(name)`); `services.db.cache` is the un-namespaced module facade, so module code prefixes its own keys. Never derive metrics labels from key segments.
 
 ---
 
 ## 3. Core & `@lumi/module-kit` Contracts
 
-### `services.cache` (`NamespacedCache<unknown>`, `@lumi/cache`)
+### Caches: two APIs, no overlap
+
+- **First-party modules (`modules/**`) use `services.db.cache`** (`CacheFacade`, `@lumi/db`): a shared Redis JSON facade, not namespaced. Prefix every key with the module name. Biome's `noRestrictedImports` points module authors here.
+- **Add-ons (`data/addons/**`) use `services.cache`** (`NamespacedCache<unknown>`, `@lumi/cache`), which is already scoped to `mod:<module>`.
+
+`NamespacedCache` methods (the add-on-facing cache):
 
 - `get<V>(key)`, `has(key)`, `set<V>(key, value, ttlMs)`, `delete(...keys)`, `clear()`
-- `getOrLoad<V>(key, ttlMs, loader, { negativeTtlMs? })` — single-flight coalesced load
+- `getOrLoad<V>(key, ttlMs, loader, { negativeTtlMs? })`: single-flight coalesced load
 - `getMany<V>(keys)` → `Promise<Map<string, V | null>>`
 - `getManyOrLoad<V>(keys, ttlMs, batchLoader)` → `Promise<Record<string, V | null>>`
 - `setMany<V>(entries, defaultTtlMs?)`
@@ -68,7 +73,7 @@ Accessor methods:
 
 - `get<T>(key, defaultValue?)`, `getOrDefault<T>(key, defaultValue)`
 - `getMany<T>(keys)` → `Promise<Map<string, T | null>>` (batch L1/L2/DB fetch)
-- `set<T>(key, value, { ttlMs? })`, `delete(key)`, `list<T>(prefix?, limit?)`, `clear()`
+- `set<T>(key, value, { ttlMs? })`, `delete(key)`, `list<T>({ prefix?, limit?, after? })` → `{ rows, hasMore }`, `clear()`
 - `incr(key, delta?, { ttlMs? })` → `Promise<number>` (atomic increment with optional TTL)
 - `incrBounded(key, delta, { min?, max?, ttlMs? })` → `Promise<{ ok: boolean; value: number }>` (atomic bounded increment; never overshoots)
 - `take<T>(key)` → atomic get-and-delete
@@ -77,9 +82,8 @@ Accessor methods:
 
 ### `@lumi/module-kit` Helpers & Testing
 
-- **Module/Listener:** `defineModule(def)`, `defineListener(def)`
-- **Guards & Discord:** `isSnowflake`, `requireGuild`, `requireGuildId`, `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember`, `canManageRole`, `resolveManageableRole`, `isDiscordErrorCode`, `findMissingPermissions`, `hasPermitAccess`
-- **Config:** `readTypedConfig(options)`, `invalidateTypedConfig(...)`
+- **Module definition:** `defineModule(def)`
+- **Guards & Discord:** `isSnowflake`, `requireGuild`, `requireGuildId`, `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember`, `canManageRole`, `resolveManageableRole`, `isDiscordErrorCode`, `findMissingPermissions`, `hasPermitAccess` (from `@lumi/permits`)
 - **Concurrency & Locks:** `mapWithConcurrency`, `withKeyLock`, `tryKeyLock`, `withTryKeyLock`, `withCoalescedKeyLock`, `claimCooldown`
 - **Media:** `safeFetchImage`
 - **Testing (`@lumi/module-kit/testing`):** `createMockModuleServices(overrides?)` provides in-memory `MockModuleDataHelper` (including `getMany`, `incrBounded`, `takeIf`, `incr({ ttlMs })`), mock `NamespacedCache`, and mock `capabilities`, `modlog`, `rpc`, `permits`, `config`, `ui`, `scheduler`, `client`.

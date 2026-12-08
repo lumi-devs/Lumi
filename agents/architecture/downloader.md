@@ -26,6 +26,10 @@ be installed only once.
 - `removeRepo(name)` — refuses while add-ons from that repo are installed.
 - `listRepoModules(name)` — reads each top-level directory with a manifest;
   one directory per add-on, manifest at its root.
+- `listFindings()` — runs the same validator the installer uses against every
+  installed add-on and returns `{ name, blocked, advisory, reasons }` per add-on.
+  The `/lumi` Add-ons list uses it to show blocked and advisory counts; it never
+  changes state.
 - `updateRepo(name)` — fetches the branch, checks out the new HEAD, validates
   every installed module, applies the update, and rolls back on failure.
 
@@ -39,64 +43,89 @@ verified.
 
 `install(repoName, moduleName)`:
 
-1. Read and validate `data/repos/<repo>/<module>`.
-2. Refuse when the name belongs to a bundled module or another repository.
-3. Refuse when `manifest.conflicts` overlaps an installed add-on.
-4. Copy the add-on into `data/addons/<module>` (skipping `node_modules` and
-   `.git`; symbolic links are rejected).
-5. Re-run `validateAddon` on the staged copy before touching the live add-on.
-6. Install `manifest.requirements` with
+1. Refuse when the name belongs to a bundled module or another repository.
+2. Copy the add-on into `data/addons/.staging/<module>-<uuid>` (skipping
+   `node_modules` and `.git`; symbolic links are rejected).
+3. Validate the staged copy once and keep the parsed manifest for the rest of
+   the install.
+4. Refuse when `manifest.conflicts` overlaps an installed add-on.
+5. Install `manifest.requirements` with
    `bun add --production --ignore-scripts --no-save`.
-7. Insert the `DownloaderModule` row and mount the module through
-   `AddonRuntime.mount`, which registers its commands and listeners immediately.
+6. Swap the staged copy into `data/addons/<module>` (see below), insert the
+   `DownloaderModule` row, then mount the module through `AddonRuntime.mount`.
+7. When `mount` throws, unmount first, then remove the files and the row; a
+   failed mount never leaves a loaded module behind.
 
-`uninstall(name)` unmounts the module, removes its directory and backups, and
-deletes the row.
+`commitModule` never deletes before it has a replacement: it renames the live
+directory to `<module>.old`, renames the staged copy into place, and only then
+removes `.old`. A crash in that window leaves a recoverable `.old` directory.
+
+`uninstall(name)` unmounts the module first and aborts when the unmount throws;
+only then does it remove the directory, the backup, and — last — the row.
 
 ## Updates
 
-`updateRepo` is all-or-nothing:
+``updateRepo` is all-or-nothing:
 
 1. Fetch and compare the remote head with the recorded commit.
 2. Check out the new head.
-3. Validate every installed module from that repo (pinned modules are skipped).
-4. Copy each module to its add-on directory, install requirements, update the
-   row, and reload it through `AddonRuntime.reload`.
+3. Parse the manifest of every installed module from that repo and check for
+   conflicts (pinned modules are skipped). The tree itself is validated on the
+   staged copy in step 4, not twice.
+4. Back up each module, stage and validate its copy, install requirements, swap
+   it into place, update the row, and reload it through `AddonRuntime.reload`.
 5. On any failure, restore every backed-up module, reload the restored copies,
    return the repo to the previous commit, and report the failure.
 
-Auto-update state lives in Redis under `lumi:addons:autoupdate`
-(`enabled`, `intervalMinutes`, `lastCheckedAt`). A scheduler job checks every
-minute and runs `autoUpdate()` once the interval has elapsed. Successful and
-failed runs are reported to bot owners through `AddonManagerOptions.notify`.
+Auto-update state lives in Redis as a hash under `lumi:addons:autoupdate:state`
+(`enabled`, `intervalMinutes`, `lastCheckedAt`), one field per write, validated
+with Zod on read and on write. `autoUpdate()` takes a `SET NX PX` lock under
+`lumi:addons:autoupdate:lock` so replicas do not update the same directories in
+parallel; a scheduler job checks every minute and runs it once the interval has
+elapsed. Successful and failed runs are reported to bot owners through
+`AddonManagerOptions.notify`.
 
 ## Validation
 
-`validateAddon(dir)`:
+`validateAddon(dir, { expectedName?, installed? })` returns structured findings
+instead of a string list:
 
-- Parses `manifest.json` with `validateManifest` and requires `name` to match
-  the directory (or an explicit `expectedName` when validating a staged copy).
-- Requires `entry`; it must be a relative, existing JavaScript/TypeScript file
-  strictly inside the add-on directory. Any path containing directory traversal
-  (`..`), leading slashes, or escaping outside the add-on root is rejected.
-- Directory discovery: bundled modules allow nested category grouping up to depth 4;
-  downloaded add-ons under `data/addons/` are strictly flat (depth 1 direct
-  child directories only). Arbitrary recursive walks are banned.
-- Accepts an optional `category` (1–32 characters) used only for UI grouping.
-- Requires every `requirements` entry to be a registry package spec; path-like
-  specs, local paths, URLs, and git specs are rejected.
-- Rejects vendored `node_modules`, `.npmrc`, and `bunfig.toml`.
-- Rejects symbolic links, hard links, and other non-regular files anywhere in
-  the add-on.
-- Scans every JavaScript/TypeScript file with `Bun.Transpiler.scanImports`:
-  - relative imports must stay inside the add-on (path traversal rejected);
-  - `node:*`, `bun`, and `bun:*` are allowed;
-  - internal `@lumi/*` packages are rejected;
-  - other bare imports must be a host runtime package (`discord.js`,
-    `@discordjs/builders`, `@discordjs/formatters`, `zod`, `@lumi/module-kit`,
-    `@lumi/ui`, `@lumi/foundation`) or be listed in `requirements`;
-  - computed `import()`/`require()` specifiers and `import.meta.require` are
-    rejected.
+```ts
+{ blocked: AddonFinding[], advisory: AddonFinding[], manifest: ModuleManifest | null }
+```
+
+`blocked` findings stop an install or a load; `advisory` findings are guidelines
+that are shown (install card, CLI) and logged, never enforced. Each finding
+carries `{ severity, code, reason }`.
+
+Blocked:
+
+- an unparsable `manifest.json`, or a `name` that does not match
+  `expectedName` when the caller supplies one;
+- `entry` missing, not a script, or resolving outside the add-on directory;
+- relative imports that escape the add-on directory;
+- symbolic links, unsupported file types;
+- a `requirements` entry that is not a registry package spec;
+- vendored `node_modules`, `package.json`, `.npmrc`, `bunfig.toml` in a
+  pre-install tree (`installed: false`, the default).
+
+Advisory:
+
+- builtins outside the guideline allowlist (`crypto`, `path`, `util`, `buffer`,
+  `events`, `stream`, `url`, `assert`) — the checks never sandbox anything;
+- internal `@lumi/*` imports and requirements;
+- bare imports that are neither a host runtime package nor listed in
+  `requirements`;
+- computed `import()`/`require()` specifiers and `import.meta.require`;
+- hard links, an uninspectable path, a manifest name that differs from the
+  directory name.
+
+The loader runs the same check for `origin === "addon"` on every discover and
+reload (`ModuleLoader.setAddonValidator`), so editing an add-on in place cannot
+skip it.
+
+Directory discovery stays flat for add-ons: `data/addons/` is scanned at depth 1
+only, while bundled modules may be grouped in category directories up to depth 4.
 
 When reloading an add-on or module via `reload(moduleName)`, the runtime
 re-reads and validates the fresh `manifest.json` from disk, safely disposes

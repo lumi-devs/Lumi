@@ -53,8 +53,9 @@ bun run db:generate
 bun run dev:bot
 ```
 
-Prebuilt installs pull `ghcr.io/lumi-devs/lumi` and run the one-shot `migrate`
-profile before starting the bot.
+Prebuilt installs pull `ghcr.io/lumi-devs/lumi-bot` and `ghcr.io/lumi-devs/lumi-dashboard`.
+The one-shot `migrate` service runs before `bot` starts (`condition:
+service_completed_successfully`).
 
 `docker compose` requires `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and
 `RPC_INTERNAL_TOKEN`; setup generates them when they are missing.

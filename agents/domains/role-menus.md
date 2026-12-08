@@ -4,7 +4,7 @@ Module `role-menus` in `modules/role-menus/menu/`.
 
 Role menus let members claim roles for themselves from a posted message.
 Staff create a group, attach roles, choose a selection mode, and publish the
-group as buttons, a string select, or reactions.
+group as buttons or a string select.
 
 ## Configuration
 
@@ -22,20 +22,17 @@ Stored per guild under the `role-menus` key (the manifest sets
 | `maxOptionsPerGroup`         | number | `25`       | Upper bound for roles in one group           |
 
 The module is enabled per guild. Disabling it stops the `,role-menu`
-(`,rolemenu`) prefix command, menu components, and reaction handling for that
-guild. Expired temporary roles are still swept after the module is disabled so
-roles do not leak.
+(`,rolemenu`) prefix command and menu components for that guild. Expired
+temporary roles are still swept after the module is disabled so roles do not
+leak.
 
 ## Management
 
-`/config role-menus` (or `/lumi` → Modules → Role Menus) opens an ephemeral
-panel. All panel builders, interactive button actions, select menu dispatchers,
-and modals are implemented in `modules/role-menus/menu/admin.ts`, decoupled from
-`src/admin/`. It lists groups with pagination, creates groups, edits group settings,
-adds/removes role options, toggles require-one and auto-toggle, posts as buttons,
-select or reactions, refreshes posted menus, and deletes groups with their
-messages and temporary-role records. The command definition is **prefix-only**;
-no `/role-menu` slash command is registered.
+Authoring runs through the prefix command `,role-menu` / `,rolemenu`, which is
+the only management surface; the module registers no bespoke `/config` panel.
+Group and option settings are also rendered in the generic `/lumi`
+module-settings panel from `manifest.json` `configFields`. The command
+definition is **prefix-only**; no `/role-menu` slash command is registered.
 
 The prefix command remains available as `,role-menu` or `,rolemenu`. Every
 subcommand requires **Manage Server** or the `rolemenu.manage` permit.
@@ -47,40 +44,56 @@ subcommand requires **Manage Server** or the `rolemenu.manage` permit.
 | `,role-menu delete`        | Delete a group, its posted messages, options, and temporary-role records                                      |
 | `,role-menu add-option`    | Add a role with an optional label, emoji, and description                                                     |
 | `,role-menu remove-option` | Remove a role from a group                                                                                    |
-| `,role-menu post`          | Publish a group as buttons, a select menu, or reactions                                                       |
+| `,role-menu post`          | Publish a group as buttons or a select menu                                                                   |
 | `,role-menu list`          | List groups with mode, option count, and temporary settings                                                   |
-| `,role-menu refresh`       | Re-render a group's posted messages and reconcile reaction menus                                              |
+| `,role-menu refresh`       | Re-render a group's posted messages                                                                           |
 
 Group options support autocomplete. Temporary durations are expressed in
 seconds and are capped at 30 days (`2,592,000`). A max selection of `0` and a
-temporary duration of `0` mean unlimited and permanent respectively.
+temporary duration of `0` mean unlimited and permanent respectively. Command
+replies quote the guild's resolved prefix, so hints always match the prefix the
+caller actually typed.
 
 ## Selection Behavior
 
-- `single` mode keeps at most one role from the group. Selecting a different
+- Buttons are **toggles**: pressing a held role's button removes it (when
+  `autoToggle` is on), pressing another button adds that role.
+- Selects are **absolute sets**: the submitted values are the roles the member
+  wants, so a member who already holds a role keeps it by leaving it selected
+  and drops every unselected role.
+- `single` mode keeps at most one role from the group. Choosing a different
   role swaps the old role out.
 - `multiple` mode allows any number of roles up to `maxSelections`.
-- `autoToggle` removes a role when a member selects it again.
-- `requireOne` rejects a removal that would leave the member with zero roles
+- `requireOne` rejects a selection that would leave the member with zero roles
   from the group.
 - Max-selection violations are rejected as a whole; no partial role changes are
   applied.
-- Buttons and selects reply with ephemeral Components V2 cards. Reaction menus
-  send failures by direct message because reactions cannot reply ephemerally.
+- Selecting a role that is already held refreshes its temporary expiry instead
+  of removing it.
+- Menus reply with ephemeral Components V2 cards. Select submissions answer with
+  the member's current selection marked as `default` in the menu, so the next
+  adjustment starts from what they actually hold; a select without `requireOne`
+  uses `minValues: 0` so an empty submission clears the group's roles.
 - Role grants and removals check bot **Manage Roles**, role position, managed
   roles, the server owner, and member hierarchy before changing anything.
-- Selection and forced-removal plans are computed and applied under
-  `tryWithLock` keyed by guild, member, and group, so concurrent clicks or a
-  reaction racing a button cannot apply two plans from the same stale role
-  snapshot. A busy lock returns a retry message without mutating roles.
+- Plans are computed and applied under `withTryKeyLock` (`@lumi/module-kit`)
+  keyed by guild, member, and group, so concurrent clicks cannot apply two plans
+  from the same stale role snapshot. A busy lock returns a retry message without
+  mutating roles.
+- Removals and grants are issued as one array-form `roles.remove` and one
+  array-form `roles.add` call, so a plan costs two REST requests regardless of
+  size. A failed grant re-adds the roles that were just removed and reports the
+  partial outcome instead of leaving the member half-applied.
 
 ## Menu Styles
 
 - **Buttons**: Components V2 card with up to 25 buttons across five action rows.
 - **Select**: Components V2 card with one string select holding up to 25 options.
-- **Reactions**: plain Components V2 card plus bot reactions. Custom option
-  emojis are used when unique; fallback number/letter emojis are assigned
-  deterministically. Reaction menus support up to 20 options.
+
+Reaction menus are removed. `RoleMenuStyle` is `"buttons" | "select"`, the
+module registers no `messageReactionAdd`/`messageReactionRemove` listeners, and
+the migration `20261208143000_role_menu_temp_role_group` deletes posted rows with
+`style = 'reactions'` (staff repost those menus).
 
 Custom IDs are prefixed with `lumi:rolemenu` and include the group ID. Button
 IDs also include the option ID.
@@ -88,12 +101,17 @@ IDs also include the option ID.
 ## Temporary Roles
 
 When a group has `tempDurationSeconds`, every successful add records a row in
-`role_menu_temp_roles` with an expiry. Re-selecting a held temporary role
-extends its expiry. Removing the role or removing the option clears its record.
+`role_menu_temp_roles` with an expiry, the `groupId`, and the `optionId` that
+granted it. Rows are written only after the Discord role calls succeed, so a
+failed plan never claims an expiry the member does not have. Re-selecting a held
+temporary role extends its expiry. Removing the role or removing the option
+clears its record.
 
-A `*/1 * * * *` task claims expired rows by deleting them conditionally, then
-removes the role from the member. Missing guilds, members, roles, or permission
-errors are logged and the row stays cleaned up so the sweep cannot loop forever.
+A `*/1 * * * *` task takes the same `role-menu:{guild}:{user}:{group}` lock as
+live selections, skips a row whose lock is busy (it retries on the next minute),
+then claims the expired row by deleting it conditionally and removes the role
+from the member. Missing guilds, members, roles, or permission errors are logged
+and the row stays cleaned up so the sweep cannot loop forever.
 
 ## Database Tables
 
@@ -102,8 +120,9 @@ errors are logged and the row stays cleaned up so the sweep cannot loop forever.
 - `role_menu_options` (`RoleMenuOption`) - group, role, label, emoji,
   description, position
 - `role_menu_messages` (`RoleMenuMessage`) - guild, group, channel, message,
-  style (`buttons`, `select`, `reactions`)
-- `role_menu_temp_roles` (`RoleMenuTempRole`) - guild, user, role, expiry
+  style (`buttons`, `select`)
+- `role_menu_temp_roles` (`RoleMenuTempRole`) - guild, user, role, group,
+  option, expiry
 
 Deleting a group cascades its options and message records. Deleting or removing
 an option also removes temporary-role tracking for that role.

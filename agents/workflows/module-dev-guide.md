@@ -81,7 +81,6 @@ Modules tab and dashboard. Use a short label such as `Utility`, `Community`, or
 modules/<category>/<module>/
 ├── manifest.json       # Required: metadata, deps, entry point, config UI
 ├── index.ts            # Required: module definition export
-├── admin.ts            # Optional: decoupled Components V2 admin panel, actions & modals
 ├── commands/           # Optional: command files
 │   └── my-command.ts
 ├── listeners/          # Optional: event listeners
@@ -97,12 +96,11 @@ modules/<category>/<module>/
 - **Enablement**: The `GuildModule` table is the sole source of truth for whether
   a module is enabled in a guild. Never store or duplicate an `enabled` flag inside
   `Guild.settings`.
-- **Decoupled Admin Panels**: If a module provides an interactive Discord admin
-  panel (such as `autorole`, `voiceroles`, `role-menus`, `tempvc`), its Components
-  V2 card builders, button handlers, select menu actions, and modal submissions
-  belong in `modules/<category>/<module>/admin.ts`. The central `/lumi` framework
-  in `src/admin/panel/` acts as the router and delegates to the module's admin
-  handler without monolithic coupling.
+- **Module Components**: If a module provides an interactive Discord surface
+  (such as `tempvc` generator management or the tickets panel), its Components V2
+  card builders, button handlers, select menu actions, and modal submissions live
+  in the module and register through `components` on `ModuleDefinition`. There is
+  no central registry that dispatches to module admin files.
 
 ---
 
@@ -274,7 +272,7 @@ export const myCommand: CommandDefinition = {
     void config;
 
     // Use helpers for every database/cache read or write
-    const row = await services.helpers.leveling.findUser(
+    const row = await services.db.leveling.findUser(
       guildId,
       interaction.user.id,
     );
@@ -343,7 +341,7 @@ export const myListener: ListenerDefinition = {
     if (!config?.someFeature) return;
 
     // Do work...
-    await services.helpers.stats.createEvent(
+    await services.db.stats.createEvent(
       message.guildId,
       "my-module.message",
       message.author.id,
@@ -372,7 +370,7 @@ Import from `discord.js` Events:
 
 1. **Early returns** — check guild, bot, enabled, config early
 2. **Don't block** — listeners run synchronously in the event loop; defer heavy work
-3. **Use services** — `services.helpers` for database/cache, `services.config`, `services.permits`
+3. **Use services** — `services.db` for database/cache, `services.config`, `services.permits`
 4. **No side-effect imports** — listeners are called via the loader, not imported directly
 
 ---
@@ -406,33 +404,21 @@ fixed-interval expressions (`*/N * * * *`) are scheduled exactly.
 
 ## Services Available to Modules
 
-```ts
-interface ModuleServices {
-  client: Client; // Discord client
-  permits: PermitRepository; // Permit evaluation
-  modules: {
-    // Module state
-    isEnabled: (guildId: string, module: string) => boolean;
-  };
-  moduleConfig: ModuleConfigService; // Per-module config read/save
-  helpers: DbHelpers; // Database + cache access
-  scheduler: DistributedScheduler; // Cron jobs
-  config: ModuleConfigAccess; // Guild config get/set
-  ui: typeof import("@lumi/ui"); // Import @lumi/ui directly
-  discord: { PermissionFlagsBits }; // Discord.js constants
-  observability: { healthMonitor?: HealthMonitor; logger: Logger };
-  moduleName?: string; // Set per module
-}
-```
+The authoritative interface is `ModuleServices` in `packages/module-kit/src/types.ts`. Required
+members are `client`, `permits`, `modules` (`{ isEnabled }`), `moduleConfig`, `helpers`,
+`scheduler`, `config`, `ui`, `discord`, and `observability`. Optional members are `data`
+(`ScopedDataStore`), `cache` (`NamespacedCache`), `paths`, `capabilities`, `modlog`, `rpc`, and
+`moduleName`.
 
-`DbHelpers` exposes `leveling`, `economy`, `stats`, `tickets`, `roleMenus`,
-`roles`, `security`, `verification`, `utility`, and `cache`.
+`DbHelpers` exposes `audio`, `economy`, `leveling`, `moderation`, `roleMenus`, `roles`, `security`,
+`stats`, `tickets`, `utility`, `verification`, `moduleData`, and `cache`. First-party modules cache
+through `services.db.cache`; add-ons use the top-level `services.cache`.
 Modules must not import `@prisma/client`, `@lumi/db`, `@lumi/cache`,
 `@lumi/redis`, or `ioredis`; Biome blocks those imports under `modules/**`.
 The wide host bag (`prisma`, `redis`, `configService`, `moduleLoader`,
 `moduleManager`, `addons`) is `BotServices` and is only available to built-in
 code under `src/`. `servicesForModule()` is the only projection. See
-[services.md](./services.md).
+[services.md](../architecture/services.md).
 
 ---
 
@@ -452,7 +438,7 @@ describe("my-module", () => {
     services = {
       modules: { isEnabled: vi.fn().mockReturnValue(true) },
       config: { get: vi.fn().mockResolvedValue({}) },
-      helpers: {
+      db: {
         leveling: { findUser: vi.fn().mockResolvedValue(null) },
         cache: { get: vi.fn(), set: vi.fn(), del: vi.fn() },
       },

@@ -23,10 +23,32 @@ than one command per action; `/permit` exists for scripted create/explain flows.
 
 `/ping` renders a Components V2 card with shard pagination (`◀️` / `▶️`),
 per-shard latency and uptime, CPU/RAM, guild and member counts, cache hit ratio,
-and live database latency.
+and database latency. The current page and the sampled database latency live in
+the button custom ids (`ping:p:<page>:<dbMs>`), so paging is stateless across
+replicas and never queries the database.
 
-`/about` describes the bot, links the source, and shows live instance statistics
-and core architecture versions. It is available as both `/about` and `,about`.
+`/about` opens a pitch card: what the bot is, three concrete capabilities
+(moderation, modules, permits), and one action row with **Invite** and **Docs**.
+Instance counts, uptime, runtime and engine versions live on the `versions`
+subcommand (`/about versions`, `,about versions`) so the pitch card stays a
+pitch. It is available as both `/about` and `,about`.
+
+`/help` renders a browsable catalogue instead of a command dump:
+
+- a summary card with the enabled and total module count, category count, and
+  the guild prefix;
+- one category card per page with up to 5 modules, each row carrying the module
+  emoji (or `○` when the module is disabled), a one-line purpose, and an
+  **Open** button;
+- an **Open** button swaps the message for that module's command card (5 per
+  page, back button to the catalogue).
+
+Catalogue state lives in the custom ids: `help:page:<n>`,
+`help:page:prev|next:<n>`, `help:goto` (category select values are page
+indexes), `help:open:<module>:<cataloguePage>`, and
+`help:commands:<module>:<cataloguePage>:<prev|next>:<n>`. `handleHelpComponent`
+in `src/core/help.ts` resolves them inside `dispatch.ts` before the admin hub,
+so the catalogue works for members without panel access.
 
 `/lumi` opens the guild control hub with Overview, Modules, Settings,
 Permissions, and Add-ons tabs. It replies ephemerally and has no close button.
@@ -36,6 +58,16 @@ use the `permit_` panel routed in the same dispatcher. `/lumi` requires **Manage
 Server** or an `admin.*`/`*` permit for slash and prefix use. The slash command is
 visible to everyone so permit holders without Discord administrative roles can
 open it.
+
+Module settings pages are `settingsCard`s: one config category per page with the
+group name as the section label, current values rendered as the row value, and a
+persistent action row (settings group select, pager, Reset, Enable/Disable, Back).
+Paging ids are `lumi:modpage:<module>:prev|next:<n>`, and Reset routes through a
+danger `confirmCard` (`lumi:modresetdo:<module>:<page>`) so no setting is wiped
+without a second click. The Add-ons tab follows the same grammar; destructive
+actions (Uninstall, Remove repository) render a danger `confirmCard` with Cancel
+first and the consequence spelled out, and the list summarises blocked and
+advisory counts from `AddonManager.listFindings()`.
 
 `/permit create` and `/permit explain` provide direct permit workflows without
 opening the hub. Create accepts a comma-separated node list and stores all nodes
@@ -79,12 +111,21 @@ Interaction dispatch is in `src/core/dispatch.ts`:
 
 1. Look up the slash command.
 2. Reject unknown commands with an ephemeral error card.
-3. For module commands, check `moduleLoader.isActive(guildId, module)` (the
-   module's own effective enabled state).
+3. For module commands, reject DMs as Server Only, then check
+   `moduleLoader.isEnabled(guildId, module)` (the module's own effective enabled
+   state from `GuildModule`), the panic module lock, and — when the `panic`
+   module is enabled and a lockdown is active — refuse mutating commands for
+   everyone except the guild owner, bot owners, and `/panic` itself.
 4. For `requiresAdmin` commands, check **Manage Server** or an `admin.*`/`*`
    permit.
-5. Run `execute`, then record command metrics.
-6. On failure, reply with an ephemeral error card.
+5. Acquire the declared `concurrency` slot (a Redis counter, TTL from
+   `timeoutMs`, released when the run finishes or the cooldown rejects it), then
+   apply `cooldownSeconds`.
+6. Run `execute`, then record command metrics.
+7. On failure, reply with an ephemeral error card.
+
+`findMissingPermissions` reports nothing for a member holding **Administrator**,
+so `botPermissions`/`userPermissions` never block an administrator.
 
 Prefix dispatch runs from `messageCreate`. It resolves the guild prefix (or a
 bot mention), looks up the same command registry, checks the module switch,
@@ -95,9 +136,11 @@ positional values for the subcommand's options.
 
 Module `interactionCreate` listeners are normal Discord listeners attached by the
 loader; they run independently of the dispatcher. Within `handleComponent` the
-order is: built-in `ping:` handlers, the `lumi:` hub (modules, settings,
-permissions, and add-ons views), then the `permit_` panel. Each handler ignores
-custom IDs it does not own.
+order is: built-in `ping:` handlers, the `help:` catalogue, the `lumi:` hub
+(modules, settings, permissions, and add-ons views), then the `permit_` panel.
+`owner:` confirmation buttons are resolved by the composed
+`handleComponentInteraction` hook in `src/index.ts` before the hub. Each handler
+ignores custom IDs it does not own.
 
 ## Service bags
 
@@ -111,7 +154,7 @@ use `BuiltinCommandDefinition = CommandDefinition<BotServices>` from
 - Module commands receive `client`, `permits`, `config` (a `ModuleConfigAccess`),
   `moduleConfig`, `ui`, `scheduler`, `observability`, `modules`, `helpers`,
   `discord`, and an optional `moduleName`. They never receive `prisma`, `redis`,
-  or the raw cache client; persistence goes through `services.helpers`.
+  or the raw cache client; persistence goes through `services.db`.
 - Built-in commands receive the wide `BotServices` assembled in `src/index.ts`
   (`client`, `redis`, `prisma`, `helpers`, `configService`, `permits`,
   `scheduler`, `moduleLoader`, `moduleManager`, `addons`, `moduleConfig`,
@@ -119,5 +162,5 @@ use `BuiltinCommandDefinition = CommandDefinition<BotServices>` from
 
 `servicesForModule()` in `src/core/modules.ts` is the only projection between the
 two. Static built-ins that need process handles are factories closed over them,
-e.g. `createAboutCommand({ client, prisma, redis })`. See
+e.g. `createAboutCommand({ client, prisma, redis, clusterRegistry, moduleLoader })`. See
 [services.md](./services.md) for the full contract.

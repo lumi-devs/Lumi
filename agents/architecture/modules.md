@@ -1,6 +1,8 @@
 # Modules
 
-Packages: `@lumi/module-kit` (contracts), `@lumi/module-runtime` (discovery + loader).
+Packages: `@lumi/module-contracts` (type surface), `@lumi/module-kit`
+(runtime: `defineModule`, guards, locks, helpers, testing), `@lumi/module-runtime`
+(discovery + loader).
 
 ## Architecture: Built-in Services vs Toggleable Modules
 
@@ -18,10 +20,10 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 
 ### Utility
 
-- `afk` — AFK status with mention replies and nickname prefix. Its `messageCreate` listener skips prefix and mention-prefix `afk` commands (`<prefix>afk` / `@bot afk`) so updating an AFK reason never races with `Welcome Back!` removal, and only queries mentioned users when `mentionReply` is enabled.
+- `afk` — AFK status with mention replies and nickname prefix. Its `messageCreate` listener skips prefix and mention-prefix `afk` commands (`<prefix>afk` / `@bot afk`) so updating an AFK reason never races with removal of the welcome-back card, and only queries mentioned users when `mentionReply` is enabled.
 - `nick` — Nickname changes with role hierarchy checks, `botMember(guild)` (`fetchMe()` fallback), and optional self-service
 - `tempvc` — Join-to-create temporary voice channels with ownership controls. Creation, expiry refresh, and sweep deletion serialize on a per-channel lock so two joins cannot create duplicate channels and a rejoin cannot race an expired-channel delete.
-- `info` — Avatar, banner, whois, serverinfo, and info commands
+- `info` — Avatar, banner, whois, serverinfo, and consolidated `/info` commands (user, channel, role, emoji)
 - `reminders` — Durable DM-first reminders with snooze, recurring schedules, and retention cleanup
 
 ### Community
@@ -44,7 +46,7 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 
 ### Moderation
 
-- `mod` — Case-backed moderation (ban, kick, timeout, warn, purge, notes, lockdown, quarantine, voice mute); destructive actions require the actor's highest role to outrank the target (guild owner bypasses, Administrators do not)
+- `mod` — Case-backed moderation (ban, kick, timeout, warn remove, purge, notes, lock/unlock, lockdown/unlockdown, quarantine, voice mute); destructive actions require the actor's highest role to outrank the target (guild owner bypasses, Administrators do not)
 
 ### Logging
 
@@ -54,13 +56,11 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 
 ### Security
 
-- `security` — Shared security settings (log channel, quarantine role, trusted roles) used by the other security modules
-- `antinuke` — Anti-nuke detection with sliding windows, quarantine/ban responses
+- `antinuke` — Anti-nuke detection with per-action and aggregate sliding windows, quarantine/ban/trust-revocation responses
 - `join-gate` — On-join security filters: no avatar, min age, unverified bots, advertising, raid detection
-- `verification` — Member verification with emoji captcha, web verification, pending/verified roles
-- `panic` — Automated server lockdown, channel locking, invite disabling
+- `verification` — Member verification with a typed challenge, web verification, pending/verified roles; falls back to a channel prompt and never kicks a member whose prompt could not be delivered
+- `panic` — Guild lockdown: freezes mutating commands for non-owners and locks the configured modules until the timer expires; exposes the `security.lockdown` capability
 - `backups` — Periodic server structure snapshots with per-backup stats, safe-repair restore previews (create missing, update existing, never delete), and confirm/reject controls in Discord and the dashboard. Restore preflights the bot member and Manage Roles/Manage Channels before mutating; partial failures return warnings and are shown as a warning card and security log instead of a success message.
-- `betrayal` — Velocity monitoring of whitelisted users with per-action limits
 - `autorecovery` — Automatic server restore from latest backup when panic triggers
 - `automod` — Heat-based automod with 13 filters, escalating punishments, permit-based immunity
 
@@ -88,32 +88,37 @@ a module.
 - Any nested directory under `modules/` with a `manifest.json` is a module.
   `origin` is `bundled`; add-ons discovered under `data/addons/` are `addon`.
   Duplicate manifest names are rejected; the first discovered module wins.
+- Add-ons are validated on every discover and reload by `ModuleHost`, not only
+  at install time; a `blocked` finding stops the load.
 - Each module has its own manifest, entry file, code, config schema,
   `configKey`/`configFields` when needed, and per-guild enable/disable state.
 - The definition `name` MUST match `manifest.name`. The manifest `entry` is
   required.
-- Modules declare `dependencies` with semver ranges. A dependency outside its
-  semver range skips the module; a missing dependency only logs a warning.
-- `conflicts` lists module names that cannot coexist. If any listed module is
-  available, the loader logs a warning and skips the conflicting module.
+- Manifests are parsed with a strict schema (`.strict()`): an unknown key is a
+  manifest error instead of being silently dropped.
+- Modules declare `dependencies` with semver ranges. Ranges are validated when
+  the manifest is parsed; only `=`, `>`, `>=`, `<`, `<=`, `^`, `~`, `*`,
+  space-separated comparator sets and `||` alternates are supported, and an
+  unparsable range matches nothing. A missing or out-of-range dependency is a
+  load failure: `loadAll` throws and the bot does not start.
+- `conflicts` lists module names that cannot coexist. A conflict is a load
+  failure: `loadAll` throws.
 - Shared settings live in a normal module. Examples: `security`,
   `logs`, `role-menus`.
 - The `/lumi` Modules tab lists bundled modules only, grouped by the optional
   manifest `category` (falling back to `Other`). Add-ons appear in the Add-ons
   tab and never in the Modules tab.
 - Always-on behaviour lives in `src/` as built-in services, not in a module.
-- Modules may depend on other modules with semver ranges. The loader checks the
-  dependency's version and skips a module when it falls outside the declared
-  range; a missing dependency is logged and the module still loads. A dependency
-  cycle marks the involved modules broken and skips them; other modules still
-  load.
+- Modules may depend on other modules with semver ranges. A missing or
+  out-of-range dependency fails the load. A dependency cycle is a hard error:
+  `loadAll` throws instead of starting with a partial module set.
 - Modules never import another module. Shared code goes into a package or
   `modules/shared/`.
-- Modules reach persistence and cache only through `services.helpers`; direct
+- Modules reach persistence and cache only through `services.db`; direct
   imports of `@prisma/client`, `@lumi/db`, `@lumi/cache`, `@lumi/redis`, or
   `ioredis` are rejected for `modules/**`.
-- Use `services.helpers.moduleData` for generic per-guild module key/value or
-  JSON state instead of adding a table per feature. See
+- Use `services.db.moduleData` for generic module key/value or JSON state
+  scoped to a guild, a user, or the bot instead of adding a table per feature. See
   [module-data.md](./module-data.md).
 - Module code receives `ModuleServices`, never the wide `BotServices`. See
   [services.md](./services.md) for the two contracts and the projection rule.

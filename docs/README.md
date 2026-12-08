@@ -1,29 +1,33 @@
-# Lumi v2 Documentation
+# Lumi v2 documentation
 
-Lumi v2 is a self-hosted Discord bot built on **Bun**, **TypeScript**, **PostgreSQL 18+ (Prisma)**, **Redis 8+**, and a **SvelteKit** web dashboard.
+Lumi v2 is a self-hosted Discord bot built on Bun, TypeScript, PostgreSQL 18 with Prisma, Redis 8, and
+an optional SvelteKit dashboard.
 
----
+## Start here
 
-## 1. Setup & Operations
+- **[Setup](../SETUP.md)**: Docker quick start, environment variables, day-2 operations, and common failures.
+- **[Architecture overview](./architecture/overview.md)**: monorepo layout, caching, module runtime, and the dashboard boundary.
 
-- **[Setup Guide](../SETUP.md)** — Docker Compose, `bun run setup`, Nix, Ubuntu/Debian, Arch Linux, Windows/WSL2, and systemd units.
-- **[Deployment & Operations](./operations/deployment.md)** — Container layout, Postgres & Redis tuning, `/healthz` & `/readyz` probes, graceful shutdown, `/metrics`, and backup/restore steps.
+## Authoring
 
-## 2. Architecture
+- **[First-party module](./authoring/module.md)**: `manifest.json`, `defineModule`, config schema, commands, components, listeners, tasks, permits, `dataLifecycle`, testing, and a runnable example.
+- **[Third-party add-on](./authoring/addon.md)**: the same surface, the validator's blocked and advisory findings, what is not isolated, and install/update/pin.
+- **[Packaging](./authoring/packaging.md)**: required files, `requirements` specs, archive layout, version rules, and the `addon:validate` flow.
 
-- **[System Architecture Overview](./architecture/overview.md)** — Monorepo layout, boot sequence, 3-tier cache with circuit breaker and pub/sub invalidation, module DAG runtime, and dashboard/RPC boundaries.
-- **[Reference Bot Architectures Map](./architecture/reference-bots-map.md)** — How Lumi v2 adapts patterns from YAGPDB, CorwinDev/Discord-Bot, Red-DiscordBot, and Skyra.
+## Reference
 
-## 3. Modules & Add-ons
+- **[`@lumi/module-kit`](./developers/module-kit.md)**: `ScopedDataStore`, `ModuleServices`, components routing, helpers, locks, and test mocks.
+- **[Permits and RPC](./developers/permits-and-rpc.md)**: permit evaluation and the internal HTTP contract.
+- **[Version guarantees](./developers/version-guarantees.md)**: `apiVersion: 2` compatibility policy.
+- **[Security and moderation](./developers/security-and-moderation.md)**: regex safety, lock TTLs, role hierarchy, and hardening.
 
-- **[Module Authoring Guide](./developers/module-authoring.md)** — Building first-party modules (`manifest.json`, `defineModule()`, permissions, listeners, cron tasks, `dataLifecycle`, Components V2, and `admin.ts` panels).
-- **[`@lumi/module-kit` API Reference](./developers/module-kit.md)** — Contract-first SDK reference for `ScopedDataStore`, `ModuleServices`, `components` routing, helpers, locks, and testing mocks.
-- **[Security & Moderation Hardening](./developers/security-and-moderation.md)** — ReDoS-safe regexes, lock TTLs, role hierarchy checks, and module-level hardening.
-- **[Addon Security & Publishing](./developers/addon-security.md)** — Third-party addon packaging, `manifest.json` fields, static AST/import sandbox rules, SSRF & commit pinning, and `bun add` isolation.
-- **[Permits & Internal RPC](./developers/permits-and-rpc.md)** — Permit chains, wildcards, schedules, conditions, `explainPermit`, and the token-authenticated HTTP RPC contract.
-- **[Version Guarantees](./developers/version-guarantees.md)** — `apiVersion: 2` stability guarantees, semver enforcement, and breaking-change policy.
+## Operations
 
-## 4. Contributor Specs
+- **[Deployment](./operations/deployment.md)**: Compose layout, migrations, health probes, metrics, sharding, and dashboard deployment.
 
-- **[AGENTS.md](../AGENTS.md)** — Repository rules and engineering contracts.
-- **[Agent Cartography Index](../agents/00-index.md)** — Internal architecture specs, domain models, and audit reports.
+## Contributor material
+
+- **[AGENTS.md](../AGENTS.md)**: repository invariants and verification commands.
+- **[agents/00-index.md](../agents/00-index.md)**: internal architecture notes, domain notes, and workflows.
+- **[agents/audits.md](../agents/audits.md)**: current audit notes. Historical scouts are archived under `.planning/audit-2026-12/`.
+- **[Reference bot map](./architecture/reference-bots-map.md)**: patterns Lumi v2 borrows from YAGPDB, Red-DiscordBot, and Skyra.

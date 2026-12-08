@@ -15,27 +15,27 @@ packages/permits/         Built-in: permit evaluation, time-based, conditions
 packages/cache/           L1 LRU + Redis L2 cache, codec, single-flight
 packages/redis/           ioredis client, keys, TTLs, invalidation bus, locks
 packages/db/              Prisma schema, client, repositories
-packages/foundation/      shared pino logger
 packages/module-kit/      module/command/listener/context/service contracts
 packages/module-runtime/  discovery, manifest validation, loader, lifecycle
 packages/downloader/      git repository manager, addon validation, installs
 packages/cron/            standalone 5-field cron parser, schedule validation, timezone matching
 packages/ui/              card builders, palette, layout helpers
-packages/observability/   Prometheus registry, metrics, /metrics + /healthz
-packages/scheduler/       distributed cron with Redis locks
+packages/observability/   pino logger, Prometheus registry, metrics, /metrics + /healthz
+packages/scheduler/       per-replica cron with cluster-scoped Redis locks
 ```
 
 ## Three workspace roots, three responsibilities
 
-- `src/` — the process. It wires dependencies, owns the lifecycle, provides the
-  root `/lumi` frame and delegating routers for module admin panels, and is never
+- `src/` — the process. It wires dependencies, owns the lifecycle, and provides the
+  root `/lumi` frame for permits, module settings, and addons; it is never
   imported by anything else.
 - `modules/*` — first-party product features grouped into category directories;
   each module directory holds one toggleable module with its own manifest.
   Bundled modules are loaded by the module runtime at boot, exactly like addons,
-  and may not import the app. Interactive admin/config panels live directly in
-  `modules/<category>/<module>/admin.ts`. UI grouping comes from the optional
-  manifest `category`, independent of the directory layout.
+  and may not import the app. Interactive module UI is registered through
+  `components` on the module definition; there is no central dispatch to module
+  admin files. UI grouping comes from the optional manifest `category`,
+  independent of the directory layout.
 - `packages/*` — reusable libraries with narrow, declared dependencies. They
   never import the app or bundled modules.
 
@@ -59,11 +59,11 @@ independently.
   lockdown, quarantine, softban, voice mute
 - `role-menus` — button/select/reaction role menus
 - `roles-*` — `autorole`, `bulkrole`, `voiceroles`
-- `security-*` — `core` (shared security settings), `antinuke`, `automod`,
-  `autorecovery`, `backups`, `betrayal`, `join-gate`, `panic`, `verification`
+- `security-*` — `antinuke`, `automod`,
+  `autorecovery`, `backups`, `join-gate`, `panic`, `verification`
 - `utility-*` — `afk` (AFK status + mention replies), `nick` (nickname changes
   with hierarchy checks), `tempvc` (join-to-create voice channels), `info`
-  (avatar, banner, whois, serverinfo), `reminders`
+  (avatar, banner, whois, serverinfo, `/info user|channel|role|emoji`), `reminders`
 
 ## Dependency direction
 
@@ -101,9 +101,10 @@ service contracts and the projection rule. In order:
    it, then connects the database, then creates the Discord client. (The logger
    is created when `@lumi/core` is imported, before boot.)
 2. `createCoreServices()` builds the invalidation bus, the cache namespaces, the
-   `ConfigService`, the `PermitRepository`, the distributed scheduler, the
-   health monitor, and the `@lumi/db` helper tree. Redis and Discord readiness
-   checks are registered on the monitor.
+   `ConfigService`, the `PermitRepository`, the cluster-scoped distributed
+   scheduler, the health monitor, and the `@lumi/db` helper tree. Postgres,
+   Redis, gateway, module, cache, and scheduler checks are registered on the
+   monitor and surface through `/healthz`.
 3. The module loader gets the bundled (`modules`) and add-on (`data/addons`)
    roots. The RPC control server starts from `createRpcRouter()`
    (`/healthz`, `/ready`, `/api/v1/...`); the metrics server starts on
@@ -113,26 +114,36 @@ service contracts and the projection rule. In order:
    with `module: null`.
 5. `loader.discover()` reads manifests; `host.load()` resolves dependencies,
    imports entries, runs `onLoad`, attaches listeners, registers commands, and
-   resyncs guild commands.
+   syncs guild commands only once the client is ready.
 6. The `addons-autoupdate` job is registered on the scheduler.
 7. `registerClientEvents()` wires Discord event handlers, then `client.login()`
    runs.
 8. On ready: every guild's record and module state are synced, slash commands are
    registered **per guild**, and the scheduler starts.
-9. `registerShutdownHandlers()` installs the ordered shutdown steps.
+9. `createShutdownCoordinator()` has been collecting teardown steps since Redis
+   connected; signal handlers are installed right after cluster IPC starts, and
+   `main().catch` runs the same teardown before exiting.
 
 ## Process model
 
-One process today. The cache is multi-replica ready: every write invalidates
+One process per replica, no separate orchestrator. Each replica owns an explicit
+shard slice (`SHARDS=…`) and a unique `CLUSTER_ID`; scale by adding replicas.
+The cache is multi-replica ready: every write invalidates
 Redis and publishes the exact keys; subscribers clear their local LRU and mark
 in-flight loads stale. No process-local assumption is required for correctness.
 
-## Multi-process Fleet (Planned)
+## Multi-replica Fleet
 
-- Manager process: shard allocation, health monitoring, rolling deployments
-- Worker processes: handle assigned shards, connect to Discord gateway
-- Shared state: Redis (cache, pub/sub, locks), PostgreSQL (source of truth)
-- Internal control server: token-guarded HTTP health and status endpoints
+- Every replica is identical: it connects its own shard slice, publishes a
+  heartbeat row in Redis, and exposes token-guarded HTTP health and status
+  endpoints.
+- Cross-replica control goes through Redis (`ClusterIpc` pub/sub:
+  `GET_GUILD_INFO` and other actions) plus cluster status rows
+  (`ClusterRegistry`).
+- Scheduler jobs and their locks are cluster-scoped, so each replica advances
+  its own shard set every minute instead of one replica winning globally.
+- There is no manager process; deployment tooling (Compose, systemd, Kubernetes)
+  is responsible for starting, restarting, and rolling replicas.
 
 ## Dashboard ↔ Bot Communication (RPC)
 

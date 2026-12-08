@@ -14,7 +14,7 @@ High-performance, distributed audio streaming engine built on NodeLink / Lavalin
        │
        ├── modules/community/audio/
        │     ├── commands.ts (slash & prefix commands)
-       │     ├── ui.ts (Pure Discord Components v2 ContainerBuilder cards)
+       │     ├── ui.ts (@lumi/ui builder cards)
        │     ├── lyrics.ts (LRCLIB & NodeLink/Lavalink lyrics engine)
        │     ├── search.ts (Node search with ytmsearch: / URLs)
        │     ├── player.ts (GuildVoicePlayer decoupled voice manager)
@@ -45,8 +45,9 @@ High-performance, distributed audio streaming engine built on NodeLink / Lavalin
 
 ### B. Discord Components v2 UI (`modules/community/audio/ui.ts`)
 
-- Returns `CardReply` (`{ flags: MessageFlags.IsComponentsV2, components: [ContainerBuilder], allowedMentions: { parse: [] } }`).
-- **No legacy embeds**: uses `ContainerBuilder` with `SectionBuilder`, `ThumbnailBuilder`, `TextDisplayBuilder`, and embedded `ActionRowBuilder` components.
+- Every card is built with `@lumi/ui` (`makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeWarningCard`, `makeEmptyCard`, `row`, `createActionButton`, `createStringSelectMenu`); the module has no local payload wrapper and constructs no `ContainerBuilder` itself.
+- **No legacy embeds**: the library returns `CardReply` with `MessageFlags.IsComponentsV2` and `allowedMentions: { parse: [] }`.
+- Artwork is passed as `thumbnailUrl` (album art, with `DefaultAlbumArtwork` as the fallback); no text is rendered into an image.
 
 ### C. Managed Audio Server (`modules/community/audio/server-manager.ts`)
 

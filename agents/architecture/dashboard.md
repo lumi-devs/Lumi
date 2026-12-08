@@ -8,17 +8,17 @@ instances. It never opens a Discord gateway connection.
 
 | Source              | Used for                                                                                                 |
 | ------------------- | -------------------------------------------------------------------------------------------------------- |
-| Postgres (Prisma)   | Guild settings, permits, cases/audit log, module overrides, stats, backups.                              |
-| Redis               | Sessions, OAuth state, guild-list cache, verification captchas/rate limits.                              |
+| Postgres (Prisma)   | Read-only loads: guild settings, permits, cases, module overrides, stats, backups, verification tokens.  |
+| Redis               | Sessions, OAuth state, rate limits, and the dashboard's own caches.                                      |
 | Discord OAuth REST  | Current user and the guilds they can manage.                                                             |
-| Discord bot REST    | Guild, role, channel, and user lookups; verification role assignment.                                    |
-| Bot RPC (`RPC_URL`) | Live module catalog/state, add-on repos/install operations, permit node catalog, backup preview/restore. |
+| Discord bot REST    | Guild, role, channel, and user lookups for form validation and display.                                  |
+| Bot RPC (`RPC_URL`) | Every mutation: settings, module state/config, role menus, tickets, permits, panic, backups, verification. |
 
-Postgres is the source of truth for configuration. The dashboard writes config
-there and then calls the bot so running listeners and commands react without a
-restart. Discord REST is used only where Prisma has no live equivalent (roles,
-channels, member display names, role grants). RPC is used only for data the bot
-process owns.
+The bot owns every write. The dashboard loads from Postgres and Redis and sends
+all mutations through the bot's RPC so validation, cache invalidation, and audit
+cases happen once, in the process that owns the data. The only table the
+dashboard writes is `AuditLog`, which records dashboard-initiated actions and has
+no bot reader.
 
 The dashboard has no filesystem access to add-on code. The Add-ons page lists
 repositories, candidates, and installed modules through the bot's RPC API;
@@ -77,18 +77,20 @@ plain-HTTP local production smoke tests.
 | `/guilds/[guildId]/settings`         | Guild settings JSON                                                           | `save`                                                               |
 | `/guilds/[guildId]/modules`          | Module catalog plus per-guild enable overrides                                | `toggle`, `removeUnknown`                                            |
 | `/guilds/[guildId]/modules/[module]` | Module metadata, schema-driven config, generators                             | `save`, `reset`, `addGenerator`, `removeGenerator`                   |
-| `/guilds/[guildId]/features`         | Custom commands, menus, categories, ticket panels plus permit nodes           | Ten save/delete actions for those entities                           |
+| `/guilds/[guildId]/features`         | Role menus, ticket categories, ticket panels, recent tickets, permit nodes     | Menu/category/panel CRUD, menu publish/refresh, ticket claim/close    |
 | `/guilds/[guildId]/permits`          | Permits, assignments, bot permit-node catalog                                 | `create`                                                             |
 | `/guilds/[guildId]/permits/[id]`     | One permit, assignments, available nodes                                      | `update`, `delete`, `assign`, `unassign`                             |
-| `/guilds/[guildId]/security`         | Security settings, panic state, verification tokens, backups                  | Security/panic/backup/verification actions                           |
+| `/guilds/[guildId]/security`         | Panic state, verification links, backups                                      | `startPanic`, `endPanic`, backup preview/restore/delete              |
 | `/guilds/[guildId]/cases`            | Recent audit/case entries                                                     | —                                                                    |
 | `/guilds/[guildId]/stats`            | Latest snapshot, 14-snapshot history, 7-day counters, economy/level counts    | —                                                                    |
 | `/guilds/[guildId]/addons`           | Installed add-ons, repositories, and candidates via bot RPC (bot owners only) | `addRepo`, `removeRepo`, `updateRepo`, `install`, `uninstall`, `pin` |
-| `/verify/[token]`                    | Public verification token, guild/user/role display, captcha                   | `default` (submit captcha)                                           |
+| `/verify/[token]`                    | Bot-rendered challenge, guild/user/role display                               | `default` (submit captcha)                                           |
 
-Module toggles and configuration are written to Postgres first, then
-`setModuleStateViaRpc()` tells the bot to apply the change. RPC failures are
-reported as warnings; the next bot startup reconciles from Postgres.
+Module toggles, config saves, and entity CRUD all go through the bot. A module
+config patch is merged into the stored blob and validated against the module's
+own Zod schema; a module whose manifest declares `configFields` but whose
+definition has no schema fails at boot. RPC failures surface as action errors,
+never as silent success.
 
 Config saves validate the module schema, including multi-string fields. The
 `regexRules` and `filterUsernamePatterns` fields also run `compileSafeRegex`
@@ -98,36 +100,73 @@ and ignore unsafe stored patterns at read time.
 
 ## Web verification
 
-`/verify/[token]` is unauthenticated by design. The token is hashed before the
-database lookup, single-use, and time-limited. The page issues a short-lived
-math captcha from Redis; the action consumes the captcha, re-checks the token,
-grants the verified role through the bot token, removes the pending role, and
-marks the token used. Both page loads and submissions are rate-limited per IP
-via Redis. Do not add role IDs, user IDs, or other token contents to browser
-storage.
+`/verify/[token]` is unauthenticated by design. The dashboard never touches the
+token table: the bot hashes the token, checks the module's `mode`/role policy,
+issues the captcha nonce, claims the token, grants the verified role, and writes
+the modlog case. The page is a renderer plus one form action that proxies
+`GET /api/v1/verification/:token` and `POST /api/v1/verification/:token/complete`.
+
+The captcha nonce lives in the bot's Redis, is consumed once, and expires after
+ten minutes. Page loads and submissions are rate-limited per IP in the dashboard
+via Redis. Do not add role IDs, user IDs, or token contents to browser storage,
+and never reintroduce a dashboard-side role grant.
 
 ## RPC contract
 
-The dashboard calls these bot endpoints:
+The dashboard calls these bot endpoints. Every guild-scoped mutation also carries
+`actorId`; the bot verifies that the actor holds Manage Server or an admin permit
+in that guild before writing, and only bot owners may create wildcard (`*`) or
+security-scoped permits.
 
-| Method   | Path                                 | Auth                     |
-| -------- | ------------------------------------ | ------------------------ |
-| `GET`    | `/healthz`, `/ready`, `/readyz`      | Public summary           |
-| `GET`    | `/api/v1/status`                     | Bearer token or loopback |
-| `GET`    | `/api/v1/permits/nodes?guild_id=X`   | Bearer token or loopback |
-| `GET`    | `/api/v1/guilds/X`                   | Bearer token or loopback |
-| `GET`    | `/api/v1/guilds/X/modules`           | Bearer token or loopback |
-| `POST`   | `/api/v1/guilds/X/modules/Y/state`   | Bearer token or loopback |
-| `POST`   | `/api/v1/guilds/X/config/invalidate` | Bearer token or loopback |
-| `GET`    | `/api/v1/guilds/X/backups/Y/preview` | Bearer token or loopback |
-| `POST`   | `/api/v1/guilds/X/backups/Y/restore` | Bearer token or loopback |
-| `GET`    | `/api/v1/addons`                     | Bearer token or loopback |
-| `POST`   | `/api/v1/addons/repos`               | Bearer token or loopback |
-| `DELETE` | `/api/v1/addons/repos/:name`         | Bearer token or loopback |
-| `POST`   | `/api/v1/addons/repos/:name/update`  | Bearer token or loopback |
-| `POST`   | `/api/v1/addons/install`             | Bearer token or loopback |
-| `DELETE` | `/api/v1/addons/modules/:name`       | Bearer token or loopback |
-| `POST`   | `/api/v1/addons/modules/:name/pin`   | Bearer token or loopback |
+| Method   | Path                                              | Auth                                   |
+| -------- | ------------------------------------------------- | -------------------------------------- |
+| `GET`    | `/healthz`, `/ready`, `/readyz`                    | Public summary                         |
+| `GET`    | `/api/v1/status`                                   | Bearer token or loopback               |
+| `GET`    | `/api/v1/permits/nodes?guild_id=X`                 | Bearer token or loopback               |
+| `GET`    | `/api/v1/guilds/X`                                 | Bearer token or loopback               |
+| `GET`    | `/api/v1/guilds/X/modules`                         | Bearer token or loopback               |
+| `POST`   | `/api/v1/guilds/X/modules/Y/state`                 | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/modules/Y`                       | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/settings`                        | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/settings/core`                   | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/settings/:module`                | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/role-menus`                      | Bearer + guild actor check             |
+| `PATCH`  | `/api/v1/guilds/X/role-menus/:id`                  | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/role-menus/:id`                  | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/role-menus/:id/options`          | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/role-menus/:id/options/:optionId`| Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/role-menus/:id/post`             | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/role-menus/:id/refresh`          | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/ticket-categories`               | Bearer + guild actor check             |
+| `PATCH`  | `/api/v1/guilds/X/ticket-categories/:id`           | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/ticket-categories/:id`           | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/ticket-panels`                   | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/ticket-panels/:id`               | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/tickets/:id/close`               | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/tickets/:id/claim`               | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/tickets/:id/claim`               | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/permits`                         | Bearer + guild actor check             |
+| `PATCH`  | `/api/v1/guilds/X/permits/:id`                     | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/permits/:id`                     | Bearer + guild actor check             |
+| `POST`   | `/api/v1/guilds/X/permits/:id/assignments`         | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/permits/:id/assignments/:assignmentId` | Bearer + guild actor check       |
+| `GET`    | `/api/v1/guilds/X/security/panic`                  | Bearer token or loopback               |
+| `POST`   | `/api/v1/guilds/X/security/panic`                  | Bearer + guild actor check             |
+| `DELETE` | `/api/v1/guilds/X/security/panic`                  | Bearer + guild actor check             |
+| `GET`    | `/api/v1/guilds/X/backups/Y/preview`               | Bearer token or loopback               |
+| `POST`   | `/api/v1/guilds/X/backups/Y/restore`               | Bearer token or loopback               |
+| `DELETE` | `/api/v1/guilds/X/backups/Y`                       | Bearer + guild actor check             |
+| `GET`    | `/api/v1/guilds/X/config/invalidate`               | Bearer token or loopback               |
+| `POST`   | `/api/v1/guilds/X/config/invalidate`               | Bearer token or loopback               |
+| `GET`    | `/api/v1/verification/:token`                      | Bearer (bot-side token lookup)         |
+| `POST`   | `/api/v1/verification/:token/complete`             | Bearer (bot-side token lookup)         |
+| `GET`    | `/api/v1/addons`                                   | Bearer token or loopback               |
+| `POST`   | `/api/v1/addons/repos`                             | Bearer token or loopback               |
+| `DELETE` | `/api/v1/addons/repos/:name`                       | Bearer token or loopback               |
+| `POST`   | `/api/v1/addons/repos/:name/update`                | Bearer token or loopback               |
+| `POST`   | `/api/v1/addons/install`                           | Bearer token or loopback               |
+| `DELETE` | `/api/v1/addons/modules/:name`                     | Bearer token or loopback               |
+| `POST`   | `/api/v1/addons/modules/:name/pin`                 | Bearer token or loopback               |
 
 Set `RPC_INTERNAL_TOKEN` identically in both processes when the RPC server is
 bound beyond loopback. Without a token, non-loopback requests are rejected.
@@ -136,12 +175,15 @@ requests receive full check details.
 
 To add a new RPC-backed page:
 
-1. Add a narrow handler in `src/core/rpcRoutes.ts` and wire it in
-   `src/core/rpcRouter.ts`.
-2. Add a typed client function in `apps/dashboard/src/lib/server/rpc.ts`.
-3. Call it from the route's `+page.server.ts`.
-4. Document the endpoint in this file and `agents/operations.md` if auth or
-   deployment changes.
+1. Register the route from the module that owns the data
+   (`services.rpc.registerRoute` in its `onLoad`) or, for core-owned data, add a
+   handler in `src/core/rpc/` and wire it in `src/core/rpcRouter.ts`.
+2. Authorize the actor in the bot: `authorizeDashboardActor` for module routes,
+   `authorizeGuildActor` for core routes.
+3. Add a typed client function in `apps/dashboard/src/lib/server/rpc.ts`.
+4. Call it from the route's `+page.server.ts`; never write Prisma.
+5. Document the endpoint in this file and `agents/workflows/operations.md` if auth
+   or deployment changes.
 
 ## Security model
 
@@ -161,10 +203,35 @@ To add a new RPC-backed page:
   only the display profile, CSRF token, and public guild metadata.
 - Security headers are set in `hooks.server.ts`; CSP is configured in
   `vite.config.ts` and uses SvelteKit nonces.
-- Verification captchas and rate-limit keys live under the `lumi:dashboard:`
-  namespace and expire automatically.
-- Do not read or write the bot's live caches through Prisma. Use RPC for live
-  state and Postgres for durable configuration.
+- Verification captchas and pending state live in the bot's Redis; the dashboard
+  only renders what the bot returns.
+- Do not write the bot's tables or live caches. Use RPC for every mutation and
+  Postgres/Redis reads only for display.
+
+## UI system
+
+`src/app.css` is the only token layer. Routes and components consume tokens and
+never declare raw colour values. Dark is the default scheme; the light scheme is
+a full override under `@media (prefers-color-scheme: light)`.
+
+- Tokens: `--color-{bg,surface,surface-alt,line,ink,muted,accent,on-accent,danger,on-danger,warn,ok,danger-soft}`, `--space-1..7`, `--radius-{sm,md,lg,pill}`, `--text-{xs,sm,md,lg,xl}`, `--leading-*`, `--weight-*`, `--motion-{fast,base}`, `--ease`, `--shadow-1`, `--sidebar-w`, `--content-max`, `--tap`.
+- Primitives live in `src/lib/components/ui/` and are the only implementation of their control:
+
+| Component      | Contract                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `Button`       | `primary \| secondary \| ghost \| danger`, `md \| sm`, `loading`, `disabled`, or a link via `href` |
+| `Panel`        | Page section surface; `href` renders a clickable tile                                              |
+| `Badge`        | `tone` plus required `text`, so status is never colour-only                                        |
+| `Notice`       | `info \| success \| warn \| error`, with `live="status" \| "assert"` for async results             |
+| `Field`        | Label, hint, error and `check` layout; every input is wrapped in one                               |
+| `Table`        | Required `caption`, `scope="col"` headers, sr-only Actions header, horizontal overflow             |
+| `EmptyState`   | Title plus one line of context and an optional action                                              |
+| `Skeleton`     | Announced placeholder rows for a loading region                                                    |
+| `FormFeedback` | Renders an action result's success, warning and error notices together                             |
+
+Every mutating form posts a CSRF token and renders feedback through
+`FormFeedback` or a live `Notice`. Destructive actions use `ConfirmForm`, which
+moves focus to the confirm button and returns it to the trigger on cancel.
 
 ## Local development and checks
 

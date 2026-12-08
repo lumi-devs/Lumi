@@ -49,5 +49,4 @@ For granular line-by-line audits and code analyses of each individual system, re
 - [YAGPDB Deep Architectural Analysis](./002-yagpdb-deep-dive.md)
 - [Skyra Architecture Deep Dive](./003-skyra-deep-dive.md)
 - [Red-DiscordBot Architecture Deep Dive](./004-redbot-deep-dive.md)
-- [Comparative Discord Bot Architecture](./comparative-bot-architecture.md)
 - [Reference Bots Reconnaissance & Code Patterns](./reference-bots-reconnaissance.md)

@@ -2,120 +2,79 @@
 
 ![Lumi](assets/banner.png)
 
-Lumi is a self-hosted Discord bot for moderation, server security, tickets, custom commands, and community features. It runs as a single Bun process backed by PostgreSQL and Redis, with an optional SvelteKit web dashboard in `apps/dashboard`.
+A self-hosted Discord bot for moderation, server security, tickets, role automation, and community
+features. It runs as one Bun process per replica over PostgreSQL and Redis, with an optional
+SvelteKit dashboard.
 
-> `v2/develop` is under active development. Schema and config keys may change between commits.
+[![CI](https://github.com/lumi-devs/Lumi/actions/workflows/ci.yml/badge.svg?branch=v2/develop)](https://github.com/lumi-devs/Lumi/actions/workflows/ci.yml)
+[![Bun](https://img.shields.io/badge/bun-%3E%3D1.4.4-000000?logo=bun&logoColor=white)](https://bun.sh)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Image](https://img.shields.io/badge/image-ghcr.io%2Flumi--devs%2Flumi--bot-2496ED?logo=docker&logoColor=white)](https://github.com/lumi-devs/Lumi/pkgs/container/lumi-bot)
 
-## Features
+## Quick start (Docker)
 
-- **Moderation:** Cases, bans, kicks, timeouts, warnings, notes, purge, channel locks, quarantine, and voice moderation.
-- **Permits:** Numbered permits with schedules, conditions, role/channel bindings, and optional manager bypass rules.
-- **Security:** Anti-nuke, automod, join gate, verification, panic mode, backups, and auto-recovery.
-- **Community:** Leveling, economy, stats, temp voice, AFK, nicknames, and quote images.
-- **Custom Commands:** Triggers, key-value storage, and cron/interval schedules.
-- **Tickets:** Thread-based tickets with categories, staff roles, claims, priorities, feedback, and HTML transcripts.
-- **Role Automation:** Role menus, autorole, voice roles, and resumable bulk role jobs.
-- **Web Dashboard:** Guild config, permits, cases, security, stats, and web verification.
-
-## Requirements
-
-- **Docker Compose**, or **Bun 1.4.4+** with **PostgreSQL 18+** and **Redis 8+**
-- A **Discord application** in the [Developer Portal](https://discord.com/developers/applications) with **Server Members**, **Message Content**, and **Presence** privileged intents enabled
-
-## Quickstart
-
-### Option A: Docker (Prebuilt Images)
-
-`docker compose pull` downloads prebuilt `ghcr.io/lumi-devs/lumi-bot` and `ghcr.io/lumi-devs/lumi-dashboard` images from GHCR — no local build needed.
-
-1. **Create `.env`:**
-   ```sh
-   cp .env.example .env
-   # Set BOT_TOKEN, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
-   # OWNER_IDS is optional: the Discord application owner(s) are auto-detected at startup
-   # Also set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET if using the dashboard
-   ```
-2. **Pull the prebuilt images:**
-   ```sh
-   docker compose pull
-   ```
-3. **Start Lumi** (`migrate` runs automatically before `bot` starts):
-   ```sh
-   docker compose up -d bot        # bot + postgres + redis
-   # or: docker compose up -d      # full stack including dashboard
-   ```
-
-Pin `LUMI_TAG` to a release tag in production. `v2/develop` pushes publish `v2-develop` and commit tags; stable releases publish version tags and update `latest`.
-
-### Option B: From Source / Nix
-
-1. **Enter the dev shell and install dependencies:**
-   ```sh
-   nix develop        # or install Bun >= 1.4.4
-   bun install
-   ```
-2. **Run setup** (writes `.env`, checks/starts Postgres & Redis, generates Prisma client, runs migrations):
-   ```sh
-   bun run setup
-   ```
-3. **Start the bot:**
-   ```sh
-   bun run dev:bot
-   ```
-
-See [SETUP.md](SETUP.md) for Ubuntu/Debian, Arch, and WSL2 instructions, non-interactive CI flags, and systemd unit examples.
-
-## Web Dashboard (Optional)
-
-The dashboard in `apps/dashboard` shares the bot's PostgreSQL and Redis instances and requires a Discord OAuth2 application plus the bot RPC settings.
+Set `BOT_TOKEN`, `OWNER_IDS`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `RPC_INTERNAL_TOKEN`,
+`DISCORD_CLIENT_ID`, and `DISCORD_CLIENT_SECRET` in `.env`, then:
 
 ```sh
-bun install
-bun run db:generate
-cp apps/dashboard/.env.example apps/dashboard/.env
-# Fill in DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET, BOT_TOKEN, DATABASE_URL, REDIS_URL
-bun run dashboard:dev
+git clone https://github.com/lumi-devs/Lumi.git && cd Lumi
+cp .env.example .env
+docker compose pull
+docker compose up -d
+docker compose logs -f bot
 ```
 
-Use `bun run dashboard:build` for production builds. Keep the dashboard and bot on the same release tag.
+Migrations run automatically: the one-shot `migrate` service must exit `0` before `bot` starts.
+Full walkthrough, invite URL, and dashboard OAuth: [SETUP.md](SETUP.md).
 
-## Add-ons
+## What it does
 
-Lumi loads third-party addons from `data/addons/` (direct child directories only; symlinks are skipped in production):
+| Area | Includes |
+| :--- | :--- |
+| Moderation & security | Cases with durations and reasons, ban/kick/timeout/warn/note, purge, quarantine, anti-nuke, automod rules, join gate, web verification, panic mode, guild backups and restore. |
+| Community | Thread-based tickets with transcripts, leveling, economy, stats cards, temporary voice channels, role menus, autorole and voice roles, reminders, AFK. |
+| Operations | Numbered permit chains instead of a role ladder, per-guild module toggles, git-backed add-ons with commit pinning and auto-update, a SvelteKit dashboard, health and Prometheus probes, sharding. |
 
-```sh
-bun run addon:create <name>   # scaffold a new addon
-bun run addon:link <path>     # link a local addon into data/addons/ (dev only)
-bun run addon:validate <path> # validate manifest.json and static security rules
+Every feature is a toggleable module. `GuildModule` is the only enablement source of truth; disabling
+a module removes its commands, listeners, components, and routes for that guild.
+
+## Architecture
+
+```text
+Bun process (src/)
+├── Discord gateway, slash and prefix dispatch, command guards
+├── Module host: discover manifest.json → validate → topological load → attach
+├── Internal HTTP RPC :8091 (bearer token) for the dashboard
+└── Health probes and Prometheus metrics :9090
+PostgreSQL (Prisma)   guild settings, module data, permits, cases, tickets
+Redis                 L2 cache, exact-key pub/sub invalidation, locks, scheduler, sessions
+packages/*            cache, db, module-kit, module-runtime, downloader, permits, scheduler, ui, observability
+modules/*             first-party features; data/addons/* third-party, staged and atomically swapped
+apps/dashboard        SvelteKit SSR over the same PostgreSQL and Redis, plus the bot RPC
 ```
 
-## Music & Audio (Optional)
+`src/index.ts` is the composition root; `src/core/services.ts` builds the infrastructure tree;
+`servicesForModule()` is the single projection from `BotServices` to `ModuleServices`.
 
-Audio is off by default (`LUMI_MUSIC_ENABLED=false`). To turn it on in `.env`:
+## Documentation
 
-- `LUMI_MUSIC_ENABLED=true` — Loads the audio module.
-- `AUDIO_ENGINE=nodelink` — Audio backend (`nodelink` by default, or `lavalink`).
-- `AUTO_START_LOCAL_AUDIO_SERVER=false` — Set to `true` to auto-download, start, and stop a local NodeLink (runs under Node.js 24+) or Lavalink process.
-- `LAVALINK_HOST` / `LAVALINK_PORT` / `LAVALINK_PASSWORD` / `LAVALINK_SECURE` — Primary node settings (defaults: `127.0.0.1`, `2333`, `youshallnotpass`, `false`).
-- `AUDIO_NODES` — Optional comma-separated external nodes (`name@host:port:password:secure`) for load balancing and failover.
-- `NODELINK_CLUSTER=false` — Enables NodeLink multi-worker clustering when `AUDIO_ENGINE=nodelink`.
+- [SETUP.md](SETUP.md): Docker quick start, every environment variable, day-2 operations, and failures.
+- [docs/authoring/module.md](docs/authoring/module.md): write a first-party module.
+- [docs/authoring/addon.md](docs/authoring/addon.md): write a third-party add-on.
+- [docs/authoring/packaging.md](docs/authoring/packaging.md): install, update, pin, and distribute add-ons.
+- [docs/README.md](docs/README.md): documentation index.
+- [AGENTS.md](AGENTS.md) and [agents/00-index.md](agents/00-index.md): contributor contracts and internal specs.
 
 ## Development
 
 ```sh
+bun install
 bun run typecheck
-bun run dashboard:typecheck
 bun run test
-bun run build
-bun run dashboard:build
 bun run lint
-bun run format:check
 ```
 
-## Documentation
+Until the first stable release, schema and config keys can change between commits.
 
-- [SETUP.md](SETUP.md) — Installation, OS guides, and environment variables.
-- [docs/README.md](docs/README.md) — Documentation index.
-- [docs/architecture/overview.md](docs/architecture/overview.md) — Architecture, caching, module DAG, and RPC boundaries.
-- [docs/architecture/reference-bots-map.md](docs/architecture/reference-bots-map.md) — Structural map of YAGPDB, CorwinDev/Discord-Bot, and Red-DiscordBot patterns.
-- [AGENTS.md](AGENTS.md) and [agents/00-index.md](agents/00-index.md) — Contributor contracts and internal specs.
+Built with [Bun](https://bun.sh), [discord.js](https://discord.js.org), [Prisma](https://www.prisma.io),
+and [SvelteKit](https://svelte.dev/docs/kit).

@@ -16,6 +16,7 @@ for every private thread it opens.
 | `manifest.json`     | Module metadata and `/lumi` config controls                   |
 | `index.ts`          | Module definition, command/listener registration, sweep timer |
 | `commands/`         | `/ticket` command group, split by subcommand                  |
+| `routing.ts`        | One customId layout, emitters, parser, and route-key union    |
 | `interactions.ts`   | Panel buttons/selects, menu/text open flow, feedback buttons  |
 | `sessions.ts`       | Short-lived open-session state shared through cache           |
 | `policy.ts`         | Opening policy checks and category claiming/feedback rules    |
@@ -30,7 +31,7 @@ for every private thread it opens.
 | `naming.ts`         | Thread naming template and sanitization                       |
 | `validation.ts`     | Close and feedback validation                                 |
 | `inactivity.ts`     | Pure inactive-ticket selection                                |
-| `listeners.ts`      | `messageCreate` archiving                                     |
+| `listeners.ts`      | `messageCreate` archiving and orphaned thread/channel cleanup  |
 
 ## Flow
 
@@ -47,11 +48,15 @@ for every private thread it opens.
    cooldown. Text-only categories open a modal; categories with menu questions
    start a short-lived session and show one select per menu question (optional
    questions get a Skip button), followed by a modal for any text questions.
-4. When the flow completes the module re-checks policy and creates a private
-   thread in the panel channel, adds the opener, creates a `Ticket`, archives an
-   initial question/answer summary, and posts an opened-ticket card with the
-   category opening message that pings the category ping roles. The opener
-   receives an ephemeral link to the thread.
+4. When the flow completes the module re-checks policy and verifies the bot
+   holds **Create Private Threads** and **Manage Threads** in the panel channel;
+   without both it replies with a "Missing Thread Permissions" card and creates
+   nothing. It then creates a private thread, adds the opener, adds the members
+   of the category and config staff roles (capped at 25 so private threads are
+   actually visible to staff without `Manage Threads`), creates a `Ticket`,
+   archives an initial question/answer summary, and posts an opened-ticket card
+   with the category opening message that pings the category ping roles. The
+   opener receives an ephemeral link to the thread.
 5. Every message in an open ticket thread is archived to `TicketMessage` with
    HTML-escaped content and attachment metadata. Non-bot messages refresh
    `Ticket.lastActivityAt`; the first non-opener message records
@@ -64,14 +69,28 @@ for every private thread it opens.
    admin claim only replaces a different claimant, and release only clears the
    caller's own claim (admins can clear any). A zero-row update reports that the
    claim changed instead of overwriting the winner. The opener or staff can
-   close.
-7. Closing fetches any messages missing from the archive, renders a complete
-   escaped HTML transcript, writes it to disk, uploads it to the configured
-   transcript channel, stores the URL/path in `Ticket.transcriptUrl`, sets
-   `closedAt`/`closedBy`/`closeReason`, sends a 1-5 feedback prompt when enabled
-   globally and for the category, then locks and archives the thread.
+   close. `/ticket close` without `reason:` first replies with a danger
+   confirmation card (Cancel is the left/default button; the confirm button
+   re-checks access and the open state); supplying `reason:` still closes
+   immediately.
+7. Closing first claims the open→closed transition with a conditional
+   `updateMany({ where: { id, status: "open" } })`. A lost race (second staff
+   click, another replica, the auto-close sweep) returns `count: 0` and stops
+   before any transcript, upload, or feedback prompt, so those side effects
+   happen exactly once. The winner fetches any messages missing from the
+   archive, streams an escaped HTML transcript to disk (capped at 5 MiB with a
+   truncation banner), uploads it to the configured transcript channel, stores
+   the message URL in `Ticket.transcriptUrl` (or `null` when the upload failed
+   or no channel is configured; a local filesystem path is never stored), sends
+   a 1-5 feedback prompt when enabled globally and for the category, then locks
+   and archives the thread.
 8. Feedback can be submitted once by the opener through the prompt buttons or
    `/ticket feedback`.
+
+Deleting a ticket thread (or losing its channel to a permission purge) fires a
+`threadDelete`/`channelDelete` listener that closes the matching open row with
+`closedBy = "system"` and reason "Ticket thread deleted" and no transcript. Staff
+can also recover any orphaned row with `/ticket close ticket:<id>`.
 
 A five-minute scheduler task (`auto-close`) closes open tickets whose
 `lastActivityAt` is older than the guild's `autoCloseMinutes` when
@@ -94,7 +113,7 @@ All commands live under `/ticket`.
 | `/ticket category edit`                                | Admin           | Edit roles, policy, opening message, questions, template, priority, enabled |
 | `/ticket category remove`                              | Admin           | Delete a category and detach it from panels                                 |
 | `/ticket category list`                                | Admin           | List categories and their settings                                          |
-| `/ticket close`                                        | Opener or staff | Close, transcript, lock/archive                                             |
+| `/ticket close` (`ticket:<id>` is staff-only)          | Opener or staff | Close, transcript, lock/archive; recover orphaned tickets by ID              |
 | `/ticket claim` / `unclaim`                            | Staff           | Claim/assign or release a ticket                                            |
 | `/ticket priority`                                     | Staff           | Set low/normal/high/urgent                                                  |
 | `/ticket note`                                         | Staff           | Add an internal note included in the transcript                             |
@@ -160,11 +179,14 @@ characters and capped at 100 characters.
 
 ## Transcript storage and escaping
 
-- Files are written to `data/transcripts/<guildId>/<ticketId>.html`.
+- Files are written to `data/transcripts/<guildId>/<ticketId>.html`, streamed
+  fragment by fragment and capped at 5 MiB. Messages past the cap are dropped
+  and the HTML plus the close card and upload card report the truncation.
 - The same HTML is uploaded to `transcriptChannelId` as
-  `ticket-<ticketId>.html`; uploaded messages are not removed by retention. If
-  no channel is configured the local relative path is stored in
-  `transcriptUrl`.
+  `ticket-<ticketId>.html`; uploaded messages are not removed by retention.
+  `Ticket.transcriptUrl` stores that message URL, or `null` when no channel is
+  configured or the upload failed — a local filesystem path is never stored or
+  shown to users.
 - Local transcript files are removed when `retentionDays` prunes a closed
   ticket.
 - Message content is stored HTML-escaped in `TicketMessage.content`. The
