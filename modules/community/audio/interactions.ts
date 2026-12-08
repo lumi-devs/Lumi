@@ -20,11 +20,10 @@ import { parseBitrateBoostCustomId } from "./bitrate.js";
 import { AudioCustomIds, AudioModuleName } from "./constants.js";
 import { type FilterPresetName, FilterPresets } from "./lib/filters.js";
 import type { AudioQueue } from "./lib/queue.js";
-import type { AudioTrack } from "./lib/types.js";
 import { fetchLyrics } from "./lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import type { GuildVoicePlayer } from "./player.js";
-import { getMusicRecommendations, resolveTrackOnline } from "./search.js";
+import { getRecommendedTracks } from "./search.js";
 import {
   getGuildConfig,
   getGuildQueue,
@@ -175,20 +174,18 @@ async function handleSimilarAction(
   const mode = selected === "artist" ? "artist" : "mix";
 
   try {
-    const queries = await getMusicRecommendations(
+    const candidates = await getRecommendedTracks(
       current.title,
       current.author,
       mode,
+      { id: interaction.user.id, tag: interaction.user.tag },
+      [
+        ...queue.tracks.map((track) => track.title),
+        ...(voicePlayer.getLastTrack()
+          ? [voicePlayer.getLastTrack()!.title]
+          : []),
+      ],
     );
-    const resolved = await Promise.all(
-      queries.slice(0, 5).map((q) =>
-        resolveTrackOnline(q, {
-          id: interaction.user.id,
-          tag: interaction.user.tag,
-        }).catch(() => null),
-      ),
-    );
-    const candidates = resolved.filter((t): t is AudioTrack => t !== null);
 
     if (candidates.length === 0) {
       await replyEmpty(

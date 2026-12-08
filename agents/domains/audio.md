@@ -54,3 +54,11 @@ High-performance, distributed audio streaming engine built on NodeLink / Lavalin
 - When `AUTO_START_LOCAL_AUDIO_SERVER=true`, `AudioServerManager` installs into `data/audio/` (`nodelink/` or `lavalink/`) and spawns the server before calling `connectAudioNodes()`.
 - **NodeLink** (`AUDIO_ENGINE=nodelink`, default): cloned from `PerformanC/NodeLink` and launched via `node --dns-result-order=ipv4first --experimental-strip-types src/index.ts` with `useBunServer: false` in `config.ts`.
 - **Shoukaku Reconnect (`lavalink.ts`)**: `disconnect` events schedule a background reconnect (`scheduleReconnect`, 15s) while the module is loaded so node restarts self-heal automatically.
+
+### D. Search & Recommendations (`modules/community/audio/search.ts`)
+
+- A bare query expands to `ytmsearch:`, `ytsearch:`, `spsearch:`, and `scsearch:` in order; explicit prefixes and URLs pass through untouched.
+- Lavalink responses are flattened for track, search, and playlist shapes, so album and playlist links queue their whole track list.
+- Resolved tracks are cached by id and URI (`resolvedLavalinkTracks`, 1000 entries) so playback never resolves the same query twice.
+- `resolveTrackOnline` returns `null` when nothing matches; callers reply with a "No results" card instead of queueing an unplayable placeholder.
+- Recommendations resolve a cached pool of up to 10 tracks, skip live streams, shorts, non-song uploads, and near-duplicate titles (Dice bigram similarity), then queue up to 5 that are not already queued or recently played. Autoplay reuses the same filters and the last 20 played titles.

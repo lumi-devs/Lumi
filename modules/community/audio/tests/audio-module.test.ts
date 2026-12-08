@@ -19,6 +19,7 @@ import type { AudioQueueStats } from "../lib/types.js";
 import { fetchLyrics } from "../lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "../permissions.js";
 import {
+  buildSearchQueries,
   getAutoplayTrack,
   resolveTrack,
   resolveTrackOnline,
@@ -185,15 +186,12 @@ describe("Audio Commands", () => {
     expect(typeof isLavalinkAvailable).toBe("function");
   });
 
-  it("resolves online track queries gracefully with fallback", async () => {
-    const requester = { id: "123", tag: "User#0001" };
+  it("returns null when no audio node can resolve a query", async () => {
     const track = await resolveTrackOnline(
       "Nonexistent Offline Sample",
-      requester,
+      { id: "123", tag: "User#0001" },
     );
-    expect(track).toBeDefined();
-    expect(track.title).toBeDefined();
-    expect(track.requesterId).toBe("123");
+    expect(track).toBeNull();
   });
 
   it("renders pure Discord Components v2 Container cards", () => {
@@ -311,11 +309,19 @@ describe("Audio Commands", () => {
     expect(jsonOff).toContain("audio:autoplay");
   });
 
-  it("resolves queries with colons without failing search prefix detection", async () => {
-    const requester = { id: "123", tag: "User#0001" };
-    const track = await resolveTrackOnline("Naruto: Blue Bird", requester);
-    expect(track).toBeDefined();
-    expect(track.title).toContain("Naruto: Blue Bird");
+  it("builds source-prefixed searches without breaking colon queries", () => {
+    expect(buildSearchQueries("Naruto: Blue Bird")).toEqual([
+      "ytmsearch:Naruto: Blue Bird",
+      "ytsearch:Naruto: Blue Bird",
+      "spsearch:Naruto: Blue Bird",
+      "scsearch:Naruto: Blue Bird",
+    ]);
+    expect(buildSearchQueries("ytsearch:blue bird")).toEqual([
+      "ytsearch:blue bird",
+    ]);
+    expect(buildSearchQueries("https://youtu.be/abc")).toEqual([
+      "https://youtu.be/abc",
+    ]);
   });
 
   it("preserves enqueued autoplay track as currentTrack on empty queue", () => {

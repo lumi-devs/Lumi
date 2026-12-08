@@ -55,6 +55,7 @@ export class GuildVoicePlayer {
   private progressInFlight = false;
   private lastProgressKey = "";
   private listenersAttached = false;
+  private readonly recentTitles: string[] = [];
   private servicesGetter?: () => ModuleServices;
 
   constructor(guildId: string, getQueueFn: () => AudioQueue | undefined) {
@@ -269,6 +270,7 @@ export class GuildVoicePlayer {
 
   async playTrack(track: AudioTrack, announce = true): Promise<boolean> {
     this.lastTrack = track;
+    this.rememberTitle(track.title);
     this.cancelDisconnect();
     this.requireShoukaku();
 
@@ -290,6 +292,11 @@ export class GuildVoicePlayer {
       this.reportSessionFailure("save", error),
     );
     return true;
+  }
+
+  private rememberTitle(title: string): void {
+    this.recentTitles.push(title);
+    if (this.recentTitles.length > 20) this.recentTitles.shift();
   }
 
   private sessionAccessor() {
@@ -378,7 +385,10 @@ export class GuildVoicePlayer {
   private async tryAutoplay(queue: AudioQueue): Promise<boolean> {
     if (!this.autoplayEnabled) return false;
     try {
-      const recommended = await getAutoplayTrack(this.lastTrack);
+      const recommended = await getAutoplayTrack(this.lastTrack, [
+        ...this.recentTitles,
+        ...queue.tracks.map((track) => track.title),
+      ]);
       if (!recommended) return false;
       queue.enqueue(recommended);
       const autoNext = queue.currentTrack ?? queue.next();

@@ -135,6 +135,15 @@ export const playCommand: CommandDefinition = {
       id: ctx.member.id,
       tag: ctx.member.user.tag,
     });
+    if (!track) {
+      await interaction.editReply(
+        makeErrorCard(
+          "No results",
+          `Nothing matched **${query}**. Try a different search or paste a track link.`,
+        ),
+      );
+      return;
+    }
 
     const queue = await getOrCreateGuildQueue(ctx.guildId, services);
     const currentQueueLength = queue.tracks.length;
