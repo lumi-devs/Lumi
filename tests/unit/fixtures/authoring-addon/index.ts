@@ -1,12 +1,12 @@
-import {
-  type CommandDefinition,
-  type ComponentHandlerDefinition,
-  type ListenerDefinition,
-  type ModuleDataLifecycle,
-  type ModuleServices,
-  type TaskDefinition,
-} from "@lumi/module-kit";
 import { defineAddon } from "@lumi/addon-kit";
+import type {
+  CommandDefinition,
+  ComponentHandlerDefinition,
+  ListenerDefinition,
+  ModuleDataLifecycle,
+  ModuleServices,
+  TaskDefinition,
+} from "@lumi/module-kit";
 import { ephemeralCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
