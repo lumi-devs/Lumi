@@ -5,10 +5,13 @@ import {
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  mapWithConcurrency,
   type TaskDefinition,
 } from "@lumi/module-kit";
 import {
+  type CardReply,
   cardCreateOptions,
+  cardMessage,
   createActionButton,
   ephemeralCard,
   makeErrorCard,
@@ -36,7 +39,6 @@ import {
   sendSecurityLog,
   setStoredJson,
 } from "../../shared/security.js";
-import { getSecurityConfig } from "../core/config.js";
 import {
   buildVerificationUrl,
   generateVerificationToken,
@@ -46,6 +48,7 @@ import {
 } from "./token.js";
 
 const ModuleName = "verification";
+const ButtonPrefix = "lumi:verify";
 
 const VerificationConfigSchema = z.object({
   enabled: z.boolean().default(false),
@@ -77,18 +80,16 @@ interface PendingEntry {
   expiresAt: number;
 }
 
-const ButtonPrefix = "lumi:verify";
-
 function pendingKey(guildId: string, userId: string): string {
-  return securityKey("verification", "pending", guildId, userId);
+  return securityKey(ModuleName, "pending", guildId, userId);
 }
 
 function pendingSetKey(guildId: string): string {
-  return securityKey("verification", "pending-set", guildId);
+  return securityKey(ModuleName, "pending-set", guildId);
 }
 
 function verificationLockKey(guildId: string, userId: string): string {
-  return securityKey("verification", "lock", guildId, userId);
+  return securityKey(ModuleName, "lock", guildId, userId);
 }
 
 function isSuspicious(member: GuildMember): boolean {
@@ -96,16 +97,31 @@ function isSuspicious(member: GuildMember): boolean {
   return Date.now() - member.user.createdTimestamp < 7 * 86_400_000;
 }
 
-function verifyCard(member: GuildMember): ReturnType<typeof makeInfoCard> {
+function readConfig(
+  services: ModuleServices,
+  guildId: string,
+): Promise<VerificationConfig> {
+  return readModuleConfig(
+    services,
+    guildId,
+    ModuleName,
+    VerificationConfigSchema,
+    ModuleName,
+  );
+}
+
+function verifyCard(member: GuildMember, timeoutMinutes: number): CardReply {
   return {
     ...makeInfoCard(
-      "✅ Verification",
+      "✅ Server Verification",
       [
-        `Welcome <@${member.id}>!`,
-        "",
-        "Press the button below to prove you are human and unlock the server.",
+        `Welcome to **${member.guild.name}**, <@${member.id}>!`,
+        "Press **Verify** below to confirm you're human and unlock access.",
+        `-# Expires in ${timeoutMinutes} minute${timeoutMinutes === 1 ? "" : "s"}.`,
       ],
       {
+        breadcrumbs: [member.guild.name, "Verification"],
+        thumbnailUrl: member.guild.iconURL({ size: 128 }) ?? undefined,
         actionRows: [
           row(
             createActionButton({
@@ -116,6 +132,7 @@ function verifyCard(member: GuildMember): ReturnType<typeof makeInfoCard> {
             }),
           ),
         ],
+        separatorAboveActionRows: true,
       },
     ),
     allowedMentions: { users: [member.id] },
@@ -126,18 +143,18 @@ function verifyWebCard(
   member: GuildMember,
   verifyUrl: string,
   timeoutMinutes: number,
-): ReturnType<typeof makeInfoCard> {
+): CardReply {
   return {
     ...makeInfoCard(
-      "✅ Verification",
+      "✅ Server Verification",
       [
-        `Welcome <@${member.id}>!`,
-        "",
-        "Press the button below to verify in your browser and unlock the server.",
-        "",
-        `This link expires in ${timeoutMinutes} minute${timeoutMinutes === 1 ? "" : "s"} or when used.`,
+        `Welcome to **${member.guild.name}**, <@${member.id}>!`,
+        "Open the link below in your browser to verify and unlock access.",
+        `-# Expires in ${timeoutMinutes} minute${timeoutMinutes === 1 ? "" : "s"} or once used.`,
       ],
       {
+        breadcrumbs: [member.guild.name, "Verification"],
+        thumbnailUrl: member.guild.iconURL({ size: 128 }) ?? undefined,
         actionRows: [
           row(
             createActionButton({
@@ -147,56 +164,29 @@ function verifyWebCard(
             }),
           ),
         ],
+        separatorAboveActionRows: true,
       },
     ),
     allowedMentions: { users: [member.id] },
   };
 }
 
-async function deliverWebVerificationCard(
+async function dmMemberCard(
   services: ModuleServices,
   member: GuildMember,
-  card: ReturnType<typeof makeInfoCard>,
+  card: CardReply,
 ): Promise<boolean> {
   return member
     .send(cardCreateOptions(card))
     .then(() => true)
     .catch((error: unknown) => {
-      services.observability?.logger?.warn?.(
-        "failed to DM web verification link",
-        {
-          guildId: member.guild.id,
-          userId: member.id,
-          error: errorMessage(error),
-        },
-      );
+      services.observability?.logger?.warn?.("failed to DM verification card", {
+        guildId: member.guild.id,
+        userId: member.id,
+        error: errorMessage(error),
+      });
       return false;
     });
-}
-
-async function deliverVerificationCard(
-  services: ModuleServices,
-  member: GuildMember,
-  card: ReturnType<typeof makeInfoCard>,
-): Promise<boolean> {
-  const guild = member.guild;
-  const security = await getSecurityConfig(services, guild.id);
-  if (security.logChannelId) {
-    const channel = await services.client.channels
-      .fetch(security.logChannelId)
-      .catch(() => null);
-    if (channel?.isTextBased() && "send" in channel) {
-      const sent = await channel
-        .send(cardCreateOptions(card))
-        .then(() => true)
-        .catch(() => false);
-      if (sent) return true;
-    }
-  }
-  return member
-    .send(cardCreateOptions(card))
-    .then(() => true)
-    .catch(() => false);
 }
 
 async function createWebVerificationUrl(
@@ -205,16 +195,16 @@ async function createWebVerificationUrl(
   config: VerificationConfig,
   baseUrl: string,
 ): Promise<string | null> {
-  const tokens = services.helpers.verification;
   const token = generateVerificationToken();
   const expiresAt = new Date(Date.now() + config.timeoutMinutes * 60_000);
   try {
-    await tokens.createToken({
+    await services.helpers.verification.createToken({
       guildId: member.guild.id,
       userId: member.id,
       tokenHash: hashVerificationToken(token),
       expiresAt,
     });
+    return buildVerificationUrl(baseUrl, token);
   } catch (error) {
     services.observability?.logger?.error?.(
       "web verification token creation failed",
@@ -226,8 +216,6 @@ async function createWebVerificationUrl(
     );
     return null;
   }
-
-  return buildVerificationUrl(baseUrl, token);
 }
 
 async function sendVerification(
@@ -271,14 +259,18 @@ async function sendVerification(
       return false;
     }
 
-    return deliverWebVerificationCard(
+    return dmMemberCard(
       services,
       member,
       verifyWebCard(member, verifyUrl, config.timeoutMinutes),
     );
   }
 
-  return deliverVerificationCard(services, member, verifyCard(member));
+  return dmMemberCard(
+    services,
+    member,
+    verifyCard(member, config.timeoutMinutes),
+  );
 }
 
 async function addPending(
@@ -287,13 +279,15 @@ async function addPending(
   config: VerificationConfig,
 ): Promise<void> {
   const expiresAt = Date.now() + config.timeoutMinutes * 60_000;
-  await setStoredJson(
-    services,
-    pendingKey(member.guild.id, member.id),
-    { userId: member.id, expiresAt } satisfies PendingEntry,
-    config.timeoutMinutes * 60 + 3600,
-  );
-  await services.helpers.cache.sAdd(pendingSetKey(member.guild.id), member.id);
+  await Promise.all([
+    setStoredJson(
+      services,
+      pendingKey(member.guild.id, member.id),
+      { userId: member.id, expiresAt } satisfies PendingEntry,
+      config.timeoutMinutes * 60 + 3600,
+    ),
+    services.helpers.cache.sAdd(pendingSetKey(member.guild.id), member.id),
+  ]);
 }
 
 async function clearPending(
@@ -301,8 +295,10 @@ async function clearPending(
   guildId: string,
   userId: string,
 ): Promise<void> {
-  await deleteStored(services, pendingKey(guildId, userId));
-  await services.helpers.cache.sRem(pendingSetKey(guildId), userId);
+  await Promise.all([
+    deleteStored(services, pendingKey(guildId, userId)),
+    services.helpers.cache.sRem(pendingSetKey(guildId), userId),
+  ]);
 }
 
 async function grantVerified(
@@ -334,13 +330,9 @@ async function grantVerified(
 const onMemberAddListener: ListenerDefinition = {
   event: "guildMemberAdd",
   async handler(member: GuildMember, services: ModuleServices) {
-    const config = await readModuleConfig(
-      services,
-      member.guild.id,
-      ModuleName,
-      VerificationConfigSchema,
-      ModuleName,
-    );
+    if (!services.modules.isEnabled(member.guild.id, ModuleName)) return;
+
+    const config = await readConfig(services, member.guild.id);
     if (!config.enabled) return;
     if (config.target === "suspicious" && !isSuspicious(member)) return;
 
@@ -379,11 +371,11 @@ const onInteractionListener: ListenerDefinition = {
   async handler(interaction: ButtonInteraction, services: ModuleServices) {
     if (!interaction.isButton()) return;
     if (!interaction.customId.startsWith(`${ButtonPrefix}:`)) return;
-    if (!interaction.guildId) return;
 
     const [, , guildId, userId] = interaction.customId.split(":");
     if (!guildId || !userId) return;
-    if (guildId !== interaction.guildId) return;
+    if (interaction.guildId && guildId !== interaction.guildId) return;
+
     if (interaction.user.id !== userId) {
       await interaction.reply(
         ephemeralCard(
@@ -398,16 +390,22 @@ const onInteractionListener: ListenerDefinition = {
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    const config = await readModuleConfig(
-      services,
-      guildId,
-      ModuleName,
-      VerificationConfigSchema,
-      ModuleName,
-    );
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await interaction.editReply(
+        cardMessage(
+          makeErrorCard(
+            "Verification Disabled",
+            "Verification is disabled for this server.",
+          ),
+        ),
+      );
+      return;
+    }
+
+    const config = await readConfig(services, guildId);
     if (!config.enabled) {
       await interaction.editReply(
-        ephemeralCard(
+        cardMessage(
           makeErrorCard(
             "Verification Disabled",
             "Verification is not enabled.",
@@ -419,7 +417,7 @@ const onInteractionListener: ListenerDefinition = {
 
     if (config.mode !== "emoji") {
       await interaction.editReply(
-        ephemeralCard(
+        cardMessage(
           makeErrorCard(
             "Verification Mode Changed",
             "Button verification is not enabled for this server.",
@@ -440,40 +438,33 @@ const onInteractionListener: ListenerDefinition = {
         );
         if (!pending || pending.expiresAt <= Date.now()) {
           if (pending) await clearPending(services, guildId, userId);
-          return ephemeralCard(
-            makeInfoCard(
-              "Verification Expired",
-              "This verification prompt has expired. Ask a staff member to restart it.",
-            ),
+          return makeInfoCard(
+            "Verification Expired",
+            "This verification prompt has expired. Ask a staff member to restart it.",
           );
         }
 
         const guild =
           interaction.guild ??
           services.client.guilds.cache.get(guildId) ??
-          null;
+          (await services.client.guilds.fetch(guildId).catch(() => null));
         if (!guild) {
-          return ephemeralCard(
-            makeErrorCard("Server Missing", "This server is unavailable."),
-          );
+          return makeErrorCard("Server Missing", "This server is unavailable.");
         }
+
         const member = await fetchMember(guild, userId);
         if (!member) {
-          return ephemeralCard(
-            makeErrorCard(
-              "Member Missing",
-              "You are no longer in this server.",
-            ),
+          return makeErrorCard(
+            "Member Missing",
+            "You are no longer in this server.",
           );
         }
 
         const granted = await grantVerified(services, member, config);
         if (!granted) {
-          return ephemeralCard(
-            makeErrorCard(
-              "Verification Unavailable",
-              "The verified role is not configured or I cannot assign it.",
-            ),
+          return makeErrorCard(
+            "Verification Unavailable",
+            "The verified role is not configured or I cannot assign it.",
           );
         }
 
@@ -482,11 +473,9 @@ const onInteractionListener: ListenerDefinition = {
           guildId,
           userId,
         });
-        return ephemeralCard(
-          makeSuccessCard(
-            "Verified",
-            "You now have access to the server. Welcome!",
-          ),
+        return makeSuccessCard(
+          "Verified",
+          `You now have access to **${guild.name}**. Welcome!`,
         );
       },
       2_000,
@@ -494,7 +483,7 @@ const onInteractionListener: ListenerDefinition = {
 
     if (!locked.ok) {
       await interaction.editReply(
-        ephemeralCard(
+        cardMessage(
           makeWarningCard(
             "Verification Busy",
             "Verification is already being processed. Please try again in a moment.",
@@ -504,7 +493,7 @@ const onInteractionListener: ListenerDefinition = {
       return;
     }
 
-    await interaction.editReply(locked.value);
+    await interaction.editReply(cardMessage(locked.value));
   },
 };
 
@@ -519,18 +508,11 @@ const verificationSweep: TaskDefinition = {
         );
         if (members.length === 0) continue;
 
-        const moduleEnabled = services.modules.isEnabled(guild.id, ModuleName);
-        const config = moduleEnabled
-          ? await readModuleConfig(
-              services,
-              guild.id,
-              ModuleName,
-              VerificationConfigSchema,
-              ModuleName,
-            )
+        const config = services.modules.isEnabled(guild.id, ModuleName)
+          ? await readConfig(services, guild.id)
           : null;
 
-        for (const userId of members) {
+        await mapWithConcurrency(members, 5, async (userId) => {
           await tryWithLock(
             services,
             verificationLockKey(guild.id, userId),
@@ -578,7 +560,7 @@ const verificationSweep: TaskDefinition = {
             },
             0,
           );
-        }
+        });
       } catch (error) {
         services.observability?.logger?.warn?.(
           "verification sweep failed for guild",
@@ -593,10 +575,10 @@ const verificationTokenCleanup: TaskDefinition = {
   name: "verification-token-cleanup",
   cron: "0 * * * *",
   async handler(services) {
-    const tokens = services.helpers.verification;
-
     try {
-      const count = await tokens.deleteExpiredTokens(new Date());
+      const count = await services.helpers.verification.deleteExpiredTokens(
+        new Date(),
+      );
       if (count > 0) {
         services.observability?.logger?.info?.(
           "expired verification tokens cleaned",
@@ -642,13 +624,8 @@ const verificationCommand: CommandDefinition = {
       );
       return;
     }
-    const config = await readModuleConfig(
-      services,
-      interaction.guildId,
-      ModuleName,
-      VerificationConfigSchema,
-      ModuleName,
-    );
+
+    const config = await readConfig(services, interaction.guildId);
     const sub = interaction.options.getSubcommand();
 
     if (sub === "status") {
@@ -678,33 +655,53 @@ const verificationCommand: CommandDefinition = {
       services.client.guilds.cache.get(interaction.guildId);
     if (!guild) {
       await interaction.editReply(
-        ephemeralCard(
+        cardMessage(
           makeErrorCard("Server Missing", "This server is unavailable."),
         ),
       );
       return;
     }
+
     const member = await fetchMember(guild, user.id);
     if (!member) {
       await interaction.editReply(
-        ephemeralCard(
+        cardMessage(
           makeErrorCard("Member Missing", "That user is not in this server."),
         ),
       );
       return;
     }
+
+    if (config.mode === "none") {
+      const granted = await grantVerified(services, member, config);
+      await interaction.editReply(
+        cardMessage(
+          granted
+            ? makeSuccessCard(
+                "Member Verified",
+                `Granted the verified role to <@${member.id}>.`,
+              )
+            : makeErrorCard(
+                "Verification Unavailable",
+                "The verified role is not configured or I cannot assign it.",
+              ),
+        ),
+      );
+      return;
+    }
+
     await addPending(services, member, config);
     const sent = await sendVerification(services, member, config);
     await interaction.editReply(
-      ephemeralCard(
+      cardMessage(
         sent
           ? makeSuccessCard(
               "Verification Sent",
-              `Sent a verification prompt to <@${member.id}>.`,
+              `Sent a verification DM to <@${member.id}>.`,
             )
           : makeErrorCard(
               "Verification Failed",
-              "Could not send the verification prompt. Check configuration or member DMs.",
+              "Could not DM the verification prompt. Check configuration or member DMs.",
             ),
       ),
     );
