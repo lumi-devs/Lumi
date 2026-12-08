@@ -59,6 +59,7 @@ export async function mainCard(
         breadcrumbs: ["Admin", "Permits"],
         actionRows: buildSafeActionRows([
           row(
+            backButton("lumi:home", "Back", "◀️"),
             createActionButton({
               customId: "permit_create",
               label: "Create Permit",
@@ -115,6 +116,7 @@ export async function mainCard(
       }),
     ),
     row(
+      backButton("lumi:home", "Back", "◀️"),
       createActionButton({
         customId: "permit_create",
         label: "Create Permit",

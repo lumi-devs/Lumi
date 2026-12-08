@@ -68,7 +68,7 @@ function appendHeader(
   c: ContainerBuilder,
   title: string,
   opts: CardOptions,
-): boolean {
+): void {
   const headerTexts: string[] = [];
   const headerParts: string[] = [];
   if (opts.breadcrumbs && opts.breadcrumbs.length > 0) {
@@ -91,7 +91,6 @@ function appendHeader(
     }
   }
 
-  let usedThumbnail = false;
   if (opts.thumbnailUrl && headerTexts.length > 0) {
     const headerSection = new SectionBuilder().setThumbnailAccessory(
       new ThumbnailBuilder().setURL(opts.thumbnailUrl),
@@ -102,7 +101,6 @@ function appendHeader(
       );
     }
     c.addSectionComponents(headerSection);
-    usedThumbnail = true;
   } else {
     for (const text of headerTexts) {
       c.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
@@ -114,16 +112,12 @@ function appendHeader(
       sep.setSpacing(1).setDivider(opts.divider ?? true),
     );
   }
-
-  return usedThumbnail;
 }
 
 function appendBody(
   c: ContainerBuilder,
-  title: string,
   body: string | string[],
   opts: CardOptions,
-  thumbnailPlacedInHeader: boolean,
 ): void {
   if (opts.sections && opts.sections.length > 0) {
     for (const [index, sec] of opts.sections.entries()) {
@@ -135,27 +129,6 @@ function appendBody(
   }
 
   const parts = Array.isArray(body) ? body : [body];
-  const thumbUrl =
-    !thumbnailPlacedInHeader && !opts.sections?.length && opts.thumbnailUrl;
-
-  if (thumbUrl) {
-    const thumbSec = new SectionBuilder().setThumbnailAccessory(
-      new ThumbnailBuilder().setURL(thumbUrl),
-    );
-    const sectionParts = parts.filter((p) => p && p.length > 0).slice(0, 1);
-    for (const part of sectionParts.length > 0 ? sectionParts : [title]) {
-      thumbSec.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(part),
-      );
-    }
-    c.addSectionComponents(thumbSec);
-    for (const part of parts.filter((p) => p && p.length > 0).slice(1)) {
-      c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
-      c.addTextDisplayComponents(new TextDisplayBuilder().setContent(part));
-    }
-    return;
-  }
-
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (i > 0) {
@@ -217,8 +190,8 @@ function buildContainer(
     c.setAccentColor(accentColor);
   }
 
-  const thumbnailPlacedInHeader = appendHeader(c, title, opts);
-  appendBody(c, title, body, opts, thumbnailPlacedInHeader);
+  appendHeader(c, title, opts);
+  appendBody(c, body, opts);
   appendMedia(c, opts);
   appendFooter(c, opts);
 
