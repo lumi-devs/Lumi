@@ -1,11 +1,11 @@
 import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
+import { provideEconomyCapability } from "./capability.js";
 import { balanceDef } from "./commands/balance.js";
 import { depositDef, withdrawDef } from "./commands/bank.js";
 import { baltopComponent, leaderboardDef } from "./commands/leaderboard.js";
 import { dailyDef, weeklyDef, workDef } from "./commands/rewards.js";
 import { buyComponent, buyDef, shopDef } from "./commands/shop.js";
 import { transferDef } from "./commands/transfer.js";
-import { provideEconomyCapability } from "./capability.js";
 import { EconomyConfigSchema } from "./config.js";
 import { EconomyModuleName } from "./constants.js";
 

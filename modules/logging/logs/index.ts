@@ -5,7 +5,7 @@ import {
   type ModuleServices,
 } from "@lumi/module-kit";
 import { type CardAccent, type CardReply, type CardRow, makeCard } from "@lumi/ui";
-import { type Message, type VoiceState } from "discord.js";
+import type { Message, VoiceState } from "discord.js";
 
 import {
   getLoggingConfig,
