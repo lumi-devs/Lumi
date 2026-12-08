@@ -1,9 +1,9 @@
 import { uptime } from "node:os";
-import type { ModuleLoader } from "@lumi/module-runtime";
+import type { ClusterRegistry } from "@lumi/clustering";
 import {
   buildSafeActionRows,
   createActionButton,
-  formatStatusBadge,
+  ephemeralCard,
   makeCard,
   row,
 } from "@lumi/ui";
@@ -17,7 +17,6 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
-import type { ClusterRegistry } from "@lumi/clustering";
 import type { Redis } from "ioredis";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -25,7 +24,6 @@ interface AboutServices {
   client: Client;
   prisma: PrismaClient;
   redis: Redis;
-  moduleLoader?: Pick<ModuleLoader, "listGlobal">;
   clusterRegistry?: ClusterRegistry;
 }
 
@@ -42,19 +40,18 @@ async function postgresVersion(prisma: PrismaClient): Promise<string> {
         version?: string;
       }>;
     const raw = rows[0]?.version ?? "";
-    return raw.match(/PostgreSQL\s+\d+(?:\.\d+)?/)?.[0] ?? "PostgreSQL";
+    return raw.match(/PostgreSQL\s+(\d+(?:\.\d+)?)/)?.[1] ?? "unknown";
   } catch {
-    return "PostgreSQL";
+    return "unknown";
   }
 }
 
 async function redisVersion(redis: Redis): Promise<string> {
   try {
     const info = await redis.info("server");
-    const version = String(info).match(/redis_version:([^\r\n]+)/)?.[1];
-    return version ? `Redis ${version}` : "Redis";
+    return String(info).match(/redis_version:([^\r\n]+)/)?.[1] ?? "unknown";
   } catch {
-    return "Redis";
+    return "unknown";
   }
 }
 
@@ -109,8 +106,8 @@ export function createAboutCommand(services: AboutServices) {
         0,
       );
 
-      let totalServerCount = localGuilds.length;
-      let totalMemberCount = localMembers;
+      let totalServers = localGuilds.length;
+      let totalMembers = localMembers;
       let clusterInfo = "";
 
       if (services.clusterRegistry) {
@@ -118,14 +115,15 @@ export function createAboutCommand(services: AboutServices) {
           const aggregated =
             await services.clusterRegistry.getAggregatedMetrics();
           if (aggregated.totalClusters > 1) {
-            totalServerCount = aggregated.totalGuilds;
-            totalMemberCount = aggregated.totalMembers;
-            clusterInfo = ` across \`${aggregated.totalClusters}\` clusters (\`${aggregated.totalShards}\` shards)`;
+            totalServers = aggregated.totalGuilds;
+            totalMembers = aggregated.totalMembers;
+            clusterInfo = ` across ${aggregated.totalClusters} clusters (${aggregated.totalShards} shards)`;
           }
         } catch {
-          // Fallback to local metrics
+          // Use local metrics when cluster metrics are unavailable.
         }
       }
+
       const memory = process.memoryUsage();
       const cpu = process.cpuUsage();
       const cpuPercent = Math.min(
@@ -136,46 +134,30 @@ export function createAboutCommand(services: AboutServices) {
       const botUptime = client.uptime ?? Math.round(process.uptime() * 1000);
       const bootTime = Math.floor((Date.now() - botUptime) / 1000);
       const hostBootTime = Math.floor((Date.now() - uptime() * 1000) / 1000);
-      const [database, redis] = await Promise.all([
+      const [postgres, redis] = await Promise.all([
         postgresVersion(services.prisma),
         redisVersion(services.redis),
       ]);
-      const postgres = database.replace(/^PostgreSQL\s*/, "") || "unknown";
-      const redisVersionNumber = redis.replace(/^Redis\s*/, "") || "unknown";
       const runtime =
         typeof Bun !== "undefined"
           ? `Bun v${Bun.version}`
           : `Node ${process.version}`;
       const pingMs = Math.max(0, Math.round(client.ws.ping));
-      const statusBadge = formatStatusBadge("active", "ONLINE");
-      const categories = Array.from(
-        new Set(
-          (services.moduleLoader?.listGlobal() ?? [])
-            .map((m) => m.category?.trim())
-            .filter((c): c is string => Boolean(c)),
-        ),
-      );
-      const tagline =
-        categories.length > 1
-          ? `Self-hosted modular Discord bot for ${categories.slice(0, -1).join(", ")}, and ${categories.at(-1)}.`
-          : categories.length === 1
-            ? `Self-hosted modular Discord bot for ${categories[0]}.`
-            : "Self-hosted modular Discord bot.";
 
       const body = [
-        `${statusBadge} · ${tagline}`,
+        "A fast, self-hosted Discord platform built around hot-swappable modules, fine-grained permits, and native Components V2.",
         [
           "**Instance**",
-          `• **Servers:** \`${formatCount(totalServerCount)}\`${clusterInfo} · **Members:** \`${formatCount(totalMemberCount)}\` · **Channels:** \`${formatCount(localChannels)}\``,
+          `• **Servers:** ${formatCount(totalServers)}${clusterInfo} · **Members:** ${formatCount(totalMembers)} · **Channels:** ${formatCount(localChannels)}`,
           `• **Bot Uptime:** <t:${bootTime}:R> · **Host Uptime:** <t:${hostBootTime}:R>`,
         ].join("\n"),
         [
           "**Performance**",
-          `• **Gateway:** \`${pingMs} ms\` · **Memory:** \`${formatMb(memory.rss)}\` RSS (\`${formatMb(memory.heapUsed)}\` heap) · **CPU:** \`${cpuPercent.toFixed(1)}%\``,
+          `• **Gateway:** ${pingMs} ms · **Memory:** ${formatMb(memory.rss)} RSS (${formatMb(memory.heapUsed)} heap) · **CPU:** ${cpuPercent.toFixed(1)}%`,
         ].join("\n"),
         [
           "**Stack**",
-          `• \`${runtime}\` · \`discord.js v${discordVersion}\` · \`PostgreSQL ${postgres}\` · \`Redis v${redisVersionNumber}\``,
+          `• __${runtime}__ · __discord.js v${discordVersion}__ · __PostgreSQL ${postgres}__ · __Redis v${redis}__`,
         ].join("\n"),
       ];
 
@@ -203,14 +185,14 @@ export function createAboutCommand(services: AboutServices) {
       );
 
       const card = makeCard(undefined, "Lumi", body, {
-        subtitle: `v${pkg.version} · Modular Platform`,
+        subtitle: `__v${pkg.version}__ · Modular Discord Platform`,
         footer: "Lumi V2 — PostgreSQL + Redis + Components V2",
         thumbnailUrl: client.user?.displayAvatarURL({ size: 256 }),
         actionRows: buildSafeActionRows([linksRow]),
         separatorAboveActionRows: true,
       });
 
-      await interaction.reply(card);
+      await interaction.reply(ephemeralCard(card));
     },
   };
 }

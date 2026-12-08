@@ -330,7 +330,6 @@ async function main(): Promise<void> {
       client,
       prisma,
       redis,
-      moduleLoader,
       clusterRegistry,
     }),
     createPingCommand({ client, prisma }),
