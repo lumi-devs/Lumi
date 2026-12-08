@@ -1,6 +1,6 @@
+import { fail } from "@sveltejs/kit";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import { getGuildAudioStats, sendGuildAudioControl } from "#lib/server/rpc.js";
-import { fail } from "@sveltejs/kit";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async (event) => {

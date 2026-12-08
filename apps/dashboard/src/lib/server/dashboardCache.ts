@@ -1,10 +1,5 @@
-import {
-  type CacheMetrics,
-  type CacheRedis,
-  createCache,
-  type NamespacedCache,
-} from "@lumi/cache";
-import { logger } from "@lumi/foundation";
+import { type CacheMetrics, type CacheRedis, createCache, type NamespacedCache } from "@lumi/cache";
+import { logger } from "@lumi/observability";
 import type { GuildSummary } from "./discord.js";
 import type { CatalogModule } from "./modules.js";
 import { getInvalidationBus, getRedis } from "./redis.js";
@@ -22,23 +17,23 @@ type DashboardCacheMetrics = CacheMetrics & {
 };
 
 function createDashboardCacheMetrics(): DashboardCacheMetrics {
-  const hits = new Map<string, number>();
+  const l1Hits = new Map<string, number>();
+  const l2Hits = new Map<string, number>();
   const misses = new Map<string, number>();
-  const negativeHits = new Map<string, number>();
   const writes = new Map<string, number>();
   const evictions = new Map<string, number>();
   const invalidations = new Map<string, number>();
   const fillDurations = new Map<string, number[]>();
 
   return {
-    recordHit(namespace: string) {
-      hits.set(namespace, (hits.get(namespace) ?? 0) + 1);
+    recordL1Hit(namespace: string) {
+      l1Hits.set(namespace, (l1Hits.get(namespace) ?? 0) + 1);
+    },
+    recordL2Hit(namespace: string) {
+      l2Hits.set(namespace, (l2Hits.get(namespace) ?? 0) + 1);
     },
     recordMiss(namespace: string) {
       misses.set(namespace, (misses.get(namespace) ?? 0) + 1);
-    },
-    recordNegativeHit(namespace: string) {
-      negativeHits.set(namespace, (negativeHits.get(namespace) ?? 0) + 1);
     },
     recordWrite(namespace: string) {
       writes.set(namespace, (writes.get(namespace) ?? 0) + 1);
@@ -60,9 +55,9 @@ function createDashboardCacheMetrics(): DashboardCacheMetrics {
     },
     getStats() {
       const namespaces = new Set([
-        ...hits.keys(),
+        ...l1Hits.keys(),
+        ...l2Hits.keys(),
         ...misses.keys(),
-        ...negativeHits.keys(),
         ...writes.keys(),
         ...evictions.keys(),
         ...invalidations.keys(),
@@ -76,9 +71,9 @@ function createDashboardCacheMetrics(): DashboardCacheMetrics {
             ? durations.reduce((a, b) => a + b, 0) / durations.length
             : 0;
         stats[ns] = {
-          hits: hits.get(ns) ?? 0,
+          l1Hits: l1Hits.get(ns) ?? 0,
+          l2Hits: l2Hits.get(ns) ?? 0,
           misses: misses.get(ns) ?? 0,
-          negativeHits: negativeHits.get(ns) ?? 0,
           writes: writes.get(ns) ?? 0,
           evictions: evictions.get(ns) ?? 0,
           invalidations: invalidations.get(ns) ?? 0,
@@ -105,10 +100,6 @@ function createCacheRedis(): CacheRedis {
       if (keys.length === 0) return 0;
       return redis.del(...keys);
     },
-    async mget(...keys: string[]) {
-      if (keys.length === 0) return [];
-      return redis.mget(...keys);
-    },
   };
 }
 
@@ -121,26 +112,25 @@ function createDashboardCache(): DashboardCache {
     redis,
     invalidation,
     metrics,
-    defaultTtlMs: 45_000,
     defaultNegativeTtlMs: 5_000,
     l1MaxSize: 500,
-    l1MaxTtlMs: 30_000,
+    l1TtlMs: 5_000,
   }).namespace("userGuilds");
 
   const moduleCatalogCache = createCache<CatalogModule[]>({
     redis,
     invalidation,
     metrics,
-    defaultTtlMs: 60_000,
     defaultNegativeTtlMs: 10_000,
     l1MaxSize: 200,
-    l1MaxTtlMs: 30_000,
+    l1TtlMs: 5_000,
   }).namespace("moduleCatalog");
 
   return {
     userGuilds: userGuildsCache,
     moduleCatalog: moduleCatalogCache,
     async close() {
+      userGuildsCache.close();
       await invalidation.close();
     },
   };

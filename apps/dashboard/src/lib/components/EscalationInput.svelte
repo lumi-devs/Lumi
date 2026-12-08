@@ -1,6 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { ConfigField } from "#lib/server/modules.js";
+  import Button from "./ui/Button.svelte";
+  import Field from "./ui/Field.svelte";
+  import Notice from "./ui/Notice.svelte";
 
   interface Entry {
     id: number;
@@ -142,21 +145,20 @@
   }
 </script>
 
-<div class="field full">
+<div class="escalation">
   <span class="label">
     {field.label}{#if field.required}<span aria-hidden="true"> *</span>{/if}
   </span>
   <input type="hidden" name={field.key} value={serialized} />
   {#if entries.length === 0}
-    <p class="muted" style="margin:0.4rem 0">
+    <p class="muted empty-note">
       No escalation rules. Warnings only create cases until you add a rule.
     </p>
   {:else}
     <div class="escalation-list">
       {#each entries as entry (entry.id)}
         <div class="escalation-row">
-          <div class="field">
-            <label for="warn-count-{entry.id}">Warnings</label>
+          <Field label="Warnings" for="warn-count-{entry.id}">
             <input
               id="warn-count-{entry.id}"
               type="number"
@@ -166,17 +168,15 @@
               bind:value={entry.count}
               aria-invalid={rowIssues.has(entry.id)}
             />
-          </div>
-          <div class="field">
-            <label for="warn-action-{entry.id}">Action</label>
+          </Field>
+          <Field label="Action" for="warn-action-{entry.id}">
             <select id="warn-action-{entry.id}" bind:value={entry.action}>
               {#each actions as action (action)}
                 <option value={action}>{action}</option>
               {/each}
             </select>
-          </div>
-          <div class="field">
-            <label for="warn-duration-{entry.id}">Timeout (minutes)</label>
+          </Field>
+          <Field label="Timeout (minutes)" for="warn-duration-{entry.id}">
             <input
               id="warn-duration-{entry.id}"
               type="number"
@@ -187,51 +187,63 @@
               disabled={entry.action !== "timeout"}
               aria-invalid={rowIssues.has(entry.id)}
             />
-          </div>
-          <button
-            type="button"
-            class="danger"
+          </Field>
+          <Button
+            variant="danger"
+            size="sm"
+            label="Remove rule for {entry.count} warnings"
             onclick={() => removeEntry(entry.id)}
           >
             Remove
-          </button>
+          </Button>
         </div>
       {/each}
     </div>
   {/if}
   {#if issues.length > 0}
-    <p class="error-text" role="alert">{issues.join(" ")}</p>
+    <Notice tone="error" live="assert">{issues.join(" ")}</Notice>
   {/if}
-  <div class="actions" style="margin-top:0.6rem">
-    <button type="button" onclick={addEntry}>Add escalation rule</button>
+  <div class="actions">
+    <Button variant="secondary" size="sm" onclick={addEntry}>
+      Add escalation rule
+    </Button>
   </div>
   {#if field.description}<span class="hint">{field.description}</span>{/if}
 </div>
 
 <style>
-  .label {
-    display: block;
-    font-weight: 600;
-    margin-bottom: 0.45rem;
+  .escalation {
+    display: grid;
+    gap: var(--space-2);
+    grid-column: 1 / -1;
   }
+
+  .label {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+
+  .empty-note {
+    margin: 0;
+  }
+
   .escalation-list {
     display: grid;
-    gap: 0.65rem;
+    gap: var(--space-3);
   }
+
   .escalation-row {
     display: grid;
     grid-template-columns:
       minmax(7rem, 0.7fr) minmax(9rem, 1fr) minmax(10rem, 1fr)
       auto;
-    gap: 0.65rem;
+    gap: var(--space-3);
     align-items: end;
   }
-  .escalation-row button {
-    margin-bottom: 0.1rem;
-  }
+
   @media (max-width: 720px) {
     .escalation-row {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

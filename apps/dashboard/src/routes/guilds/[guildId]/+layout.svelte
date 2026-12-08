@@ -1,5 +1,8 @@
 <script lang="ts">
   import { page } from "$app/state";
+  import { formatDate } from "#lib/format.js";
+  import Notice from "#lib/components/ui/Notice.svelte";
+
   let { data, children } = $props();
 
   const links = [
@@ -26,42 +29,47 @@
 </script>
 
 <svelte:head>
-  <title>{data.guild.name} · Lumi Dashboard</title>
+  <title>{data.guild.name} · Lumi dashboard</title>
 </svelte:head>
 
 <div class="page-hero">
-  <a
-    href="/guilds"
-    class="guild-icon"
-    aria-label="Back to server list"
-    style="text-decoration:none"
-  >
+  <a href="/guilds" class="guild-icon" aria-label="Back to server list">
     {#if data.guild.iconUrl}
       <img
         src={data.guild.iconUrl}
         alt=""
         width="56"
         height="56"
-        style="width:56px;height:56px;border-radius:14px;object-fit:cover"
+        class="guild-image"
       />
     {:else}
       {data.guild.name.slice(0, 2).toUpperCase()}
     {/if}
   </a>
   <div>
-    <h1 style="margin-bottom:0.1rem">{data.guild.name}</h1>
-    <p class="muted" style="margin:0">
-      {data.guild.owner ? "Server owner" : "Manage Server"} · {data.guild.id}
-      {#if !data.guild.known}
-        · <span class="badge warn">not synced to database</span>
-      {/if}
+    <h1>{data.guild.name}</h1>
+    <p class="muted">
+      {data.guild.owner ? "Server owner" : "Manage Server"}
     </p>
   </div>
 </div>
 
+{#if !data.guild.known}
+  <Notice tone="warn" live="status" title="Lumi is not in this server">
+    Changes made here are saved, but commands, moderation and music cannot run
+    until Lumi is added to the server.
+  </Notice>
+{:else if data.guild.leftAt}
+  <Notice tone="warn" live="status" title="Lumi left this server">
+    Lumi left on {formatDate(data.guild.leftAt)}. Settings stay saved; add Lumi
+    again to run commands.
+  </Notice>
+{/if}
+
 <div class="shell">
-  <aside class="sidebar" aria-label="Server sections">
-    <nav>
+  <details class="sidebar" open>
+    <summary>Server sections</summary>
+    <nav aria-label="Server sections">
       {#each links as link (link.href)}
         <a
           href="{base}{link.href}"
@@ -71,7 +79,7 @@
         </a>
       {/each}
     </nav>
-  </aside>
+  </details>
 
   <section class="content">
     {@render children()}

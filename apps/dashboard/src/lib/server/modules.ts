@@ -1,13 +1,7 @@
-import { logger } from "@lumi/foundation";
-import type { ConfigField } from "@lumi/module-kit";
+import type { ConfigField } from "@lumi/module-contracts";
+import { logger } from "@lumi/observability";
 import { getDashboardCache } from "./dashboardCache.js";
-import { getPrisma } from "./prisma.js";
-import {
-  fetchModules,
-  type RpcConfigField,
-  setModuleStateViaRpc,
-} from "./rpc.js";
-import { ensureGuild } from "./settings.js";
+import { fetchModules, type RpcConfigField, setModuleStateViaRpc } from "./rpc.js";
 
 export type { ConfigField };
 
@@ -84,16 +78,11 @@ export async function moduleCatalog(
 
 export async function setGuildModuleEnabled(
   guildId: string,
+  userId: string,
   module: string,
   enabled: boolean,
 ): Promise<{ warning?: string }> {
-  await ensureGuild(guildId);
-  await getPrisma().guildModule.upsert({
-    where: { guildId_module: { guildId, module } },
-    update: { enabled },
-    create: { guildId, module, enabled },
-  });
-  const sync = await setModuleStateViaRpc(guildId, module, enabled);
+  const sync = await setModuleStateViaRpc(guildId, module, enabled, userId);
   await invalidateModuleCatalog(guildId);
   return sync.ok
     ? {}

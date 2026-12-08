@@ -1,4 +1,4 @@
-const Formatter = new Intl.DateTimeFormat("en-GB", {
+const Formatter = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
   timeStyle: "short",
   timeZone: "UTC",

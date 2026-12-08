@@ -1,6 +1,9 @@
+import { fail } from "@sveltejs/kit";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import {
   addRoleMenuOption,
+  claimTicket,
+  closeTicket,
   createTicketPanel,
   deleteRoleMenu,
   deleteRoleMenuOption,
@@ -8,8 +11,10 @@ import {
   deleteTicketPanel,
   loadFeaturesPageData,
   parseCategoryQuestions,
+  postRoleMenuToChannel,
   RoleMenuGroupSchema,
   RoleMenuOptionSchema,
+  refreshRoleMenuCopies,
   saveRoleMenu,
   saveTicketCategory,
   TicketCategorySchema,
@@ -19,11 +24,11 @@ import {
   actionResult,
   checkbox,
   formString,
+  IdSchema,
   optionalText,
   parseInput,
   splitList,
 } from "#lib/server/validation.js";
-import { fail } from "@sveltejs/kit";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async (event) => {
@@ -72,7 +77,38 @@ export const actions: Actions = {
   deleteOption: async (event) => {
     const { guildId, userId, data } = await requireGuildForm(event);
     return actionResult(
-      await deleteRoleMenuOption(guildId, userId, formString(data, "optionId")),
+      await deleteRoleMenuOption(
+        guildId,
+        userId,
+        formString(data, "groupId"),
+        formString(data, "optionId"),
+      ),
+    );
+  },
+
+  postMenu: async (event) => {
+    const { guildId, userId, data } = await requireGuildForm(event);
+    const parsed = parseInput(
+      IdSchema,
+      formString(data, "channelId"),
+    );
+    if (!parsed.ok) return fail(400, { error: parsed.message });
+    const style = formString(data, "style", "buttons") === "select"
+      ? "select"
+      : "buttons";
+    return actionResult(
+      await postRoleMenuToChannel(guildId, userId, {
+        menuId: formString(data, "menuId"),
+        channelId: parsed.data,
+        style,
+      }),
+    );
+  },
+
+  refreshMenu: async (event) => {
+    const { guildId, userId, data } = await requireGuildForm(event);
+    return actionResult(
+      await refreshRoleMenuCopies(guildId, userId, formString(data, "menuId")),
     );
   },
 
@@ -132,6 +168,30 @@ export const actions: Actions = {
     const { guildId, userId, data } = await requireGuildForm(event);
     return actionResult(
       await deleteTicketPanel(guildId, userId, formString(data, "id")),
+    );
+  },
+
+  closeTicket: async (event) => {
+    const { guildId, userId, data } = await requireGuildForm(event);
+    return actionResult(
+      await closeTicket(
+        guildId,
+        userId,
+        formString(data, "ticketId"),
+        optionalText(data, "reason"),
+      ),
+    );
+  },
+
+  claimTicket: async (event) => {
+    const { guildId, userId, data } = await requireGuildForm(event);
+    return actionResult(
+      await claimTicket(
+        guildId,
+        userId,
+        formString(data, "ticketId"),
+        formString(data, "mode") === "release",
+      ),
     );
   },
 };

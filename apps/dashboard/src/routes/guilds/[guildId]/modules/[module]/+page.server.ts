@@ -11,7 +11,6 @@ import { verifyGuildTargets } from "#lib/server/guildTargets.js";
 import {
   configFor,
   displayValues,
-  enabledConfigField,
   parseConfigForm,
 } from "#lib/server/moduleConfig.js";
 import {
@@ -22,31 +21,14 @@ import {
   setGuildModuleEnabled,
 } from "#lib/server/modules.js";
 import {
-  deleteGuildSetting,
-  readGuildSettings,
-  setGuildSetting,
-  updateGuildSetting,
-} from "#lib/server/settings.js";
+  resetModuleConfig,
+  saveModuleConfig,
+} from "#lib/server/rpc.js";
+import { readGuildSettings } from "#lib/server/settings.js";
 import { formString, IdSchema } from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const TempVcModuleName = "tempvc";
-
-class GeneratorActionError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function combineWarnings(
-  ...warnings: Array<string | undefined>
-): string | undefined {
-  const parts = warnings.filter((w): w is string => Boolean(w));
-  return parts.length > 0 ? parts.join(" ") : undefined;
-}
 
 const TempVcGeneratorSchema = z.object({
   channelId: IdSchema,
@@ -210,23 +192,18 @@ export const actions: Actions = {
       targetWarning = `${targets.message} Saved without verifying Discord targets.`;
     }
 
-    const { warning: settingWarning } = await setGuildSetting(
+    const saved = await saveModuleConfig(
       guildId,
-      module.configKey,
+      userId,
+      module.name,
       parsed.values,
     );
-    let moduleWarning: string | undefined;
-    const enabledField = enabledConfigField(fields);
-    if (enabledField) {
-      const enabled = parsed.values[enabledField.key] === true;
-      ({ warning: moduleWarning } = await setGuildModuleEnabled(
-        guildId,
-        module.name,
-        enabled,
-      ));
-    } else {
-      await invalidateModuleCatalog(guildId);
+    if (!saved.ok) {
+      return fail(502, {
+        error: `The bot rejected the configuration: ${saved.error}`,
+      });
     }
+    await invalidateModuleCatalog(guildId);
     await recordAudit({
       guildId,
       userId,
@@ -235,14 +212,9 @@ export const actions: Actions = {
       targetType: "module",
       changes: { configKey: module.configKey },
     });
-    const warning = combineWarnings(
-      targetWarning,
-      settingWarning,
-      moduleWarning,
-    );
     return {
       success: `Saved ${module.displayName} configuration.`,
-      ...(warning ? { warning } : {}),
+      ...(targetWarning ? { warning: targetWarning } : {}),
     };
   },
 
@@ -250,22 +222,11 @@ export const actions: Actions = {
     const { guildId, userId } = await requireGuildForm(event);
     const module = await requireModule(guildId, event.params.module ?? "");
 
-    const { warning: settingWarning } = await deleteGuildSetting(
-      guildId,
-      module.configKey,
-    );
-    let moduleWarning: string | undefined;
-    const enabledField = enabledConfigField(editableFields(module));
-    if (enabledField) {
-      const enabled = enabledField.default === true;
-      ({ warning: moduleWarning } = await setGuildModuleEnabled(
-        guildId,
-        module.name,
-        enabled,
-      ));
-    } else {
-      await invalidateModuleCatalog(guildId);
+    const result = await resetModuleConfig(guildId, userId, module.name);
+    if (!result.ok) {
+      return fail(502, { error: `The bot rejected the reset: ${result.error}` });
     }
+    await invalidateModuleCatalog(guildId);
     await recordAudit({
       guildId,
       userId,
@@ -274,11 +235,7 @@ export const actions: Actions = {
       targetType: "module",
       changes: { configKey: module.configKey },
     });
-    const warning = combineWarnings(settingWarning, moduleWarning);
-    return {
-      success: `Reset ${module.displayName} configuration.`,
-      ...(warning ? { warning } : {}),
-    };
+    return { success: `Reset ${module.displayName} configuration.` };
   },
 
   toggle: async (event) => {
@@ -288,6 +245,7 @@ export const actions: Actions = {
 
     const { warning } = await setGuildModuleEnabled(
       guildId,
+      userId,
       module.name,
       enabled,
     );
@@ -345,41 +303,26 @@ export const actions: Actions = {
         : {}),
     };
 
-    let warning: string | undefined;
-    try {
-      ({ warning } = await updateGuildSetting(
-        guildId,
-        module.configKey,
-        (raw) => {
-          const current =
-            raw && typeof raw === "object" && !Array.isArray(raw)
-              ? (raw as Record<string, unknown>)
-              : {};
-          const generators = parseGenerators(current.generators);
-          if (generators.some((entry) => entry.channelId === channel.id)) {
-            throw new GeneratorActionError(
-              400,
-              "That channel is already a generator.",
-            );
-          }
-          if (generators.length >= 50) {
-            throw new GeneratorActionError(
-              400,
-              "A guild can have at most 50 generators.",
-            );
-          }
-          return {
-            ...current,
-            generators: [...generators, generator],
-          };
-        },
-      ));
-    } catch (err) {
-      if (err instanceof GeneratorActionError) {
-        return fail(err.status, { error: err.message });
-      }
-      throw err;
+    const current = await readModuleConfig(guildId, module);
+    const generators = parseGenerators(current.generators);
+    if (generators.some((entry) => entry.channelId === channel.id)) {
+      return fail(400, { error: "That channel is already a generator." });
     }
+    if (generators.length >= 50) {
+      return fail(400, {
+        error: "A guild can have at most 50 generators.",
+      });
+    }
+
+    const saved = await saveModuleConfig(guildId, userId, module.name, {
+      generators: [...generators, generator],
+    });
+    if (!saved.ok) {
+      return fail(502, {
+        error: `The bot rejected the generator: ${saved.error}`,
+      });
+    }
+    await invalidateModuleCatalog(guildId);
 
     await recordAudit({
       guildId,
@@ -389,10 +332,7 @@ export const actions: Actions = {
       targetType: "channel",
       changes: { generator },
     });
-    return {
-      success: `Added #${channel.name} as a generator.`,
-      ...(warning ? { warning } : {}),
-    };
+    return { success: `Added #${channel.name} as a generator.` };
   },
 
   removeGenerator: async (event) => {
@@ -407,38 +347,22 @@ export const actions: Actions = {
       return fail(400, { error: "Invalid generator channel." });
     }
 
-    let warning: string | undefined;
-    try {
-      ({ warning } = await updateGuildSetting(
-        guildId,
-        module.configKey,
-        (raw) => {
-          const current =
-            raw && typeof raw === "object" && !Array.isArray(raw)
-              ? (raw as Record<string, unknown>)
-              : {};
-          const generators = parseGenerators(current.generators);
-          const next = generators.filter(
-            (entry) => entry.channelId !== channelId,
-          );
-          if (next.length === generators.length) {
-            throw new GeneratorActionError(
-              404,
-              "That generator was already removed.",
-            );
-          }
-          return {
-            ...current,
-            generators: next,
-          };
-        },
-      ));
-    } catch (err) {
-      if (err instanceof GeneratorActionError) {
-        return fail(err.status, { error: err.message });
-      }
-      throw err;
+    const current = await readModuleConfig(guildId, module);
+    const generators = parseGenerators(current.generators);
+    const next = generators.filter((entry) => entry.channelId !== channelId);
+    if (next.length === generators.length) {
+      return fail(404, { error: "That generator was already removed." });
     }
+
+    const saved = await saveModuleConfig(guildId, userId, module.name, {
+      generators: next,
+    });
+    if (!saved.ok) {
+      return fail(502, {
+        error: `The bot rejected the change: ${saved.error}`,
+      });
+    }
+    await invalidateModuleCatalog(guildId);
 
     await recordAudit({
       guildId,
@@ -447,9 +371,6 @@ export const actions: Actions = {
       targetId: channelId,
       targetType: "channel",
     });
-    return {
-      success: "Generator removed.",
-      ...(warning ? { warning } : {}),
-    };
+    return { success: "Generator removed." };
   },
 };

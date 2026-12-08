@@ -2,6 +2,15 @@
   import { formatDate } from "#lib/format.js";
   import NodePicker from "#lib/components/NodePicker.svelte";
   import TimezoneSelect from "#lib/components/TimezoneSelect.svelte";
+  import Badge from "#lib/components/ui/Badge.svelte";
+  import Button from "#lib/components/ui/Button.svelte";
+  import EmptyState from "#lib/components/ui/EmptyState.svelte";
+  import Field from "#lib/components/ui/Field.svelte";
+  import FormFeedback from "#lib/components/ui/FormFeedback.svelte";
+  import Notice from "#lib/components/ui/Notice.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+  import Table from "#lib/components/ui/Table.svelte";
+
   let { data, form } = $props();
 
   let selectedNodes = $state<string[]>([]);
@@ -13,64 +22,58 @@
   permits cannot be deleted from the dashboard.
 </p>
 
-{#if form?.error}
-  <div class="notice error" role="alert">{form.error}</div>
-{/if}
+<FormFeedback {form} />
 
-<div class="panel">
+<Panel>
   <h3>Configured permits</h3>
   {#if data.permits.length === 0}
-    <p class="muted">No permits configured yet.</p>
+    <EmptyState
+      title="No permits yet"
+      description="Create one below to grant or deny specific commands."
+    />
   {:else}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Name</th>
-            <th>Polarity</th>
-            <th>Nodes</th>
-            <th>Assignments</th>
-            <th>Expires</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each data.permits as permit (permit.id)}
-            <tr>
-              <td>{permit.number}</td>
-              <td>
-                <a href="/guilds/{data.guild.id}/permits/{permit.id}">
-                  {permit.name}
-                </a>
-                {#if permit.builtin}<span class="badge">built-in</span>{/if}
-              </td>
-              <td>
-                <span
-                  class="badge {permit.polarity === 'Deny' ? 'warn' : 'on'}"
-                >
-                  {permit.polarity}
-                </span>
-              </td>
-              <td><code>{permit.nodes.join(", ")}</code></td>
-              <td>{permit.assignments}</td>
-              <td>
-                {permit.expiresAt ? formatDate(permit.expiresAt) : "Never"}
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Table
+      caption="Configured permits"
+      headers={["#", "Name", "Polarity", "Nodes", "Assignments", "Expires"]}
+    >
+      {#each data.permits as permit (permit.id)}
+        <tr>
+          <td>{permit.number}</td>
+          <td>
+            <a href="/guilds/{data.guild.id}/permits/{permit.id}">
+              {permit.name}
+            </a>
+            {#if permit.builtin}<Badge text="Built-in" />{/if}
+          </td>
+          <td>
+            <Badge
+              tone={permit.polarity === "Deny" ? "warn" : "ok"}
+              text={permit.polarity}
+            />
+          </td>
+          <td><code>{permit.nodes.join(", ")}</code></td>
+          <td>{permit.assignments}</td>
+          <td>
+            {permit.expiresAt ? formatDate(permit.expiresAt) : "Never"}
+          </td>
+        </tr>
+      {/each}
+    </Table>
   {/if}
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h3>Create permit</h3>
+  {#if data.nodes.length === 0}
+    <Notice tone="warn" live="status" title="Permission nodes unavailable">
+      The bot did not return its permission list, so a permit cannot be created
+      right now. Reload this page after the bot reconnects.
+    </Notice>
+  {/if}
   <form method="POST" action="?/create">
     <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
     <div class="form-grid">
-      <div class="field">
-        <label for="permit-name">Name</label>
+      <Field label="Name" for="permit-name" required>
         <input
           id="permit-name"
           name="name"
@@ -78,16 +81,18 @@
           maxlength="64"
           required
         />
-      </div>
-      <div class="field">
-        <label for="permit-polarity">Polarity</label>
+      </Field>
+      <Field label="Polarity" for="permit-polarity">
         <select id="permit-polarity" name="polarity">
           <option value="Grant">Grant</option>
           <option value="Deny">Deny</option>
         </select>
-      </div>
-      <div class="field">
-        <label for="permit-position">Position</label>
+      </Field>
+      <Field
+        label="Position"
+        for="permit-position"
+        hint="Lower positions run first."
+      >
         <input
           id="permit-position"
           name="position"
@@ -95,36 +100,44 @@
           min="0"
           value="0"
         />
-      </div>
-      <div class="field">
-        <label for="permit-expires">Expires at (optional)</label>
+      </Field>
+      <Field label="Expires at" for="permit-expires" hint="Optional.">
         <input id="permit-expires" name="expiresAt" type="datetime-local" />
-      </div>
-      <div class="field">
-        <label for="permit-timezone">Timezone (optional)</label>
+      </Field>
+      <Field
+        label="Timezone"
+        for="permit-timezone"
+        hint="Optional. Defaults to UTC."
+      >
         <TimezoneSelect id="permit-timezone" name="timezone" />
-      </div>
-      <div class="field full">
-        <label for="permit-nodes">Nodes</label>
+      </Field>
+      <Field label="Nodes" hint="Choose one or more command nodes." full>
         <NodePicker
           id="permit-nodes"
           name="nodes"
           nodes={data.nodes}
           bind:selected={selectedNodes}
         />
-      </div>
-      <div class="field full">
-        <label for="permit-scopes">Whitelist scopes (optional)</label>
+      </Field>
+      <Field
+        label="Whitelist scopes"
+        for="permit-scopes"
+        hint="Optional. One target per line, for example role:123456789012345678."
+        full
+      >
         <textarea
           id="permit-scopes"
           name="whitelistScopes"
           placeholder="role:123456789012345678"></textarea>
-      </div>
+      </Field>
     </div>
-    <div class="actions" style="margin-top:1rem">
-      <button type="submit" disabled={selectedNodes.length === 0}>
+    <div class="actions actions-spaced">
+      <Button type="submit" disabled={selectedNodes.length === 0}>
         Create permit
-      </button>
+      </Button>
+      {#if selectedNodes.length === 0}
+        <span class="hint">Select at least one node to create the permit.</span>
+      {/if}
     </div>
   </form>
-</div>
+</Panel>

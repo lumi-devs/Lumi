@@ -1,26 +1,31 @@
 <script lang="ts">
+  import Button from "#lib/components/ui/Button.svelte";
+  import EmptyState from "#lib/components/ui/EmptyState.svelte";
+  import Field from "#lib/components/ui/Field.svelte";
+  import FormFeedback from "#lib/components/ui/FormFeedback.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+
   let { data, form } = $props();
 </script>
 
 <h2>Server settings</h2>
 <p class="muted">
-  These values live in <code>Guild.settings</code>. Module-specific settings are
-  edited on each module page.
+  Prefix and log channels for this server. Module settings are edited on each
+  module page.
 </p>
 
-{#if form?.success}
-  <div class="notice ok" role="status">{form.success}</div>
-{/if}
-{#if form?.error}
-  <div class="notice error" role="alert">{form.error}</div>
-{/if}
+<FormFeedback {form} />
 
-<div class="panel">
+<Panel>
   <form method="POST" action="?/save">
     <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
     <div class="form-grid">
-      <div class="field">
-        <label for="prefix">Command prefix</label>
+      <Field
+        label="Command prefix"
+        for="prefix"
+        hint="1–5 characters, no spaces."
+        required
+      >
         <input
           id="prefix"
           name="prefix"
@@ -29,10 +34,8 @@
           value={data.settings.prefix}
           required
         />
-        <span class="hint">1–5 characters, no whitespace.</span>
-      </div>
-      <div class="field">
-        <label for="messageLogChannel">Message log channel</label>
+      </Field>
+      <Field label="Message log channel" for="messageLogChannel">
         <input
           id="messageLogChannel"
           name="messageLogChannel"
@@ -41,9 +44,8 @@
           value={data.settings.logChannels.message ?? ""}
           placeholder="Channel ID"
         />
-      </div>
-      <div class="field">
-        <label for="moderationLogChannel">Moderation log channel</label>
+      </Field>
+      <Field label="Moderation log channel" for="moderationLogChannel">
         <input
           id="moderationLogChannel"
           name="moderationLogChannel"
@@ -52,9 +54,8 @@
           value={data.settings.logChannels.moderation ?? ""}
           placeholder="Channel ID"
         />
-      </div>
-      <div class="field">
-        <label for="securityLogChannel">Security log channel</label>
+      </Field>
+      <Field label="Security log channel" for="securityLogChannel">
         <input
           id="securityLogChannel"
           name="securityLogChannel"
@@ -63,9 +64,8 @@
           value={data.settings.logChannels.security ?? ""}
           placeholder="Channel ID"
         />
-      </div>
-      <div class="field">
-        <label for="auditLogChannel">Audit log channel</label>
+      </Field>
+      <Field label="Audit log channel" for="auditLogChannel">
         <input
           id="auditLogChannel"
           name="auditLogChannel"
@@ -74,36 +74,34 @@
           value={data.settings.logChannels.audit ?? ""}
           placeholder="Channel ID"
         />
-      </div>
-      <div class="field full">
-        <label
-          for="enforcePermits"
-          style="display:flex;gap:0.5rem;align-items:center"
-        >
-          <input
-            id="enforcePermits"
-            name="enforcePermits"
-            type="checkbox"
-            checked={data.settings.enforcePermits}
-          />
-          Enforce permits for module commands
-        </label>
-        <span class="hint">
-          When enabled, command execution must pass the permit chain in addition
-          to Discord permissions.
-        </span>
-      </div>
+      </Field>
+      <Field
+        label="Enforce permits"
+        check
+        full
+        hint="Administrators and Manage Server no longer bypass permit checks. Turn this on only after your permits are correct."
+      >
+        <input
+          id="enforcePermits"
+          name="enforcePermits"
+          type="checkbox"
+          checked={data.settings.enforcePermits}
+        />
+      </Field>
     </div>
-    <div class="actions" style="margin-top:1rem">
-      <button type="submit">Save settings</button>
+    <div class="actions actions-spaced">
+      <Button type="submit">Save settings</Button>
     </div>
   </form>
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h3>Stored settings keys</h3>
   {#if data.settingsKeys.length === 0}
-    <p class="muted">No settings stored yet.</p>
+    <EmptyState
+      title="No settings stored yet"
+      description="Saving this form stores the settings for this server."
+    />
   {:else}
     <p>
       {#each data.settingsKeys as key, index (key)}<code>
@@ -113,4 +111,4 @@
           </span>{/if}{/each}
     </p>
   {/if}
-</div>
+</Panel>

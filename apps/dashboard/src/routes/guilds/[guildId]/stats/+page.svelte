@@ -1,16 +1,20 @@
 <script lang="ts">
   import { formatDate } from "#lib/format.js";
+  import EmptyState from "#lib/components/ui/EmptyState.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+  import Table from "#lib/components/ui/Table.svelte";
+
   let { data } = $props();
 </script>
 
 <h2>Stats</h2>
 <p class="muted">
-  Read-only server statistics from the bot's snapshots and event buckets.
-  Metrics are never edited from the dashboard.
+  Read-only server statistics from the bot's snapshots. Nothing here changes
+  your server.
 </p>
 
 {#if data.latest}
-  <div class="grid" style="margin-bottom:1rem">
+  <div class="stats">
     <div class="stat">
       <strong>{data.latest.memberCount}</strong>
       <span>Members</span>
@@ -49,68 +53,66 @@
     {data.latest.boostCount} (tier {data.latest.boostTier})
   </p>
 {:else}
-  <div class="panel">
-    <p class="muted">
-      No stats snapshots have been captured for this server yet.
-    </p>
-  </div>
+  <Panel>
+    <EmptyState
+      title="No stats snapshot yet"
+      description="The bot records a snapshot within its first hour in the server. Reload this page later."
+    />
+  </Panel>
 {/if}
 
-<div class="panel">
+<Panel>
   <h3>Snapshot history</h3>
   {#if data.snapshots.length === 0}
-    <p class="muted">No snapshots.</p>
+    <EmptyState
+      title="No snapshots recorded"
+      description="Snapshots appear here as the bot collects them."
+    />
   {:else}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Captured</th>
-            <th>Members</th>
-            <th>Online</th>
-            <th>Voice</th>
-            <th>Channels</th>
-            <th>Roles</th>
-            <th>Boosts</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each data.snapshots as snapshot (snapshot.id)}
-            <tr>
-              <td>{formatDate(snapshot.capturedAt)}</td>
-              <td>{snapshot.memberCount}</td>
-              <td>{snapshot.onlineCount}</td>
-              <td>{snapshot.voiceCount}</td>
-              <td>{snapshot.channelCount}</td>
-              <td>{snapshot.roleCount}</td>
-              <td>{snapshot.boostCount}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Table
+      caption="Snapshot history"
+      headers={[
+        "Captured",
+        "Members",
+        "Online",
+        "Voice",
+        "Channels",
+        "Roles",
+        "Boosts",
+      ]}
+    >
+      {#each data.snapshots as snapshot (snapshot.id)}
+        <tr>
+          <td>{formatDate(snapshot.capturedAt)}</td>
+          <td>{snapshot.memberCount}</td>
+          <td>{snapshot.onlineCount}</td>
+          <td>{snapshot.voiceCount}</td>
+          <td>{snapshot.channelCount}</td>
+          <td>{snapshot.roleCount}</td>
+          <td>{snapshot.boostCount}</td>
+        </tr>
+      {/each}
+    </Table>
   {/if}
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h3>Events (last 7 days)</h3>
   {#if data.events.length === 0}
-    <p class="muted">No stats events recorded in the last week.</p>
+    <EmptyState
+      title="No events this week"
+      description="Events are counted when members join, leave, message or join voice."
+    />
   {:else}
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Event</th><th>Count</th></tr></thead>
-        <tbody>
-          {#each data.events as event (event.type)}
-            <tr><td><code>{event.type}</code></td><td>{event.count}</td></tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Table caption="Events in the last 7 days" headers={["Event", "Count"]}>
+      {#each data.events as event (event.type)}
+        <tr><td><code>{event.type}</code></td><td>{event.count}</td></tr>
+      {/each}
+    </Table>
   {/if}
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h3>Economy totals</h3>
   <div class="grid">
     <div class="stat">
@@ -122,4 +124,4 @@
       <span>Bank balance</span>
     </div>
   </div>
-</div>
+</Panel>

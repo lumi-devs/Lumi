@@ -3,7 +3,8 @@ import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import { verifyGuildTargets } from "#lib/server/guildTargets.js";
-import { readGuildSettings, setGuildSettings } from "#lib/server/settings.js";
+import { saveCoreSettings } from "#lib/server/rpc.js";
+import { readGuildSettings } from "#lib/server/settings.js";
 import {
   checkbox,
   formString,
@@ -92,11 +93,14 @@ export const actions: Actions = {
     });
     if (!targets.ok) return fail(targets.status, { error: targets.message });
 
-    const { warning } = await setGuildSettings(guildId, {
+    const saved = await saveCoreSettings(guildId, userId, {
       prefix: parsed.data.prefix,
       enforcePermits: parsed.data.enforcePermits,
       logChannels: channels,
     });
+    if (!saved.ok) {
+      return fail(502, { error: saved.error });
+    }
     await recordAudit({
       guildId,
       userId,
@@ -108,9 +112,6 @@ export const actions: Actions = {
         logChannelCount: Object.keys(channels).length,
       },
     });
-    return {
-      success: "Server settings saved.",
-      ...(warning ? { warning } : {}),
-    };
+    return { success: "Server settings saved." };
   },
 };

@@ -41,6 +41,10 @@ EXPOSE 4173
 
 ENV PORT=4173
 ENV NODE_ENV=production
+ENV PROTOCOL_HEADER=x-forwarded-proto
+ENV HOST_HEADER=x-forwarded-host
+ENV ADDRESS_HEADER=x-forwarded-for
+ENV XFF_DEPTH=1
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD curl -f http://localhost:4173/healthz || exit 1

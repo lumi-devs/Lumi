@@ -1,29 +1,31 @@
 <script lang="ts">
+  import Button from "#lib/components/ui/Button.svelte";
+  import Notice from "#lib/components/ui/Notice.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+
   let { data } = $props();
 </script>
 
 <svelte:head>
-  <title>Lumi Dashboard</title>
+  <title>Lumi dashboard</title>
 </svelte:head>
 
 <div class="login-wrap">
-  <div class="panel">
-    <p class="badge">Lumi v2</p>
+  <Panel>
     <h1>Manage your Discord server</h1>
-    {#if data.error}
-      <div class="notice error" role="alert">{data.error}</div>
-    {/if}
     <p class="muted">
-      Sign in with Discord to configure modules, permits, security, tickets, and
-      add-ons. Only members with <strong>Manage Server</strong> can open a server
-      dashboard.
+      Configure modules, permits, security and tickets. You need Manage Server
+      on the server you want to open.
     </p>
+    {#if data.error}
+      <Notice tone="error" live="assert">{data.error}</Notice>
+    {/if}
     <p>
-      <a class="button" href="/auth/login">Sign in with Discord</a>
+      <Button href="/auth/login">Sign in with Discord</Button>
     </p>
     <p class="hint">
-      The dashboard stores a short-lived session in Redis. Your Discord access
-      token never reaches the browser.
+      Sessions are short-lived and stored server-side. Your Discord token never
+      reaches this browser.
     </p>
-  </div>
+  </Panel>
 </div>

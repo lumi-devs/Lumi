@@ -1,21 +1,22 @@
 <script lang="ts">
   import { formatDate } from "#lib/format.js";
+  import Button from "#lib/components/ui/Button.svelte";
+  import EmptyState from "#lib/components/ui/EmptyState.svelte";
+  import Notice from "#lib/components/ui/Notice.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+  import Table from "#lib/components/ui/Table.svelte";
+
   let { data } = $props();
 </script>
 
-{#if !data.botPresent}
-  <div class="notice warn" role="status">
-    The bot is not currently a member of this server, or <code>BOT_TOKEN</code>
-    cannot see it. Dashboard edits are saved, but bot actions will not run.
-  </div>
-{/if}
 {#if !data.modules}
-  <div class="notice warn" role="status">
-    The bot RPC API is unreachable, so live module state is unavailable.
-  </div>
+  <Notice tone="warn" live="status" title="Live module state unavailable">
+    The dashboard cannot reach the bot right now. Module counts and toggles stay
+    read-only until it reconnects.
+  </Notice>
 {/if}
 
-<div class="grid" style="margin-bottom:1rem">
+<div class="stats">
   <div class="stat">
     <strong>
       {data.modules ? `${data.modules.enabled}/${data.modules.available}` : "—"}
@@ -33,80 +34,89 @@
   <div class="stat">
     <strong>{data.memberCount ?? "—"}</strong>
     <span>
-      Members{data.snapshotAt
-        ? ` · ${formatDate(data.snapshotAt)}`
-        : " · no snapshot yet"}
+      Members
+      {data.snapshotAt
+        ? `(last snapshot, ${formatDate(data.snapshotAt)})`
+        : "(no snapshot yet)"}
     </span>
   </div>
 </div>
 
-<div class="panel">
+<Panel>
   <h2>Quick actions</h2>
   <div class="actions">
-    <a class="button" href="/guilds/{data.guild.id}/modules">Modules</a>
-    <a class="button secondary" href="/guilds/{data.guild.id}/permits">
-      Permits
-    </a>
-    <a class="button secondary" href="/guilds/{data.guild.id}/security">
-      Security
-    </a>
-    <a class="button secondary" href="/guilds/{data.guild.id}/features">
-      Features
-    </a>
+    <Button href="/guilds/{data.guild.id}/modules">Open modules</Button>
+    <Button href="/guilds/{data.guild.id}/permits" variant="secondary">
+      Open permits
+    </Button>
+    <Button href="/guilds/{data.guild.id}/security" variant="secondary">
+      Open security
+    </Button>
+    <Button href="/guilds/{data.guild.id}/features" variant="secondary">
+      Open features
+    </Button>
   </div>
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h2>Recent audit activity</h2>
   {#if data.recentAudit.length === 0}
-    <p class="muted">No audit entries recorded for this server yet.</p>
+    <EmptyState
+      title="No audit entries yet"
+      description="Moderation actions and dashboard changes appear here once they happen."
+    />
   {:else}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>Action</th><th>User</th><th>Target</th><th>When</th></tr>
-        </thead>
-        <tbody>
-          {#each data.recentAudit as entry (entry.id)}
-            <tr>
-              <td><code>{entry.action}</code></td>
-              <td>
-                {#if entry.userName}
-                  <a
-                    href="https://discord.com/users/{entry.userId}"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {entry.userName}
-                  </a>
-                {:else}
-                  <code title="Discord user ID">{entry.userId}</code>
-                {/if}
-              </td>
-              <td>{entry.targetId ?? "—"}</td>
-              <td>{formatDate(entry.createdAt)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Table
+      caption="Recent audit activity"
+      headers={["Action", "User", "Target", "When"]}
+    >
+      {#each data.recentAudit as entry (entry.id)}
+        <tr>
+          <td><code>{entry.action}</code></td>
+          <td>
+            {#if entry.userName}
+              <a
+                href="https://discord.com/users/{entry.userId}"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {entry.userName}
+              </a>
+            {:else}
+              <code>{entry.userId}</code>
+            {/if}
+          </td>
+          <td>{entry.targetId ?? "—"}</td>
+          <td>{formatDate(entry.createdAt)}</td>
+        </tr>
+      {/each}
+    </Table>
   {/if}
-  <p style="margin-top:0.8rem">
+  <p>
     <a href="/guilds/{data.guild.id}/cases">View all cases and audit logs</a>
   </p>
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h2>Backups</h2>
   {#if data.latestBackup}
     <p>
-      Latest backup <code>{data.latestBackup.id}</code> ({data.latestBackup
-        .reason}) created {formatDate(data.latestBackup.createdAt)}.
+      Latest backup <code>{data.latestBackup.id}</code>
+      ({data.latestBackup.reason}) created {formatDate(
+        data.latestBackup.createdAt,
+      )}.
     </p>
+    <Button href="/guilds/{data.guild.id}/security" variant="secondary">
+      Open security controls
+    </Button>
   {:else}
-    <p class="muted">No security backups stored yet.</p>
+    <EmptyState
+      title="No backups yet"
+      description="Enable scheduled backups on the Security page to keep a copy of roles and channels."
+    >
+      <Button href="/guilds/{data.guild.id}/security" variant="secondary">
+        Open security
+      </Button>
+    </EmptyState>
   {/if}
-  <a class="button secondary" href="/guilds/{data.guild.id}/security">
-    Security controls
-  </a>
-</div>
+</Panel>

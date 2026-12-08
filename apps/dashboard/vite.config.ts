@@ -7,13 +7,13 @@ import path from "node:path";
 export default defineConfig({
   resolve: {
     alias: {
-      "@lumi/foundation": path.resolve(
-        import.meta.dirname,
-        "../../packages/foundation/src/index.ts",
-      ),
       "@lumi/module-kit": path.resolve(
         import.meta.dirname,
         "../../packages/module-kit/src/index.ts",
+      ),
+      "@lumi/observability": path.resolve(
+        import.meta.dirname,
+        "../../packages/observability/src/index.ts",
       ),
       "@lumi/cache": path.resolve(
         import.meta.dirname,
@@ -52,8 +52,8 @@ export default defineConfig({
   ],
   ssr: {
     noExternal: [
-      "@lumi/foundation",
       "@lumi/module-kit",
+      "@lumi/observability",
       "@lumi/cache",
       "@lumi/redis",
     ],

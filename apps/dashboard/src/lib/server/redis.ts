@@ -1,4 +1,4 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import { InvalidationBus } from "@lumi/redis";
 import Redis from "ioredis";
 import { serverConfig } from "./env.js";

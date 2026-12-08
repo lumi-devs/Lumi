@@ -1,5 +1,5 @@
+import { compileSafeRegex, RegexMaxLength } from "@lumi/module-kit";
 import { z } from "zod";
-import { compileSafeRegex, RegexMaxLength } from "@lumi/foundation";
 import type { ConfigField } from "./modules";
 import {
   checkbox,
@@ -21,14 +21,6 @@ export function configFor(
   return value && typeof value === "object" && !Array.isArray(value)
     ? { ...(value as ConfigValues) }
     : {};
-}
-
-export function enabledConfigField(
-  fields: ConfigField[],
-): ConfigField | undefined {
-  return fields.find(
-    (field) => field.key === "enabled" && field.type === "boolean",
-  );
 }
 
 export function displayValues(

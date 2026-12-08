@@ -1,40 +1,47 @@
 <script lang="ts">
   import ConfirmForm from "#lib/components/ConfirmForm.svelte";
   import { formatDate } from "#lib/format.js";
+  import Badge from "#lib/components/ui/Badge.svelte";
+  import Button from "#lib/components/ui/Button.svelte";
+  import EmptyState from "#lib/components/ui/EmptyState.svelte";
+  import Field from "#lib/components/ui/Field.svelte";
+  import FormFeedback from "#lib/components/ui/FormFeedback.svelte";
+  import Notice from "#lib/components/ui/Notice.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+  import Table from "#lib/components/ui/Table.svelte";
+
   let { data, form } = $props();
 </script>
 
 <h2>Add-ons</h2>
-<div class="notice">
-  The dashboard calls the bot's add-on API. Cloning, file materialization, and
-  module mounting happen in the bot process, never in the dashboard.
-</div>
+<Notice live="off">
+  The bot clones, installs and mounts add-ons. The dashboard only calls its
+  add-on API.
+</Notice>
 
-{#if form?.success}
-  <div class="notice ok" role="status">{form.success}</div>
-{/if}
-{#if form?.error}
-  <div class="notice error" role="alert">{form.error}</div>
-{/if}
+<FormFeedback {form} />
 
 {#if !data.catalog}
-  <div class="notice warn" role="status">
-    The bot RPC API is unreachable, so add-on state is unavailable.
-    {#if data.rpcError}<span class="muted">({data.rpcError})</span>{/if}
-  </div>
+  <Notice tone="error" live="status" title="Add-on state unavailable">
+    The dashboard cannot reach the bot, so repositories and installed modules
+    cannot be read. Reload this page after the bot reconnects.
+  </Notice>
 {:else}
   {@const catalog = data.catalog}
-  <div class="panel">
+  <Panel>
     <h3>Repositories</h3>
     {#if catalog.repos.length === 0}
-      <p class="muted">No repositories registered.</p>
+      <EmptyState
+        title="No repositories registered"
+        description="Register a repository below to install add-ons from it."
+      />
     {:else}
       {#each catalog.repos as repo (repo.id)}
-        <div class="panel" style="box-shadow:none">
-          <div class="actions" style="justify-content:space-between">
+        <div class="subpanel">
+          <div class="actions actions-split">
             <div>
               <strong>{repo.name}</strong>
-              <span class="badge">{repo.installed} modules</span>
+              <Badge text="{repo.installed} modules" />
               <div class="muted">
                 <code>{repo.url}</code>
                 {#if repo.branch}· branch <code>{repo.branch}</code>{/if}
@@ -49,14 +56,14 @@
                   value={data.csrfToken ?? ""}
                 />
                 <input type="hidden" name="name" value={repo.name} />
-                <button class="secondary small" type="submit">
+                <Button variant="secondary" size="sm" type="submit">
                   Update from remote
-                </button>
+                </Button>
               </form>
               <ConfirmForm
                 action="?/removeRepo"
                 csrfToken={data.csrfToken ?? ""}
-                buttonLabel="Remove"
+                buttonLabel="Remove repository"
                 message="Remove this repository? Uninstall its add-ons first."
                 confirmLabel="Remove repository"
                 hidden={[{ name: "name", value: repo.name }]}
@@ -66,78 +73,70 @@
           </div>
 
           {#if repo.candidates.length > 0}
-            <div class="table-wrap" style="margin-top:0.6rem">
-              <table>
-                <thead>
+            <div class="block-spaced">
+              <Table
+                caption="Add-ons in {repo.name}"
+                headers={["Candidate", "Version", "State", ""]}
+              >
+                {#each repo.candidates as candidate (candidate.name)}
                   <tr>
-                    <th>Candidate</th><th>Version</th><th>State</th><th></th>
+                    <td>
+                      <strong>{candidate.displayName}</strong>
+                      <div class="muted"><code>{candidate.name}</code></div>
+                    </td>
+                    <td>{candidate.version}</td>
+                    <td>
+                      <Badge
+                        tone={candidate.installed ? "ok" : "neutral"}
+                        text={candidate.installed ? "Installed" : "Available"}
+                      />
+                    </td>
+                    <td>
+                      {#if !candidate.installed}
+                        <form method="POST" action="?/install">
+                          <input
+                            type="hidden"
+                            name="_csrf"
+                            value={data.csrfToken ?? ""}
+                          />
+                          <input type="hidden" name="repo" value={repo.name} />
+                          <input
+                            type="hidden"
+                            name="name"
+                            value={candidate.name}
+                          />
+                          <Button size="sm" type="submit">Install</Button>
+                        </form>
+                      {/if}
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {#each repo.candidates as candidate (candidate.name)}
-                    <tr>
-                      <td>
-                        <strong>{candidate.displayName}</strong>
-                        <div class="muted"><code>{candidate.name}</code></div>
-                      </td>
-                      <td>{candidate.version}</td>
-                      <td>
-                        <span
-                          class="badge {candidate.installed ? 'on' : 'off'}"
-                        >
-                          {candidate.installed ? "Installed" : "Available"}
-                        </span>
-                      </td>
-                      <td>
-                        {#if !candidate.installed}
-                          <form method="POST" action="?/install">
-                            <input
-                              type="hidden"
-                              name="_csrf"
-                              value={data.csrfToken ?? ""}
-                            />
-                            <input
-                              type="hidden"
-                              name="repo"
-                              value={repo.name}
-                            />
-                            <input
-                              type="hidden"
-                              name="name"
-                              value={candidate.name}
-                            />
-                            <button class="small" type="submit">Install</button>
-                          </form>
-                        {/if}
-                      </td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
+                {/each}
+              </Table>
             </div>
           {/if}
 
-          <details style="margin-top:0.6rem">
+          <details>
             <summary>Install by name</summary>
             <form method="POST" action="?/install">
               <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
               <input type="hidden" name="repo" value={repo.name} />
               <div class="form-grid">
-                <div class="field">
-                  <label for="install-{repo.id}-name">Module name</label>
+                <Field
+                  label="Module name"
+                  for="install-{repo.id}-name"
+                  hint="Read from the repository manifest by the bot."
+                  required
+                >
                   <input
                     id="install-{repo.id}-name"
                     name="name"
                     type="text"
                     required
                   />
-                  <span class="hint">
-                    Read from the repository's manifest by the bot.
-                  </span>
-                </div>
+                </Field>
               </div>
-              <div class="actions" style="margin-top:0.8rem">
-                <button type="submit">Install add-on</button>
+              <div class="actions actions-spaced">
+                <Button size="sm" type="submit">Install add-on</Button>
               </div>
             </form>
           </details>
@@ -145,100 +144,95 @@
       {/each}
     {/if}
 
-    <details style="margin-top:1rem">
-      <summary><strong>Register repository</strong></summary>
+    <details>
+      <summary>Register repository</summary>
       <form method="POST" action="?/addRepo">
         <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
         <div class="form-grid">
-          <div class="field">
-            <label for="repo-new-name">Name</label>
+          <Field
+            label="Name"
+            for="repo-new-name"
+            hint="Lowercase letters, digits and dashes."
+            required
+          >
             <input id="repo-new-name" name="name" type="text" required />
-            <span class="hint">Lowercase letters, digits, and dashes.</span>
-          </div>
-          <div class="field">
-            <label for="repo-new-url">HTTPS URL</label>
+          </Field>
+          <Field label="HTTPS URL" for="repo-new-url" required>
             <input id="repo-new-url" name="url" type="url" required />
-          </div>
-          <div class="field">
-            <label for="repo-new-branch">Branch (optional)</label>
+          </Field>
+          <Field label="Branch" for="repo-new-branch" hint="Optional.">
             <input id="repo-new-branch" name="branch" type="text" />
-          </div>
+          </Field>
         </div>
-        <div class="actions" style="margin-top:0.8rem">
-          <button type="submit">Clone repository</button>
+        <div class="actions actions-spaced">
+          <Button type="submit">Clone repository</Button>
         </div>
       </form>
     </details>
-  </div>
+  </Panel>
 
-  <div class="panel">
+  <Panel>
     <h3>Installed modules</h3>
     {#if catalog.installed.length === 0}
-      <p class="muted">No add-on modules installed.</p>
+      <EmptyState
+        title="No add-on modules installed"
+        description="Install one from a repository above to add commands to the bot."
+      />
     {:else}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Module</th>
-              <th>Repo</th>
-              <th>Version</th>
-              <th>Commit</th>
-              <th>Installed</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each catalog.installed as module (module.name)}
-              <tr>
-                <td>
-                  <strong>{module.name}</strong>
-                  {#if module.pinned}<span class="badge warn">pinned</span>{/if}
-                </td>
-                <td>{module.repoName}</td>
-                <td>{module.version ?? "—"}</td>
-                <td><code>{module.commit?.slice(0, 12) ?? "—"}</code></td>
-                <td>{formatDate(module.installedAt)}</td>
-                <td>
-                  <div class="actions">
-                    <a
-                      class="button secondary small"
-                      href="/guilds/{data.guild.id}/modules/{module.name}"
-                    >
-                      Configure
-                    </a>
-                    <form method="POST" action="?/pin">
-                      <input
-                        type="hidden"
-                        name="_csrf"
-                        value={data.csrfToken ?? ""}
-                      />
-                      <input type="hidden" name="name" value={module.name} />
-                      <input
-                        type="hidden"
-                        name="pinned"
-                        value={module.pinned ? "false" : "true"}
-                      />
-                      <button class="secondary small" type="submit">
-                        {module.pinned ? "Unpin" : "Pin"}
-                      </button>
-                    </form>
-                    <ConfirmForm
-                      action="?/uninstall"
-                      csrfToken={data.csrfToken ?? ""}
-                      buttonLabel="Uninstall"
-                      message="Uninstall {module.name}? Its configuration is kept in the database."
-                      confirmLabel="Uninstall"
-                      hidden={[{ name: "name", value: module.name }]}
-                      small
-                    />
-                  </div>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        caption="Installed add-on modules"
+        headers={["Module", "Repo", "Version", "Commit", "Installed", ""]}
+      >
+        {#each catalog.installed as module (module.name)}
+          <tr>
+            <td>
+              <strong>{module.name}</strong>
+              {#if module.pinned}<Badge tone="warn" text="Pinned" />{/if}
+            </td>
+            <td>{module.repoName}</td>
+            <td>{module.version ?? "—"}</td>
+            <td><code>{module.commit?.slice(0, 12) ?? "—"}</code></td>
+            <td>{formatDate(module.installedAt)}</td>
+            <td>
+              <div class="actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  href="/guilds/{data.guild.id}/modules/{module.name}"
+                  label="Configure {module.name}"
+                >
+                  Configure
+                </Button>
+                <form method="POST" action="?/pin">
+                  <input
+                    type="hidden"
+                    name="_csrf"
+                    value={data.csrfToken ?? ""}
+                  />
+                  <input type="hidden" name="name" value={module.name} />
+                  <input
+                    type="hidden"
+                    name="pinned"
+                    value={module.pinned ? "false" : "true"}
+                  />
+                  <Button variant="secondary" size="sm" type="submit">
+                    {module.pinned ? "Unpin" : "Pin"}
+                  </Button>
+                </form>
+                <ConfirmForm
+                  action="?/uninstall"
+                  csrfToken={data.csrfToken ?? ""}
+                  buttonLabel="Uninstall"
+                  message="Uninstall {module.name}? Its configuration is kept in the database."
+                  confirmLabel="Uninstall"
+                  hidden={[{ name: "name", value: module.name }]}
+                  small
+                />
+              </div>
+            </td>
+          </tr>
+        {/each}
+      </Table>
     {/if}
-  </div>
+  </Panel>
 {/if}

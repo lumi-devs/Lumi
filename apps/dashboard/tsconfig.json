@@ -8,16 +8,21 @@
       "@lumi/cache": ["../../packages/cache/src"],
       "@lumi/cron": ["../../packages/cron/src"],
       "@lumi/db": ["../../packages/db/src"],
+      "@lumi/db/analytics": ["../../packages/db/src/analytics"],
+      "@lumi/db/community": ["../../packages/db/src/community"],
+      "@lumi/db/economy": ["../../packages/db/src/economy"],
+      "@lumi/db/moderation": ["../../packages/db/src/moderation"],
+      "@lumi/db/roles": ["../../packages/db/src/roles"],
+      "@lumi/db/tickets": ["../../packages/db/src/tickets"],
       "@lumi/downloader": ["../../packages/downloader/src"],
-      "@lumi/foundation": ["../../packages/foundation/src"],
+      "@lumi/module-contracts": ["../../packages/module-contracts/src"],
       "@lumi/module-kit": ["../../packages/module-kit/src"],
       "@lumi/module-runtime": ["../../packages/module-runtime/src"],
       "@lumi/observability": ["../../packages/observability/src"],
       "@lumi/permits": ["../../packages/permits/src"],
       "@lumi/redis": ["../../packages/redis/src"],
       "@lumi/scheduler": ["../../packages/scheduler/src"],
-      "@lumi/ui": ["../../packages/ui/src"],
-      "@lumi/audio": ["../../packages/audio/src"]
+      "@lumi/ui": ["../../packages/ui/src"]
     }
   },
   "include": ["src", "vite.config.ts"]

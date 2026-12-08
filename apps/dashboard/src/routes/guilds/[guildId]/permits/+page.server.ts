@@ -1,14 +1,9 @@
-import { logger } from "@lumi/foundation";
 import { fail, redirect } from "@sveltejs/kit";
 import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
-import { serverConfig } from "#lib/server/env.js";
-import { canManageOwnerOnlyPermit } from "#lib/server/permissions.js";
 import { getPrisma } from "#lib/server/prisma.js";
-import { describeError, isPrismaCode } from "#lib/server/prismaErrors.js";
-import { fetchPermitNodes } from "#lib/server/rpc.js";
-import { ensureGuild } from "#lib/server/settings.js";
+import { createPermit, fetchPermitNodes } from "#lib/server/rpc.js";
 import {
   DateInputSchema,
   formString,
@@ -68,70 +63,26 @@ export const actions: Actions = {
       whitelistScopes: splitList(formString(data, "whitelistScopes")),
     });
     if (!parsed.ok) return fail(400, { error: parsed.message });
-    if (
-      !canManageOwnerOnlyPermit(
-        userId,
-        parsed.data.nodes,
-        serverConfig().ownerIds,
-      )
-    ) {
-      return fail(403, {
-        error: "Only bot owners can create permits containing *.",
+
+    const result = await createPermit(guildId, userId, {
+      name: parsed.data.name,
+      nodes: parsed.data.nodes,
+      polarity: parsed.data.polarity,
+      position: parsed.data.position,
+      expiresAt: parsed.data.expiresAt?.toISOString() ?? null,
+      timezone: parsed.data.timezone,
+      whitelistScopes: parsed.data.whitelistScopes,
+    });
+    if (!result.ok) {
+      const privileged = /bot owner/i.test(result.error);
+      return fail(privileged ? 403 : 502, {
+        error: privileged
+          ? "Only bot owners can create permits containing * or security scopes."
+          : `The bot rejected the permit: ${result.error}`,
       });
     }
 
-    await ensureGuild(guildId);
-    const prisma = getPrisma();
-    let created: { id: number; name: string; number: number } | null = null;
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const max = await prisma.permit.aggregate({
-        where: { guildId, builtin: false },
-        _max: { number: true },
-      });
-      const number = (max._max.number ?? 0) + 1;
-      try {
-        const permit = await prisma.permit.create({
-          data: {
-            guildId,
-            name: parsed.data.name,
-            nodes: parsed.data.nodes,
-            polarity: parsed.data.polarity,
-            position: parsed.data.position,
-            number,
-            builtin: false,
-            expiresAt: parsed.data.expiresAt,
-            timezone: parsed.data.timezone,
-            whitelistScopes: parsed.data.whitelistScopes,
-          },
-        });
-        created = {
-          id: permit.id,
-          name: permit.name,
-          number: permit.number,
-        };
-        break;
-      } catch (error) {
-        if (isPrismaCode(error, "P2002")) {
-          const target = describeError(error);
-          if (target.includes("guild_id_name") || target.includes("name")) {
-            return fail(409, {
-              error: "A permit with that name already exists.",
-            });
-          }
-          continue;
-        }
-        logger.error("[dashboard] permit create failed", error);
-        return fail(500, { error: "Could not create the permit." });
-      }
-    }
-
-    if (!created) {
-      return fail(409, {
-        error: "Could not allocate a permit number. Try again.",
-      });
-    }
-
+    const created = result.data.permit;
     await recordAudit({
       guildId,
       userId,

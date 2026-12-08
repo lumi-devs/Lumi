@@ -1,4 +1,4 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import { error, type RequestEvent, redirect } from "@sveltejs/kit";
 import {
   canManageGuild,
@@ -9,7 +9,7 @@ import {
 } from "./discord.js";
 import { serverConfig } from "./env.js";
 import { isBotOwner } from "./permissions.js";
-import { type SessionRecord, readSession, saveSession } from "./session.js";
+import { readSession, type SessionRecord, saveSession } from "./session.js";
 import type { GuildAccess } from "./types.js";
 import { assertCsrf } from "./validation.js";
 

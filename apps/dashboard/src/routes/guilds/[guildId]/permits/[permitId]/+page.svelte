@@ -3,6 +3,15 @@
   import ConfirmForm from "#lib/components/ConfirmForm.svelte";
   import NodePicker from "#lib/components/NodePicker.svelte";
   import TimezoneSelect from "#lib/components/TimezoneSelect.svelte";
+  import Badge from "#lib/components/ui/Badge.svelte";
+  import Button from "#lib/components/ui/Button.svelte";
+  import EmptyState from "#lib/components/ui/EmptyState.svelte";
+  import Field from "#lib/components/ui/Field.svelte";
+  import FormFeedback from "#lib/components/ui/FormFeedback.svelte";
+  import Notice from "#lib/components/ui/Notice.svelte";
+  import Panel from "#lib/components/ui/Panel.svelte";
+  import Table from "#lib/components/ui/Table.svelte";
+
   let { data, form } = $props();
 
   function jsonValue(value: unknown): string {
@@ -23,42 +32,33 @@
 
 <div class="page-hero">
   <div>
-    <h2 style="margin-bottom:0.2rem">
-      Permit #{data.permit.number} · {data.permit.name}
-    </h2>
-    <p class="muted" style="margin:0">
+    <h2>Permit #{data.permit.number} · {data.permit.name}</h2>
+    <p class="muted">
       {data.permit.polarity} · position {data.permit.position} · updated
       {formatDate(data.permit.updatedAt)}
-      {#if data.permit.builtin}<span class="badge">built-in</span>{/if}
+      {#if data.permit.builtin}
+        <Badge text="Built-in" />
+      {/if}
     </p>
   </div>
 </div>
 
-{#if form?.success}
-  <div class="notice ok" role="status">{form.success}</div>
-{/if}
-{#if form?.error}
-  <div class="notice error" role="alert">{form.error}</div>
-{/if}
+<FormFeedback {form} />
 
 {#if data.permit.builtin}
-  <div class="notice warn">
-    This is a built-in permit. Its definition cannot be edited or deleted from
-    the dashboard, but assignments can still be managed.
-  </div>
+  <Notice tone="warn" live="status" title="Built-in permit">
+    Its definition cannot be edited or deleted from the dashboard, but you can
+    still manage assignments.
+  </Notice>
 {/if}
 
-<div class="panel">
+<Panel>
   <h3>Definition</h3>
   <form method="POST" action="?/update">
     <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
-    <fieldset
-      disabled={data.permit.builtin}
-      style="border:0;padding:0;margin:0"
-    >
+    <fieldset disabled={data.permit.builtin}>
       <div class="form-grid">
-        <div class="field">
-          <label for="p-name">Name</label>
+        <Field label="Name" for="p-name" required>
           <input
             id="p-name"
             name="name"
@@ -67,9 +67,8 @@
             value={data.permit.name}
             required
           />
-        </div>
-        <div class="field">
-          <label for="p-polarity">Polarity</label>
+        </Field>
+        <Field label="Polarity" for="p-polarity">
           <select id="p-polarity" name="polarity">
             <option value="Grant" selected={data.permit.polarity === "Grant"}>
               Grant
@@ -78,9 +77,12 @@
               Deny
             </option>
           </select>
-        </div>
-        <div class="field">
-          <label for="p-position">Position</label>
+        </Field>
+        <Field
+          label="Position"
+          for="p-position"
+          hint="Lower positions run first."
+        >
           <input
             id="p-position"
             name="position"
@@ -88,149 +90,148 @@
             min="0"
             value={data.permit.position}
           />
-        </div>
-        <div class="field">
-          <label for="p-expires">Expires at (optional)</label>
+        </Field>
+        <Field label="Expires at" for="p-expires" hint="Optional.">
           <input
             id="p-expires"
             name="expiresAt"
             type="datetime-local"
             value={localDate(data.permit.expiresAt)}
           />
-        </div>
-        <div class="field">
-          <label for="p-timezone">Timezone (optional)</label>
+        </Field>
+        <Field
+          label="Timezone"
+          for="p-timezone"
+          hint="Optional. Defaults to UTC."
+        >
           <TimezoneSelect
             id="p-timezone"
             name="timezone"
             value={data.permit.timezone ?? ""}
           />
-        </div>
-        <div class="field full">
-          <label for="p-nodes">Nodes</label>
+        </Field>
+        <Field label="Nodes" full>
           <NodePicker
             id="p-nodes"
             name="nodes"
             nodes={data.nodes}
             selected={[...data.permit.nodes]}
           />
-        </div>
-        <div class="field full">
-          <label for="p-scopes">Whitelist scopes (optional)</label>
+        </Field>
+        <Field
+          label="Whitelist scopes"
+          for="p-scopes"
+          hint="Optional. One target per line, for example role:123456789012345678."
+          full
+        >
           <textarea id="p-scopes" name="whitelistScopes"
             >{data.permit.whitelistScopes.join("\n")}</textarea
           >
-        </div>
-        <div class="field full">
-          <label for="p-schedule">Schedule JSON (optional)</label>
+        </Field>
+        <Field
+          label="Schedule (raw JSON)"
+          for="p-schedule"
+          hint="Advanced. Keep the existing shape when editing."
+          full
+        >
           <textarea id="p-schedule" name="schedule" spellcheck="false"
             >{jsonValue(data.permit.schedule)}</textarea
           >
-        </div>
-        <div class="field full">
-          <label for="p-conditions">Conditions JSON (optional)</label>
+        </Field>
+        <Field
+          label="Conditions (raw JSON)"
+          for="p-conditions"
+          hint="Advanced. Keep the existing shape when editing."
+          full
+        >
           <textarea id="p-conditions" name="conditions" spellcheck="false"
             >{jsonValue(data.permit.conditions)}</textarea
           >
-        </div>
+        </Field>
       </div>
       {#if !data.permit.builtin}
-        <div class="actions" style="margin-top:1rem">
-          <button type="submit">Save changes</button>
+        <div class="actions actions-spaced">
+          <Button type="submit">Save changes</Button>
         </div>
       {/if}
     </fieldset>
   </form>
   {#if !data.permit.builtin}
-    <div style="margin-top:0.8rem">
+    <div class="block-spaced">
       <ConfirmForm
         action="?/delete"
         csrfToken={data.csrfToken ?? ""}
         buttonLabel="Delete permit"
-        confirmLabel="Yes, delete permit"
+        confirmLabel="Delete permit"
         message="Delete this permit and all of its assignments? This cannot be undone."
       />
     </div>
   {/if}
-</div>
+</Panel>
 
-<div class="panel">
+<Panel>
   <h3>Assignments</h3>
   {#if data.permit.assignments.length === 0}
-    <p class="muted">No targets assigned to this permit.</p>
+    <EmptyState
+      title="No targets assigned"
+      description="Assign a user, role or channel below to apply this permit."
+    />
   {:else}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Type</th>
-            <th>Target</th>
-            <th>Granted by</th>
-            <th>Granted</th>
-            <th>Expires</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each data.permit.assignments as assignment (assignment.id)}
-            <tr>
-              <td><span class="badge">{assignment.targetType}</span></td>
-              <td><code>{assignment.targetId}</code></td>
-              <td>{assignment.grantedBy}</td>
-              <td>{formatDate(assignment.grantedAt)}</td>
-              <td>
-                {assignment.expiresAt
-                  ? formatDate(assignment.expiresAt)
-                  : "Never"}
-              </td>
-              <td>
-                <form method="POST" action="?/unassign">
-                  <input
-                    type="hidden"
-                    name="_csrf"
-                    value={data.csrfToken ?? ""}
-                  />
-                  <input
-                    type="hidden"
-                    name="assignmentId"
-                    value={assignment.id}
-                  />
-                  <button class="secondary small" type="submit">Remove</button>
-                </form>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Table
+      caption="Permit assignments"
+      headers={["Type", "Target", "Granted by", "Granted", "Expires", ""]}
+    >
+      {#each data.permit.assignments as assignment (assignment.id)}
+        <tr>
+          <td><Badge text={assignment.targetType} /></td>
+          <td><code>{assignment.targetId}</code></td>
+          <td>{assignment.grantedBy}</td>
+          <td>{formatDate(assignment.grantedAt)}</td>
+          <td>
+            {assignment.expiresAt ? formatDate(assignment.expiresAt) : "Never"}
+          </td>
+          <td>
+            <form method="POST" action="?/unassign">
+              <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
+              <input type="hidden" name="assignmentId" value={assignment.id} />
+              <Button
+                variant="secondary"
+                size="sm"
+                type="submit"
+                label="Remove assignment for {assignment.targetId}"
+              >
+                Remove
+              </Button>
+            </form>
+          </td>
+        </tr>
+      {/each}
+    </Table>
   {/if}
 
-  <h3 style="margin-top:1.2rem">Assign a target</h3>
+  <h3 class="section-spaced">Assign a target</h3>
   <form method="POST" action="?/assign">
     <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
     <div class="form-grid">
       {#if data.permit.builtin}
         <input type="hidden" name="targetType" value="USER" />
-        <div class="field">
-          <p class="muted" style="margin:0.35rem 0 0">
-            <strong>Target type:</strong> users only — built-in permits cannot be
-            assigned to roles or channels.
-          </p>
-        </div>
+        <p class="muted full-note">
+          Built-in permits can only be assigned to users.
+        </p>
       {:else}
-        <div class="field">
-          <label for="a-type">Target type</label>
+        <Field label="Target type" for="a-type">
           <select id="a-type" name="targetType">
             <option value="USER">User</option>
             <option value="ROLE">Role</option>
             <option value="CHANNEL">Channel</option>
           </select>
-        </div>
+        </Field>
       {/if}
-      <div class="field">
-        <label for="a-id">
-          {data.permit.builtin ? "User ID" : "Target ID"}
-        </label>
+      <Field
+        label={data.permit.builtin ? "User ID" : "Target ID"}
+        for="a-id"
+        required
+      >
         <input
           id="a-id"
           name="targetId"
@@ -238,14 +239,13 @@
           inputmode="numeric"
           required
         />
-      </div>
-      <div class="field">
-        <label for="a-expires">Expires at (optional)</label>
+      </Field>
+      <Field label="Expires at" for="a-expires" hint="Optional.">
         <input id="a-expires" name="expiresAt" type="datetime-local" />
-      </div>
+      </Field>
     </div>
-    <div class="actions" style="margin-top:1rem">
-      <button type="submit">Assign</button>
+    <div class="actions actions-spaced">
+      <Button type="submit">Assign</Button>
     </div>
   </form>
-</div>
+</Panel>

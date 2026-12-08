@@ -1,4 +1,4 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import { requireGuildId } from "#lib/server/auth.js";
 import { fetchBotGuild, fetchBotUser } from "#lib/server/discord.js";
 import { moduleCatalog } from "#lib/server/modules.js";

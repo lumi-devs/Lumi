@@ -4,6 +4,7 @@ import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import { moduleCatalog, setGuildModuleEnabled } from "#lib/server/modules.js";
 import { getPrisma } from "#lib/server/prisma.js";
+import { deleteModuleStateViaRpc } from "#lib/server/rpc.js";
 import { checkbox, formString, parseInput } from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -74,6 +75,7 @@ export const actions: Actions = {
     const enabled = checkbox(data, "enabled");
     const { warning } = await setGuildModuleEnabled(
       guildId,
+      userId,
       parsed.data.module,
       enabled,
     );
@@ -111,11 +113,15 @@ export const actions: Actions = {
       });
     }
 
-    const deleted = await getPrisma().guildModule.deleteMany({
-      where: { guildId, module: parsed.data.module },
-    });
-    if (deleted.count === 0) {
-      return fail(404, { error: "That stale entry was already removed." });
+    const removed = await deleteModuleStateViaRpc(
+      guildId,
+      parsed.data.module,
+      userId,
+    );
+    if (!removed.ok) {
+      return fail(502, {
+        error: `The bot rejected the removal: ${removed.error}`,
+      });
     }
 
     await recordAudit({

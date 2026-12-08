@@ -1,111 +1,224 @@
 <script lang="ts">
-  import { formatDate } from "#lib/format.js";
+  import { enhance } from "$app/forms";
+
   let { data, form } = $props();
+
+  const StateCopy: Record<
+    string,
+    { title: string; body: string; tone: "ok" | "warn" | "error" | "info" }
+  > = {
+    used: {
+      title: "This link was already used",
+      body: "Verification links work once. If you still cannot see the server, ask staff for a new prompt.",
+      tone: "warn",
+    },
+    expired: {
+      title: "This link expired",
+      body: "Verification links have a short lifetime. Ask staff to send you a fresh one.",
+      tone: "warn",
+    },
+    invalid: {
+      title: "This link is not valid",
+      body: "Check that you copied the whole link from the message the bot sent you.",
+      tone: "error",
+    },
+    misconfigured: {
+      title: "Verification is not ready",
+      body: "The server's verified role is missing. Ask staff to fix it in the Verification module settings.",
+      tone: "error",
+    },
+    disabled: {
+      title: "Web verification is off",
+      body: "This server does not accept browser verification right now. Ask staff to verify you in Discord.",
+      tone: "warn",
+    },
+  };
+
+  const state = $derived(data.renderer?.state ?? "invalid");
+  const copy = $derived(StateCopy[state]);
 </script>
 
 <svelte:head>
   <title>Verify · Lumi</title>
+  <meta name="robots" content="noindex" />
 </svelte:head>
 
-<div class="verify-wrap">
-  <div class="panel">
+<main class="verify-shell">
+  <section class="verify-card">
+    {#if data.renderer?.guild}
+      <header class="verify-head">
+        {#if data.renderer.guild.icon}
+          <img
+            class="verify-icon"
+            src={data.renderer.guild.icon}
+            alt=""
+            width="48"
+            height="48"
+          />
+        {/if}
+        <div>
+          <h1>{data.renderer.guild.name}</h1>
+          <p class="muted">Member verification</p>
+        </div>
+      </header>
+    {:else}
+      <h1>Lumi verification</h1>
+    {/if}
+
     {#if form?.success}
-      <p class="badge on">Verified</p>
-      <h1>You're in</h1>
-      <div class="notice ok" role="status">{form.success}</div>
-      <p class="muted">You can close this tab and return to Discord.</p>
-    {:else if data.state === "invalid"}
-      <p class="badge warn">Invalid link</p>
-      <h1>Verification link not found</h1>
-      <p>
-        This link is malformed or no longer exists. Ask a server admin for a new
-        verification link.
-      </p>
-    {:else if data.state === "used"}
-      <p class="badge on">Already used</p>
-      <h1>Verification already completed</h1>
-      <p>
-        This verification link has already been used. If you still cannot access
-        the server, ask a server admin for help.
-      </p>
-    {:else if data.state === "expired"}
-      <p class="badge warn">Expired</p>
-      <h1>Verification link expired</h1>
-      <p>
-        This link has expired. Ask a server admin to create a new verification
-        link.
-      </p>
-    {:else if data.state === "rate_limited"}
-      <p class="badge warn">Slow down</p>
-      <h1>Too many requests</h1>
-      <p>
-        This verification page has been opened too many times from your network.
-        Wait a few minutes and reload the page.
-      </p>
-    {:else if data.state === "misconfigured"}
-      <p class="badge warn">Not configured</p>
-      <h1>Verification unavailable</h1>
-      <p>
-        This server has not configured a verified role yet. Ask a server admin
-        to finish verification setup in the dashboard.
-      </p>
-      {#if data.guild}
-        <p class="hint">Server: {data.guild.name}</p>
+      <p class="verify-status" data-tone="ok">{form.success}</p>
+      {#if data.renderer?.roles}
+        {#if form.verifiedRoleId === data.renderer.roles.verifiedId}
+          <p class="muted">
+            You now have the <strong>{data.renderer.roles.verifiedName}</strong> role.
+          </p>
+        {/if}
       {/if}
-    {:else if data.state === "ready" && data.token && data.captcha}
-      <p class="badge">Verification</p>
-      <h1>Verify for {data.guild?.name}</h1>
-      <div class="grid" style="margin-bottom:1rem">
-        <div class="stat">
-          <strong>{data.user?.username}</strong>
-          <span>Discord user</span>
-        </div>
-        <div class="stat">
-          <strong>{data.guild?.name}</strong>
-          <span>Server</span>
-        </div>
-      </div>
-      <p class="muted">
-        Complete the math question to prove you are human. The link expires
-        {formatDate(data.token.expiresAt)}.
-      </p>
-      {#if data.roles.verified}
-        <p class="hint">
-          On success you receive <strong>
-            {data.roles.verified}
-          </strong>{#if data.roles.pending}, and <strong>
-              {data.roles.pending}
-            </strong> is removed{/if}.
+      <p class="muted">You can close this tab and return to Discord.</p>
+    {:else if data.rpcError}
+      <p class="verify-status" data-tone="error">Verification is unavailable</p>
+      <p>The bot did not answer. Try again in a moment.</p>
+    {:else if state === "ready" && data.renderer?.captcha}
+      {#if data.renderer.user}
+        <p class="muted">
+          Verifying <strong>{data.renderer.user.username}</strong>
         </p>
       {/if}
-
-      {#if form?.error}
-        <div class="notice error" role="alert">{form.error}</div>
-      {/if}
-
-      <form method="POST">
-        <input type="hidden" name="nonce" value={data.captcha.nonce} />
-        <div class="field">
-          <label for="captcha-answer">What is {data.captcha.question}?</label>
-          <span class="captcha" aria-hidden="true">
-            {data.captcha.question} = ?
-          </span>
-          <input
-            id="captcha-answer"
-            name="answer"
-            type="number"
-            inputmode="numeric"
-            autocomplete="off"
-            required
-          />
-        </div>
-        <div class="actions" style="margin-top:1rem">
-          <button type="submit">Verify me</button>
-        </div>
+      <p>
+        Answer the question below to receive the
+        <strong>{data.renderer.roles?.verifiedName ?? "verified"}</strong> role.
+      </p>
+      <form method="POST" use:enhance>
+        <input type="hidden" name="nonce" value={data.renderer.captcha.nonce} />
+        <label for="answer">{data.renderer.captcha.question}</label>
+        <input
+          id="answer"
+          name="answer"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          maxlength="16"
+          required
+        />
+        {#if form?.error}
+          <p class="verify-status" data-tone="error">{form.error}</p>
+        {/if}
+        <button type="submit">Verify</button>
       </form>
-    {:else}
-      <h1>Verification unavailable</h1>
-      <p>This verification link cannot be used right now.</p>
+      {#if data.renderer.roles?.pendingName}
+        <p class="muted">
+          You keep the <strong>{data.renderer.roles.pendingName}</strong> role until
+          this succeeds.
+        </p>
+      {/if}
+    {:else if copy}
+      <p class="verify-status" data-tone={copy.tone}>{copy.title}</p>
+      <p>{copy.body}</p>
+      {#if form?.error}
+        <p class="verify-status" data-tone="error">{form.error}</p>
+      {/if}
     {/if}
-  </div>
-</div>
+  </section>
+</main>
+
+<style>
+  .verify-shell {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    background: var(--surface, Canvas);
+    color: var(--text, CanvasText);
+    font: 16px/1.6 system-ui, sans-serif;
+  }
+
+  .verify-card {
+    width: min(34rem, 100%);
+    padding: 2rem;
+    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border-radius: 1rem;
+    background: color-mix(in srgb, currentColor 3%, transparent);
+  }
+
+  .verify-head {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    margin-bottom: 1rem;
+  }
+
+  .verify-icon {
+    border-radius: 0.75rem;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    letter-spacing: -0.02em;
+  }
+
+  .muted {
+    margin: 0.25rem 0 0;
+    color: color-mix(in srgb, currentColor 62%, transparent);
+  }
+
+  .verify-status {
+    margin: 0 0 0.75rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    display: inline-block;
+  }
+
+  .verify-status[data-tone="ok"] {
+    background: color-mix(in srgb, #22c55e 22%, transparent);
+  }
+
+  .verify-status[data-tone="warn"] {
+    background: color-mix(in srgb, #f59e0b 22%, transparent);
+  }
+
+  .verify-status[data-tone="error"] {
+    background: color-mix(in srgb, #ef4444 22%, transparent);
+  }
+
+  .verify-status[data-tone="info"] {
+    background: color-mix(in srgb, #3b82f6 22%, transparent);
+  }
+
+  form {
+    display: grid;
+    gap: 0.6rem;
+    margin: 1.25rem 0;
+  }
+
+  label {
+    font-weight: 600;
+  }
+
+  input {
+    padding: 0.65rem 0.8rem;
+    border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-radius: 0.6rem;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+
+  button {
+    justify-self: start;
+    padding: 0.6rem 1.2rem;
+    border: 0;
+    border-radius: 0.6rem;
+    background: #5865f2;
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  button:hover {
+    background: #4752c4;
+  }
+</style>

@@ -1,15 +1,16 @@
-import { logger } from "@lumi/foundation";
-import { Prisma } from "@prisma/client";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
-import { serverConfig } from "#lib/server/env.js";
 import { verifyGuildTargets } from "#lib/server/guildTargets.js";
-import { canManageOwnerOnlyPermit } from "#lib/server/permissions.js";
 import { getPrisma } from "#lib/server/prisma.js";
-import { isPrismaCode } from "#lib/server/prismaErrors.js";
-import { fetchPermitNodes } from "#lib/server/rpc.js";
+import {
+  assignPermit,
+  deletePermit,
+  fetchPermitNodes,
+  unassignPermit,
+  updatePermit,
+} from "#lib/server/rpc.js";
 import {
   DateInputSchema,
   formString,
@@ -127,45 +128,33 @@ export const actions: Actions = {
       conditions: formString(data, "conditions"),
     });
     if (!parsed.ok) return fail(400, { error: parsed.message });
-    const ownerIds = serverConfig().ownerIds;
     if (
-      !canManageOwnerOnlyPermit(userId, permit.nodes, ownerIds) ||
-      !canManageOwnerOnlyPermit(userId, parsed.data.nodes, ownerIds)
+      parsed.data.schedule !== null &&
+      typeof parsed.data.schedule !== "string"
     ) {
-      return fail(403, {
-        error: "Only bot owners can edit permits containing *.",
+      return fail(400, {
+        error: "Schedule must be a cron string or empty.",
       });
     }
 
-    try {
-      await getPrisma().permit.update({
-        where: { id: permit.id },
-        data: {
-          name: parsed.data.name,
-          nodes: parsed.data.nodes,
-          polarity: parsed.data.polarity,
-          position: parsed.data.position,
-          expiresAt: parsed.data.expiresAt,
-          timezone: parsed.data.timezone,
-          whitelistScopes: parsed.data.whitelistScopes,
-          schedule:
-            parsed.data.schedule === null
-              ? Prisma.DbNull
-              : (parsed.data.schedule as Prisma.InputJsonValue),
-          conditions:
-            parsed.data.conditions === null
-              ? Prisma.DbNull
-              : (parsed.data.conditions as Prisma.InputJsonValue),
-        },
+    const result = await updatePermit(guildId, userId, permit.id, {
+      name: parsed.data.name,
+      nodes: parsed.data.nodes,
+      polarity: parsed.data.polarity,
+      position: parsed.data.position,
+      expiresAt: parsed.data.expiresAt?.toISOString() ?? null,
+      timezone: parsed.data.timezone,
+      whitelistScopes: parsed.data.whitelistScopes,
+      schedule: parsed.data.schedule,
+      conditions: parsed.data.conditions,
+    });
+    if (!result.ok) {
+      const privileged = /bot owner/i.test(result.error);
+      return fail(privileged ? 403 : 502, {
+        error: privileged
+          ? "Only bot owners can grant * or security scopes."
+          : `The bot rejected the change: ${result.error}`,
       });
-    } catch (updateError) {
-      if (isPrismaCode(updateError, "P2002")) {
-        return fail(409, {
-          error: "A permit with that name already exists.",
-        });
-      }
-      logger.error("[dashboard] permit update failed", updateError);
-      return fail(500, { error: "Could not update the permit." });
     }
 
     await recordAudit({
@@ -189,15 +178,11 @@ export const actions: Actions = {
     if (permit.builtin) {
       return fail(403, { error: "Built-in permits cannot be deleted." });
     }
-    if (
-      !canManageOwnerOnlyPermit(userId, permit.nodes, serverConfig().ownerIds)
-    ) {
-      return fail(403, {
-        error: "Only bot owners can delete permits containing *.",
-      });
-    }
 
-    await getPrisma().permit.delete({ where: { id: permit.id } });
+    const result = await deletePermit(guildId, userId, permit.id);
+    if (!result.ok) {
+      return fail(502, { error: `The bot rejected the change: ${result.error}` });
+    }
     await recordAudit({
       guildId,
       userId,
@@ -216,13 +201,6 @@ export const actions: Actions = {
     if (!parsedId.success) return fail(404, { error: "Permit not found." });
     const permit = await loadPermit(guildId, parsedId.data);
     if (!permit) return fail(404, { error: "Permit not found." });
-    if (
-      !canManageOwnerOnlyPermit(userId, permit.nodes, serverConfig().ownerIds)
-    ) {
-      return fail(403, {
-        error: "Only bot owners can assign permits containing *.",
-      });
-    }
 
     const parsed = parseInput(AssignSchema, {
       targetType: formString(data, "targetType"),
@@ -245,25 +223,21 @@ export const actions: Actions = {
       if (!target.ok) return fail(target.status, { error: target.message });
     }
 
-    try {
-      await getPrisma().permitAssignment.create({
-        data: {
-          permitId: permit.id,
-          guildId,
-          targetType: parsed.data.targetType,
-          targetId: parsed.data.targetId,
-          grantedBy: userId,
-          expiresAt: parsed.data.expiresAt,
-        },
+    const result = await assignPermit(
+      guildId,
+      userId,
+      permit.id,
+      parsed.data.targetType,
+      parsed.data.targetId,
+      parsed.data.expiresAt?.toISOString() ?? null,
+    );
+    if (!result.ok) {
+      const duplicate = /unique|already|exists/i.test(result.error);
+      return fail(duplicate ? 409 : 502, {
+        error: duplicate
+          ? "That target is already assigned to this permit."
+          : `The bot rejected the assignment: ${result.error}`,
       });
-    } catch (assignError) {
-      if (isPrismaCode(assignError, "P2002")) {
-        return fail(409, {
-          error: "That target is already assigned to this permit.",
-        });
-      }
-      logger.error("[dashboard] permit assign failed", assignError);
-      return fail(500, { error: "Could not create the assignment." });
     }
 
     await recordAudit({
@@ -284,13 +258,6 @@ export const actions: Actions = {
     if (!parsedId.success) return fail(404, { error: "Permit not found." });
     const permit = await loadPermit(guildId, parsedId.data);
     if (!permit) return fail(404, { error: "Permit not found." });
-    if (
-      !canManageOwnerOnlyPermit(userId, permit.nodes, serverConfig().ownerIds)
-    ) {
-      return fail(403, {
-        error: "Only bot owners can unassign permits containing *.",
-      });
-    }
 
     const assignmentId = z.coerce
       .number()
@@ -301,11 +268,14 @@ export const actions: Actions = {
       return fail(400, { error: "Invalid assignment." });
     }
 
-    const removed = await getPrisma().permitAssignment.deleteMany({
-      where: { id: assignmentId.data, permitId: permit.id, guildId },
-    });
-    if (removed.count === 0) {
-      return fail(404, { error: "Assignment not found." });
+    const result = await unassignPermit(
+      guildId,
+      userId,
+      permit.id,
+      assignmentId.data,
+    );
+    if (!result.ok) {
+      return fail(502, { error: `The bot rejected the change: ${result.error}` });
     }
 
     await recordAudit({

@@ -1,7 +1,8 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import type { Handle } from "@sveltejs/kit/hooks";
 import "dotenv/config";
 import { isCrossOriginMutatingRequest } from "#lib/server/csrf.js";
+import { publicWebBaseUrl } from "#lib/server/env.js";
 import {
   clearSessionCookie,
   readSession,
@@ -9,8 +10,38 @@ import {
   setSessionCookie,
 } from "#lib/server/session.js";
 
+const originIsConfigured =
+  Boolean(process.env.ORIGIN?.trim()) ||
+  Boolean(
+    process.env.PROTOCOL_HEADER?.trim() && process.env.HOST_HEADER?.trim(),
+  );
+
+if (process.env.NODE_ENV === "production") {
+  if (!originIsConfigured) {
+    throw new Error(
+      "The dashboard cannot determine its public origin. Set ORIGIN=https://<host> or set PROTOCOL_HEADER and HOST_HEADER.",
+    );
+  }
+  if (!process.env.WEB_BASE_URL?.trim()) {
+    throw new Error(
+      "WEB_BASE_URL is required in production; it is the origin that CSRF checks and HSTS use.",
+    );
+  }
+}
+
+const expectedOrigin = publicWebBaseUrl();
+const secureOrigin = expectedOrigin.startsWith("https://");
+
 export const handle: Handle = async ({ event, resolve }) => {
-  if (isCrossOriginMutatingRequest(event.request, event.url.origin)) {
+  const crossOriginForRequest = isCrossOriginMutatingRequest(
+    event.request,
+    event.url.origin,
+  );
+  const crossOriginForConfig = isCrossOriginMutatingRequest(
+    event.request,
+    expectedOrigin,
+  );
+  if (crossOriginForRequest || crossOriginForConfig) {
     return new Response("Forbidden: cross-origin request", {
       status: 403,
       headers: { "content-type": "text/plain; charset=utf-8" },
@@ -47,7 +78,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     "permissions-policy",
     "camera=(), microphone=(), geolocation=(), interest-cohort=()",
   );
-  if (event.url.protocol === "https:") {
+  if (event.url.protocol === "https:" || secureOrigin) {
     response.headers.set(
       "strict-transport-security",
       "max-age=31536000; includeSubDomains",

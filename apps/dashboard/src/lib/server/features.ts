@@ -1,12 +1,25 @@
-import { logger } from "@lumi/foundation";
-import type { Prisma } from "@prisma/client";
+import { logger } from "@lumi/observability";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
 import { verifyGuildTargets } from "./guildTargets.js";
 import { getPrisma } from "./prisma.js";
-import { isPrismaCode } from "./prismaErrors.js";
-import { fetchPermitNodes, invalidateGuildConfig } from "./rpc.js";
-import { ensureGuild } from "./settings.js";
+import {
+  addRoleMenuOption as addRoleMenuOptionViaRpc,
+  claimTicketViaRpc,
+  closeTicketViaRpc,
+  createRoleMenu,
+  createTicketCategory,
+  createTicketPanel as createTicketPanelViaRpc,
+  deleteRoleMenu as deleteRoleMenuViaRpc,
+  deleteTicketCategory as deleteTicketCategoryViaRpc,
+  deleteTicketPanel as deleteTicketPanelViaRpc,
+  fetchPermitNodes,
+  postRoleMenu,
+  refreshRoleMenu,
+  removeRoleMenuOption,
+  updateRoleMenu,
+  updateTicketCategory,
+} from "./rpc.js";
 import { type DomainResult, IdSchema, splitList } from "./validation.js";
 
 const OptionalInt = (min: number, max: number) =>
@@ -108,6 +121,16 @@ export const TicketPanelSchema = z.object({
   categoryIds: z.array(z.string().min(1).max(64)).max(50),
 });
 
+function failure(result: { error: string }): DomainResult {
+  const conflict =
+    /taken|already|exists|duplicate|conflict/i.test(result.error);
+  return {
+    ok: false,
+    status: conflict ? 409 : 502,
+    error: `The bot rejected the change: ${result.error}`,
+  };
+}
+
 /** Parses ticket category questions from either a JSON array or a line/comma-separated list. */
 export function parseCategoryQuestions(
   rawQuestions: string,
@@ -204,15 +227,6 @@ export async function saveRoleMenu(
   userId: string,
   input: z.infer<typeof RoleMenuGroupSchema>,
 ): Promise<DomainResult> {
-  const existing = input.id
-    ? await getPrisma().roleMenuGroup.findFirst({
-        where: { id: input.id, guildId },
-      })
-    : null;
-  if (input.id && !existing) {
-    return { ok: false, status: 404, error: "Role menu not found." };
-  }
-
   const payload = {
     name: input.name,
     description: input.description || null,
@@ -223,43 +237,23 @@ export async function saveRoleMenu(
     tempDurationSeconds: input.tempDurationSeconds,
   };
 
-  try {
-    if (existing) {
-      await getPrisma().roleMenuGroup.update({
-        where: { id: existing.id },
-        data: payload,
-      });
-    } else {
-      await ensureGuild(guildId);
-      await getPrisma().roleMenuGroup.create({
-        data: { ...payload, guildId },
-      });
-    }
-  } catch (error) {
-    if (isPrismaCode(error, "P2002")) {
-      return {
-        ok: false,
-        status: 409,
-        error: "A role menu with that name already exists.",
-      };
-    }
-    logger.error("[dashboard] role menu save failed", error);
-    return { ok: false, status: 500, error: "Could not save the role menu." };
-  }
+  const result = input.id
+    ? await updateRoleMenu(guildId, userId, input.id, payload)
+    : await createRoleMenu(guildId, userId, payload);
+  if (!result.ok) return failure(result);
 
   await recordAudit({
     guildId,
     userId,
-    action: existing
+    action: input.id
       ? "dashboard.feature.role_menu.update"
       : "dashboard.feature.role_menu.create",
     targetId: input.name,
     targetType: "role_menu",
   });
-  await invalidateGuildConfig(guildId);
   return {
     ok: true,
-    success: existing ? "Role menu updated." : "Role menu created.",
+    success: input.id ? "Role menu updated." : "Role menu created.",
   };
 }
 
@@ -268,12 +262,9 @@ export async function deleteRoleMenu(
   userId: string,
   id: string,
 ): Promise<DomainResult> {
-  const removed = await getPrisma().roleMenuGroup.deleteMany({
-    where: { id, guildId },
-  });
-  if (removed.count === 0) {
-    return { ok: false, status: 404, error: "Role menu not found." };
-  }
+  const result = await deleteRoleMenuViaRpc(guildId, userId, id);
+  if (!result.ok) return failure(result);
+
   await recordAudit({
     guildId,
     userId,
@@ -281,7 +272,6 @@ export async function deleteRoleMenu(
     targetId: id,
     targetType: "role_menu",
   });
-  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Role menu deleted." };
 }
 
@@ -290,42 +280,19 @@ export async function addRoleMenuOption(
   userId: string,
   input: z.infer<typeof RoleMenuOptionSchema>,
 ): Promise<DomainResult> {
-  const group = await getPrisma().roleMenuGroup.findFirst({
-    where: { id: input.groupId, guildId },
-  });
-  if (!group) return { ok: false, status: 404, error: "Role menu not found." };
-
   const targets = await verifyGuildTargets(guildId, { roles: [input.roleId] });
   if (!targets.ok) {
     return { ok: false, status: targets.status, error: targets.message };
   }
 
-  try {
-    await getPrisma().roleMenuOption.create({
-      data: {
-        groupId: group.id,
-        roleId: input.roleId,
-        label: input.label,
-        emoji: input.emoji || null,
-        description: input.description || null,
-        position: input.position,
-      },
-    });
-  } catch (error) {
-    if (isPrismaCode(error, "P2002")) {
-      return {
-        ok: false,
-        status: 409,
-        error: "That role is already an option in this menu.",
-      };
-    }
-    logger.error("[dashboard] role menu option failed", error);
-    return {
-      ok: false,
-      status: 500,
-      error: "Could not add the role menu option.",
-    };
-  }
+  const result = await addRoleMenuOptionViaRpc(guildId, userId, input.groupId, {
+    roleId: input.roleId,
+    label: input.label,
+    emoji: input.emoji || null,
+    description: input.description || null,
+    position: input.position,
+  });
+  if (!result.ok) return failure(result);
 
   await recordAudit({
     guildId,
@@ -333,33 +300,26 @@ export async function addRoleMenuOption(
     action: "dashboard.feature.role_menu.option_add",
     targetId: input.roleId,
     targetType: "role_menu_option",
-    changes: { menu: group.name },
   });
-  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Role menu option added." };
 }
 
 export async function deleteRoleMenuOption(
   guildId: string,
   userId: string,
+  groupId: string,
   optionId: string,
 ): Promise<DomainResult> {
-  const option = await getPrisma().roleMenuOption.findFirst({
-    where: { id: optionId, group: { guildId } },
-  });
-  if (!option) {
-    return { ok: false, status: 404, error: "Role menu option not found." };
-  }
+  const result = await removeRoleMenuOption(guildId, userId, groupId, optionId);
+  if (!result.ok) return failure(result);
 
-  await getPrisma().roleMenuOption.delete({ where: { id: option.id } });
   await recordAudit({
     guildId,
     userId,
     action: "dashboard.feature.role_menu.option_delete",
-    targetId: option.id,
+    targetId: optionId,
     targetType: "role_menu_option",
   });
-  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Role menu option removed." };
 }
 
@@ -379,15 +339,6 @@ export async function saveTicketCategory(
     return { ok: false, status: targets.status, error: targets.message };
   }
 
-  const existing = input.id
-    ? await getPrisma().ticketCategory.findFirst({
-        where: { id: input.id, guildId },
-      })
-    : null;
-  if (input.id && !existing) {
-    return { ok: false, status: 404, error: "Ticket category not found." };
-  }
-
   const payload = {
     name: input.name,
     emoji: input.emoji || null,
@@ -395,7 +346,7 @@ export async function saveTicketCategory(
     staffRoleIds: input.staffRoleIds,
     pingRoleIds: input.pingRoleIds,
     requiredRoleIds: input.requiredRoleIds,
-    questions: input.questions as Prisma.InputJsonValue,
+    questions: input.questions,
     namingTemplate: input.namingTemplate,
     defaultPriority: input.defaultPriority,
     openingMessage: input.openingMessage || null,
@@ -408,47 +359,23 @@ export async function saveTicketCategory(
     enabled: input.enabled,
   };
 
-  try {
-    if (existing) {
-      await getPrisma().ticketCategory.update({
-        where: { id: existing.id },
-        data: payload,
-      });
-    } else {
-      await ensureGuild(guildId);
-      await getPrisma().ticketCategory.create({
-        data: { ...payload, guildId },
-      });
-    }
-  } catch (error) {
-    if (isPrismaCode(error, "P2002")) {
-      return {
-        ok: false,
-        status: 409,
-        error: "A ticket category with that name already exists.",
-      };
-    }
-    logger.error("[dashboard] ticket category save failed", error);
-    return {
-      ok: false,
-      status: 500,
-      error: "Could not save the ticket category.",
-    };
-  }
+  const result = input.id
+    ? await updateTicketCategory(guildId, userId, input.id, payload)
+    : await createTicketCategory(guildId, userId, payload);
+  if (!result.ok) return failure(result);
 
   await recordAudit({
     guildId,
     userId,
-    action: existing
+    action: input.id
       ? "dashboard.feature.ticket_category.update"
       : "dashboard.feature.ticket_category.create",
     targetId: input.name,
     targetType: "ticket_category",
   });
-  await invalidateGuildConfig(guildId);
   return {
     ok: true,
-    success: existing ? "Ticket category updated." : "Ticket category created.",
+    success: input.id ? "Ticket category updated." : "Ticket category created.",
   };
 }
 
@@ -457,12 +384,9 @@ export async function deleteTicketCategory(
   userId: string,
   id: string,
 ): Promise<DomainResult> {
-  const removed = await getPrisma().ticketCategory.deleteMany({
-    where: { id, guildId },
-  });
-  if (removed.count === 0) {
-    return { ok: false, status: 404, error: "Ticket category not found." };
-  }
+  const result = await deleteTicketCategoryViaRpc(guildId, userId, id);
+  if (!result.ok) return failure(result);
+
   await recordAudit({
     guildId,
     userId,
@@ -470,7 +394,6 @@ export async function deleteTicketCategory(
     targetId: id,
     targetType: "ticket_category",
   });
-  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Ticket category deleted." };
 }
 
@@ -486,48 +409,27 @@ export async function createTicketPanel(
     return { ok: false, status: targets.status, error: targets.message };
   }
 
-  if (input.categoryIds.length > 0) {
-    const valid = await getPrisma().ticketCategory.count({
-      where: { guildId, id: { in: input.categoryIds } },
+  const result = await createTicketPanelViaRpc(guildId, userId, {
+    channelId: input.channelId,
+    title: input.title,
+    description: input.description || null,
+    categoryIds: input.categoryIds,
+  });
+  if (!result.ok) {
+    logger.warn("[dashboard] ticket panel rejected by the bot", {
+      guildId,
+      error: result.error,
     });
-    if (valid !== input.categoryIds.length) {
-      return {
-        ok: false,
-        status: 400,
-        error: "One or more categories are invalid.",
-      };
-    }
+    return failure(result);
   }
 
-  let panel: { id: string };
-  try {
-    await ensureGuild(guildId);
-    panel = await getPrisma().ticketPanel.create({
-      data: {
-        guildId,
-        channelId: input.channelId,
-        title: input.title,
-        description: input.description || null,
-        categoryIds: input.categoryIds,
-      },
-      select: { id: true },
-    });
-  } catch (error) {
-    logger.error("[dashboard] ticket panel save failed", error);
-    return {
-      ok: false,
-      status: 500,
-      error: "Could not create the ticket panel.",
-    };
-  }
   await recordAudit({
     guildId,
     userId,
     action: "dashboard.feature.ticket_panel.create",
-    targetId: panel.id,
+    targetId: result.data.panel.id,
     targetType: "ticket_panel",
   });
-  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Ticket panel record created." };
 }
 
@@ -536,12 +438,9 @@ export async function deleteTicketPanel(
   userId: string,
   id: string,
 ): Promise<DomainResult> {
-  const removed = await getPrisma().ticketPanel.deleteMany({
-    where: { id, guildId },
-  });
-  if (removed.count === 0) {
-    return { ok: false, status: 404, error: "Ticket panel not found." };
-  }
+  const result = await deleteTicketPanelViaRpc(guildId, userId, id);
+  if (!result.ok) return failure(result);
+
   await recordAudit({
     guildId,
     userId,
@@ -549,6 +448,99 @@ export async function deleteTicketPanel(
     targetId: id,
     targetType: "ticket_panel",
   });
-  await invalidateGuildConfig(guildId);
   return { ok: true, success: "Ticket panel deleted." };
+}
+
+export async function postRoleMenuToChannel(
+  guildId: string,
+  userId: string,
+  input: { menuId: string; channelId: string; style: "buttons" | "select" },
+): Promise<DomainResult> {
+  const result = await postRoleMenu(
+    guildId,
+    userId,
+    input.menuId,
+    input.channelId,
+    input.style,
+  );
+  if (!result.ok) return failure(result);
+
+  await recordAudit({
+    guildId,
+    userId,
+    action: "dashboard.feature.role_menu.post",
+    targetId: input.menuId,
+    targetType: "role_menu",
+    changes: { channelId: input.channelId },
+  });
+  return { ok: true, success: "Role menu posted." };
+}
+
+export async function refreshRoleMenuCopies(
+  guildId: string,
+  userId: string,
+  menuId: string,
+): Promise<DomainResult> {
+  const result = await refreshRoleMenu(guildId, userId, menuId);
+  if (!result.ok) return failure(result);
+
+  await recordAudit({
+    guildId,
+    userId,
+    action: "dashboard.feature.role_menu.refresh",
+    targetId: menuId,
+    targetType: "role_menu",
+  });
+  return {
+    ok: true,
+    success: `Refreshed ${result.data.refreshed} posted menu${result.data.refreshed === 1 ? "" : "s"}; ${result.data.deleted} removed.`,
+  };
+}
+
+export async function closeTicket(
+  guildId: string,
+  userId: string,
+  ticketId: string,
+  reason: string | null,
+): Promise<DomainResult> {
+  const result = await closeTicketViaRpc(guildId, userId, ticketId, reason);
+  if (!result.ok) return failure(result);
+
+  await recordAudit({
+    guildId,
+    userId,
+    action: "dashboard.feature.ticket.close",
+    targetId: ticketId,
+    targetType: "ticket",
+  });
+  return {
+    ok: true,
+    success: result.data.closed
+      ? "Ticket closed."
+      : "Ticket was already closed.",
+  };
+}
+
+export async function claimTicket(
+  guildId: string,
+  userId: string,
+  ticketId: string,
+  unclaim: boolean,
+): Promise<DomainResult> {
+  const result = await claimTicketViaRpc(guildId, userId, ticketId, unclaim);
+  if (!result.ok) return failure(result);
+
+  await recordAudit({
+    guildId,
+    userId,
+    action: unclaim
+      ? "dashboard.feature.ticket.unclaim"
+      : "dashboard.feature.ticket.claim",
+    targetId: ticketId,
+    targetType: "ticket",
+  });
+  return {
+    ok: true,
+    success: unclaim ? "Ticket released." : "Ticket claimed.",
+  };
 }

@@ -1,4 +1,4 @@
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import type { Prisma } from "@prisma/client";
 import { getPrisma } from "./prisma";
 

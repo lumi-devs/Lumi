@@ -1,5 +1,5 @@
-import type { AudioQueueStats } from "@lumi/audio";
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
+import type { AudioQueueStats } from "../../../../../modules/community/audio/lib/types.js";
 import { serverConfig } from "./env.js";
 
 export interface PermitNodesResponse {
@@ -309,20 +309,32 @@ export async function setModuleStateViaRpc(
   guildId: string,
   moduleName: string,
   enabled: boolean,
+  actorId: string,
 ): Promise<ModuleStateResult> {
   const result = await rpcRequest(
     `/api/v1/guilds/${encodeURIComponent(guildId)}/modules/${encodeURIComponent(moduleName)}/state`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, actorId }),
     },
   );
   return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
 
-export async function invalidateGuildConfig(
+export async function deleteModuleStateViaRpc(
   guildId: string,
+  moduleName: string,
+  actorId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    `/api/v1/guilds/${encodeURIComponent(guildId)}/modules/${encodeURIComponent(moduleName)}`,
+    "DELETE",
+    { actorId },
+  );
+}
+
+export async function invalidateGuildConfig(  guildId: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const result = await rpcRequest(
     `/api/v1/guilds/${encodeURIComponent(guildId)}/config/invalidate`,
@@ -397,5 +409,448 @@ export async function sendGuildAudioControl(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(control),
     },
+  );
+}
+
+function guildPath(guildId: string, suffix: string): string {
+  return `/api/v1/guilds/${encodeURIComponent(guildId)}/${suffix}`;
+}
+
+async function write<T>(
+  path: string,
+  method: "POST" | "PATCH" | "DELETE",
+  body: unknown,
+  timeoutMs = 15000,
+): Promise<RpcResult<T>> {
+  return rpcRequest<T>(
+    path,
+    {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    timeoutMs,
+  );
+}
+
+export async function saveModuleConfig(
+  guildId: string,
+  actorId: string,
+  module: string,
+  patch: Record<string, unknown>,
+): Promise<RpcResult<unknown>> {
+  return write(guildPath(guildId, "settings"), "POST", {
+    actorId,
+    module,
+    patch,
+  });
+}
+
+export async function resetModuleConfig(
+  guildId: string,
+  actorId: string,
+  module: string,
+): Promise<RpcResult<unknown>> {
+  return write(
+    guildPath(guildId, `settings/${encodeURIComponent(module)}`),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export interface CoreSettingsInput {
+  prefix: string;
+  enforcePermits: boolean;
+  logChannels: Record<string, string>;
+}
+
+export async function saveCoreSettings(
+  guildId: string,
+  actorId: string,
+  input: CoreSettingsInput,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(guildPath(guildId, "settings/core"), "POST", {
+    actorId,
+    ...input,
+  });
+}
+
+export interface RoleMenuInput {
+  name: string;
+  description: string | null;
+  mode: "multiple" | "single";
+  requireOne: boolean;
+  autoToggle: boolean;
+  maxSelections: number | null;
+  tempDurationSeconds: number | null;
+}
+
+export async function createRoleMenu(
+  guildId: string,
+  actorId: string,
+  input: RoleMenuInput,
+): Promise<RpcResult<{ menu: { id: string; name: string } }>> {
+  return write(guildPath(guildId, "role-menus"), "POST", { actorId, ...input });
+}
+
+export async function updateRoleMenu(
+  guildId: string,
+  actorId: string,
+  menuId: string,
+  input: Partial<RoleMenuInput>,
+): Promise<RpcResult<{ menu: { id: string } }>> {
+  return write(
+    guildPath(guildId, `role-menus/${encodeURIComponent(menuId)}`),
+    "PATCH",
+    { actorId, ...input },
+  );
+}
+
+export async function deleteRoleMenu(
+  guildId: string,
+  actorId: string,
+  menuId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    guildPath(guildId, `role-menus/${encodeURIComponent(menuId)}`),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export interface RoleMenuOptionInput {
+  roleId: string;
+  label: string;
+  emoji: string | null;
+  description: string | null;
+  position: number;
+}
+
+export async function addRoleMenuOption(
+  guildId: string,
+  actorId: string,
+  menuId: string,
+  input: RoleMenuOptionInput,
+): Promise<RpcResult<{ option: { id: string } }>> {
+  return write(
+    guildPath(guildId, `role-menus/${encodeURIComponent(menuId)}/options`),
+    "POST",
+    { actorId, ...input },
+  );
+}
+
+export async function removeRoleMenuOption(
+  guildId: string,
+  actorId: string,
+  menuId: string,
+  optionId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    guildPath(
+      guildId,
+      `role-menus/${encodeURIComponent(menuId)}/options/${encodeURIComponent(optionId)}`,
+    ),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export async function postRoleMenu(
+  guildId: string,
+  actorId: string,
+  menuId: string,
+  channelId: string,
+  style: "buttons" | "select",
+): Promise<RpcResult<{ message: { channelId: string; messageId: string } }>> {
+  return write(
+    guildPath(guildId, `role-menus/${encodeURIComponent(menuId)}/post`),
+    "POST",
+    { actorId, channelId, style },
+  );
+}
+
+export async function refreshRoleMenu(
+  guildId: string,
+  actorId: string,
+  menuId: string,
+): Promise<RpcResult<{ refreshed: number; deleted: number; skipped: number }>> {
+  return write(
+    guildPath(guildId, `role-menus/${encodeURIComponent(menuId)}/refresh`),
+    "POST",
+    { actorId },
+  );
+}
+
+export interface TicketCategoryInput {
+  name: string;
+  emoji: string | null;
+  description: string | null;
+  staffRoleIds: string[];
+  pingRoleIds: string[];
+  requiredRoleIds: string[];
+  questions: unknown[];
+  namingTemplate: string;
+  defaultPriority: string;
+  openingMessage: string | null;
+  cooldownSeconds: number;
+  memberLimit: number;
+  totalLimit: number;
+  claimingEnabled: boolean;
+  feedbackEnabled: boolean;
+  position: number;
+  enabled: boolean;
+}
+
+export async function createTicketCategory(
+  guildId: string,
+  actorId: string,
+  input: TicketCategoryInput,
+): Promise<RpcResult<{ category: { id: string; name: string } }>> {
+  return write(guildPath(guildId, "ticket-categories"), "POST", {
+    actorId,
+    ...input,
+  });
+}
+
+export async function updateTicketCategory(
+  guildId: string,
+  actorId: string,
+  categoryId: string,
+  input: Partial<TicketCategoryInput>,
+): Promise<RpcResult<{ category: { id: string } }>> {
+  return write(
+    guildPath(
+      guildId,
+      `ticket-categories/${encodeURIComponent(categoryId)}`,
+    ),
+    "PATCH",
+    { actorId, ...input },
+  );
+}
+
+export async function deleteTicketCategory(
+  guildId: string,
+  actorId: string,
+  categoryId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    guildPath(
+      guildId,
+      `ticket-categories/${encodeURIComponent(categoryId)}`,
+    ),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export interface TicketPanelInput {
+  channelId: string;
+  title: string;
+  description: string | null;
+  categoryIds: string[];
+}
+
+export async function createTicketPanel(
+  guildId: string,
+  actorId: string,
+  input: TicketPanelInput,
+): Promise<RpcResult<{ panel: { id: string } }>> {
+  return write(guildPath(guildId, "ticket-panels"), "POST", {
+    actorId,
+    ...input,
+  });
+}
+
+export async function deleteTicketPanel(
+  guildId: string,
+  actorId: string,
+  panelId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    guildPath(guildId, `ticket-panels/${encodeURIComponent(panelId)}`),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export async function closeTicketViaRpc(
+  guildId: string,
+  actorId: string,
+  ticketId: string,
+  reason: string | null,
+): Promise<RpcResult<{ closed: boolean; channelId: string }>> {
+  return write(
+    guildPath(guildId, `tickets/${encodeURIComponent(ticketId)}/close`),
+    "POST",
+    { actorId, reason },
+    30000,
+  );
+}
+
+export async function claimTicketViaRpc(
+  guildId: string,
+  actorId: string,
+  ticketId: string,
+  unclaim: boolean,
+): Promise<RpcResult<{ claimedBy: string | null }>> {
+  return write(
+    guildPath(guildId, `tickets/${encodeURIComponent(ticketId)}/claim`),
+    unclaim ? "DELETE" : "POST",
+    { actorId },
+  );
+}
+
+export interface PermitInput {
+  name: string;
+  nodes: string[];
+  polarity: "Grant" | "Deny";
+  position: number;
+  expiresAt: string | null;
+  timezone: string | null;
+  whitelistScopes: string[];
+}
+
+export async function createPermit(
+  guildId: string,
+  actorId: string,
+  input: PermitInput,
+): Promise<RpcResult<{ permit: { id: number; name: string; number: number } }>> {
+  return write(guildPath(guildId, "permits"), "POST", { actorId, ...input });
+}
+
+export async function updatePermit(
+  guildId: string,
+  actorId: string,
+  permitId: number,
+  input: Partial<PermitInput> & {
+    schedule?: string | null;
+    conditions?: unknown;
+  },
+): Promise<RpcResult<{ permit: { id: number; name: string } }>> {
+  return write(
+    guildPath(guildId, `permits/${permitId}`),
+    "PATCH",
+    { actorId, ...input },
+  );
+}
+
+export async function deletePermit(
+  guildId: string,
+  actorId: string,
+  permitId: number,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(guildPath(guildId, `permits/${permitId}`), "DELETE", {
+    actorId,
+  });
+}
+
+export async function assignPermit(
+  guildId: string,
+  actorId: string,
+  permitId: number,
+  targetType: "USER" | "ROLE" | "CHANNEL",
+  targetId: string,
+  expiresAt: string | null,
+): Promise<RpcResult<{ assignment: { id: number } }>> {
+  return write(
+    guildPath(guildId, `permits/${permitId}/assignments`),
+    "POST",
+    { actorId, targetType, targetId, expiresAt },
+  );
+}
+
+export async function unassignPermit(
+  guildId: string,
+  actorId: string,
+  permitId: number,
+  assignmentId: number,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    guildPath(guildId, `permits/${permitId}/assignments/${assignmentId}`),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export async function deleteSecurityBackupViaRpc(
+  guildId: string,
+  actorId: string,
+  backupId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(
+    guildPath(guildId, `backups/${encodeURIComponent(backupId)}`),
+    "DELETE",
+    { actorId },
+  );
+}
+
+export interface PanicState {
+  startedAt: number;
+  until: number;
+  reason: string;
+  by: string;
+  lockedModules: string[];
+  startedAtIso: string;
+  untilIso: string;
+}
+
+export async function fetchPanicState(
+  guildId: string,
+): Promise<RpcResult<{ panic: PanicState | null }>> {
+  return rpcRequest(guildPath(guildId, "security/panic"));
+}
+
+export async function startPanicViaRpc(
+  guildId: string,
+  actorId: string,
+  minutes: number,
+  reason: string,
+): Promise<RpcResult<{ panic: { untilIso: string } }>> {
+  return write(guildPath(guildId, "security/panic"), "POST", {
+    actorId,
+    minutes,
+    reason,
+  });
+}
+
+export async function endPanicViaRpc(
+  guildId: string,
+  actorId: string,
+): Promise<RpcResult<{ ok: true }>> {
+  return write(guildPath(guildId, "security/panic"), "DELETE", { actorId });
+}
+
+export interface VerificationRenderer {
+  state: "ready" | "used" | "expired" | "invalid" | "misconfigured" | "disabled";
+  guild: { id: string; name: string; icon: string | null } | null;
+  user: { id: string; username: string; avatar: string | null } | null;
+  roles: {
+    verifiedId: string;
+    verifiedName: string;
+    pendingName: string | null;
+  } | null;
+  captcha: { nonce: string; question: string } | null;
+}
+
+export async function fetchVerificationRenderer(
+  token: string,
+): Promise<RpcResult<VerificationRenderer>> {
+  return rpcRequest<VerificationRenderer>(
+    `/api/v1/verification/${encodeURIComponent(token)}`,
+  );
+}
+
+export async function completeVerification(
+  token: string,
+  nonce: string,
+  answer: string,
+): Promise<
+  RpcResult<{ ok: true; verifiedRoleId: string; pendingRoleRemoved: boolean }>
+> {
+  return write(
+    `/api/v1/verification/${encodeURIComponent(token)}/complete`,
+    "POST",
+    { nonce, answer },
+    15000,
   );
 }

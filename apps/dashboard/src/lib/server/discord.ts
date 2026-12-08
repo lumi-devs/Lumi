@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { logger } from "@lumi/foundation";
+import { logger } from "@lumi/observability";
 import { z } from "zod";
 import { getDashboardCache } from "./dashboardCache.js";
 import { serverConfig } from "./env.js";
@@ -348,35 +348,6 @@ export async function fetchGuildChannels(
     z.array(ChannelSchema),
   );
   return channels ?? [];
-}
-
-function auditReason(reason: string | undefined): Record<string, string> {
-  if (!reason) return {};
-  return { "x-audit-log-reason": encodeURIComponent(reason.slice(0, 400)) };
-}
-
-export async function addMemberRole(
-  guildId: string,
-  userId: string,
-  roleId: string,
-  reason?: string,
-): Promise<void> {
-  await botRequest(
-    `/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
-    { method: "PUT", headers: auditReason(reason) },
-  );
-}
-
-export async function removeMemberRole(
-  guildId: string,
-  userId: string,
-  roleId: string,
-  reason?: string,
-): Promise<void> {
-  await botRequest(
-    `/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
-    { method: "DELETE", headers: auditReason(reason) },
-  );
 }
 
 const DiscordAssetUrl =

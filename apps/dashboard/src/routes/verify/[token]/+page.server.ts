@@ -1,289 +1,72 @@
-import { randomBytes } from "node:crypto";
-import { logger } from "@lumi/foundation";
 import { fail } from "@sveltejs/kit";
-import { z } from "zod";
-import { recordAudit } from "#lib/server/audit.js";
-import {
-  addMemberRole,
-  type DiscordRole,
-  fetchBotUser,
-  fetchGuildRoles,
-  guildIconUrl,
-  removeMemberRole,
-  userAvatarUrl,
-} from "#lib/server/discord.js";
-import { getPrisma } from "#lib/server/prisma.js";
 import { consumeRateLimit } from "#lib/server/rateLimit.js";
-import { dashboardKey, getRedis } from "#lib/server/redis.js";
 import {
-  hashVerificationToken,
-  readVerificationSettings,
-} from "#lib/server/security.js";
+  completeVerification,
+  fetchVerificationRenderer,
+} from "#lib/server/rpc.js";
 import type { Actions, PageServerLoad } from "./$types";
 
-const TokenRe = /^[A-Za-z0-9_-]{20,200}$/;
-const NonceRe = /^[A-Za-z0-9_-]{20,64}$/;
-const CaptchaTtlSeconds = 600;
-const RateLimitWindowSeconds = 600;
-const RateLimitMax = 20;
-const PageRateLimitMax = 60;
+const FailureMessages: Record<string, string> = {
+  invalid_token: "This verification link is not valid.",
+  token_expired: "This verification link expired. Ask staff for a new one.",
+  token_used: "This verification link was already used.",
+  token_already_claimed: "Someone already completed this verification.",
+  captcha_expired: "The question expired. Reload the page for a new one.",
+  captcha_invalid: "That answer did not match. Reload the page and try again.",
+  answer_invalid: "That answer did not match. Reload the page and try again.",
+  verification_unavailable:
+    "Web verification is not available for this server right now.",
+  role_grant_failed:
+    "The server could not give you the verified role. Ask staff to check the role hierarchy.",
+};
 
-const CaptchaSchema = z.object({
-  tokenHash: z.string(),
-  answer: z.number(),
-});
-
-type PageState =
-  "ready" | "invalid" | "used" | "expired" | "misconfigured" | "rate_limited";
-
-async function issueCaptcha(tokenHash: string): Promise<{
-  nonce: string;
-  question: string;
-}> {
-  const nonce = randomBytes(24).toString("base64url");
-  const left = 2 + Math.floor(Math.random() * 8);
-  const right = 1 + Math.floor(Math.random() * 8);
-  await getRedis().set(
-    dashboardKey("captcha", nonce),
-    JSON.stringify({ tokenHash, answer: left + right }),
-    "EX",
-    CaptchaTtlSeconds,
-  );
-  return { nonce, question: `${left} + ${right}` };
-}
-
-async function loadToken(token: string) {
-  if (!TokenRe.test(token)) return { state: "invalid" as const, row: null };
-  const tokenHash = hashVerificationToken(token);
-  const row = await getPrisma().verificationToken.findUnique({
-    where: { tokenHash },
-  });
-  if (!row) return { state: "invalid" as const, row: null };
-  if (row.usedAt) return { state: "used" as const, row };
-  if (row.expiresAt.getTime() <= Date.now()) {
-    return { state: "expired" as const, row };
+export const load: PageServerLoad = async ({ params, getClientAddress }) => {
+  const token = params.token ?? "";
+  if (
+    !(await consumeRateLimit("verify-load", getClientAddress(), 20, 600))
+  ) {
+    return { token, renderer: null, rpcError: "Too many requests. Wait a few minutes and reload." };
   }
-  return { state: "ready" as const, row };
-}
-
-function roleName(roles: DiscordRole[], roleId: string | null): string | null {
-  if (!roleId) return null;
-  return roles.find((role) => role.id === roleId)?.name ?? null;
-}
-
-export const load: PageServerLoad = async (event) => {
-  const token = event.params.token ?? "";
-  const ip = event.getClientAddress();
-  const allowed = await consumeRateLimit(
-    "verify-page",
-    ip,
-    PageRateLimitMax,
-    RateLimitWindowSeconds,
-  );
-  if (!allowed) {
-    return {
-      state: "rate_limited" as const,
-      token: null,
-      captcha: null,
-      guild: null,
-      user: null,
-      roles: { verified: null, pending: null, verifiedId: null },
-    };
+  const result = await fetchVerificationRenderer(token);
+  if (!result.ok) {
+    return { token, renderer: null, rpcError: result.error };
   }
-
-  const loaded = await loadToken(token);
-
-  if (loaded.state !== "ready" || !loaded.row) {
-    return {
-      state: loaded.state as PageState,
-      token: null,
-      captcha: null,
-      guild: null,
-      user: null,
-      roles: { verified: null, pending: null, verifiedId: null },
-    };
-  }
-
-  const row = loaded.row;
-  const [guild, user, settings, roles] = await Promise.all([
-    getPrisma().guild.findUnique({
-      where: { id: row.guildId },
-      select: { id: true, name: true, icon: true },
-    }),
-    fetchBotUser(row.userId).catch(() => null),
-    readVerificationSettings(row.guildId),
-    fetchGuildRoles(row.guildId).catch(() => [] as DiscordRole[]),
-  ]);
-
-  const verifiedRole = settings.verifiedRoleId
-    ? roles.find((role) => role.id === settings.verifiedRoleId)
-    : null;
-  const state: PageState = verifiedRole ? "ready" : "misconfigured";
-  const captcha =
-    state === "ready" ? await issueCaptcha(hashVerificationToken(token)) : null;
-
-  return {
-    state,
-    token: {
-      id: row.id,
-      guildId: row.guildId,
-      userId: row.userId,
-      expiresAt: row.expiresAt.toISOString(),
-    },
-    captcha,
-    guild: {
-      id: row.guildId,
-      name: guild?.name || `Server ${row.guildId}`,
-      iconUrl: guildIconUrl(row.guildId, guild?.icon),
-    },
-    user: {
-      id: row.userId,
-      username: user?.global_name || user?.username || `User ${row.userId}`,
-      avatarUrl: userAvatarUrl(row.userId, user?.avatar),
-    },
-    roles: {
-      verifiedId: settings.verifiedRoleId,
-      verified: roleName(roles, settings.verifiedRoleId),
-      pending: roleName(roles, settings.pendingRoleId),
-    },
-  };
+  return { token, renderer: result.data, rpcError: null };
 };
 
 export const actions: Actions = {
-  default: async (event) => {
-    const token = event.params.token ?? "";
-    const ip = event.getClientAddress();
-    const allowed = await consumeRateLimit(
-      "verify-submit",
-      ip,
-      RateLimitMax,
-      RateLimitWindowSeconds,
-    );
-    if (!allowed) {
+  default: async ({ params, request, getClientAddress }) => {
+    if (
+      !(await consumeRateLimit("verify-submit", getClientAddress(), 20, 600))
+    ) {
       return fail(429, {
-        error: "Too many verification attempts. Wait a few minutes.",
+        error: "Too many attempts. Wait a few minutes and reload the page.",
       });
     }
 
-    const data = await event.request.formData();
-
-    const loaded = await loadToken(token);
-    if (loaded.state === "invalid" || !loaded.row) {
-      return fail(400, { error: "This verification link is invalid." });
-    }
-    if (loaded.state === "used") {
-      return fail(400, { error: "This verification link was already used." });
-    }
-    if (loaded.state === "expired") {
-      return fail(400, { error: "This verification link has expired." });
+    const form = await request.formData();
+    const nonce = String(form.get("nonce") ?? "");
+    const answer = String(form.get("answer") ?? "").trim();
+    if (!nonce || !answer) {
+      return fail(400, { error: "Enter an answer before submitting." });
     }
 
-    const row = loaded.row;
-    const settings = await readVerificationSettings(row.guildId);
-    if (!settings.verifiedRoleId) {
-      return fail(503, {
-        error:
-          "Verification is not fully configured. Ask a server admin to set the verified role.",
-      });
-    }
-
-    const nonce = String(data.get("nonce") ?? "");
-    const answerRaw = String(data.get("answer") ?? "").trim();
-    const answer = Number(answerRaw);
-    if (!NonceRe.test(nonce) || !answerRaw || !Number.isInteger(answer)) {
-      return fail(400, { error: "Enter the answer to the math question." });
-    }
-
-    const captchaKey = dashboardKey("captcha", nonce);
-    const rawCaptcha = await getRedis().getdel(captchaKey);
-    if (!rawCaptcha) {
+    const result = await completeVerification(
+      params.token ?? "",
+      nonce,
+      answer,
+    );
+    if (!result.ok) {
       return fail(400, {
-        error: "The captcha expired. Submit the form again.",
-      });
-    }
-
-    let captcha: z.infer<typeof CaptchaSchema>;
-    try {
-      const parsed = CaptchaSchema.safeParse(JSON.parse(rawCaptcha));
-      if (!parsed.success) {
-        return fail(400, { error: "The captcha was invalid. Try again." });
-      }
-      captcha = parsed.data;
-    } catch {
-      return fail(400, { error: "The captcha was invalid. Try again." });
-    }
-
-    if (
-      captcha.tokenHash !== hashVerificationToken(token) ||
-      captcha.answer !== answer
-    ) {
-      return fail(400, {
-        error: "That answer is not correct. Try the new question.",
-      });
-    }
-
-    const marked = await getPrisma().verificationToken.updateMany({
-      where: { id: row.id, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-    if (marked.count === 0) {
-      return fail(409, {
-        error: "This verification link was already used.",
-      });
-    }
-
-    try {
-      await addMemberRole(
-        row.guildId,
-        row.userId,
-        settings.verifiedRoleId,
-        "Verification completed on the Lumi dashboard",
-      );
-    } catch (error) {
-      logger.error("[dashboard] verification role grant failed", error);
-      await getPrisma()
-        .verificationToken.update({
-          where: { id: row.id },
-          data: { usedAt: null },
-        })
-        .catch(() => undefined);
-      return fail(502, {
         error:
-          "The verified role could not be assigned. Check the bot's role hierarchy and permissions, then try again.",
+          FailureMessages[result.error] ??
+          "Verification failed. Reload the page and try again.",
       });
     }
-
-    if (
-      settings.pendingRoleId &&
-      settings.pendingRoleId !== settings.verifiedRoleId
-    ) {
-      await removeMemberRole(
-        row.guildId,
-        row.userId,
-        settings.pendingRoleId,
-        "Verification completed",
-      ).catch((error: unknown) => {
-        logger.warn("[dashboard] pending role removal failed", error);
-      });
-    }
-
-    await getRedis()
-      .del(`lumi:security:verification:pending:${row.guildId}:${row.userId}`)
-      .catch(() => undefined);
-    await getRedis()
-      .srem(`lumi:security:verification:pending-set:${row.guildId}`, row.userId)
-      .catch(() => undefined);
-
-    await recordAudit({
-      guildId: row.guildId,
-      userId: row.userId,
-      action: "dashboard.verification.complete",
-      targetId: row.id,
-      targetType: "verification_token",
-    });
 
     return {
-      success: "Verification complete. You now have access to the server.",
+      success: "You are verified. You can close this page.",
+      verifiedRoleId: result.data.verifiedRoleId,
     };
   },
 };

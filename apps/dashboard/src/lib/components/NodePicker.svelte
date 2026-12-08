@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Button from "./ui/Button.svelte";
+  import EmptyState from "./ui/EmptyState.svelte";
+
   interface Props {
     id: string;
     name: string;
@@ -137,14 +140,22 @@
       aria-label="Search permission nodes"
     />
     {#if selected.length > 0}
-      <button type="button" class="clear-button" onclick={clear}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onclick={clear}
+        label="Clear selected nodes"
+      >
         Clear ({selected.length})
-      </button>
+      </Button>
     {/if}
   </div>
 
   {#if filteredGroups.length === 0}
-    <p class="empty">No nodes match “{searchQuery}”.</p>
+    <EmptyState
+      title="No matching nodes"
+      description="Try a different word, or clear the search to see every node."
+    />
   {:else}
     <div class="node-groups">
       {#each filteredGroups as group (group.key)}
@@ -200,13 +211,14 @@
       {#each selected as node (node)}
         <span class="node-tag">
           {node}
-          <button
-            type="button"
-            aria-label="Remove {node}"
+          <Button
+            variant="ghost"
+            size="sm"
+            label="Remove {node}"
             onclick={() => remove(node)}
           >
-            ×
-          </button>
+            <span aria-hidden="true">×</span>
+          </Button>
         </span>
       {/each}
     </div>
@@ -221,12 +233,12 @@
   .node-picker {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
 
   .node-toolbar {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--space-2);
     align-items: center;
   }
 
@@ -234,46 +246,32 @@
     flex: 1;
   }
 
-  .clear-button {
-    background: none;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 0.3rem 0.6rem;
-    color: var(--muted);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .clear-button:hover {
-    color: var(--danger);
-    border-color: var(--danger);
-  }
-
   .node-groups {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-sm);
     overflow: hidden;
   }
 
   .node-group + .node-group {
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--color-line);
   }
 
   .group-header {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    background: var(--surface-2);
+    gap: var(--space-2);
+    background: var(--color-surface-alt);
   }
 
   .group-toggle {
     flex: 1;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.55rem 0.65rem;
+    gap: var(--space-2);
+    min-height: var(--tap);
+    padding: var(--space-2) var(--space-3);
     background: none;
     border: none;
     color: inherit;
@@ -282,14 +280,14 @@
   }
 
   .group-toggle:hover {
-    background: color-mix(in srgb, var(--line) 35%, transparent);
+    background: color-mix(in srgb, var(--color-line) 35%, transparent);
   }
 
   .chevron {
     display: inline-block;
-    width: 1rem;
-    color: var(--muted);
-    transition: transform 120ms ease;
+    width: var(--space-4);
+    color: var(--color-muted);
+    transition: transform var(--motion-fast) var(--ease);
   }
 
   .chevron.open {
@@ -297,42 +295,44 @@
   }
 
   .group-name {
-    font-weight: 600;
+    font-weight: var(--weight-medium);
   }
 
   .group-count {
     margin-left: auto;
-    color: var(--muted);
-    font-size: 0.8rem;
+    color: var(--color-muted);
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
   }
 
   .group-select {
     display: flex;
     align-items: center;
-    padding: 0.55rem 0.65rem;
+    min-height: var(--tap);
+    padding: var(--space-2) var(--space-3);
     cursor: pointer;
   }
 
   .group-nodes {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 0.1rem 1rem;
-    padding: 0.4rem 0.65rem 0.6rem;
+    gap: var(--space-1) var(--space-4);
+    padding: var(--space-2) var(--space-3) var(--space-3);
   }
 
   .node-option {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
-    padding: 0.25rem 0.2rem;
-    font-size: 0.85rem;
+    gap: var(--space-2);
+    min-height: var(--tap);
+    padding: var(--space-1) 0;
+    font-size: var(--text-sm);
     cursor: pointer;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
   }
 
   .node-option:hover {
-    background: var(--surface-2);
+    background: var(--color-surface-alt);
   }
 
   .node-option code {
@@ -341,51 +341,29 @@
 
   .node-badge {
     margin-left: auto;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 0 0.4rem;
-    color: var(--muted);
-    font-size: 0.7rem;
-    line-height: 1.3;
-  }
-
-  .empty {
-    margin: 0;
-    padding: 0.75rem;
-    border: 1px dashed var(--line);
-    border-radius: 6px;
-    color: var(--muted);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-pill);
+    padding: 0 var(--space-2);
+    color: var(--color-muted);
+    font-size: var(--text-xs);
+    line-height: var(--leading-body);
   }
 
   .selected-nodes {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem;
+    gap: var(--space-1);
   }
 
   .node-tag {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 0.125rem 0.5rem;
-    font-family: monospace;
-    font-size: 0.8rem;
-  }
-
-  .node-tag button {
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 1rem;
-    line-height: 1;
-    padding: 0 0.25rem;
-    color: var(--muted);
-  }
-
-  .node-tag button:hover {
-    color: var(--danger);
+    gap: var(--space-1);
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-sm);
+    padding: var(--space-1) var(--space-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--text-xs);
   }
 </style>
