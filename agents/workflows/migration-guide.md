@@ -355,7 +355,7 @@ async function migratePermits(guildId: string) {
 ### "Module not found" after migration
 
 - Ensure `modules/<name>/manifest.json` exists
-- Check `apiVersion: 2`
+- Check `apiVersion: 3`
 - Verify `entry` path is correct
 - Run `bun run build` to catch import errors
 

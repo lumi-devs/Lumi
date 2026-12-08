@@ -18,7 +18,7 @@ convention, workflow, and research note that is still current is indexed here.
 | [authoring/packaging.md](../docs/authoring/packaging.md) | Packaging: required files, `requirements`, archives, version rules, `addon:validate` and the missing `addon:package`. |
 | [module-kit.md](../docs/developers/module-kit.md) | `@lumi/module-kit` API reference: data store, services, helpers, locks, testing. |
 | [permits-and-rpc.md](../docs/developers/permits-and-rpc.md) | Permit evaluation and the internal HTTP RPC contract. |
-| [version-guarantees.md](../docs/developers/version-guarantees.md) | `apiVersion: 2` guarantees and compatibility policy. |
+| [version-guarantees.md](../docs/developers/version-guarantees.md) | `apiVersion: 3` guarantees and compatibility policy. |
 
 ---
 

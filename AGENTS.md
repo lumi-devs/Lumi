@@ -7,9 +7,9 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 - `src/`: Bot entrypoint (composition root `main()` in `src/index.ts`, service construction in `src/core/services.ts`, module projection in `servicesForModule()`), core runtime (`src/core/`), admin panel router (`src/admin/panel/`).
 - `packages/`: Workspace libraries:
   - `@lumi/observability` (metrics, health, logging)
-  - `@lumi/db` (Prisma + `DbHelpers` + `moduleData`), `@lumi/redis`, `@lumi/cache` (`NamespacedCache`)
+  - `@lumi/db` (Prisma client + `DatabaseServices`), with `tickets`, `economy`, `moderation`, `roles`, `community` and `analytics` subpaths; `@lumi/redis`, `@lumi/cache` (`NamespacedCache`)
   - `@lumi/permits`, `@lumi/scheduler`, `@lumi/cron`, `@lumi/ui` (Components V2)
-  - `@lumi/module-runtime` (DAG loader, manifest schema), `@lumi/module-kit` (module SDK + `testing`), `@lumi/downloader` (addon git/sandbox)
+  - `@lumi/module-contracts` (type-only module, manifest and service contracts), `@lumi/module-runtime` (DAG loader, manifest schema), `@lumi/module-kit` (runtime module SDK + `testing`), `@lumi/addon-kit` (add-on SDK), `@lumi/downloader` (addon git/install)
 - `modules/<category>/<module>/`: First-party toggleable modules (`manifest.json`, entry, optional `admin.ts`).
 - `apps/dashboard/`: SvelteKit SSR dashboard (communicates with bot via internal HTTP RPC).
 - `agents/00-index.md`: Internal architecture, domain, convention, and workflow index.
@@ -57,15 +57,17 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 
 `NamespacedCache` methods (the add-on-facing cache):
 
-- `get<V>(key)`, `has(key)`, `set<V>(key, value, ttlMs)`, `delete(...keys)`, `clear()`
 - `getOrLoad<V>(key, ttlMs, loader, { negativeTtlMs? })`: single-flight coalesced load
-- `getMany<V>(keys)` → `Promise<Map<string, V | null>>`
-- `getManyOrLoad<V>(keys, ttlMs, batchLoader)` → `Promise<Record<string, V | null>>`
-- `setMany<V>(entries, defaultTtlMs?)`
-- `onInvalidate(listener)` → disposer
+- `set<V>(key, value, ttlMs)`, `delete(...keys)`
 - `namespace(name)` → child `NamespacedCache`
+- `close()`
 
-### `services.data` (`ScopedDataStore` / `ScopedDataAccessor`, `moduleData`)
+### `services.db` (`DatabaseServices`) and `services.data` (`ScopedDataStore`)
+
+First-party modules read repositories through `services.db.<domain>` (`tickets`, `economy`,
+`moderation`, `roles`, `community`, `analytics`) and the Redis `db.cache` facade. Add-ons never
+receive `services.db`; the view is stripped to `db.cache` at load time. `services.locks` carries the
+distributed lock and cooldown primitives used by `withKeyLock` and `claimCooldown`.
 
 Scopes: `guild(guildId)`, `user(userId)`, `member(guildId, userId)`, `channel(guildId, channelId)`, `role(guildId, roleId)`, `global()`, `custom(namespace, ...ids)`, `defineSchema(scope, defaults)`.
 
@@ -82,11 +84,11 @@ Accessor methods:
 
 ### `@lumi/module-kit` Helpers & Testing
 
-- **Module definition:** `defineModule(def)`
+- **Module definition:** `defineModule(def)`; add-ons use `defineAddon(def)` from `@lumi/addon-kit`
 - **Guards & Discord:** `isSnowflake`, `requireGuild`, `requireGuildId`, `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember`, `canManageRole`, `resolveManageableRole`, `isDiscordErrorCode`, `findMissingPermissions`, `hasPermitAccess` (from `@lumi/permits`)
 - **Concurrency & Locks:** `mapWithConcurrency`, `withKeyLock`, `tryKeyLock`, `withTryKeyLock`, `withCoalescedKeyLock`, `claimCooldown`
 - **Media:** `safeFetchImage`
-- **Testing (`@lumi/module-kit/testing`):** `createMockModuleServices(overrides?)` provides in-memory `MockModuleDataHelper` (including `getMany`, `incrBounded`, `takeIf`, `incr({ ttlMs })`), mock `NamespacedCache`, and mock `capabilities`, `modlog`, `rpc`, `permits`, `config`, `ui`, `scheduler`, `client`.
+- **Testing (`@lumi/module-kit/testing`):** `createMockModuleServices(overrides?)` provides an in-memory `data` store and `db.moduleData` helper (including `getMany`, `incrBounded`, `takeIf`, `incr({ ttlMs })`), `db.cache`, `locks`, mock `NamespacedCache`, and mock `capabilities`, `modlog`, `rpc`, `permits`, `config`, `ui`, `scheduler`, `client`.
 
 ### Neutral Core Registries (`src/core/`)
 

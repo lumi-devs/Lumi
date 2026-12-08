@@ -34,7 +34,7 @@ data/addons/authoring-addon/
 ## 2. The module surface
 
 `ModuleServices` is the same interface for both tracks
-([`packages/module-kit/src/types.ts`](../../packages/module-kit/src/types.ts)). There is no
+([`packages/module-contracts/src/types.ts`](../../packages/module-contracts/src/types.ts)). There is no
 `services.db`, `services.prisma`, or `services.redis` for anyone; the projection in
 `servicesForModule()` never copies them.
 
@@ -46,7 +46,7 @@ What an add-on can use:
 | `services.cache` | `NamespacedCache`, already scoped to `mod:<name>`. This is the add-on cache API. |
 | `services.moduleConfig` | `read` / `save` JSON under `manifest.configKey`. |
 | `services.config` | Guild settings (`prefix`, `enforcePermits`, …). |
-| `services.permits` | Prefer `hasPermitAccess` from `@lumi/permits`. |
+| `services.permits` | Permit checks: use `hasPermit(services, interaction, node)` from `@lumi/addon-kit`. |
 | `services.ui` | `@lumi/ui` card builders. |
 | `services.paths` | `dataDir`, `resolveData(...parts)`. |
 | `services.capabilities` | `provide`, `get`, `has`; removed on unload. |
@@ -57,10 +57,15 @@ What an add-on can use:
 | `services.discord` | `{ PermissionFlagsBits }`. |
 | `services.client` | Discord.js client. |
 | `services.modules` | `isEnabled(guildId, name)`. |
+| `services.locks` | Distributed lock primitive used by `withKeyLock` and `claimCooldown`. |
 
-First-party modules use `services.db.cache`; add-ons use `services.cache`. Do not import
-`@lumi/cache`, `@lumi/redis`, `@lumi/db`, `ioredis`, or `@prisma/client`: Biome blocks those imports
-for `data/addons/**`, and the runtime never provides them.
+Add-ons never receive `services.db`: the database repositories are stripped from the add-on view, so
+there is no Prisma path into bot-owned tables. Use `services.data` for state and `services.cache` for
+ephemeral values. Do not import `@lumi/cache`, `@lumi/redis`, `@lumi/db`, `ioredis`, or
+`@prisma/client`: Biome blocks those imports for `data/addons/**`.
+
+`@lumi/addon-kit` is the add-on SDK: `defineAddon`, `defineConfig`, `hasPermit`,
+`deleteGuildUserData`, `deleteUserData`.
 
 ---
 
@@ -205,7 +210,7 @@ directory on every test run, so this example is guaranteed to install cleanly.
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "authoring-addon",
   "displayName": "Authoring Add-on",
   "emoji": "🔌",

@@ -144,7 +144,7 @@ filter as well.
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "afk",
   "displayName": "AFK",
   "emoji": "💤",

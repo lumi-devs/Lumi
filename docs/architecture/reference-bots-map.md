@@ -110,6 +110,6 @@ refs/Red-DiscordBot/
 **Patterns adopted in Lumi v2:**
 
 - **Atomic module reload rollback**: `ModuleLoader.reload()` snapshots `(manifest, definition, disposers)` before unloading and restores the previous working module if `onLoad()` throws.
-- **Manifest version gating & EUD statements**: `ModuleManifestSchema` supports `minBotVersion`, `maxBotVersion`, and `endUserDataStatement` alongside `apiVersion: 2`.
+- **Manifest version gating & EUD statements**: `ModuleManifestSchema` supports `minBotVersion`, `maxBotVersion`, and `endUserDataStatement` alongside `apiVersion: 3`.
 - **Untrusted addon quarantine & commit pinning**: `packages/downloader/` validates imports via static scanning, blocks vendored `package.json` and dangerous builtins, installs dependencies with `--ignore-scripts --no-save`, and pins commits.
 - **Four-tier documentation hierarchy**: `docs/` separates Operations, Architecture, Developer Guides, and Version Guarantees.

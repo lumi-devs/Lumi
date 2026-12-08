@@ -18,7 +18,7 @@ an optional SvelteKit dashboard.
 
 - **[`@lumi/module-kit`](./developers/module-kit.md)**: `ScopedDataStore`, `ModuleServices`, components routing, helpers, locks, and test mocks.
 - **[Permits and RPC](./developers/permits-and-rpc.md)**: permit evaluation and the internal HTTP contract.
-- **[Version guarantees](./developers/version-guarantees.md)**: `apiVersion: 2` compatibility policy.
+- **[Version guarantees](./developers/version-guarantees.md)**: `apiVersion: 3` compatibility policy.
 - **[Security and moderation](./developers/security-and-moderation.md)**: regex safety, lock TTLs, role hierarchy, and hardening.
 
 ## Operations

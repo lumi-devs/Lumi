@@ -43,7 +43,7 @@ reviewers and operators do.
 | :--- | :--- |
 | `name` | Identity. Renaming installs a second add-on instead of upgrading the first. |
 | `version` | Semver; the value `dependencies` ranges in other modules match against. |
-| `apiVersion` | Must be `2`. A future API change bumps this and old add-ons stop loading. |
+| `apiVersion` | Must be `3`. A future API change bumps this and old add-ons stop loading. |
 | `entry` | Must point at a real file after the archive is extracted. |
 | `minBotVersion` / `maxBotVersion` | Declares supported bot versions, enforced against the bot's own version at load time. A manifest outside the range is rejected with the required and running versions in the error. |
 | `requirements` | The only way to ship npm dependencies. |

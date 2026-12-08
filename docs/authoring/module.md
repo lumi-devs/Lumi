@@ -46,7 +46,7 @@ The manifest is validated by `ModuleManifestSchema`
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "my-module",
   "displayName": "My Module",
   "emoji": "🧩",
@@ -68,7 +68,7 @@ The manifest is validated by `ModuleManifestSchema`
 
 | Field | Rule |
 | :--- | :--- |
-| `apiVersion` | Must be the literal `2`. |
+| `apiVersion` | Must be the literal `3`. |
 | `name` | `^[a-z][a-z0-9-]*$`, at most 64 characters, equal to the directory name for add-ons. |
 | `displayName` | 1 to 50 characters. |
 | `emoji` | 1 to 10 characters. |
@@ -328,9 +328,10 @@ and no raw logger. `prisma` and `redis` are never projected.
 | `scheduler` | `DistributedScheduler` | For dynamic jobs; declarative `tasks` are usually enough. |
 | `observability` | `{ logger, healthMonitor? }` | Structured logging. |
 | `modules` | `{ isEnabled(guildId, name) }` | Read-only enablement view. |
-| `helpers` | `DbHelpers` | Typed repositories plus `moduleData` and `cache`. |
-| `data` | `ScopedDataStore` (optional) | Scoped key-value store on `module_data`. |
+| `db` | `DatabaseServices` | Typed repositories per domain (`db.economy`, `db.tickets`, `db.roles`, `db.moderation`, `db.community`, `db.analytics`) plus the Redis `cache` facade. |
+| `data` | `ScopedDataStore` | Scoped key-value store on `module_data`. |
 | `cache` | `NamespacedCache` (optional) | Namespaced L1+L2 cache, already scoped to this module. |
+| `locks` | `ModuleLockService` | Distributed lock and cooldown primitives used by `withKeyLock` and `claimCooldown`. |
 | `paths` | `ModulePaths` (optional) | `dataDir` = `data/modules/<name>`; `resolveData(...parts)` rejects traversal. |
 | `capabilities` | `ModuleCapabilityRegistry` (optional) | `provide`, `get`, `has`; entries are removed on unload. |
 | `modlog` | `ModuleModlogService` (optional) | `registerCaseType`, `createCase`. |
@@ -346,11 +347,9 @@ locking, and it is the only store the GDPR hooks can reach.
 ```ts
 import { TTL } from "@lumi/module-kit";
 
-const store = services.data?.guild(guildId);
-if (store) {
-  await store.set("last", { text, at: Date.now() });
-  const count = await store.incr("count", 1, { ttlMs: TTL.moduleData });
-}
+const store = services.data.guild(guildId);
+await store.set("last", { text, at: Date.now() });
+const count = await store.incr("count", 1, { ttlMs: TTL.moduleData });
 ```
 
 Scopes: `guild`, `user`, `member`, `channel`, `role`, `global`, `custom(namespace, ...ids)`. Methods:
@@ -461,8 +460,8 @@ const dataLifecycle: ModuleDataLifecycle = {
 ## 13. Testing
 
 `@lumi/module-kit/testing` exports `createMockModuleServices(overrides?)`: in-memory `data`,
-`helpers.moduleData`, `helpers.cache`, `cache`, `moduleConfig`, `modules.isEnabled`, a no-op logger,
-and a stub client. No PostgreSQL, Redis, or gateway connection is required.
+`db` (including `db.cache` and `db.moduleData`), `locks`, `cache`, `moduleConfig`,
+`modules.isEnabled`, a no-op logger, and a stub client. No PostgreSQL, Redis, or gateway connection is required.
 
 ```ts
 import { createMockModuleServices } from "@lumi/module-kit/testing";
@@ -497,7 +496,7 @@ directory into `modules/<category>/authoring-example/` to run it against a real 
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "authoring-example",
   "displayName": "Authoring Example",
   "emoji": "🧪",

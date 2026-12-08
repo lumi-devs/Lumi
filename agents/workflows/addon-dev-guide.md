@@ -34,7 +34,7 @@ Use the same `defineModule` shape and manifest contract as bundled modules.
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "my-addon",
   "displayName": "My Add-on",
   "emoji": "🔌",
@@ -79,15 +79,14 @@ Allowed runtime imports:
 
 ## Services
 
-Add-ons receive the same `ModuleServices` bag as bundled modules: `client`, `permits`, `config` (a
-`ModuleConfigAccess`), `moduleConfig`, `modules` (`{ isEnabled }`), `scheduler`, `ui`, `discord`,
-`observability` (`{ healthMonitor, logger }`), `helpers`, `data` (a `ScopedDataStore`), `cache` (a
-`NamespacedCache` already scoped to `mod:<name>`), and an optional `moduleName`. Database access goes
-through the `helpers` namespaces (`economy`, `leveling`, `stats`, `tickets`, `roleMenus`, `roles`,
-`security`, `verification`, `utility`, `audio`, `moduleData`); add-on caching uses `services.cache`.
-First-party modules use `services.db.cache` instead. `prisma`, `redis`, the raw cache client,
-`moduleLoader`, `moduleManager`, `configService`, and `addons` are not part of the add-on services
-contract. See [services.md](../architecture/services.md).
+Add-ons receive `client`, `permits`, `config` (a `ModuleConfigAccess`), `moduleConfig`, `modules`
+(`{ isEnabled }`), `scheduler`, `ui`, `discord`, `observability` (`{ healthMonitor, logger }`),
+`data` (a `ScopedDataStore`), `cache` (a `NamespacedCache` already scoped to `mod:<name>`), `locks`,
+and an optional `moduleName`. `services.db` is stripped from the add-on view, so there is no Prisma
+or repository access. Use `services.data` for state, `services.cache` for ephemeral values, and
+`@lumi/addon-kit` for `defineAddon`, `defineConfig`, `hasPermit` and the GDPR hooks. `prisma`,
+`redis`, the raw cache client, `moduleLoader`, `moduleManager`, `configService`, and `addons` are not
+part of the add-on services contract. See [services.md](../architecture/services.md).
 
 ### Scoped Data Store (`services.data`)
 

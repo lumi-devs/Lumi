@@ -16,7 +16,7 @@ cd modules/utility/my-module
 # 2. Create manifest.json
 cat > manifest.json << 'EOF'
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "my-module",
   "displayName": "My Module",
   "emoji": "✨",
@@ -108,7 +108,7 @@ modules/<category>/<module>/
 
 | Field          | Required | Description                                           |
 | -------------- | -------- | ----------------------------------------------------- |
-| `apiVersion`   | ✅       | Must be `2`                                           |
+| `apiVersion`   | ✅       | Must be `3`                                           |
 | `name`         | ✅       | Lowercase, hyphenated; matches the directory name     |
 | `displayName`  | ✅       | Human-readable name                                   |
 | `emoji`        | ✅       | Single emoji for UI                                   |
@@ -474,7 +474,7 @@ bunx vitest run modules/my-module/tests/my-module.test.ts
 
 ## Module Checklist (Pre-Ship)
 
-- [ ] Manifest validates (apiVersion: 2, name matches the directory, entry exists)
+- [ ] Manifest validates (apiVersion: 3, name matches the directory, entry exists)
 - [ ] Category (if set) is 1–32 characters and groups the module sensibly
 - [ ] Zod config schema covers all settings with defaults
 - [ ] Manifest `configFields` metadata matches schema types
