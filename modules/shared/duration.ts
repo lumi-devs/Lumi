@@ -7,8 +7,8 @@ export const DurationUnitMs: Readonly<Record<string, number>> = {
 };
 
 const SingleDurationShape = /^\s*(\d+(?:\.\d+)?)\s*([smhdw])\s*$/i;
-const CombinedDurationShape = /^(\d+\s*[smhdw]\s*)+$/i;
-const DurationToken = /(\d+)\s*([smhdw])/gi;
+const CombinedDurationShape = /^(\d+(?:\.\d+)?\s*[smhdw]\s*)+$/i;
+const DurationToken = /(\d+(?:\.\d+)?)\s*([smhdw])/gi;
 
 /**
  * Error thrown by {@link parseDurationStrict} when a duration string is invalid
@@ -80,6 +80,31 @@ export function parseDurationStrict(
     );
   }
   return total;
+}
+
+export interface DurationAmountOptions {
+  maxMs?: number;
+  maxMessage?: string;
+  bareNumberUnit?: "s" | "m" | "h" | "d" | "w";
+}
+
+export function parseDurationAmount(
+  input: string,
+  options: DurationAmountOptions = {},
+): number | null {
+  const value = input.trim();
+  if (value.length === 0) return null;
+
+  const normalized =
+    options.bareNumberUnit && /^\d+(?:\.\d+)?$/.test(value)
+      ? `${value}${options.bareNumberUnit}`
+      : value;
+
+  try {
+    return parseDurationStrict(normalized, options.maxMs, options.maxMessage);
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -8,7 +8,7 @@ export interface TimeoutCaseOptions {
   readonly targetId: string;
   readonly moderatorId: string;
   readonly reason: string;
-  readonly durationMinutes: number;
+  readonly durationMs: number;
   readonly channelId?: string;
   readonly messageId?: string;
   readonly metadata?: Record<string, unknown>;
@@ -44,8 +44,8 @@ export async function recordTimeoutCase(
     reason: options.reason,
     ...(options.channelId ? { channelId: options.channelId } : {}),
     ...(options.messageId ? { messageId: options.messageId } : {}),
-    durationMs: options.durationMinutes * 60_000,
-    expiresAt: new Date(Date.now() + options.durationMinutes * 60_000),
+    durationMs: options.durationMs,
+    expiresAt: new Date(Date.now() + options.durationMs),
     ...(options.metadata ? { metadata: options.metadata } : {}),
   });
 }

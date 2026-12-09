@@ -2,6 +2,7 @@ import type { CommandDefinition, TaskDefinition } from "@lumi/module-kit";
 import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { formatDuration, parseDurationAmount } from "../../../shared/duration.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import {
@@ -12,20 +13,20 @@ import {
 import { reasonAutocomplete } from "../reasons.js";
 import { closeExpiredTimeoutCases, recordTimeoutCase } from "../timeouts.js";
 
+const MaximumTimeoutMs = 28 * 24 * 60 * 60_000;
+
 export const timeoutDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("timeout")
     .setDescription("Timeout a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to timeout").setRequired(true),
     )
-    .addIntegerOption((o) =>
+    .addStringOption((o) =>
       o
         .setName("duration")
-        .setDescription("Duration in minutes")
-        .setMinValue(1)
-        .setMaxValue(40320)
+        .setDescription("Duration, e.g. 30s, 10m, 2h, 7d, or a number of minutes")
+        .setMaxLength(32)
         .setRequired(true),
     )
     .addStringOption((o) =>
@@ -43,11 +44,26 @@ export const timeoutDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.timeout",
+  aliases: ["mute"],
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ModerateMembers],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
-    const duration = interaction.options.getInteger("duration", true);
+    const durationInput = interaction.options.getString("duration", true);
+    const durationMs = parseDurationAmount(durationInput, {
+      maxMs: MaximumTimeoutMs,
+      maxMessage: "Timeouts can last at most 28 days.",
+      bareNumberUnit: "m",
+    });
+    if (durationMs === null) {
+      await replyError(
+        interaction,
+        "Invalid duration",
+        "Use a duration like `30s`, `10m`, `2h`, `7d`, or a number of minutes.",
+      );
+      return;
+    }
     const reason = getReason(interaction);
     const guild = interaction.guild!;
     try {
@@ -61,7 +77,7 @@ export const timeoutDef: CommandDefinition = {
         botCheck: "moderatable",
       });
       if (!resolved.ok || !resolved.member) return;
-      await resolved.member.timeout(duration * 60 * 1000, reason);
+      await resolved.member.timeout(durationMs, reason);
     } catch (e) {
       await replyError(interaction, "Timeout failed", errorMessage(e));
       return;
@@ -72,9 +88,9 @@ export const timeoutDef: CommandDefinition = {
       targetId: target.id,
       moderatorId: interaction.user.id,
       reason,
-      durationMinutes: duration,
+      durationMs,
       ...getCaseLink(interaction),
-      metadata: { duration },
+      metadata: { durationMs },
     });
 
     await interaction.reply(
@@ -83,10 +99,7 @@ export const timeoutDef: CommandDefinition = {
           {
             rows: [
               { label: "User", value: target.tag },
-              {
-                label: "Duration",
-                value: `${duration} minute${duration === 1 ? "" : "s"}`,
-              },
+              { label: "Duration", value: formatDuration(durationMs) },
               { label: "Reason", value: reason },
               ...(recorded.ok
                 ? []

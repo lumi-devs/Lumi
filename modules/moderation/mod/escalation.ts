@@ -86,17 +86,14 @@ async function applyTimeoutEscalation(
   const { services, guild, member, threshold, warnCount, botId, caseLink } =
     input;
   if (!member.moderatable) return "timeout failed - my role is too low";
-  const durationMinutes = threshold.duration ?? 60;
-  await member.timeout(
-    durationMinutes * 60 * 1000,
-    escalationReason(warnCount),
-  );
+  const durationMs = (threshold.duration ?? 60) * 60_000;
+  await member.timeout(durationMs, escalationReason(warnCount));
   const recorded = await recordTimeoutCase(services, {
     guildId: guild.id,
     targetId: member.id,
     moderatorId: botId,
     reason: escalationReason(warnCount),
-    durationMinutes,
+    durationMs,
     ...(caseLink.channelId ? { channelId: caseLink.channelId } : {}),
     ...(caseLink.messageId ? { messageId: caseLink.messageId } : {}),
     metadata: { automatic: true, warnCount },

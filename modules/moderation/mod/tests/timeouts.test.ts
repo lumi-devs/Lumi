@@ -1,6 +1,9 @@
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { describe, expect, it, vi } from "vitest";
-import { closeExpiredTimeoutCases, recordTimeoutCase } from "../timeouts.js";
+import {
+  closeExpiredTimeoutCases,
+  recordTimeoutCase,
+} from "../timeouts.js";
 
 function caseRecord(caseNumber: number, guildId = "guild-1") {
   return {
@@ -34,7 +37,7 @@ describe("timeout cases", () => {
       targetId: "target-1",
       moderatorId: "mod-1",
       reason: "renewed",
-      durationMinutes: 10,
+      durationMs: 10 * 60_000,
     });
 
     expect(result.ok).toBe(true);
