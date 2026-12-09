@@ -24,7 +24,6 @@ import {
 } from "./service.js";
 import { groupMode } from "./ui.js";
 
-const ModuleName = "role-menus";
 const WarningTtlMs = 60 * 60 * 1000;
 
 async function warnOnce(
@@ -75,7 +74,6 @@ export async function handleReactionChange(
   if (!message) return;
   const guild = message.guild;
   if (!guild) return;
-  if (!services.modules.isEnabled(guild.id, ModuleName)) return;
 
   const record = await loadReactionMenu(services, guild.id, message.id);
   if (!record) return;
