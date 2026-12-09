@@ -293,7 +293,7 @@ export function createRpcRouter(
     client,
     clusterIpc: options.clusterIpc,
   });
-  const addonHandler = createAddonHandler({ addons });
+  const addonHandler = createAddonHandler({ addons, logger: options.logger });
   const moduleHandler = createModuleHandler({
     moduleLoader,
     client,

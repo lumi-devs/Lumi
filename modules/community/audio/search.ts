@@ -197,13 +197,19 @@ export function classifyAudioUrl(url: string): LinkProvider | null {
   return null;
 }
 
+const HtmlEntities: Readonly<Record<string, string>> = {
+  "&amp;": "&",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&lt;": "<",
+  "&gt;": ">",
+};
+
 function decodeHtml(value: string): string {
-  return value
-    .replaceAll("&amp;", "&")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">");
+  return value.replace(
+    /&(?:amp|quot|#39|lt|gt);/g,
+    (entity) => HtmlEntities[entity] ?? entity,
+  );
 }
 
 function metaContent(html: string, property: string): string | null {

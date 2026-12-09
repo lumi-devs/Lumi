@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddonManager } from "@lumi/downloader";
-import { errorMessage } from "@lumi/module-kit";
+import type { Logger } from "@lumi/observability";
 import {
   createResponseFinisher,
   decodePathPart,
@@ -10,6 +10,7 @@ import {
 
 export interface AddonRouteOptions {
   addons: AddonManager;
+  logger?: Logger;
 }
 
 export function createAddonHandler(
@@ -172,7 +173,12 @@ export function createAddonHandler(
 
       finish(404, { error: "not found" });
     } catch (error) {
-      finish(400, { error: errorMessage(error) });
+      options.logger?.error("Add-on RPC request failed", {
+        route,
+        method,
+        error,
+      });
+      finish(400, { error: "addon_operation_failed" });
     }
   };
 }
