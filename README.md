@@ -12,7 +12,7 @@
 Lumi is a self-hosted Discord bot for moderation, security, tickets, role automation, and community features. The bot runs on Bun with PostgreSQL and Redis, and the optional dashboard is SvelteKit. Member data stays in the database you control.
 
 > [!IMPORTANT]
-> **Lumi v2 is not stable yet.** The rewrite lives on `v2/develop`, the newest tag is `v2.1.0-rc.4`, and database schema or config keys can change between commits. There is no stable v2 release yet, so treat it as pre-1.0 software.
+> **Lumi v2 is not stable yet.** The rewrite lives on `v2/develop`, and the newest tag is on the [releases page](https://github.com/lumi-devs/Lumi/releases). Database schema or config keys can change between commits, so treat it as pre-1.0 software.
 
 ## What you get
 
@@ -61,7 +61,7 @@ docker compose logs -f bot
 
 Compose waits for PostgreSQL and Redis, applies migrations once, starts the bot, then starts the dashboard. The bot is ready when `curl -fsS http://127.0.0.1:8091/healthz` exits successfully. In Discord, `/ping` answers and `/lumi` opens the server panel.
 
-For the current release candidate, set `LUMI_TAG=2.1.0-rc.4` in `.env` before `docker compose pull`. The release workflow only moves `latest` on stable tags.
+Set `LUMI_TAG` in `.env` to the tag from the [releases page](https://github.com/lumi-devs/Lumi/releases) before `docker compose pull`. The release workflow only moves `latest` on stable tags.
 
 [SETUP.md](SETUP.md) covers the Discord app, invite URL, dashboard login, upgrades, backups, and troubleshooting.
 
