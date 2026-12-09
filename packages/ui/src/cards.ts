@@ -316,7 +316,7 @@ function appendFooter(c: ContainerBuilder, opts: CardOptions): void {
   const actionRows = buildSafeActionRows(opts.actionRows ?? []);
   if (actionRows.length === 0) return;
   if (opts.separatorAboveActionRows && c.components.length > 0) {
-    c.addSeparatorComponents((sep) => sep.setSpacing(1).setDivider(true));
+    addSeparator(c, true);
   }
   for (const row of actionRows) {
     c.addActionRowComponents((builder) => {

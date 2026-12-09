@@ -403,7 +403,7 @@ async function renderBrowse(
           ],
           module.installed
             ? {
-                customId: "lumi:addon:installed",
+                customId: `lumi:addon:installed:${name}:${module.name}`,
                 label: "Installed",
                 disabled: true,
               }
