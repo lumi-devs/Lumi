@@ -212,9 +212,11 @@ jobs:
         env:
           VERSION: ${{ needs['publish-bot'].outputs.version }}
           REPOSITORY: ${{ github.repository }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_ACTOR: ${{ github.actor }}
         run: |
           image_root="$(echo "ghcr.io/$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_ACTOR" --password-stdin
           docker buildx imagetools inspect "$image_root-bot:$VERSION" --format '{{ json .SBOM }}' > bot-sbom.json
           docker buildx imagetools inspect "$image_root-dashboard:$VERSION" --format '{{ json .SBOM }}' > dashboard-sbom.json
 
