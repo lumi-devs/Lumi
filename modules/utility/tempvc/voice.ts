@@ -34,6 +34,10 @@ async function handleTempChannelLeave(
     expiresAt: new Date(expiresAtMs),
   });
   if (!updated) {
+    if (!(await findTempChannel(services, channelId))) {
+      cancelChannelExpiration(channelId);
+      return;
+    }
     services.observability?.logger?.warn?.(
       "tempvc expiry write failed; reconcile will retry",
       { guildId, channelId },

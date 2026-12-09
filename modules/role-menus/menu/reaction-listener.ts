@@ -4,7 +4,13 @@ import {
   resolveManageableRole,
   type TaskDefinition,
 } from "@lumi/module-kit";
-import type { Guild, Message, MessageReaction, User } from "discord.js";
+import type {
+  Guild,
+  Message,
+  MessageReaction,
+  MessageReactionEventDetails,
+  User,
+} from "discord.js";
 import { isReadableMessageChannel } from "./channels.js";
 import { emojiKeyFromReaction } from "./emoji.js";
 import { removeBotReactionForEmoji } from "./reaction-menu.js";
@@ -174,6 +180,7 @@ export const reactionAddListener: ListenerDefinition = {
   async handler(
     reaction: MessageReaction,
     user: User,
+    _details: MessageReactionEventDetails,
     services: ModuleServices,
   ) {
     await handleReactionChange(reaction, user, services, "add");
@@ -185,6 +192,7 @@ export const reactionRemoveListener: ListenerDefinition = {
   async handler(
     reaction: MessageReaction,
     user: User,
+    _details: MessageReactionEventDetails,
     services: ModuleServices,
   ) {
     await handleReactionChange(reaction, user, services, "remove");
