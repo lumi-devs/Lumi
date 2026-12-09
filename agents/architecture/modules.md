@@ -29,6 +29,7 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 
 ### Community
 
+- `audio` — Voice playback, queues, filters, lyrics, and saved tracks (`modules/community/audio/`)
 - `leveling` — XP, levels, role rewards, leaderboards, voice XP. Level writes advance monotonically through a conditional update, so a delayed XP calculation cannot lower a level or repeat a level-up reward.
 - `economy` — Currency, banking, rewards, shop, balance cards
 - `quote` — `/quote` plus `,quote`/`,q` prefix quotes, with optional quote channel, dark/color theme, watermark, name/avatar source, markdown stripping, and mention resolution
@@ -161,7 +162,6 @@ filter as well.
   "dependencies": { "info": "^2.0.0" },
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "configFields": []
 }
 ```
@@ -171,19 +171,12 @@ filter as well.
 - `entry` is required and relative to the module directory (usually `index.ts`).
 - `category` is optional (1–32 characters). It groups modules in the
   `/lumi` Modules tab and dashboard.
-- `capabilities` is descriptive metadata only. Each entry is
-  `{ "name": "...", "version": "...", "provides": ["..."] }`; the loader
-  validates its shape but does not act on it. Expose shared module APIs here so
-  consumers can depend on named capabilities later.
 - Bundled modules share the root `package.json` runtime dependencies, matching
   Redbot's central cogs. `requirements` is for downloadable add-ons; the
   add-on downloader installs those specs into the add-on directory.
-- `quote` intentionally declares `makeitaquote` in its manifest
-  `requirements` as a working example of the field. Because it is a bundled
-  module, the downloader does not install it automatically; use
-  `bun add --no-save --ignore-scripts makeitaquote@^12.1.6` for local
-  development. The command replies with a clear error when the requirement is
-  missing. Rendering is local, so no external image API is involved.
+- `quote` draws its images with the host `canvas` package: it declares no
+  `requirements`, never calls an external image API, and runs on any host that
+  can load the bot's own canvas dependency.
 
 ## Definition
 

@@ -27,7 +27,6 @@ cat > manifest.json << 'EOF'
   "dependencies": {},
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "configFields": [
     { "key": "setting1", "label": "Setting 1", "type": "string", "description": "Description" },
     { "key": "setting2", "label": "Setting 2", "type": "number", "description": "Description" }
@@ -37,7 +36,7 @@ EOF
 
 # 3. Create index.ts with module definition
 cat > index.ts << 'EOF'
-import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
+import { defineModule } from "@lumi/module-kit";
 import { z } from "zod";
 
 export default defineModule({
@@ -119,7 +118,6 @@ modules/<category>/<module>/
 | `dependencies` | ❌       | Other modules: `{ "other-module": "^2.0.0" }`                                        |
 | `requirements` | ❌       | NPM packages: `["lodash@^4.17.21"]`                                                  |
 | `conflicts`    | ❌       | Module names that cannot co-exist                                                    |
-| `capabilities` | ❌       | Descriptive metadata only; validated but not acted on                                |
 | `configKey`    | ❌       | Stored settings key when it differs from `name`                                      |
 | `configFields` | ❌       | `/lumi` settings metadata; defaults to `[]`                                          |
 
@@ -133,12 +131,8 @@ add-ons, whose downloader installs them into the add-on directory. Declare
 module-to-module dependencies in `dependencies` and incompatible module names in
 `conflicts`.
 
-`quote` is the exception used as a live example of the field: it
-declares `makeitaquote@^12.1.6` in `manifest.requirements` without adding it to
-the root package. Install it for local development with
-`bun add --no-save --ignore-scripts makeitaquote@^12.1.6`; add-on installs run
-that command automatically from the declared requirements. The renderer is
-local, so quote generation does not depend on an external image API.
+`quote` follows that rule: it draws with the host `canvas` package and declares
+no requirements, so quote generation never depends on an external image API.
 
 ---
 

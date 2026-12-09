@@ -44,7 +44,6 @@
     "discord.js": "^14.28.1",
     "ioredis": "^6.1.1",
     "isomorphic-git": "^1.45.3",
-    "makeitaquote": "^12.1.7",
     "prisma": "^7.10.1",
     "shoukaku": "^4.3.0",
     "zod": "^4.6.7"

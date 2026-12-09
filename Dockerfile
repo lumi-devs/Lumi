@@ -34,6 +34,7 @@ RUN apk add --no-cache \
     librsvg \
     libjpeg-turbo \
     font-dejavu \
+    font-noto-emoji \
     tini
 
 COPY --from=build --chown=1000:1000 /app/node_modules ./node_modules

@@ -4,7 +4,6 @@ import { validateManifest } from "@lumi/module-runtime";
 import type { Guild, Message } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { QuoteConfigSchema } from "../config.js";
-import { QuoteRequirement } from "../constants.js";
 import {
   extractQuoteText,
   parseMessageReference,
@@ -209,9 +208,9 @@ describe("quote references", () => {
     ).toBe("Title\nBody");
   });
 
-  it("declares the renderer as an installable requirement", () => {
+  it("renders locally without installable requirements", () => {
     const parsed = validateManifest(manifest);
-    expect(parsed.requirements).toContain(QuoteRequirement);
+    expect(parsed.requirements).toEqual([]);
   });
 });
 

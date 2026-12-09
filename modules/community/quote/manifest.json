@@ -4,13 +4,11 @@
   "displayName": "Quotes",
   "emoji": "💬",
   "description": "Turn messages and text into \"Make it a Quote\" images",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "Community",
   "entry": "index.ts",
   "configKey": "quote",
-  "requirements": [
-    "makeitaquote@^12.1.6"
-  ],
+  "requirements": [],
   "conflicts": [],
   "configFields": [
     {

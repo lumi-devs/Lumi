@@ -1,40 +1,24 @@
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import type { Message } from "discord.js";
+import { describe, expect, it, vi } from "vitest";
 
-const hoistedFn = vi.hoisted ?? ((fn: () => any) => fn());
-
-const mocks = hoistedFn(() => {
-  const client: Record<string, Mock> = {
-    setFromMessage: vi.fn(),
-    setText: vi.fn(),
-    setAvatar: vi.fn(),
-    setUsername: vi.fn(),
-    setDisplayName: vi.fn(),
-    setWatermark: vi.fn(),
-    setTheme: vi.fn(),
-    toBuffer: vi.fn(async () => Buffer.from("png")),
-  };
-
-  for (const [name, method] of Object.entries(client)) {
-    if (name !== "toBuffer") method.mockReturnValue(client);
-  }
-
+vi.mock("@lumi/module-kit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@lumi/module-kit")>();
   return {
-    client,
-    MiQ: vi.fn(function FakeMiQ() {
-      return client;
+    ...actual,
+    safeFetchImage: vi.fn(async () => {
+      throw new Error("no avatar in tests");
     }),
-    stripDiscordMarkdown: vi.fn((text: string) => text.replace(/\*\*/g, "")),
   };
 });
 
-vi.mock("makeitaquote", () => ({
-  MiQ: mocks.MiQ,
-  stripDiscordMarkdown: mocks.stripDiscordMarkdown,
-}));
+import {
+  defaultQuoteRenderer,
+  type QuoteInput,
+  resolveCustomEmoji,
+  stripMarkdown,
+} from "../render.js";
 
-import { defaultQuoteRenderer } from "../render.js";
-
-const baseOptions = {
+const options = {
   color: false,
   watermark: "Make it a Quote",
   nameSource: "nickname" as const,
@@ -43,64 +27,82 @@ const baseOptions = {
   resolveMentions: true,
 };
 
-function textInput(overrides: Partial<typeof baseOptions> = {}) {
-  return {
-    kind: "text" as const,
-    text: "**Hello**",
-    username: "lumi",
-    displayName: "Lumi",
-    avatarUrl: "https://example.com/avatar.png",
-    options: { ...baseOptions, ...overrides },
-  };
-}
+type TextInput = Extract<QuoteInput, { kind: "text" }>;
 
-function messageInput(overrides: Partial<typeof baseOptions> = {}) {
-  return {
-    kind: "message" as const,
-    message: { content: "**Hello**" } as never,
-    options: { ...baseOptions, ...overrides },
-  };
-}
+const textInput = (overrides: Partial<TextInput> = {}): QuoteInput => ({
+  kind: "text",
+  text: "hello world",
+  username: "lumi",
+  displayName: "Lumi",
+  avatarUrl: "",
+  options,
+  ...overrides,
+});
+
+const messageInput = (): QuoteInput => ({
+  kind: "message",
+  message: {
+    content: "quoted text",
+    author: {
+      id: "1",
+      username: "author",
+      globalName: "Author",
+      displayAvatarURL: () => "https://example.invalid/author.png",
+    },
+    member: {
+      displayName: "Author Nick",
+      displayAvatarURL: () => "https://example.invalid/member.png",
+    },
+    attachments: new Map(),
+    embeds: [],
+    guild: null,
+  } as unknown as Message,
+  options,
+});
+
+const pngInfo = (buffer: Buffer) => ({
+  signature: buffer.subarray(0, 8).toString("hex"),
+  width: buffer.readUInt32BE(16),
+  height: buffer.readUInt32BE(20),
+});
 
 describe("defaultQuoteRenderer", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  it("renders a text quote at the card size", async () => {
+    const info = pngInfo(await defaultQuoteRenderer.render(textInput()));
+
+    expect(info.signature).toBe("89504e470d0a1a0a");
+    expect(info.width).toBe(1200);
+    expect(info.height).toBe(630);
   });
 
-  it("maps color to an explicit grayscale theme", async () => {
-    await defaultQuoteRenderer.render(textInput({ color: true }));
-    expect(mocks.client.setTheme).toHaveBeenLastCalledWith({
-      avatar: { grayscale: false },
-    });
+  it("renders a message quote without an avatar", async () => {
+    const info = pngInfo(await defaultQuoteRenderer.render(messageInput()));
 
-    await defaultQuoteRenderer.render(textInput({ color: false }));
-    expect(mocks.client.setTheme).toHaveBeenLastCalledWith({
-      avatar: { grayscale: true },
-    });
+    expect(info.width).toBe(1200);
+    expect(info.height).toBe(630);
   });
 
-  it("maps stripMarkdown to Discord markdown handling for messages", async () => {
-    await defaultQuoteRenderer.render(messageInput({ stripMarkdown: true }));
-    expect(mocks.client.setFromMessage).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({ markdown: false }),
+  it("renders without a watermark", async () => {
+    const info = pngInfo(
+      await defaultQuoteRenderer.render(
+        textInput({ options: { ...options, watermark: "  " } }),
+      ),
     );
 
-    await defaultQuoteRenderer.render(messageInput({ stripMarkdown: false }));
-    expect(mocks.client.setFromMessage).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({ markdown: "raw" }),
+    expect(info.height).toBe(630);
+  });
+});
+
+describe("quote text preparation", () => {
+  it("strips Discord markdown when enabled", () => {
+    expect(stripMarkdown("**bold** _it_ ~~gone~~ `code`")).toBe(
+      "bold it gone code",
     );
   });
 
-  it("strips Discord markdown from text quotes when enabled", async () => {
-    await defaultQuoteRenderer.render(textInput({ stripMarkdown: true }));
-    expect(mocks.stripDiscordMarkdown).toHaveBeenCalledWith("**Hello**");
-    expect(mocks.client.setText).toHaveBeenLastCalledWith("Hello");
-  });
-
-  it("omits an empty watermark", async () => {
-    await defaultQuoteRenderer.render(textInput({ watermark: "  " }));
-    expect(mocks.client.setWatermark).not.toHaveBeenCalled();
+  it("turns custom emoji into names", () => {
+    expect(resolveCustomEmoji("hi <:wave:123> <a:spin:456>")).toBe(
+      "hi :wave: :spin:",
+    );
   });
 });
