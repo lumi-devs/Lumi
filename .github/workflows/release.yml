@@ -224,23 +224,17 @@ jobs:
           TAG: ${{ github.ref_name }}
           PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
+          assets=(CHANGELOG.md release-manifest.json)
+          for file in bot-sbom.json dashboard-sbom.json; do
+            if [ -f "$file" ]; then assets+=("$file"); fi
+          done
           args=(--title "$TAG" --notes-file release-notes.md --verify-tag)
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file release-notes.md
+            echo "Release $TAG already exists; immutable releases cannot accept new assets."
           else
-            gh release create "$TAG" "${args[@]}"
+            gh release create "$TAG" "${assets[@]}" "${args[@]}"
           fi
 
-      - name: Attach release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          assets=(CHANGELOG.md release-manifest.json)
-          for file in bot-sbom.json dashboard-sbom.json; do
-            if [ -f "$file" ]; then assets+=("$file"); fi
-          done
-          gh release upload "$TAG" "${assets[@]}" --clobber
