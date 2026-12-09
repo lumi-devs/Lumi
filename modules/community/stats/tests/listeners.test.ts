@@ -11,10 +11,10 @@ describe("stats module listeners", () => {
     const reply = vi.fn(async () => undefined);
     const interaction = {
       isButton: () => true,
-      customId: "stats:refresh:server:overview:7d:owner:0:1",
+      customId: "stats:refresh:server:overview:7d:100000000000000001:0:1",
       guildId: "guild",
       guild: { id: "guild" },
-      user: { id: "intruder" },
+      user: { id: "100000000000000002" },
       reply,
     };
 

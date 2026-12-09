@@ -23,6 +23,7 @@
       "label": "Locked Modules",
       "type": "multi-string",
       "description": "Modules whose commands are blocked during lockdown",
+      "default": ["mod"],
       "category": "Response"
     },
     {

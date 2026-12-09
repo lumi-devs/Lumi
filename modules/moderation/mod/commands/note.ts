@@ -1,7 +1,7 @@
 import type { CommandDefinition } from "@lumi/module-kit";
 import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import { getCaseLink, recordCase, resolveModerationTarget } from "../helpers.js";
@@ -10,7 +10,6 @@ export const noteDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("note")
     .setDescription("Add a note to a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to note").setRequired(true),
     )
@@ -28,6 +27,7 @@ export const noteDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.note",
+  guildOnly: true,
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const note = interaction.options.getString("note", true);

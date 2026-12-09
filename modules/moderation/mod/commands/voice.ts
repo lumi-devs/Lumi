@@ -161,7 +161,6 @@ export const vcmuteDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("vcmute")
     .setDescription("Mute a user in voice channels")
-    .setDefaultMemberPermissions(PermissionFlagsBits.MuteMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to mute").setRequired(true),
     )
@@ -182,6 +181,7 @@ export const vcmuteDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.vcmute",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.MuteMembers],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
@@ -294,7 +294,6 @@ export const vcmuteRemoveDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("unvcmute")
     .setDescription("Remove voice mute from a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.MuteMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to unmute").setRequired(true),
     )
@@ -306,6 +305,7 @@ export const vcmuteRemoveDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.vcmute",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.MuteMembers],
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);

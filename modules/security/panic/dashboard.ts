@@ -1,6 +1,5 @@
 import type { ModuleRpcContext, ModuleServices } from "@lumi/module-kit";
 import { formatTimestamp } from "@lumi/ui";
-import { z } from "zod";
 import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
 import { isJsonRecord } from "../../shared/rpc.js";
 import {
@@ -13,17 +12,12 @@ import {
   endLockdown,
   engageLockdown,
   expireIfDue,
+  PanicConfigSchema,
   readLockdown,
 } from "./state.js";
 
 const ModuleName = "panic";
 const Path = "/api/v1/guilds/:guildId/security/panic";
-
-const PanicConfigSchema = z.object({
-  durationMinutes: z.number().int().min(1).max(1440).default(30),
-  notifyOwners: z.boolean().default(true),
-  lockedModules: z.array(z.string()).max(20).default(["mod"]),
-});
 
 export async function handlePanicRead(
   ctx: ModuleRpcContext,

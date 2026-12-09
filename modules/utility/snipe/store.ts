@@ -182,7 +182,7 @@ export class SnipeStore {
       this.perChannelLimit,
     );
     buffer[segment] = deduped.slice(-limit);
-    this.channels.set(key, buffer);
+    this.touch(key, buffer);
     this.enforceChannelLimit();
   }
 

@@ -17,6 +17,7 @@ import { type GroupRecord, invalidateGroupCache } from "../service.js";
 import { menuSummaryCard } from "../ui.js";
 import {
   commandPrefix,
+  deleteGroupTempRoles,
   normalizeMax,
   normalizeTemp,
   validationForMax,
@@ -241,7 +242,7 @@ export async function editGroup(
         actions: [
           row(
             createActionButton({
-              customId: RoleMenuIds.preview(group.id),
+              customId: RoleMenuIds.preview(group.id, interaction.user.id),
               label: "Preview",
               style: ButtonStyle.Secondary,
             }),
@@ -267,15 +268,11 @@ export async function performGroupDelete(
   for (const message of messages) {
     await deleteRoleMenuMessage(services, message);
   }
-  const tempRoles = await services.db.roleMenus
-    .listGroupTempRoles(group.id)
-    .catch(() => []);
-  const roleIds = group.options.map((option) => option.roleId);
-  if (roleIds.length > 0) {
-    await services.db.roleMenus
-      .deleteTempRolesForRoleIds(group.guildId, roleIds)
-      .catch(() => undefined);
-  }
+  const tempRolesCount = await deleteGroupTempRoles(
+    services,
+    group.guildId,
+    group.id,
+  );
   await deleteReactionMenusForDeletedGroup(
     services,
     group.guildId,
@@ -283,7 +280,7 @@ export async function performGroupDelete(
   ).catch(() => 0);
   await services.db.roleMenus.deleteGroup(group.id);
   await invalidateGroupCache(services, group.guildId, group.id);
-  return { messages: messages.length, tempRoles: tempRoles.length };
+  return { messages: messages.length, tempRoles: tempRolesCount };
 }
 
 export async function deleteGroup(
@@ -332,8 +329,8 @@ export async function deleteGroup(
           },
         ],
         {
-          confirmId: RoleMenuIds.deleteConfirm(group.id),
-          cancelId: RoleMenuIds.deleteCancel(group.id),
+          confirmId: RoleMenuIds.deleteConfirm(group.id, interaction.user.id),
+          cancelId: RoleMenuIds.deleteCancel(group.id, interaction.user.id),
           danger: true,
           confirmLabel: "Delete menu",
           cancelLabel: "Cancel",

@@ -31,6 +31,7 @@ import {
   type User,
 } from "discord.js";
 import { replyError, replySuccess } from "../../shared/replies.js";
+import { quarantineCacheKey } from "../../shared/security.js";
 import {
   caseTypeLabel,
   isCaseArchived,
@@ -642,6 +643,9 @@ async function reversePunishment(input: ReversalInput): Promise<string> {
           actorPosition,
           reason,
         });
+        await services.db.cache
+          .del(quarantineCacheKey(guild.id, member.id))
+          .catch(() => undefined);
         return `Quarantine lifted, ${restored.length} role(s) restored.`;
       } catch (error) {
         return `Could not restore roles: ${errorMessage(error)}`;

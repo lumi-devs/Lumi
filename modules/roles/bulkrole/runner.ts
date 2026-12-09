@@ -47,9 +47,9 @@ export async function runBulkRoleJob(
   const claimed = await getBulkRoleJob(services, job.guildId, job.id);
   if (!claimed) return;
 
-  const guild = await resolveGuild(services, job.guildId);
+  const guild = await resolveGuild(services, claimed.guildId);
   if (!guild) {
-    await updateBulkRoleJob(services, job.id, {
+    await updateBulkRoleJob(services, claimed.id, {
       status: "failed",
       lastError: "Guild is not available",
     });
@@ -57,7 +57,7 @@ export async function runBulkRoleJob(
   }
 
   if (!services.modules.isEnabled(guild.id, BulkRoleModuleName)) {
-    await updateBulkRoleJob(services, job.id, {
+    await updateBulkRoleJob(services, claimed.id, {
       status: "paused",
       lastError: "Bulk role module is disabled",
     });
@@ -65,9 +65,9 @@ export async function runBulkRoleJob(
   }
 
   const config = await getBulkRoleConfig(services, guild.id);
-  const role = await guild.roles.fetch(job.roleId).catch(() => null);
+  const role = await guild.roles.fetch(claimed.roleId).catch(() => null);
   if (!role) {
-    await updateBulkRoleJob(services, job.id, {
+    await updateBulkRoleJob(services, claimed.id, {
       status: "failed",
       lastError: "Target role no longer exists",
     });
@@ -77,7 +77,7 @@ export async function runBulkRoleJob(
   const bot = await botMember(guild);
   const hierarchy = canBotManageGuildRole(guild, bot, role);
   if (!hierarchy.allowed) {
-    await updateBulkRoleJob(services, job.id, {
+    await updateBulkRoleJob(services, claimed.id, {
       status: "failed",
       lastError: hierarchy.reason,
     });
@@ -85,15 +85,15 @@ export async function runBulkRoleJob(
   }
 
   if (claimed.total > 0 && claimed.targets.length === 0) {
-    await updateBulkRoleJob(services, job.id, {
+    await updateBulkRoleJob(services, claimed.id, {
       status: "failed",
       lastError: "Job has no frozen target set; start it again",
     });
     return;
   }
 
-  const action: BulkRoleAction = job.action === "remove" ? "remove" : "add";
-  const filter = normalizeBulkFilter(job.filter);
+  const action: BulkRoleAction = claimed.action === "remove" ? "remove" : "add";
+  const filter = normalizeBulkFilter(claimed.filter);
   const total = claimed.targets.length;
   const countersStart = {
     total,
@@ -122,14 +122,14 @@ export async function runBulkRoleJob(
             services,
             guild,
             member,
-            [job.roleId],
+            [claimed.roleId],
             "Bulk role add",
           )
         : await removeMemberRoles(
             services,
             guild,
             member,
-            [job.roleId],
+            [claimed.roleId],
             "Bulk role remove",
           );
     if (result.failed.length > 0) failed += 1;
@@ -143,7 +143,7 @@ export async function runBulkRoleJob(
   });
   await recordBulkRoleProgress(
     services,
-    job.id,
+    claimed.id,
     classifyJobStatus(counters),
     counters,
     failed > 0

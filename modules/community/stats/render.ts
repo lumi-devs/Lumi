@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { isSnowflake, type ModuleServices } from "@lumi/module-kit";
 import {
   type CardReply,
   type CardSection,
@@ -15,7 +15,6 @@ import {
   type ChatInputCommandInteraction,
   type Guild,
   type InteractionEditReplyOptions,
-  type InteractionReplyOptions,
 } from "discord.js";
 import { resolveLeaderboardNames } from "../../shared/leaderboard.js";
 import { DefaultLookback, type Lookback, LookbackValues } from "./constants.js";
@@ -102,9 +101,10 @@ export function parseStatsId(customId: string): ParsedStatsId | null {
   if (parts.length !== 8 || parts[0] !== "stats") return null;
   const [, action, sub, view, lookback, ownerId, target, pageText] = parts;
   if (!action || !sub || !view || !lookback || !ownerId || !target) return null;
+  if (!isSnowflake(ownerId)) return null;
   if (!(StatsSubcommands as readonly string[]).includes(sub)) return null;
   if (!(TopTypes as readonly string[]).includes(target) && target !== "0") {
-    if (!/^\d{5,25}$/.test(target)) return null;
+    if (!isSnowflake(target)) return null;
   }
   if (view !== "overview" && view !== "chart") return null;
   if (!(LookbackValues as readonly string[]).includes(lookback)) return null;
@@ -212,7 +212,7 @@ export function buildStatsActionRows(
           disabled: state.page <= 1,
         }),
         createActionButton({
-          customId: encodeStatsId(state, "refresh"),
+          customId: "stats:page-indicator",
           label: `Page ${state.page}`,
           style: ButtonStyle.Secondary,
           disabled: true,
@@ -475,12 +475,13 @@ export async function replyStats(
   guild: Guild,
   state: StatsState,
 ): Promise<void> {
+  await interaction.deferReply();
   const rendered = await renderStats(services, guild, state);
-  const options: InteractionReplyOptions = {
+  const options: InteractionEditReplyOptions = {
     ...rendered.card,
     ...(rendered.files.length > 0 ? { files: rendered.files } : {}),
   };
-  await interaction.reply(options);
+  await interaction.editReply(options);
 }
 
 export async function editStats(

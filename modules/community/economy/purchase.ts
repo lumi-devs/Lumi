@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   canManageMember,
   type ModuleServices,
+  mapWithConcurrency,
   resolveManageableRole,
   withKeyLock,
 } from "@lumi/module-kit";
@@ -12,6 +13,7 @@ import {
   type ShopPerkItem,
   type ShopRoleItem,
 } from "./config.js";
+import { EconomyModuleName } from "./constants.js";
 
 export type PurchaseFailure =
   | "role_missing"
@@ -351,6 +353,8 @@ export async function purchaseShopItem(
   );
 }
 
+const LeaseSweepConcurrency = 5;
+
 async function sweepPrefix(
   services: ModuleServices,
   guild: Guild,
@@ -365,34 +369,51 @@ async function sweepPrefix(
       limit: 100,
       ...(after !== undefined ? { after } : {}),
     });
-    for (const row of page.rows) {
-      const value = row.value;
-      if (value.expiresAt === null || value.expiresAt > Date.now()) continue;
-      if ("roleId" in value) {
-        const member = await guild.members
-          .fetch(value.userId)
-          .catch(() => null);
-        if (member?.roles.cache.has(value.roleId)) {
-          await member.roles
-            .remove(value.roleId, "Shop rental expired")
-            .catch(() => undefined);
-        }
-      } else {
-        const perk = services.shop?.get(value.perkKey);
-        if (!perk) continue;
-        try {
-          await perk.revoke?.({ ...value, guildId: guild.id });
-        } catch (error) {
-          services.observability.logger.error(
-            "[economy] shop perk revoke failed",
-            { error, guildId: guild.id, purchaseId: value.purchaseId },
-          );
-          continue;
-        }
-      }
-      await store.delete(row.key);
-      handled += 1;
-    }
+    const now = Date.now();
+    const expired = page.rows.filter(
+      (row) => row.value.expiresAt !== null && row.value.expiresAt <= now,
+    );
+    await mapWithConcurrency(expired, LeaseSweepConcurrency, async (row) => {
+      await withKeyLock(
+        services,
+        `economy:buy:${guild.id}:${row.value.userId}`,
+        async () => {
+          const current = await store.get<RoleLease | PerkRecord>(row.key);
+          if (
+            !current ||
+            current.expiresAt === null ||
+            current.expiresAt > Date.now()
+          ) {
+            return;
+          }
+          if ("roleId" in current) {
+            const member = await guild.members
+              .fetch(current.userId)
+              .catch(() => null);
+            if (member?.roles.cache.has(current.roleId)) {
+              await member.roles
+                .remove(current.roleId, "Shop rental expired")
+                .catch(() => undefined);
+            }
+          } else {
+            const perk = services.shop?.get(current.perkKey);
+            if (!perk) return;
+            try {
+              await perk.revoke?.({ ...current, guildId: guild.id });
+            } catch (error) {
+              services.observability.logger.error(
+                "[economy] shop perk revoke failed",
+                { error, guildId: guild.id, purchaseId: current.purchaseId },
+              );
+              return;
+            }
+          }
+          await store.delete(row.key);
+          handled += 1;
+        },
+        { lockTtlMs: PurchaseLockTtlMs },
+      );
+    });
     after = page.hasMore ? page.rows.at(-1)?.id : undefined;
   } while (after !== undefined);
   return handled;
@@ -402,6 +423,7 @@ export async function sweepShopLeases(
   services: ModuleServices,
   guild: Guild,
 ): Promise<number> {
+  if (!services.modules.isEnabled(guild.id, EconomyModuleName)) return 0;
   const roles = await sweepPrefix(services, guild, "lease:");
   const perks = await sweepPrefix(services, guild, "perk:");
   return roles + perks;

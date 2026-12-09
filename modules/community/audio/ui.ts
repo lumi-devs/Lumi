@@ -328,6 +328,7 @@ export function createPlaylistEnqueuedCard(
 export function createQueueCard(
   stats: AudioQueueStats,
   page = 1,
+  userId?: string,
 ): AudioCardPayload {
   const container = new ContainerBuilder();
   const pageSize = 10;
@@ -361,16 +362,17 @@ export function createQueueCard(
   );
 
   if (totalPages > 1) {
+    const userSuffix = userId ? `:${userId}` : "";
     container.addActionRowComponents(
       row(
         createActionButton({
-          customId: `audio:queue_prev_${currentPage - 1}`,
+          customId: `audio:queue_prev_${currentPage - 1}${userSuffix}`,
           label: "◀ Previous",
           style: ButtonStyle.Secondary,
           disabled: currentPage <= 1,
         }),
         createActionButton({
-          customId: `audio:queue_next_${currentPage + 1}`,
+          customId: `audio:queue_next_${currentPage + 1}${userSuffix}`,
           label: "Next ▶",
           style: ButtonStyle.Secondary,
           disabled: currentPage >= totalPages,

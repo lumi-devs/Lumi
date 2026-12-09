@@ -81,4 +81,56 @@ describe("security automatic cases", () => {
       }),
     );
   });
+
+  it("records a join-gate kick with automatic metadata", async () => {
+    const createCase = vi.fn(async () => null);
+    const services = servicesWithCases(createCase);
+    const member = {
+      id: "target-2",
+      guild: { id: "guild-1" },
+      kick: vi.fn(async () => undefined),
+    } as unknown as GuildMember;
+
+    const outcome = await applyJoinAction(
+      services,
+      config,
+      member,
+      "kick",
+      "Join gate: unverified bot",
+    );
+
+    expect(outcome).toBe("kicked");
+    expect(createCase).toHaveBeenCalledWith({
+      guildId: "guild-1",
+      action: "kick",
+      targetId: "target-2",
+      moderatorId: "bot-user-id",
+      reason: "Join gate: unverified bot",
+      metadata: { automatic: true, source: "join-gate" },
+    });
+  });
+
+  it("does not create a case for log-only responses", async () => {
+    const createCase = vi.fn(async () => null);
+    const services = servicesWithCases(createCase);
+    const guild = {
+      id: "guild-1",
+      ownerId: "owner-1",
+      client: { user: { id: "bot-1" } },
+      bans: { create: vi.fn(async () => ({})) },
+      members: { fetch: vi.fn(async () => null) },
+    } as unknown as Guild;
+
+    const outcome = await applyResponse(
+      services,
+      guild,
+      config,
+      "target-3",
+      "log",
+      "Anti-nuke: permission-grant threshold exceeded",
+    );
+
+    expect(outcome).toBe("logged");
+    expect(createCase).not.toHaveBeenCalled();
+  });
 });

@@ -655,6 +655,7 @@ async function execute(
 }
 
 export const ticketCommand: CommandDefinition = {
+  guildOnly: true,
   data: Command,
   async execute(interaction, services) {
     await execute(interaction, services);

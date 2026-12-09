@@ -1,5 +1,5 @@
 import { nextCronOccurrence } from "@lumi/cron";
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, mapWithConcurrency } from "@lumi/module-kit";
 import { cardCreateOptions } from "@lumi/ui";
 import type { ReminderConfig } from "./config.js";
 import { ModuleName, readReminderConfig } from "./config.js";
@@ -131,23 +131,39 @@ export async function deliverDueReminders(
   await reclaimStaleClaims(services, now);
 
   const due = await findDueReminders(services, now, 100);
-  const configs = new Map<string, ReminderConfig | null>();
-  let delivered = 0;
-  let processed = 0;
-
-  for (const reminder of due) {
-    if (!services.modules.isEnabled(reminder.guildId, ModuleName)) continue;
-
-    let config = configs.get(reminder.guildId);
-    if (config === undefined) {
-      config = await readReminderConfig(services, reminder.guildId);
-      configs.set(reminder.guildId, config);
+  const configPromises = new Map<string, Promise<ReminderConfig | null>>();
+  const getConfig = (guildId: string): Promise<ReminderConfig | null> => {
+    let pending = configPromises.get(guildId);
+    if (!pending) {
+      pending = readReminderConfig(services, guildId);
+      configPromises.set(guildId, pending);
     }
-    if (!config) continue;
+    return pending;
+  };
 
-    if (!(await claimReminder(services, reminder, now))) continue;
-    processed += 1;
-    if (await deliverReminder(services, reminder, config, now)) delivered += 1;
+  const outcomes = await mapWithConcurrency(due, 5, async (reminder) => {
+    if (!services.modules.isEnabled(reminder.guildId, ModuleName)) {
+      if (await claimReminder(services, reminder, now)) {
+        await markRetry(services, reminder, now);
+      }
+      return { processed: 0, delivered: 0 };
+    }
+
+    const config = await getConfig(reminder.guildId);
+    if (!config) return { processed: 0, delivered: 0 };
+
+    if (!(await claimReminder(services, reminder, now))) {
+      return { processed: 0, delivered: 0 };
+    }
+    const ok = await deliverReminder(services, reminder, config, now);
+    return { processed: 1, delivered: ok ? 1 : 0 };
+  });
+
+  let processed = 0;
+  let delivered = 0;
+  for (const outcome of outcomes) {
+    processed += outcome.processed;
+    delivered += outcome.delivered;
   }
 
   return { processed, delivered, deferred: processed - delivered };

@@ -150,7 +150,6 @@ export const lockDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("lock")
     .setDescription("Lock a channel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addChannelOption((o) =>
       o.setName("channel").setDescription("Channel to lock").setRequired(false),
     )
@@ -162,6 +161,7 @@ export const lockDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.lock",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageChannels],
   async execute(interaction, services) {
     const channel =
@@ -198,7 +198,6 @@ export const unlockDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("unlock")
     .setDescription("Unlock a channel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addChannelOption((o) =>
       o
         .setName("channel")
@@ -213,6 +212,7 @@ export const unlockDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.lock",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageChannels],
   async execute(interaction, services) {
     const channel =
@@ -261,7 +261,6 @@ export const lockdownDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("lockdown")
     .setDescription("Lock every channel, or lift a previous lockdown")
-    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand((s) =>
       s
         .setName("on")
@@ -287,6 +286,7 @@ export const lockdownDef: CommandDefinition = {
         ),
     ),
   requiredPermit: "mod.lockdown",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageChannels],
   async execute(interaction, services) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });

@@ -3,6 +3,7 @@ import { SlashCommandBuilder } from "discord.js";
 import { executeQuote, type PrefixAwareInteraction } from "./service.js";
 
 export const quoteCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("quote")
     .setDescription("Turn a message or text into a quote image")

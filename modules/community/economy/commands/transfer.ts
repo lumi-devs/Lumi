@@ -37,6 +37,7 @@ function transferLimits(
 }
 
 export const transferDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("pay")
     .setDescription("Transfer money to another user")

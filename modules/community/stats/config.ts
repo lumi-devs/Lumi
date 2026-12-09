@@ -1,11 +1,16 @@
+import { isSnowflake } from "@lumi/module-kit";
 import { z } from "zod";
 import { isIgnoredId } from "../../shared/guards.js";
 import { StatsConfigKey } from "./constants.js";
 
+const SnowflakeIdSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
+
 export const StatsConfigSchema = z.object({
   public: z.boolean().default(true),
-  ignoredChannels: z.array(z.string()).default([]),
-  ignoredRoles: z.array(z.string()).default([]),
+  ignoredChannels: z.array(SnowflakeIdSchema).default([]),
+  ignoredRoles: z.array(SnowflakeIdSchema).default([]),
 });
 
 export type StatsConfig = z.infer<typeof StatsConfigSchema>;

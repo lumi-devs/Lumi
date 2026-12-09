@@ -1,11 +1,13 @@
-import type {
-  CommandDefinition,
-  ComponentHandlerDefinition,
+import {
+  type CommandDefinition,
+  type ComponentHandlerDefinition,
+  isSnowflake,
 } from "@lumi/module-kit";
 import {
   type CardReply,
   ephemeralCard,
   makeEmptyCard,
+  makeErrorCard,
 } from "@lumi/ui";
 import { type Guild, SlashCommandBuilder } from "discord.js";
 import {
@@ -23,6 +25,7 @@ export async function renderBaltop(
   services: Parameters<CommandDefinition["execute"]>[1],
   guild: Guild,
   requestedPage: number,
+  ownerId?: string,
 ): Promise<CardReply> {
   const config = await getEconomyConfig(services, guild.id);
   const symbol = config.currencySymbol;
@@ -59,11 +62,12 @@ export async function renderBaltop(
     page,
     totalPages,
     total,
-    customIdPrefix: BaltopPrefix,
+    customIdPrefix: ownerId ? `${BaltopPrefix}:${ownerId}` : BaltopPrefix,
   });
 }
 
 export const leaderboardDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("baltop")
     .setDescription("View the richest users")
@@ -79,7 +83,12 @@ export const leaderboardDef: CommandDefinition = {
     if (!guild) return;
 
     const requestedPage = interaction.options.getInteger("page") ?? 1;
-    const card = await renderBaltop(services, guild, requestedPage);
+    const card = await renderBaltop(
+      services,
+      guild,
+      requestedPage,
+      interaction.user.id,
+    );
     await interaction.reply(ephemeralCard(card));
   },
 };
@@ -87,16 +96,60 @@ export const leaderboardDef: CommandDefinition = {
 export const baltopComponent: ComponentHandlerDefinition = {
   customIdPrefix: BaltopPrefix,
   async handler(interaction, services) {
-    if (!interaction.isButton()) return;
-    const parsed = parseLeaderboardButton(interaction.customId, BaltopPrefix);
-    if (!parsed || !interaction.guild) return;
+    if (!interaction.isButton() || !interaction.guild) return;
 
-    await interaction.deferUpdate();
-    const card = await renderBaltop(
-      services,
-      interaction.guild,
-      parsed.page + 1,
-    );
-    await interaction.editReply(card);
+    const rest = interaction.customId.slice(BaltopPrefix.length + 1);
+    const firstSep = rest.indexOf(":");
+    const ownerCandidate = firstSep > 0 ? rest.slice(0, firstSep) : null;
+    const prefix =
+      ownerCandidate && isSnowflake(ownerCandidate)
+        ? `${BaltopPrefix}:${ownerCandidate}`
+        : BaltopPrefix;
+    if (
+      ownerCandidate &&
+      isSnowflake(ownerCandidate) &&
+      interaction.user.id !== ownerCandidate
+    ) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Not your panel",
+            "This leaderboard belongs to another member. Run `/baltop` to open your own.",
+          ),
+        ),
+      );
+      return;
+    }
+
+    const parsed = parseLeaderboardButton(interaction.customId, prefix);
+    if (!parsed) return;
+
+    try {
+      await interaction.deferUpdate();
+      const card = await renderBaltop(
+        services,
+        interaction.guild,
+        parsed.page + 1,
+        ownerCandidate && isSnowflake(ownerCandidate)
+          ? ownerCandidate
+          : interaction.user.id,
+      );
+      await interaction.editReply(card);
+    } catch (error) {
+      services.observability?.logger?.warn?.(
+        "[economy] baltop pagination failed",
+        { guildId: interaction.guild.id, error },
+      );
+      if (interaction.deferred || interaction.replied) {
+        await interaction
+          .editReply(
+            makeErrorCard(
+              "Leaderboard unavailable",
+              "Could not load that leaderboard page.",
+            ),
+          )
+          .catch(() => undefined);
+      }
+    }
   },
 };

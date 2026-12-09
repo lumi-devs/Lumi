@@ -1,7 +1,11 @@
 import type { CommandDefinition } from "@lumi/module-kit";
 import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import { ephemeralCard } from "@lumi/ui";
-import { ChannelType, SlashCommandBuilder } from "discord.js";
+import {
+  ChannelType,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from "discord.js";
 import { getRoleMenusConfig, MaxTempDurationSeconds } from "../config.js";
 import {
   clearReactionMenus,
@@ -284,6 +288,8 @@ export const rolemenuCommand: CommandDefinition = {
     ),
   aliases: ["rolemenu"],
   prefixOnly: true,
+  guildOnly: true,
+  botPermissions: [PermissionFlagsBits.ManageRoles],
   requiredPermit: PermitNode,
 
   async autocomplete(interaction, services) {

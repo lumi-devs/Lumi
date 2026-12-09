@@ -23,10 +23,14 @@ function routeKey(guildId: string, channelId: string): string {
   return `${guildId}:${channelId}`;
 }
 
-function asSendableChannel(channel: Channel | null): SendableLogChannel | null {
+function asSendableChannel(
+  channel: Channel | null,
+  guildId: string,
+): SendableLogChannel | null {
   if (!channel) return null;
   if (!channel.isTextBased()) return null;
   if (!("guild" in channel)) return null;
+  if (!("guildId" in channel) || channel.guildId !== guildId) return null;
   if (!("send" in channel) || typeof channel.send !== "function") return null;
   if (
     !("permissionsFor" in channel) ||
@@ -118,6 +122,7 @@ export class LogRuntime {
 
     const channel = asSendableChannel(
       await resolveChannel(services, channelId),
+      guildId,
     );
     if (!channel) {
       this.disableRoute(services, guildId, channelId, "channel missing");

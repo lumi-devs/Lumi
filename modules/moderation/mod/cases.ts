@@ -275,7 +275,17 @@ export async function sendModlogCard(
   const channel = await services.client.channels
     .fetch(channelId)
     .catch(() => null);
-  if (!channel?.isTextBased() || !("send" in channel)) return false;
-  await channel.send(cardCreateOptions(card)).catch(() => undefined);
-  return true;
+  if (
+    !channel?.isTextBased() ||
+    channel.isDMBased() ||
+    !("send" in channel) ||
+    !("guildId" in channel) ||
+    channel.guildId !== guildId
+  ) {
+    return false;
+  }
+  return channel
+    .send(cardCreateOptions(card))
+    .then(() => true)
+    .catch(() => false);
 }

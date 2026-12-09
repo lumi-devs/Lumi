@@ -1,5 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { requireGuildId } from "@lumi/module-kit";
+import { isSnowflake, requireGuildId } from "@lumi/module-kit";
 import {
   type CardReply,
   ephemeralCard,
@@ -67,10 +67,7 @@ function replyError(
   title: string,
   description: string,
 ): Promise<void> {
-  return replyEphemeral(
-    interaction,
-    ephemeralCard(makeErrorCard(title, description)),
-  );
+  return replyEphemeral(interaction, makeErrorCard(title, description));
 }
 
 function replyEmpty(
@@ -78,10 +75,7 @@ function replyEmpty(
   title: string,
   description: string,
 ): Promise<void> {
-  return replyEphemeral(
-    interaction,
-    ephemeralCard(makeEmptyCard(title, description)),
-  );
+  return replyEphemeral(interaction, makeEmptyCard(title, description));
 }
 
 function replySuccess(
@@ -89,10 +83,7 @@ function replySuccess(
   title: string,
   description: string,
 ): Promise<void> {
-  return replyEphemeral(
-    interaction,
-    ephemeralCard(makeSuccessCard(title, description)),
-  );
+  return replyEphemeral(interaction, makeSuccessCard(title, description));
 }
 
 function isLyricsInteraction(interaction: AudioComponentInteraction): boolean {
@@ -293,15 +284,23 @@ async function handleBitrateAction(
   }
 
   const clampedBitrate = Math.min(parsed.targetBitrate, guild.maximumBitrate);
-  await channel.setBitrate(
-    clampedBitrate,
-    `Bitrate boosted by ${member.user.tag} via Lumi music`,
-  );
-  const card = makeSuccessCard(
-    "Voice Bitrate Updated",
-    `Increased <#${channel.id}> bitrate to **${Math.round(clampedBitrate / 1000)} kbps**.`,
-  );
-  await interaction.update(card);
+  try {
+    await channel.setBitrate(
+      clampedBitrate,
+      `Bitrate boosted by ${member.user.tag} via Lumi music`,
+    );
+    const card = makeSuccessCard(
+      "Voice Bitrate Updated",
+      `Increased <#${channel.id}> bitrate to **${Math.round(clampedBitrate / 1000)} kbps**.`,
+    );
+    await interaction.update(card);
+  } catch {
+    await replyError(
+      interaction,
+      "Bitrate update failed",
+      "Could not update the voice channel bitrate.",
+    );
+  }
 }
 
 export async function handleAudioInteraction(
@@ -383,12 +382,21 @@ export async function handleAudioInteraction(
     (interaction.customId.startsWith("audio:queue_prev_") ||
       interaction.customId.startsWith("audio:queue_next_"))
   ) {
-    const pageNum = Number.parseInt(
-      interaction.customId.split("_").pop() ?? "1",
-      10,
-    );
+    const suffix = interaction.customId.startsWith("audio:queue_prev_")
+      ? interaction.customId.slice("audio:queue_prev_".length)
+      : interaction.customId.slice("audio:queue_next_".length);
+    const [pagePart, ownerId] = suffix.split(":");
+    if (ownerId && isSnowflake(ownerId) && interaction.user.id !== ownerId) {
+      await replyError(
+        interaction,
+        "Not your panel",
+        "This queue view belongs to another member. Run `/queue` to open your own.",
+      );
+      return true;
+    }
+    const pageNum = Number.parseInt(pagePart ?? "1", 10);
     await interaction
-      .update(createQueueCard(queue.getStats(), pageNum))
+      .update(createQueueCard(queue.getStats(), pageNum, ownerId ?? interaction.user.id))
       .catch(() => undefined);
     return true;
   }

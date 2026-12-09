@@ -140,7 +140,7 @@ describe("shop item validation", () => {
     ).toBe(false);
     expect(
       EconomyConfigSchema.safeParse({
-        shopItems: [{ ...base, roleId: "role-1" }],
+        shopItems: [{ ...base, roleId: "100000000000000001" }],
       }).success,
     ).toBe(true);
     expect(

@@ -18,6 +18,7 @@ import {
   type Guild,
   type Message,
   type MessageCreateOptions,
+  MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
 import { isReadableMessageChannel } from "./channels.js";
@@ -212,33 +213,28 @@ export async function createReactionMenu(
 ): Promise<void> {
   const guild = interaction.guild;
   if (!guild) return;
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const me = await resolveBotMember(guild);
   if (!me) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Unavailable", "I cannot inspect my server member."),
-      ),
+    await interaction.editReply(
+      makeErrorCard("Unavailable", "I cannot inspect my server member."),
     );
     return;
   }
   if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Missing permissions",
-          "I need **Manage Roles** to grant the roles behind reactions.",
-        ),
+    await interaction.editReply(
+      makeErrorCard(
+        "Missing permissions",
+        "I need **Manage Roles** to grant the roles behind reactions.",
       ),
     );
     return;
   }
   if (!me.permissions.has(PermissionFlagsBits.AddReactions)) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Missing permissions",
-          "I need **Add Reactions** to set up the menu reactions.",
-        ),
+    await interaction.editReply(
+      makeErrorCard(
+        "Missing permissions",
+        "I need **Add Reactions** to set up the menu reactions.",
       ),
     );
     return;
@@ -246,10 +242,8 @@ export async function createReactionMenu(
 
   const bindingResult = bindingFromOptions(group);
   if ("error" in bindingResult) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Cannot bind reactions", bindingResult.error),
-      ),
+    await interaction.editReply(
+      makeErrorCard("Cannot bind reactions", bindingResult.error),
     );
     return;
   }
@@ -257,15 +251,13 @@ export async function createReactionMenu(
 
   const roleProblem = await validateRoles(guild, bindings, group.options);
   if (roleProblem) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Role hierarchy problem", [
-          { rows: [roleProblem] },
-          {
-            rows: ["Move my role above those roles, then try again."],
-          },
-        ]),
-      ),
+    await interaction.editReply(
+      makeErrorCard("Role hierarchy problem", [
+        { rows: [roleProblem] },
+        {
+          rows: ["Move my role above those roles, then try again."],
+        },
+      ]),
     );
     return;
   }
@@ -278,18 +270,16 @@ export async function createReactionMenu(
     channelRef?.id ?? null,
   );
   if (reference && "error" in reference) {
-    await interaction.reply(
-      ephemeralCard(makeErrorCard("Invalid message", reference.error)),
+    await interaction.editReply(
+      makeErrorCard("Invalid message", reference.error),
     );
     return;
   }
 
   const channelId = reference?.channelId ?? channelRef?.id ?? null;
   if (!channelId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("No channel", "Choose a channel for the reaction menu."),
-      ),
+    await interaction.editReply(
+      makeErrorCard("No channel", "Choose a channel for the reaction menu."),
     );
     return;
   }
@@ -297,12 +287,10 @@ export async function createReactionMenu(
     guild.channels.cache.get(channelId) ??
     (await guild.channels.fetch(channelId).catch(() => null));
   if (!isReadableMessageChannel(channel)) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Channel unavailable",
-          "I cannot read messages in that channel.",
-        ),
+    await interaction.editReply(
+      makeErrorCard(
+        "Channel unavailable",
+        "I cannot read messages in that channel.",
       ),
     );
     return;
@@ -315,36 +303,30 @@ export async function createReactionMenu(
       .fetch(reference.messageId)
       .catch(() => null);
     if (!message) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Message missing",
-            "I could not find that message in the selected channel.",
-          ),
+      await interaction.editReply(
+        makeErrorCard(
+          "Message missing",
+          "I could not find that message in the selected channel.",
         ),
       );
       return;
     }
     const existing = await loadReactionMenu(services, guild.id, message.id);
     if (existing) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Already bound",
-            "That message already has a reaction role menu.",
-          ),
+      await interaction.editReply(
+        makeErrorCard(
+          "Already bound",
+          "That message already has a reaction role menu.",
         ),
       );
       return;
     }
   } else {
     if (!isSendableChannel(channel)) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Channel unavailable",
-            "I cannot send the reaction menu in that channel.",
-          ),
+      await interaction.editReply(
+        makeErrorCard(
+          "Channel unavailable",
+          "I cannot send the reaction menu in that channel.",
         ),
       );
       return;
@@ -353,12 +335,10 @@ export async function createReactionMenu(
       .send(cardCreateOptions(reactionLegendCard(group)))
       .catch(() => null);
     if (!message) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Could not post the menu",
-            "Check my **Send Messages** permission in that channel.",
-          ),
+      await interaction.editReply(
+        makeErrorCard(
+          "Could not post the menu",
+          "Check my **Send Messages** permission in that channel.",
         ),
       );
       return;
@@ -398,45 +378,41 @@ export async function createReactionMenu(
     await removeBotReactions(message, bindings, me.id);
     await deleteReactionMenu(services, guild.id, message.id);
     if (created) await message.delete().catch(() => undefined);
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Could not add reactions",
-          "Check my **Add Reactions** permission and try again.",
-        ),
+    await interaction.editReply(
+      makeErrorCard(
+        "Could not add reactions",
+        "Check my **Add Reactions** permission and try again.",
       ),
     );
     return;
   }
 
-  await interaction.reply(
-    ephemeralCard(
-      makeSuccessCard(
-        `🎭 ${group.name}`,
-        [
-          {
-            rows: [
-              {
-                label: "Message",
-                value: `[Open it](https://discord.com/channels/${guild.id}/${channelId}/${message.id})`,
-              },
-              {
-                label: "How it works",
-                value:
-                  "Adding a reaction grants its role; removing it takes the role back.",
-              },
-            ],
-          },
-          {
-            label: "Bindings",
-            rows: bindingLines(bindings, group.options),
-          },
-        ],
+  await interaction.editReply(
+    makeSuccessCard(
+      `🎭 ${group.name}`,
+      [
         {
-          subtitle: "Reaction menu created",
-          footer: "Run `/role-menu refresh` after changing the group's roles.",
+          rows: [
+            {
+              label: "Message",
+              value: `[Open it](https://discord.com/channels/${guild.id}/${channelId}/${message.id})`,
+            },
+            {
+              label: "How it works",
+              value:
+                "Adding a reaction grants its role; removing it takes the role back.",
+            },
+          ],
         },
-      ),
+        {
+          label: "Bindings",
+          rows: bindingLines(bindings, group.options),
+        },
+      ],
+      {
+        subtitle: "Reaction menu created",
+        footer: "Run `/role-menu refresh` after changing the group's roles.",
+      },
     ),
   );
 }

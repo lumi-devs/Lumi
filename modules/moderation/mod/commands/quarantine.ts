@@ -1,7 +1,11 @@
 import type { CommandDefinition } from "@lumi/module-kit";
 import { errorMessage } from "@lumi/module-kit";
-import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { makeSuccessCard, makeWarningCard } from "@lumi/ui";
+import {
+  MessageFlags,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { quarantineCacheKey } from "../../../shared/security.js";
 import { getModerationConfig } from "../config.js";
@@ -21,7 +25,6 @@ export const quarantineDef: CommandDefinition = {
     .setDescription(
       "Quarantine a user (assign quarantine role, remove other roles)",
     )
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to quarantine").setRequired(true),
     )
@@ -34,9 +37,11 @@ export const quarantineDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.quarantine",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageRoles],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
     const guild = interaction.guild!;
@@ -93,29 +98,27 @@ export const quarantineDef: CommandDefinition = {
         return;
       }
 
-      await interaction.reply(
-        ephemeralCard(
-          makeWarningCard(
-            "Member quarantined",
-            [
-              {
-                rows: [
-                  { label: "Role", value: quarantineRole.toString() },
-                  { label: "Reason", value: reason },
-                  ...(result.caseRecorded
-                    ? []
-                    : [{ label: "Case", value: "Not recorded" }]),
-                ],
-              },
-            ],
+      await interaction.editReply(
+        makeWarningCard(
+          "Member quarantined",
+          [
             {
-              subtitle: target.tag,
-              thumbnailUrl: target.displayAvatarURL({ size: 128 }),
-              footer: result.caseRecorded
-                ? undefined
-                : "Check the bot logs for the case write error",
+              rows: [
+                { label: "Role", value: quarantineRole.toString() },
+                { label: "Reason", value: reason },
+                ...(result.caseRecorded
+                  ? []
+                  : [{ label: "Case", value: "Not recorded" }]),
+              ],
             },
-          ),
+          ],
+          {
+            subtitle: target.tag,
+            thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+            footer: result.caseRecorded
+              ? undefined
+              : "Check the bot logs for the case write error",
+          },
         ),
       );
     } catch (e) {
@@ -128,7 +131,6 @@ export const unquarantineDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("unquarantine")
     .setDescription("Remove quarantine from a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addUserOption((o) =>
       o
         .setName("user")
@@ -143,8 +145,10 @@ export const unquarantineDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.quarantine",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageRoles],
   async execute(interaction, services) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
     const guild = interaction.guild!;
@@ -224,29 +228,27 @@ export const unquarantineDef: CommandDefinition = {
         ...getCaseLink(interaction),
       });
 
-      await interaction.reply(
-        ephemeralCard(
-          makeSuccessCard(
-            "Quarantine lifted",
-            [
-              {
-                rows: [
-                  { label: "Roles restored", value: String(validRoles.length) },
-                  { label: "Reason", value: reason },
-                  ...(recorded.ok
-                    ? []
-                    : [{ label: "Case", value: "Not recorded" }]),
-                ],
-              },
-            ],
+      await interaction.editReply(
+        makeSuccessCard(
+          "Quarantine lifted",
+          [
             {
-              subtitle: target.tag,
-              thumbnailUrl: target.displayAvatarURL({ size: 128 }),
-              footer: recorded.ok
-                ? undefined
-                : "Check the bot logs for the case write error",
+              rows: [
+                { label: "Roles restored", value: String(validRoles.length) },
+                { label: "Reason", value: reason },
+                ...(recorded.ok
+                  ? []
+                  : [{ label: "Case", value: "Not recorded" }]),
+              ],
             },
-          ),
+          ],
+          {
+            subtitle: target.tag,
+            thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+            footer: recorded.ok
+              ? undefined
+              : "Check the bot logs for the case write error",
+          },
         ),
       );
     } catch (e) {

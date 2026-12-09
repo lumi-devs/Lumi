@@ -34,6 +34,22 @@ const audioModule: ModuleDefinition = defineModule({
     "High-fidelity audio playback, queue management, and interactive controls",
   version: "2.0.0",
   config: AudioConfigSchema,
+  dataLifecycle: {
+    async exportUserData(services, guildId, userId) {
+      if (!services.db.audio) return { savedTracks: [], history: [] };
+      const [savedTracks, history] = await Promise.all([
+        services.db.audio.getSavedTracks(userId, 50, 0),
+        services.db.audio.getHistory(guildId, 100),
+      ]);
+      return {
+        savedTracks,
+        history: history.filter((entry) => entry.playedBy === userId),
+      };
+    },
+    async deleteUserData() {
+      return { deleted: 0 };
+    },
+  },
   commands: audioCommands,
   permitNodes: [AudioControlPermitNode],
   listeners: [voiceStateListener, audioInteractionListener],

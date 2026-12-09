@@ -94,7 +94,7 @@ describe("stats message counters", () => {
     const addVoiceSeconds = vi.fn(async () => undefined);
     const services = bootServices({ addMessageCounts, addVoiceSeconds });
     await services.moduleConfig.save("guild-1", "stats", {
-      ignoredChannels: ["channel-ignored"],
+      ignoredChannels: ["100000000000000099"],
     });
 
     await messageListener?.handler(
@@ -102,7 +102,7 @@ describe("stats message counters", () => {
       services as never,
     );
     await messageListener?.handler(
-      message({ channelId: "channel-ignored" }) as never,
+      message({ channelId: "100000000000000099" }) as never,
       services as never,
     );
     await flushStatsCounters();

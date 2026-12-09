@@ -4,7 +4,8 @@ import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
 import { botMember } from "../../shared/roles.js";
 import { readJsonBody } from "../../shared/rpc.js";
 import { performGroupDelete } from "./commands/groups.js";
-import { getRoleMenusConfig } from "./config.js";
+import { deleteGroupTempRoles } from "./commands/shared.js";
+import { getRoleMenusConfig, MaxTempDurationSeconds } from "./config.js";
 import {
   postRoleMenu,
   refreshRoleMenuMessage,
@@ -72,11 +73,11 @@ async function handleCreate(
   const maxSelections =
     body.maxSelections === null || body.maxSelections === undefined
       ? null
-      : boundedInt(body.maxSelections, 1, 50);
+      : boundedInt(body.maxSelections, 1, 25);
   const tempDurationSeconds =
     body.tempDurationSeconds === null || body.tempDurationSeconds === undefined
       ? null
-      : boundedInt(body.tempDurationSeconds, 1, 31_536_000);
+      : boundedInt(body.tempDurationSeconds, 1, MaxTempDurationSeconds);
   if (maxSelections === undefined || tempDurationSeconds === undefined) {
     return ctx.finish(400, { error: "invalid_body" });
   }
@@ -151,7 +152,7 @@ async function handleUpdate(
     const value =
       body.maxSelections === null
         ? null
-        : boundedInt(body.maxSelections, 1, 50);
+        : boundedInt(body.maxSelections, 1, 25);
     if (value === undefined) return ctx.finish(400, { error: "invalid_body" });
     update.maxSelections = value;
   }
@@ -159,7 +160,7 @@ async function handleUpdate(
     const value =
       body.tempDurationSeconds === null
         ? null
-        : boundedInt(body.tempDurationSeconds, 1, 31_536_000);
+        : boundedInt(body.tempDurationSeconds, 1, MaxTempDurationSeconds);
     if (value === undefined) return ctx.finish(400, { error: "invalid_body" });
     update.tempDurationSeconds = value;
   }
@@ -267,9 +268,7 @@ async function handleDeleteOption(
   if (!option) return ctx.finish(404, { error: "option_not_found" });
 
   await services.db.roleMenus.deleteOption(option.id);
-  await services.db.roleMenus
-    .deleteTempRolesForRole(guildId, option.roleId)
-    .catch(() => undefined);
+  await deleteGroupTempRoles(services, guildId, group.id, option.roleId);
   await pruneReactionBindingForRole(
     services,
     guildId,
@@ -302,7 +301,12 @@ async function handlePost(
   const channel = await services.client.channels
     .fetch(channelId)
     .catch(() => null);
-  if (!channel?.isTextBased() || channel.isDMBased() || !("send" in channel)) {
+  if (
+    !channel?.isTextBased() ||
+    channel.isDMBased() ||
+    !("send" in channel) ||
+    channel.guildId !== guildId
+  ) {
     return ctx.finish(400, { error: "channel_unavailable" });
   }
 

@@ -3,7 +3,7 @@
   "name": "automod",
   "displayName": "Automod",
   "emoji": "🤖",
-  "description": "Heat-based automod with 13 filters, per-rule actions, dry-run previews, and permit-based immunity",
+  "description": "Heat-based automod with 9 filters, per-rule actions, dry-run previews, and permit-based immunity",
   "version": "2.1.0",
   "category": "Security",
   "entry": "index.ts",
@@ -23,7 +23,7 @@
       "label": "Heat per Mention",
       "type": "number",
       "description": "Heat added per user/role mention",
-      "default": 3,
+      "default": 0,
       "min": 0,
       "max": 100,
       "category": "Heat"
@@ -33,7 +33,7 @@
       "label": "Heat per Duplicate",
       "type": "number",
       "description": "Heat added when message repeats previous",
-      "default": 5,
+      "default": 0,
       "min": 0,
       "max": 100,
       "category": "Heat"
@@ -124,7 +124,7 @@
       "label": "Warn Threshold",
       "type": "number",
       "description": "Heat at which member gets warning",
-      "default": 15,
+      "default": 0,
       "min": 0,
       "max": 1000,
       "category": "Escalation"
@@ -134,7 +134,7 @@
       "label": "Timeout Threshold",
       "type": "number",
       "description": "Heat at which member is timed out",
-      "default": 30,
+      "default": 0,
       "min": 0,
       "max": 1000,
       "category": "Escalation"

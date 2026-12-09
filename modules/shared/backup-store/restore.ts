@@ -127,6 +127,7 @@ function forumTagData(
 }
 
 function channelEditData(
+  guild: Guild,
   channel: BackupChannel,
   channelMap: ReadonlyMap<string, string>,
   existing?: NonThreadGuildBasedChannel,
@@ -147,7 +148,10 @@ function channelEditData(
     data.rateLimitPerUser = channel.rateLimitPerUser;
   }
   if (isVoiceChannelType(channel.type)) {
-    data.bitrate = channel.bitrate ?? undefined;
+    data.bitrate =
+      channel.bitrate !== null && channel.bitrate !== undefined
+        ? Math.min(channel.bitrate, guild.maximumBitrate ?? 96000)
+        : undefined;
     data.userLimit = channel.userLimit ?? undefined;
     data.nsfw = channel.nsfw;
     data.rateLimitPerUser = channel.rateLimitPerUser;
@@ -192,7 +196,7 @@ function channelCreateData(
   roleMap: ReadonlyMap<string, string>,
   channelMap: ReadonlyMap<string, string>,
 ) {
-  const data = channelEditData(channel, channelMap);
+  const data = channelEditData(guild, channel, channelMap);
   return {
     name: channel.name,
     type: channel.type,
@@ -346,10 +350,17 @@ export async function restoreBackup(
     if (isEveryoneRole(guild, role)) continue;
     const actual = roleMap.get(role.id);
     if (!actual) continue;
-    if (role.position >= botHighest) {
+    const existingRole = guild.roles.cache.get(actual);
+    if (
+      role.position >= botHighest ||
+      (bot.id !== guild.ownerId &&
+        existingRole &&
+        existingRole.position >= botHighest)
+    ) {
       warnings.push(`Skipped position for role "${role.name}" above the bot.`);
       continue;
     }
+    if (existingRole && existingRole.position === role.position) continue;
     rolePositions.push({ role: actual, position: role.position });
   }
   if (rolePositions.length > 0) {
@@ -386,13 +397,14 @@ export async function restoreBackup(
         warnings.push(
           `Channel "${channel.name}" changed type and cannot be updated in place.`,
         );
+        continue;
       }
 
       try {
         const shouldLockPermissions =
           fields.includes("permissions") && channel.permissionsLocked === true;
         await existing.edit({
-          ...channelEditData(channel, channelMap, existing),
+          ...channelEditData(guild, channel, channelMap, existing),
           ...(fields.includes("permissions") && !shouldLockPermissions
             ? {
                 permissionOverwrites: [
@@ -454,6 +466,14 @@ export async function restoreBackup(
   for (const channel of orderedChannels(data.channels)) {
     const actual = channelMap.get(channel.id);
     if (!actual) continue;
+    const existingChannel = guild.channels.cache.get(actual);
+    if (
+      existingChannel &&
+      "position" in existingChannel &&
+      existingChannel.position === channel.position
+    ) {
+      continue;
+    }
     channelPositions.push({ channel: actual, position: channel.position });
   }
   if (channelPositions.length > 0) {

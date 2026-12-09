@@ -2,11 +2,9 @@ import { randomUUID } from "node:crypto";
 import type {
   CommandDefinition,
   ComponentHandlerDefinition,
-  ListenerDefinition,
   ModuleServices,
 } from "@lumi/module-kit";
 import { errorMessage, isSnowflake } from "@lumi/module-kit";
-import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
   type CardAccent,
   type CardReply,
@@ -20,11 +18,7 @@ import {
   makeInfoCard,
   makeSuccessCard,
 } from "@lumi/ui";
-import {
-  type ButtonInteraction,
-  type Client,
-  SlashCommandBuilder,
-} from "discord.js";
+import { type Client, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import {
   type ArchivedFilter,
@@ -41,7 +35,6 @@ import {
   summarizeCases,
   withCaseArchiveFlag,
 } from "../cases.js";
-import { ModerationModuleName } from "../constants.js";
 
 const CaseSearchSessionTtlMs = 15 * 60_000;
 const CaseHistoryLimit = 20;
@@ -623,6 +616,7 @@ async function buildCasesCard(
   targetId: string,
   targetTag: string,
   pageIndex: number,
+  viewerId: string,
 ): Promise<CardReply> {
   const all = await loadTargetCases(services, guildId, targetId);
   const visible = all.filter((modCase) => !isCaseArchived(modCase));
@@ -659,7 +653,7 @@ async function buildCasesCard(
       page.totalPages > 1
         ? [
             createPaginationRow({
-              customIdPrefix: `mod:cases:${targetId}`,
+              customIdPrefix: `mod:cases:${targetId}:${viewerId}`,
               currentPage: page.page - 1,
               totalPages: page.totalPages,
             }),
@@ -698,6 +692,7 @@ export const casesDef: CommandDefinition = {
         target.id,
         target.tag,
         page - 1,
+        interaction.user.id,
       );
       await interaction.reply(ephemeralCard(card));
     } catch (e) {
@@ -706,51 +701,31 @@ export const casesDef: CommandDefinition = {
   },
 };
 
-export const casesPaginationListener: ListenerDefinition = {
-  event: "interactionCreate",
-  async handler(interaction: ButtonInteraction, services: ModuleServices) {
+export const casesPaginationComponent: ComponentHandlerDefinition = {
+  customIdPrefix: "mod:cases:",
+  guildOnly: true,
+  requiredPermit: "mod.case",
+  async handler(interaction, services) {
     if (!interaction.isButton()) return;
-    if (!interaction.customId.startsWith("mod:cases:")) return;
-
-    const [prefix, scope, targetId, action, pageValue] =
+    const [prefix, scope, targetId, ownerId, action, pageValue] =
       interaction.customId.split(":");
-    if (prefix !== "mod" || scope !== "cases" || !targetId) return;
+    if (prefix !== "mod" || scope !== "cases" || !targetId || !ownerId) return;
     if (action !== "prev" && action !== "next") return;
     if (!isSnowflake(targetId)) {
       await replyError(interaction, "Invalid target", "Invalid user ID.");
       return;
     }
+    if (interaction.user.id !== ownerId) {
+      await replyError(
+        interaction,
+        "Not your menu",
+        "Only the person who opened this list can page it.",
+      );
+      return;
+    }
 
     const guildId = interaction.guildId;
     if (!guildId) return;
-    if (!(services.modules?.isEnabled(guildId, ModerationModuleName) ?? true)) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Module disabled",
-            "The moderation module is disabled on this server.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    if (
-      !(await hasPermitAccess(
-        services,
-        permitActorFromInteraction(interaction),
-        "mod.case",
-        { memberPermissions: interaction.memberPermissions ?? null },
-      ))
-    ) {
-      await replyError(
-        interaction,
-        "Missing permit",
-        "You do not have permission to view moderation cases.",
-      );
-      return;
-    }
-
     const pageIndex = Number.parseInt(pageValue ?? "0", 10);
 
     await interaction.deferUpdate().catch(() => {});
@@ -765,6 +740,7 @@ export const casesPaginationListener: ListenerDefinition = {
         targetId,
         target?.tag ?? targetId,
         Number.isFinite(pageIndex) ? pageIndex : 0,
+        ownerId,
       );
       await interaction.editReply(card);
     } catch (e) {

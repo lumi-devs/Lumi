@@ -9,7 +9,7 @@ interface Exemption {
   expiresAt: number | null;
 }
 
-function key(userId: string): string {
+export function shopExemptionKey(userId: string): string {
   return `${ExemptPrefix}${userId}`;
 }
 
@@ -20,7 +20,7 @@ export async function isShopExempt(
 ): Promise<boolean> {
   const record = await services.data
     .guild(guildId)
-    .get<Exemption>(key(userId));
+    .get<Exemption>(shopExemptionKey(userId));
   if (!record) return false;
   return record.expiresAt === null || record.expiresAt > Date.now();
 }
@@ -38,17 +38,23 @@ export function registerAutomodExemption(
       defaultPrice: 1500,
       defaultDurationDays: 3,
       async grant(purchase: ShopPerkPurchase) {
+        const ttlMs =
+          purchase.expiresAt !== null
+            ? Math.max(1, purchase.expiresAt - Date.now())
+            : undefined;
         await services.data
           .guild(purchase.guildId)
-          .set<Exemption>(key(purchase.userId), {
-            expiresAt: purchase.expiresAt,
-          });
+          .set<Exemption>(
+            shopExemptionKey(purchase.userId),
+            { expiresAt: purchase.expiresAt },
+            ttlMs !== undefined ? { ttlMs } : undefined,
+          );
         return { ok: true as const, detail: "Automod will skip your messages." };
       },
       async revoke(purchase: ShopPerkPurchase) {
         await services.data
           .guild(purchase.guildId)
-          .delete(key(purchase.userId));
+          .delete(shopExemptionKey(purchase.userId));
       },
     }),
   ];

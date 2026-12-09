@@ -5,8 +5,10 @@ import {
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  mapWithConcurrency,
   type TaskDefinition,
   withKeyLock,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import {
   hasPermitAccess,
@@ -181,118 +183,139 @@ const recoveryTask: TaskDefinition = {
   name: "autorecovery",
   cron: "*/1 * * * *",
   async handler(services) {
-    for (const guild of services.client.guilds.cache.values()) {
-      try {
-        if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-        const read = await readModuleConfig(
-          services,
-          guild.id,
-          ModuleName,
-          AutoRecoveryConfigSchema,
-          ModuleName,
-        );
-        if (!read.ok) continue;
-        const config = read.config;
+    await mapWithConcurrency(
+      [...services.client.guilds.cache.values()],
+      5,
+      async (guild) => {
+        try {
+          if (!services.modules.isEnabled(guild.id, ModuleName)) return;
+          const read = await readModuleConfig(
+            services,
+            guild.id,
+            ModuleName,
+            AutoRecoveryConfigSchema,
+            ModuleName,
+          );
+          if (!read.ok) return;
+          const config = read.config;
 
-        const flag = await getStoredJson<RecoveryFlag>(
-          services,
-          recoveryKey(guild.id),
-        );
-        if (!flag) continue;
-        if (!allowed(config, flag.reason)) {
-          await deleteStored(services, recoveryKey(guild.id));
-          continue;
-        }
+          await withTryKeyLock(
+            services,
+            securityKey("recovery", "task-lock", guild.id),
+            90_000,
+            async () => {
+              const flag = await getStoredJson<RecoveryFlag>(
+                services,
+                recoveryKey(guild.id),
+              );
+              if (!flag) return;
+              if (!allowed(config, flag.reason)) {
+                await deleteStored(services, recoveryKey(guild.id));
+                return;
+              }
 
-        const outcome = await recover(services, guild.id);
-        await deleteStored(services, recoveryKey(guild.id));
-        await sendSecurityLog(
-          services,
-          guild.id,
-          securityCard(
-            outcome.kind === "restored"
-              ? "Auto recovery finished"
-              : "Auto recovery did not finish",
-            [
-              {
-                label: "Trigger",
-                rows: [
+              const outcome = await recover(services, guild.id);
+              if (
+                outcome.kind === "restored" ||
+                outcome.kind === "aborted" ||
+                outcome.kind === "no-backup"
+              ) {
+                await deleteStored(services, recoveryKey(guild.id));
+              }
+              await sendSecurityLog(
+                services,
+                guild.id,
+                securityCard(
+                  outcome.kind === "restored"
+                    ? "Auto recovery finished"
+                    : "Auto recovery did not finish",
+                  [
+                    {
+                      label: "Trigger",
+                      rows: [
+                        {
+                          label: "Cause",
+                          value:
+                            flag.reason === "panic"
+                              ? "Panic mode"
+                              : "Anti-nuke quarantine or ban",
+                        },
+                        {
+                          label: "Detected",
+                          value: formatTimestamp(new Date(flag.at), "R"),
+                        },
+                      ],
+                    },
+                    ...(outcome.kind === "restored" ||
+                    outcome.kind === "aborted"
+                      ? [
+                          {
+                            label: "Restore",
+                            rows: [
+                              {
+                                label: "Backup",
+                                value: `\`${outcome.backupId}\``,
+                              },
+                              {
+                                label: "Roles",
+                                value: `${outcome.roles} restored`,
+                              },
+                              {
+                                label: "Channels",
+                                value: `${outcome.channels} restored`,
+                              },
+                              {
+                                label: "Warnings",
+                                value:
+                                  outcome.warnings.length === 0
+                                    ? "None"
+                                    : `${outcome.warnings.length} · ${outcome.warnings.slice(0, 2).join("; ")}`,
+                              },
+                            ],
+                          },
+                        ]
+                      : [
+                          {
+                            label: "Restore",
+                            rows: [
+                              {
+                                label: "Result",
+                                value:
+                                  outcome.kind === "no-backup"
+                                    ? "No backup available"
+                                    : outcome.kind === "busy"
+                                      ? "Another restore was already running"
+                                      : "Server unavailable",
+                              },
+                            ],
+                          },
+                        ]),
+                  ],
                   {
-                    label: "Cause",
-                    value:
-                      flag.reason === "panic"
-                        ? "Panic mode"
-                        : "Anti-nuke quarantine or ban",
+                    accent:
+                      outcome.kind === "restored"
+                        ? outcome.warnings.length > 0
+                          ? "warning"
+                          : "success"
+                        : "danger",
                   },
-                  { label: "Detected", value: formatTimestamp(new Date(flag.at), "R") },
-                ],
-              },
-              ...(outcome.kind === "restored" || outcome.kind === "aborted"
-                ? [
-                    {
-                      label: "Restore",
-                      rows: [
-                        {
-                          label: "Backup",
-                          value: `\`${outcome.backupId}\``,
-                        },
-                        {
-                          label: "Roles",
-                          value: `${outcome.roles} restored`,
-                        },
-                        {
-                          label: "Channels",
-                          value: `${outcome.channels} restored`,
-                        },
-                        {
-                          label: "Warnings",
-                          value:
-                            outcome.warnings.length === 0
-                              ? "None"
-                              : `${outcome.warnings.length} · ${outcome.warnings.slice(0, 2).join("; ")}`,
-                        },
-                      ],
-                    },
-                  ]
-                : [
-                    {
-                      label: "Restore",
-                      rows: [
-                        {
-                          label: "Result",
-                          value:
-                            outcome.kind === "no-backup"
-                              ? "No backup available"
-                              : outcome.kind === "busy"
-                                ? "Another restore was already running"
-                                : "Server unavailable",
-                        },
-                      ],
-                    },
-                  ]),
-            ],
-            {
-              accent:
-                outcome.kind === "restored"
-                  ? outcome.warnings.length > 0
-                    ? "warning"
-                    : "success"
-                  : "danger",
+                ),
+              );
+              services.observability?.logger?.info?.("auto recovery finished", {
+                guildId: guild.id,
+                reason: flag.reason,
+                ok: outcome.kind === "restored",
+              });
             },
-          ),
-        );
-        services.observability?.logger?.info?.("auto recovery finished", {
-          guildId: guild.id,
-          reason: flag.reason,
-          ok: outcome.kind === "restored",
-        });
-      } catch (error) {
-        services.observability?.logger?.warn?.(
-          "auto recovery task failed for guild",
-          { guildId: guild.id, error: errorMessage(error) },
-        );
-      }
-    }
+          );
+        } catch (error) {
+          services.observability?.logger?.warn?.(
+            "auto recovery task failed for guild",
+            { guildId: guild.id, error: errorMessage(error) },
+          );
+        }
+      },
+    );
   },
 };
 
@@ -314,6 +337,7 @@ const recoveryCommand: CommandDefinition = {
             .setRequired(true),
         ),
     ),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     const guildId = await requireGuildId(
@@ -481,8 +505,22 @@ const confirmListener: ListenerDefinition = {
       return;
     }
 
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await interaction.update(
+        ephemeralCard(
+          makeWarningCard("Auto recovery is off", [
+            { label: "Why", value: "This module is disabled on this server." },
+          ]),
+        ),
+      );
+      return;
+    }
+
     const guild = interaction.guild ?? services.client.guilds.cache.get(guildId);
-    if (!guild) return;
+    if (!guild) {
+      await interaction.update(ephemeralCard(outcomeCard({ kind: "server" })));
+      return;
+    }
     const member = await guild.members
       .fetch(interaction.user.id)
       .catch(() => null);

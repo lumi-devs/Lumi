@@ -18,7 +18,12 @@ import {
   makeSuccessCard,
   makeWarningCard,
 } from "@lumi/ui";
-import { type GuildMember, SlashCommandBuilder } from "discord.js";
+import {
+  type GuildMember,
+  MessageFlags,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from "discord.js";
 import {
   botMember,
   canManageGuildRole,
@@ -273,6 +278,8 @@ const bulkRoleCommand: CommandDefinition = {
           option.setName("job").setDescription("Job ID").setRequired(true),
         ),
     ),
+  guildOnly: true,
+  botPermissions: [PermissionFlagsBits.ManageRoles],
   requiredPermit: PermitNode,
   async execute(interaction, services) {
     const guild = interaction.guild;
@@ -374,21 +381,21 @@ const bulkRoleCommand: CommandDefinition = {
         return;
       }
 
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
       const candidates = await snapshotMembers(services, guild.id);
       if (!candidates) {
-        await interaction.reply(
-          ephemeralCard(
-            makeErrorCard("Could not load members", [
-              {
-                label: "Why",
-                value: "Discord did not return the member list.",
-              },
-              {
-                label: "Next",
-                value: "Try again in a moment; large servers take longer.",
-              },
-            ]),
-          ),
+        await interaction.editReply(
+          makeErrorCard("Could not load members", [
+            {
+              label: "Why",
+              value: "Discord did not return the member list.",
+            },
+            {
+              label: "Next",
+              value: "Try again in a moment; large servers take longer.",
+            },
+          ]),
         );
         return;
       }
@@ -405,54 +412,50 @@ const bulkRoleCommand: CommandDefinition = {
         const samples = selectBulkMatches(candidates, built)
           .slice(0, 5)
           .map((candidate) => `<@${candidate.member.id}>`);
-        await interaction.reply(
-          ephemeralCard(
-            makeCard("info", "Bulk role dry run", [
-              {
-                label: "Plan",
-                rows: [
-                  {
-                    label: "Action",
-                    value: `${action === "remove" ? "Remove" : "Add"} ${roleMentions([role.id])}`,
-                  },
-                  { label: "Filter", value: FilterLabels[built.mode] },
-                  {
-                    label: "Matched members",
-                    value: countLabel(matched, "member"),
-                  },
-                  {
-                    label: "Needs a change",
-                    value: countLabel(targetIds.length, "member"),
-                  },
-                ],
-              },
-              ...(samples.length > 0
-                ? [{ label: "Sample", rows: [samples.join(", ")] }]
-                : []),
-            ], {
-              statusBadge: { status: "pending", label: "Preview" },
-              footer: "No roles were changed.",
-            }),
-          ),
+        await interaction.editReply(
+          makeCard("info", "Bulk role dry run", [
+            {
+              label: "Plan",
+              rows: [
+                {
+                  label: "Action",
+                  value: `${action === "remove" ? "Remove" : "Add"} ${roleMentions([role.id])}`,
+                },
+                { label: "Filter", value: FilterLabels[built.mode] },
+                {
+                  label: "Matched members",
+                  value: countLabel(matched, "member"),
+                },
+                {
+                  label: "Needs a change",
+                  value: countLabel(targetIds.length, "member"),
+                },
+              ],
+            },
+            ...(samples.length > 0
+              ? [{ label: "Sample", rows: [samples.join(", ")] }]
+              : []),
+          ], {
+            statusBadge: { status: "pending", label: "Preview" },
+            footer: "No roles were changed.",
+          }),
         );
         return;
       }
 
       if (targetIds.length === 0) {
-        await interaction.reply(
-          ephemeralCard(
-            makeWarningCard("Nothing to change", [
-              {
-                label: "Why",
-                value:
-                  "No member matches the filter, or everyone already has the requested state.",
-              },
-              {
-                label: "Next",
-                value: "Widen the filter, or add `dry_run:false` again later.",
-              },
-            ]),
-          ),
+        await interaction.editReply(
+          makeWarningCard("Nothing to change", [
+            {
+              label: "Why",
+              value:
+                "No member matches the filter, or everyone already has the requested state.",
+            },
+            {
+              label: "Next",
+              value: "Widen the filter, or add `dry_run:false` again later.",
+            },
+          ]),
         );
         return;
       }
@@ -465,33 +468,31 @@ const bulkRoleCommand: CommandDefinition = {
         targetIds,
         createdBy: interaction.user.id,
       });
-      await interaction.reply(
-        ephemeralCard(
-          makeCard("info", "Bulk role job started", [
-            {
-              label: "Job",
-              rows: [
-                { label: "ID", value: `\`${job.id}\`` },
-                { label: "Action", value: actionLabel(job) },
-                { label: "Filter", value: FilterLabels[built.mode] },
-                { label: "Members", value: countLabel(job.total, "member") },
-              ],
-            },
-            {
-              label: "Progress",
-              rows: [
-                { label: "Processed", value: `0 / ${job.total}` },
-                { label: "Batch", value: "One batch every minute" },
-                {
-                  label: "Follow",
-                  value: "`/bulkrole progress` shows the live counters.",
-                },
-              ],
-            },
-          ], {
-            statusBadge: { status: job.status, label: StatusLabels[job.status] },
-          }),
-        ),
+      await interaction.editReply(
+        makeCard("info", "Bulk role job started", [
+          {
+            label: "Job",
+            rows: [
+              { label: "ID", value: `\`${job.id}\`` },
+              { label: "Action", value: actionLabel(job) },
+              { label: "Filter", value: FilterLabels[built.mode] },
+              { label: "Members", value: countLabel(job.total, "member") },
+            ],
+          },
+          {
+            label: "Progress",
+            rows: [
+              { label: "Processed", value: `0 / ${job.total}` },
+              { label: "Batch", value: "One batch every minute" },
+              {
+                label: "Follow",
+                value: "`/bulkrole progress` shows the live counters.",
+              },
+            ],
+          },
+        ], {
+          statusBadge: { status: job.status, label: StatusLabels[job.status] },
+        }),
       );
       return;
     }

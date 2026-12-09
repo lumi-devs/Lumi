@@ -5,7 +5,8 @@ import {
   type Guild,
   type GuildAuditLogsEntry,
 } from "discord.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { incrementWindow } from "../../../shared/security.js";
 import antiNukeModule, {
   AntiNukeConfigSchema,
   trustedVelocityBreach,
@@ -101,6 +102,10 @@ const entry = (
   }) as unknown as GuildAuditLogsEntry;
 
 describe("anti-nuke detection", () => {
+  afterEach(async () => {
+    await incrementWindow(createMockModuleServices(), "antinuke:test-reset", 1);
+  });
+
   it("propagates a failing counter store instead of counting in-process", async () => {
     const { guild, services, bansCreate } = harness({
       config: { maxBans: 1, responseBans: "ban", windowSeconds: 60 },

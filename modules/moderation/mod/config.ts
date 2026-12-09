@@ -151,53 +151,75 @@ export async function getModerationConfig(
   services: ConfigServices,
   guildId: string,
 ): Promise<ModerationConfig> {
-  const stored = ((await services.moduleConfig.read(
-    guildId,
-    ModerationConfigKey,
-  )) ?? {}) as Record<string, unknown>;
+  let raw: unknown = null;
+  try {
+    raw = await services.moduleConfig.read(guildId, ModerationConfigKey);
+  } catch {
+    raw = null;
+  }
+  const parsed = ModerationConfigSchema.safeParse(raw ?? {});
+  if (!parsed.success) {
+    const stored =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    return {
+      quarantineRoleId: isSnowflake(stored.quarantineRoleId)
+        ? stored.quarantineRoleId
+        : null,
+      maxTargets: clampInteger(
+        stored.maxTargets,
+        1,
+        100,
+        ModerationDefaults.maxTargets,
+      ),
+      immuneRoleIds: asIdList(stored.immuneRoleIds, { unique: true }),
+      warnThresholds: asThresholds(stored.warnThresholds),
+      appealsEnabled:
+        typeof stored.appealsEnabled === "boolean"
+          ? stored.appealsEnabled
+          : ModerationDefaults.appealsEnabled,
+      appealChannelId: isSnowflake(stored.appealChannelId)
+        ? stored.appealChannelId
+        : null,
+      appealCooldownHours: clampInteger(
+        stored.appealCooldownHours,
+        0,
+        720,
+        ModerationDefaults.appealCooldownHours,
+      ),
+      reconcileEnabled:
+        typeof stored.reconcileEnabled === "boolean"
+          ? stored.reconcileEnabled
+          : ModerationDefaults.reconcileEnabled,
+      reconcileWindowMinutes: clampInteger(
+        stored.reconcileWindowMinutes,
+        5,
+        1440,
+        ModerationDefaults.reconcileWindowMinutes,
+      ),
+      restrictionRoles: asRestrictionRoles(stored.restrictionRoles),
+      restrictionDefaultMinutes: clampInteger(
+        stored.restrictionDefaultMinutes,
+        1,
+        40320,
+        ModerationDefaults.restrictionDefaultMinutes,
+      ),
+    };
+  }
 
   return {
-    quarantineRoleId: isSnowflake(stored.quarantineRoleId)
-      ? stored.quarantineRoleId
-      : null,
-    maxTargets: clampInteger(
-      stored.maxTargets,
-      1,
-      100,
-      ModerationDefaults.maxTargets,
-    ),
-    immuneRoleIds: asIdList(stored.immuneRoleIds, { unique: true }),
-    warnThresholds: asThresholds(stored.warnThresholds),
-    appealsEnabled:
-      typeof stored.appealsEnabled === "boolean"
-        ? stored.appealsEnabled
-        : ModerationDefaults.appealsEnabled,
-    appealChannelId: isSnowflake(stored.appealChannelId)
-      ? stored.appealChannelId
-      : null,
-    appealCooldownHours: clampInteger(
-      stored.appealCooldownHours,
-      0,
-      720,
-      ModerationDefaults.appealCooldownHours,
-    ),
-    reconcileEnabled:
-      typeof stored.reconcileEnabled === "boolean"
-        ? stored.reconcileEnabled
-        : ModerationDefaults.reconcileEnabled,
-    reconcileWindowMinutes: clampInteger(
-      stored.reconcileWindowMinutes,
-      5,
-      1440,
-      ModerationDefaults.reconcileWindowMinutes,
-    ),
-    restrictionRoles: asRestrictionRoles(stored.restrictionRoles),
-    restrictionDefaultMinutes: clampInteger(
-      stored.restrictionDefaultMinutes,
-      1,
-      40320,
-      ModerationDefaults.restrictionDefaultMinutes,
-    ),
+    quarantineRoleId: parsed.data.quarantineRoleId,
+    maxTargets: parsed.data.maxTargets,
+    immuneRoleIds: asIdList(parsed.data.immuneRoleIds, { unique: true }),
+    warnThresholds: asThresholds(parsed.data.warnThresholds),
+    appealsEnabled: parsed.data.appealsEnabled,
+    appealChannelId: parsed.data.appealChannelId,
+    appealCooldownHours: parsed.data.appealCooldownHours,
+    reconcileEnabled: parsed.data.reconcileEnabled,
+    reconcileWindowMinutes: parsed.data.reconcileWindowMinutes,
+    restrictionRoles: asRestrictionRoles(parsed.data.restrictionRoles),
+    restrictionDefaultMinutes: parsed.data.restrictionDefaultMinutes,
   };
 }
 

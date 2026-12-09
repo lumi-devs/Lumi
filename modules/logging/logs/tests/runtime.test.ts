@@ -17,6 +17,7 @@ function harness(
   const send = vi.fn(async () => undefined);
   const channel = options.channel ?? {
     id: "channel-1",
+    guildId: "guild-1",
     isTextBased: () => true,
     guild: { members: { me: { id: "bot-1" } } },
     permissionsFor: () => ({

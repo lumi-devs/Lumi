@@ -24,6 +24,7 @@ const FailureMessages: Record<
 };
 
 export const adjustDef: CommandDefinition = {
+  guildOnly: true,
   requiresAdmin: true,
   data: new SlashCommandBuilder()
     .setName("economy")

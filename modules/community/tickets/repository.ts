@@ -158,7 +158,12 @@ export async function invalidateTicketChannelCache(
   channelL1.delete(channelId);
   const cache = services.db?.cache;
   if (cache?.distributed) {
-    await cache.del(`${ChannelCachePrefix}${channelId}`).catch(() => undefined);
+    await cache.del(`${ChannelCachePrefix}${channelId}`).catch((error) => {
+      services.observability?.logger?.warn?.(
+        "[tickets] channel cache delete failed",
+        { channelId, error },
+      );
+    });
   }
 }
 
@@ -200,8 +205,11 @@ export async function findTicketByChannel(
           setChannelL1(channelId, parsed, ChannelL1TtlMs);
           return parsed;
         }
-      } catch {
-        // Fall through to DB lookup on Redis or JSON error.
+      } catch (error) {
+        services.observability?.logger?.warn?.(
+          "[tickets] channel cache read failed",
+          { channelId, error },
+        );
       }
     }
 
@@ -214,15 +222,29 @@ export async function findTicketByChannel(
       setChannelL1(channelId, record, ChannelL1TtlMs);
       if (cache?.distributed) {
         if (record !== null) {
-          await cache.set(redisKey, record, l2Ttl).catch(() => undefined);
+          await cache.set(redisKey, record, l2Ttl).catch((error) => {
+            services.observability?.logger?.warn?.(
+              "[tickets] channel cache write failed",
+              { channelId, error },
+            );
+          });
         } else {
           await cache
             .setString(redisKey, NullSentinel, l2Ttl)
-            .catch(() => undefined);
+            .catch((error) => {
+              services.observability?.logger?.warn?.(
+                "[tickets] channel cache negative write failed",
+                { channelId, error },
+              );
+            });
         }
       }
       return record;
-    } catch {
+    } catch (error) {
+      services.observability?.logger?.warn?.(
+        "[tickets] channel ticket lookup failed",
+        { channelId, error },
+      );
       return null;
     }
   })();

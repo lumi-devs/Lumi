@@ -1,4 +1,8 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  mapWithConcurrency,
+  resolveManageableRole,
+} from "@lumi/module-kit";
 import { makeSuccessCard } from "@lumi/ui";
 import type { Guild, GuildMember } from "discord.js";
 import { createDeltaSink, type DeltaSink } from "../../shared/delta-sink.js";
@@ -41,6 +45,39 @@ function earnedRewards(rewards: LevelReward[], level: number): LevelReward[] {
     .sort((a, b) => a.level - b.level);
 }
 
+const RoleMutationConcurrency = 5;
+
+async function safeRemoveRole(
+  member: GuildMember,
+  roleId: string,
+  reason: string,
+): Promise<void> {
+  const check = await resolveManageableRole(member.guild, roleId);
+  if (!check.ok) return;
+  await member.roles.remove(roleId, reason).catch(() => undefined);
+}
+
+async function safeAddRole(
+  services: ModuleServices,
+  member: GuildMember,
+  roleId: string,
+): Promise<void> {
+  const check = await resolveManageableRole(member.guild, roleId);
+  if (!check.ok) {
+    services.observability.logger.warn(
+      "[leveling] skipped unmanageable reward role",
+      { roleId, userId: member.id, reason: check.reason },
+    );
+    return;
+  }
+  await member.roles.add(roleId, "Level reward").catch((error: unknown) => {
+    services.observability.logger.warn(
+      "[leveling] failed to grant reward role",
+      { roleId, userId: member.id, error },
+    );
+  });
+}
+
 export async function applyRewardRoles(
   services: ModuleServices,
   config: LevelingConfig,
@@ -54,29 +91,26 @@ export async function applyRewardRoles(
     const highest = earned[earned.length - 1];
     if (!highest) return;
 
-    for (const reward of earned) {
-      if (
-        reward.roleId !== highest.roleId &&
-        member.roles.cache.has(reward.roleId)
-      ) {
-        await member.roles
-          .remove(reward.roleId, "Stacking disabled")
-          .catch(() => undefined);
-      }
-    }
+    const toRemove = earned
+      .filter(
+        (reward) =>
+          reward.roleId !== highest.roleId &&
+          member.roles.cache.has(reward.roleId),
+      )
+      .map((reward) => reward.roleId);
+    await mapWithConcurrency(
+      toRemove,
+      RoleMutationConcurrency,
+      (roleId) => safeRemoveRole(member, roleId, "Stacking disabled"),
+    );
     if (!member.roles.cache.has(highest.roleId)) {
-      await member.roles
-        .add(highest.roleId, "Level reward")
-        .catch((error: unknown) => {
-          services.observability.logger.warn(
-            "[leveling] failed to grant reward role",
-            { roleId: highest.roleId, userId: member.id, error },
-          );
-        });
+      await safeAddRole(services, member, highest.roleId);
     }
     return;
   }
 
+  const removeIds = new Set<string>();
+  const addIds: string[] = [];
   for (const reward of earned) {
     if (reward.removePrevious) {
       for (const previous of earned) {
@@ -84,23 +118,25 @@ export async function applyRewardRoles(
           previous.level < reward.level &&
           member.roles.cache.has(previous.roleId)
         ) {
-          await member.roles
-            .remove(previous.roleId, "Level reward replaced")
-            .catch(() => undefined);
+          removeIds.add(previous.roleId);
         }
       }
     }
-
-    if (member.roles.cache.has(reward.roleId)) continue;
-    await member.roles
-      .add(reward.roleId, "Level reward")
-      .catch((error: unknown) => {
-        services.observability.logger.warn(
-          "[leveling] failed to grant reward role",
-          { roleId: reward.roleId, userId: member.id, error },
-        );
-      });
+    if (!member.roles.cache.has(reward.roleId)) {
+      addIds.push(reward.roleId);
+    }
   }
+
+  await mapWithConcurrency(
+    [...removeIds],
+    RoleMutationConcurrency,
+    (roleId) => safeRemoveRole(member, roleId, "Level reward replaced"),
+  );
+  await mapWithConcurrency(
+    addIds.filter((roleId) => !removeIds.has(roleId)),
+    RoleMutationConcurrency,
+    (roleId) => safeAddRole(services, member, roleId),
+  );
 }
 
 function formatAnnouncement(

@@ -97,6 +97,26 @@ export function validationForTemp(value: number | null): string | null {
   return null;
 }
 
+export async function deleteGroupTempRoles(
+  services: ModuleServices,
+  guildId: string,
+  groupId: string,
+  roleId?: string,
+): Promise<number> {
+  const tempRoles = await services.db.roleMenus
+    .listGroupTempRoles(groupId, 1_000)
+    .catch(() => []);
+  const matching = roleId
+    ? tempRoles.filter((row) => row.roleId === roleId)
+    : tempRoles;
+  for (const row of matching) {
+    await services.db.roleMenus
+      .deleteTempRole(guildId, row.userId, row.roleId)
+      .catch(() => undefined);
+  }
+  return matching.length;
+}
+
 export function validationForMax(value: number | null): string | null {
   if (value === null) return null;
   if (!Number.isInteger(value) || value < 1 || value > 25) {

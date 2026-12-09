@@ -50,6 +50,7 @@ function balanceSections(
 }
 
 export const depositDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("deposit")
     .setDescription("Deposit money to bank")
@@ -140,6 +141,7 @@ export const depositDef: CommandDefinition = {
 };
 
 export const withdrawDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("withdraw")
     .setDescription("Withdraw money from bank")

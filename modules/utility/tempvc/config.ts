@@ -81,9 +81,9 @@ export async function saveTempVcConfig(
   guildId: string,
   config: TempVcConfig,
 ): Promise<boolean> {
-  if (typeof services.config.set !== "function") return false;
+  if (typeof services.moduleConfig?.save !== "function") return false;
   try {
-    await services.config.set(guildId, TempVcModuleName, config);
+    await services.moduleConfig.save(guildId, TempVcModuleName, config);
     return true;
   } catch (error) {
     services.observability?.logger?.warn?.("tempvc config save failed", {

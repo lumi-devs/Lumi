@@ -42,10 +42,10 @@ function addLookbackOption(
 }
 
 export const statsCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("stats")
     .setDescription("View server statistics")
-    .setDMPermission(false)
     .addSubcommand((sub) =>
       addLookbackOption(
         sub.setName("server").setDescription("Server overview"),
@@ -238,14 +238,9 @@ async function handleStatsButton(
   try {
     await editStats(interaction, services, interaction.guild, parsed.state);
   } catch (error) {
-    const logger = (
-      services as {
-        observability?: {
-          logger?: { warn?: (message: string, meta?: unknown) => void };
-        };
-      }
-    ).observability?.logger;
-    logger?.warn?.("[stats] button render failed", { error });
+    services.observability.logger.warn("[stats] button render failed", {
+      error,
+    });
     await interaction
       .editReply(
         makeErrorCard(

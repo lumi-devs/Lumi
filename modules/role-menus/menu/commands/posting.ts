@@ -9,6 +9,7 @@ import {
 } from "@lumi/ui";
 import type { ChatInputCommandInteraction } from "discord.js";
 import type { RoleMenusConfig } from "../config.js";
+import { RoleMenuIds } from "../ids.js";
 import {
   missingChannelCard,
   postRoleMenu,
@@ -108,6 +109,7 @@ export async function postGroup(
         result.messageId,
         group.guildId,
         group.options.length,
+        interaction.user.id,
       ),
     ),
   );
@@ -230,32 +232,49 @@ export async function refreshGroup(
   );
 }
 
+const ListPageSize = 10;
+
+export async function renderRoleMenuListCard(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  requestedPage: number,
+  prefix: string,
+) {
+  const groups = await services.db.roleMenus.listGroups(guildId);
+  if (groups.length === 0) {
+    return makeEmptyCard(
+      "No role menus yet",
+      "Nothing has been created in this server.",
+      `Create one with \`${prefix}role-menu create\`.`,
+    );
+  }
+
+  const totalPages = Math.max(1, Math.ceil(groups.length / ListPageSize));
+  const page = Math.min(Math.max(0, requestedPage), totalPages - 1);
+  const visible = groups.slice(page * ListPageSize, (page + 1) * ListPageSize);
+  const lines = visible.map((group) => groupSummary(group));
+  return roleMenuListCard(
+    lines,
+    prefix,
+    page,
+    totalPages,
+    RoleMenuIds.listPrefix(userId),
+  );
+}
+
 export async function listGroups(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
 ): Promise<void> {
-  const groups = await services.db.roleMenus.listGroups(
-    interaction.guildId!,
-  );
-  const prefix = await commandPrefix(
-    interaction,
+  const guildId = interaction.guildId!;
+  const prefix = await commandPrefix(interaction, services, guildId);
+  const card = await renderRoleMenuListCard(
     services,
-    interaction.guildId!,
+    guildId,
+    interaction.user.id,
+    0,
+    prefix,
   );
-
-  if (groups.length === 0) {
-    await interaction.reply(
-      ephemeralCard(
-        makeEmptyCard(
-          "No role menus yet",
-          "Nothing has been created in this server.",
-          `Create one with \`${prefix}role-menu create\`.`,
-        ),
-      ),
-    );
-    return;
-  }
-
-  const lines = groups.map((group) => groupSummary(group));
-  await interaction.reply(ephemeralCard(roleMenuListCard(lines, prefix)));
+  await interaction.reply(ephemeralCard(card));
 }

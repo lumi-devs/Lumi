@@ -80,6 +80,7 @@ export async function handleReactionChange(
   if (!message) return;
   const guild = message.guild;
   if (!guild) return;
+  if (!services.modules.isEnabled(guild.id, "role-menus")) return;
 
   const record = await loadReactionMenu(services, guild.id, message.id);
   if (!record) return;
@@ -203,6 +204,7 @@ export async function sweepReactionBindings(
   services: ModuleServices,
   guild: Guild,
 ): Promise<void> {
+  if (!services.modules.isEnabled(guild.id, "role-menus")) return;
   await guild.roles.fetch().catch(() => null);
   const records = await listReactionMenus(services, guild.id);
   const botId = services.client.user?.id ?? "";

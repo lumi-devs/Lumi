@@ -13,7 +13,12 @@ import {
   makeWarningCard,
   settingsCard,
 } from "@lumi/ui";
-import { type GuildMember, type Role, SlashCommandBuilder } from "discord.js";
+import {
+  type GuildMember,
+  PermissionFlagsBits,
+  type Role,
+  SlashCommandBuilder,
+} from "discord.js";
 import { formatDuration } from "../../shared/duration.js";
 import {
   botMember,
@@ -163,6 +168,8 @@ const autoroleCommand: CommandDefinition = {
         .setDescription("Show autorole configuration and queue"),
     ),
   prefixOnly: true,
+  guildOnly: true,
+  botPermissions: [PermissionFlagsBits.ManageRoles],
   requiredPermit: PermitNode,
   async execute(interaction, services) {
     const guild = interaction.guild;
@@ -243,7 +250,7 @@ const autoroleCommand: CommandDefinition = {
                 { label: "Why", value: decision.reason },
                 {
                   label: "Next",
-                  value: "Move my role above it, then run this again.",
+                  value: "Pick a role below both my highest role and yours.",
                 },
               ]),
             ),
@@ -398,7 +405,7 @@ const autoroleCommand: CommandDefinition = {
                 {
                   label: "Next",
                   value:
-                    "Adjust `/autorole filters`, or queue the member without filters.",
+                    "Adjust `/autorole filters` if this member should receive autoroles.",
                 },
               ]),
             ),

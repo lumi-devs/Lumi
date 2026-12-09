@@ -1,5 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { isSnowflake } from "@lumi/module-kit";
+import { isSnowflake, withKeyLock } from "@lumi/module-kit";
 import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import type { MessageComponentInteraction } from "discord.js";
 import { replyError } from "../../shared/replies.js";
@@ -85,6 +85,37 @@ async function saveConfigOrReply(
   const saved = await saveTempVcConfig(services, guildId, config);
   if (!saved) await replyError(interaction, "Save failed", failure);
   return saved;
+}
+
+async function updateTempVcConfig(
+  interaction: TempVcInteraction,
+  services: ModuleServices,
+  guildId: string,
+  failure: string,
+  updater: (
+    config: TempVcConfig,
+  ) => Promise<
+    | { ok: true; next: TempVcConfig }
+    | { ok: false; handled?: boolean }
+  >,
+): Promise<TempVcConfig | null> {
+  return withKeyLock(
+    services,
+    `tempvc:config:${guildId}`,
+    async () => {
+      const config = await getTempVcConfig(services, guildId);
+      const outcome = await updater(config);
+      if (!outcome.ok) return null;
+      const saved = await saveConfigOrReply(
+        interaction,
+        services,
+        guildId,
+        outcome.next,
+        failure,
+      );
+      return saved ? outcome.next : null;
+    },
+  );
 }
 
 const configFieldMeta: Record<
@@ -244,8 +275,34 @@ export async function handleAdminInteraction(
       );
       return;
     }
-    const config = await getTempVcConfig(services, guildId);
-    if (config.generators.some((item) => item.channelId === channelId)) {
+    let alreadyConfigured = false;
+    const saved = await updateTempVcConfig(
+      interaction,
+      services,
+      guildId,
+      "Could not save the generator.",
+      async (config) => {
+        if (config.generators.some((item) => item.channelId === channelId)) {
+          alreadyConfigured = true;
+          return { ok: false };
+        }
+        return {
+          ok: true,
+          next: {
+            ...config,
+            generators: [
+              ...config.generators,
+              {
+                channelId,
+                templateName: config.templateName,
+                userLimit: config.defaultUserLimit,
+              },
+            ],
+          },
+        };
+      },
+    );
+    if (alreadyConfigured) {
       await showAdminPanel(
         interaction,
         services,
@@ -253,28 +310,7 @@ export async function handleAdminInteraction(
       );
       return;
     }
-    const next: TempVcConfig = {
-      ...config,
-      generators: [
-        ...config.generators,
-        {
-          channelId,
-          templateName: config.templateName,
-          userLimit: config.defaultUserLimit,
-        },
-      ],
-    };
-    if (
-      !(await saveConfigOrReply(
-        interaction,
-        services,
-        guildId,
-        next,
-        "Could not save the generator.",
-      ))
-    ) {
-      return;
-    }
+    if (!saved) return;
     await showAdminPanel(
       interaction,
       services,
@@ -306,9 +342,10 @@ export async function handleAdminInteraction(
 
   const adminRename = stripPrefix(customId, TempVcPrefixes.adminModalRename);
   if (adminRename) {
-    const loaded = await loadGenerator(interaction, services, adminRename);
-    if (!loaded) return;
-    const { config, generator } = loaded;
+    if (!isSnowflake(adminRename)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
+      return;
+    }
     const value = String(
       interaction.fields?.getTextInputValue("value") ?? "",
     ).trim();
@@ -320,18 +357,35 @@ export async function handleAdminInteraction(
       );
       return;
     }
-    generator.templateName = value.slice(0, 100);
-    if (
-      !(await saveConfigOrReply(
-        interaction,
-        services,
-        guildId,
-        config,
-        "Could not save the template.",
-      ))
-    ) {
-      return;
-    }
+    const templateName = value.slice(0, 100);
+    const saved = await updateTempVcConfig(
+      interaction,
+      services,
+      guildId,
+      "Could not save the template.",
+      async (config) => {
+        if (!config.generators.some((item) => item.channelId === adminRename)) {
+          await replyError(
+            interaction,
+            "Generator missing",
+            "That generator is no longer configured.",
+          );
+          return { ok: false };
+        }
+        return {
+          ok: true,
+          next: {
+            ...config,
+            generators: config.generators.map((item) =>
+              item.channelId === adminRename
+                ? { ...item, templateName }
+                : item,
+            ),
+          },
+        };
+      },
+    );
+    if (!saved) return;
     await showGeneratorPanel(
       interaction,
       services,
@@ -343,9 +397,10 @@ export async function handleAdminInteraction(
 
   const adminLimit = stripPrefix(customId, TempVcPrefixes.adminModalLimit);
   if (adminLimit) {
-    const loaded = await loadGenerator(interaction, services, adminLimit);
-    if (!loaded) return;
-    const { config, generator } = loaded;
+    if (!isSnowflake(adminLimit)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
+      return;
+    }
     const raw = String(
       interaction.fields?.getTextInputValue("value") ?? "",
     ).trim();
@@ -358,18 +413,34 @@ export async function handleAdminInteraction(
       );
       return;
     }
-    generator.userLimit = limit;
-    if (
-      !(await saveConfigOrReply(
-        interaction,
-        services,
-        guildId,
-        config,
-        "Could not save the limit.",
-      ))
-    ) {
-      return;
-    }
+    const saved = await updateTempVcConfig(
+      interaction,
+      services,
+      guildId,
+      "Could not save the limit.",
+      async (config) => {
+        if (!config.generators.some((item) => item.channelId === adminLimit)) {
+          await replyError(
+            interaction,
+            "Generator missing",
+            "That generator is no longer configured.",
+          );
+          return { ok: false };
+        }
+        return {
+          ok: true,
+          next: {
+            ...config,
+            generators: config.generators.map((item) =>
+              item.channelId === adminLimit
+                ? { ...item, userLimit: limit }
+                : item,
+            ),
+          },
+        };
+      },
+    );
+    if (!saved) return;
     await showGeneratorPanel(
       interaction,
       services,
@@ -384,32 +455,34 @@ export async function handleAdminInteraction(
     TempVcPrefixes.adminRemoveConfirm,
   );
   if (adminRemoveConfirm) {
-    const config = await getTempVcConfig(services, guildId);
-    const next: TempVcConfig = {
-      ...config,
-      generators: config.generators.filter(
-        (item) => item.channelId !== adminRemoveConfirm,
-      ),
-    };
-    if (next.generators.length === config.generators.length) {
-      await replyError(
-        interaction,
-        "Generator missing",
-        "That generator is no longer configured.",
-      );
+    if (!isSnowflake(adminRemoveConfirm)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
       return;
     }
-    if (
-      !(await saveConfigOrReply(
-        interaction,
-        services,
-        guildId,
-        next,
-        "Could not remove the generator.",
-      ))
-    ) {
-      return;
-    }
+    const saved = await updateTempVcConfig(
+      interaction,
+      services,
+      guildId,
+      "Could not remove the generator.",
+      async (config) => {
+        const filtered = config.generators.filter(
+          (item) => item.channelId !== adminRemoveConfirm,
+        );
+        if (filtered.length === config.generators.length) {
+          await replyError(
+            interaction,
+            "Generator missing",
+            "That generator is no longer configured.",
+          );
+          return { ok: false };
+        }
+        return {
+          ok: true,
+          next: { ...config, generators: filtered },
+        };
+      },
+    );
+    if (!saved) return;
     await showAdminPanel(
       interaction,
       services,
@@ -423,12 +496,20 @@ export async function handleAdminInteraction(
     TempVcPrefixes.adminRemoveCancel,
   );
   if (adminRemoveCancel) {
+    if (!isSnowflake(adminRemoveCancel)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
+      return;
+    }
     await showGeneratorPanel(interaction, services, adminRemoveCancel);
     return;
   }
 
   const adminRemove = stripPrefix(customId, TempVcPrefixes.adminRemove);
   if (adminRemove) {
+    if (!isSnowflake(adminRemove)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
+      return;
+    }
     const loaded = await loadGenerator(interaction, services, adminRemove);
     if (!loaded) return;
     await showCard(
@@ -440,6 +521,10 @@ export async function handleAdminInteraction(
 
   const adminRenameButton = stripPrefix(customId, TempVcPrefixes.adminRename);
   if (adminRenameButton) {
+    if (!isSnowflake(adminRenameButton)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
+      return;
+    }
     if (!interaction.isMessageComponent()) return;
     const config = await getTempVcConfig(services, guildId);
     await generatorModal(interaction, config, adminRenameButton, "rename");
@@ -448,6 +533,10 @@ export async function handleAdminInteraction(
 
   const adminLimitButton = stripPrefix(customId, TempVcPrefixes.adminLimit);
   if (adminLimitButton) {
+    if (!isSnowflake(adminLimitButton)) {
+      await replyError(interaction, "Invalid generator", "Choose a generator.");
+      return;
+    }
     if (!interaction.isMessageComponent()) return;
     const config = await getTempVcConfig(services, guildId);
     await generatorModal(interaction, config, adminLimitButton, "limit");
@@ -460,19 +549,14 @@ export async function handleAdminInteraction(
       await replyError(interaction, "Invalid category", "Choose a category.");
       return;
     }
-    const config = await getTempVcConfig(services, guildId);
-    const next = { ...config, categoryId: channelId };
-    if (
-      !(await saveConfigOrReply(
-        interaction,
-        services,
-        guildId,
-        next,
-        "Could not save the category.",
-      ))
-    ) {
-      return;
-    }
+    const next = await updateTempVcConfig(
+      interaction,
+      services,
+      guildId,
+      "Could not save the category.",
+      async (config) => ({ ok: true, next: { ...config, categoryId: channelId } }),
+    );
+    if (!next) return;
     await showCard(
       interaction,
       configPanelCard(next, `Category set to <#${channelId}>.`),
@@ -527,22 +611,20 @@ export async function handleAdminInteraction(
       }
       value = raw.slice(0, meta.maxLength);
     }
-    const config = await getTempVcConfig(services, guildId);
-    const next = TempVcConfigSchema.parse({
-      ...config,
-      [cfgModal]: value,
-    });
-    if (
-      !(await saveConfigOrReply(
-        interaction,
-        services,
-        guildId,
-        next,
-        "Could not save the setting.",
-      ))
-    ) {
-      return;
-    }
+    const next = await updateTempVcConfig(
+      interaction,
+      services,
+      guildId,
+      "Could not save the setting.",
+      async (config) => ({
+        ok: true,
+        next: TempVcConfigSchema.parse({
+          ...config,
+          [cfgModal]: value,
+        }),
+      }),
+    );
+    if (!next) return;
     await showCard(
       interaction,
       configPanelCard(next, `**${meta.title}** updated.`),

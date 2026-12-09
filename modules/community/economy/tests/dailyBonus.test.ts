@@ -9,25 +9,29 @@ import {
 
 const config = EconomyConfigSchema.parse({
   dailyAmount: 100,
-  dailyRoleBonuses: { "role-a": 50, "role-b": 200, "role-c": 100 },
+  dailyRoleBonuses: {
+    "100000000000000001": 50,
+    "100000000000000002": 200,
+    "100000000000000003": 100,
+  },
   dailyBonusCap: 150,
 });
 
 const roles: MemberRolePosition[] = [
-  { id: "role-a", position: 1 },
-  { id: "role-b", position: 2 },
-  { id: "role-c", position: 3 },
-  { id: "unlisted", position: 9 },
+  { id: "100000000000000001", position: 1 },
+  { id: "100000000000000002", position: 2 },
+  { id: "100000000000000003", position: 3 },
+  { id: "100000000000000099", position: 9 },
 ];
 
 describe("daily role bonus selection", () => {
   it("pays only the highest matching role", () => {
     expect(selectDailyRoleBonus(config, roles)).toEqual({
-      roleId: "role-c",
+      roleId: "100000000000000003",
       amount: 100n,
     });
     expect(selectDailyRoleBonus(config, roles.slice(0, 2))).toEqual({
-      roleId: "role-b",
+      roleId: "100000000000000002",
       amount: 150n,
     });
   });
@@ -76,14 +80,14 @@ describe("daily claim", () => {
     );
     expect(first.claimed).toBe(true);
     expect(first.base).toBe(100n);
-    expect(first.bonus?.roleId).toBe("role-c");
+    expect(first.bonus?.roleId).toBe("100000000000000003");
     expect(addBalance).toHaveBeenNthCalledWith(1, "guild-1", "user-1", 100n, {
       type: "daily",
       description: "Daily reward",
     });
     expect(addBalance).toHaveBeenNthCalledWith(2, "guild-1", "user-1", 100n, {
       type: "daily_role_bonus",
-      description: "Daily role bonus for role-c",
+      description: "Daily role bonus for 100000000000000003",
     });
 
     claimReward.mockResolvedValueOnce(false);

@@ -74,15 +74,25 @@ const GuildBackupDataSchema: z.ZodType<GuildBackupData> = z.object({
   channels: z.array(BackupChannelSchema),
 });
 
-export function toBackupRecord(record: {
-  id: string;
-  guildId: string;
-  reason: string;
-  data: unknown;
-  createdAt: Date;
-}): BackupRecord | null {
+export function toBackupRecord(
+  record: {
+    id: string;
+    guildId: string;
+    reason: string;
+    data: unknown;
+    createdAt: Date;
+  },
+  services?: Pick<ModuleServices, "observability">,
+): BackupRecord | null {
   const parsed = GuildBackupDataSchema.safeParse(record.data);
-  if (!parsed.success) return null;
+  if (!parsed.success) {
+    services?.observability?.logger?.warn?.("invalid backup record data", {
+      backupId: record.id,
+      guildId: record.guildId,
+      issues: parsed.error.issues,
+    });
+    return null;
+  }
   return { ...record, data: parsed.data };
 }
 
@@ -97,7 +107,7 @@ export async function createBackup(
     reason,
     data,
   });
-  return record ? toBackupRecord(record) : null;
+  return record ? toBackupRecord(record, services) : null;
 }
 
 export async function latestBackup(
@@ -105,7 +115,7 @@ export async function latestBackup(
   guildId: string,
 ): Promise<BackupRecord | null> {
   const record = await services.db.security.latestBackup(guildId);
-  return record ? toBackupRecord(record) : null;
+  return record ? toBackupRecord(record, services) : null;
 }
 
 export async function backupById(
@@ -114,7 +124,7 @@ export async function backupById(
   backupId: string,
 ): Promise<BackupRecord | null> {
   const record = await services.db.security.backupById(guildId, backupId);
-  return record ? toBackupRecord(record) : null;
+  return record ? toBackupRecord(record, services) : null;
 }
 
 export async function listBackups(
@@ -124,7 +134,7 @@ export async function listBackups(
 ): Promise<BackupRecord[]> {
   const records = await services.db.security.listBackups(guildId, take);
   return records
-    .map((record) => toBackupRecord(record))
+    .map((record) => toBackupRecord(record, services))
     .filter((record): record is BackupRecord => record !== null);
 }
 

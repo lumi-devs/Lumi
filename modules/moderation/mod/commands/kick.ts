@@ -25,7 +25,6 @@ export const kickDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("kick")
     .setDescription("Kick a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to kick").setRequired(false),
     )
@@ -44,6 +43,7 @@ export const kickDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.kick",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.KickMembers],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {

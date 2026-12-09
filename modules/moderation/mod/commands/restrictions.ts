@@ -8,7 +8,11 @@ import {
   makeSuccessCard,
   makeWarningCard,
 } from "@lumi/ui";
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import {
+  MessageFlags,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { botMember } from "../../../shared/roles.js";
 import { getModerationConfig, ModerationConfigSchema } from "../config.js";
@@ -90,7 +94,6 @@ export const restrictDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("restrict")
     .setDescription("Apply a restriction role to a member")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
     .addUserOption((option) =>
       option
         .setName("user")
@@ -127,9 +130,11 @@ export const restrictDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.restrict",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageRoles],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser("user", true);
     const rawType = interaction.options.getString("type", true);
     const guild = interaction.guild!;
@@ -204,29 +209,27 @@ export const restrictDef: CommandDefinition = {
       }
 
       const definition = restrictionDefinition(rawType);
-      await interaction.reply(
-        ephemeralCard(
-          makeWarningCard(
-            result.extended ? "Restriction extended" : "Restriction applied",
-            [
-              {
-                rows: [
-                  { label: "Member", value: `<@${target.id}>` },
-                  { label: "Type", value: definition.label },
-                  { label: "Roles", value: roleMentions(result.record.roleIds) },
-                  { label: "Expires", value: `<t:${expiryTimestamp(result.record)}:R>` },
-                  { label: "Case", value: caseLabel(result.record) },
-                ],
-              },
-            ],
+      await interaction.editReply(
+        makeWarningCard(
+          result.extended ? "Restriction extended" : "Restriction applied",
+          [
             {
-              subtitle: reason,
-              thumbnailUrl: target.displayAvatarURL({ size: 128 }),
-              footer: result.caseRecorded
-                ? undefined
-                : "The role was applied but the case was not recorded",
+              rows: [
+                { label: "Member", value: `<@${target.id}>` },
+                { label: "Type", value: definition.label },
+                { label: "Roles", value: roleMentions(result.record.roleIds) },
+                { label: "Expires", value: `<t:${expiryTimestamp(result.record)}:R>` },
+                { label: "Case", value: caseLabel(result.record) },
+              ],
             },
-          ),
+          ],
+          {
+            subtitle: reason,
+            thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+            footer: result.caseRecorded
+              ? undefined
+              : "The role was applied but the case was not recorded",
+          },
         ),
       );
     } catch (error) {
@@ -239,7 +242,6 @@ export const unrestrictDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("unrestrict")
     .setDescription("Remove a restriction role from a member")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
     .addUserOption((option) =>
       option
         .setName("user")
@@ -261,8 +263,10 @@ export const unrestrictDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.restrict",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageRoles],
   async execute(interaction, services) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser("user", true);
     const rawType = interaction.options.getString("type", true);
     const guild = interaction.guild!;
@@ -320,33 +324,31 @@ export const unrestrictDef: CommandDefinition = {
         return;
       }
 
-      await interaction.reply(
-        ephemeralCard(
-          makeSuccessCard(
-            "Restriction lifted",
-            [
-              {
-                rows: [
-                  { label: "Member", value: `<@${target.id}>` },
-                  {
-                    label: "Type",
-                    value: restrictionDefinition(rawType).label,
-                  },
-                  { label: "Roles removed", value: String(result.rolesRemoved) },
-                  {
-                    label: "Case",
-                    value: result.caseClosed
-                      ? "Closed and posted to the modlog"
-                      : caseLabel(result.record),
-                  },
-                ],
-              },
-            ],
+      await interaction.editReply(
+        makeSuccessCard(
+          "Restriction lifted",
+          [
             {
-              subtitle: reason,
-              thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+              rows: [
+                { label: "Member", value: `<@${target.id}>` },
+                {
+                  label: "Type",
+                  value: restrictionDefinition(rawType).label,
+                },
+                { label: "Roles removed", value: String(result.rolesRemoved) },
+                {
+                  label: "Case",
+                  value: result.caseClosed
+                    ? "Closed and posted to the modlog"
+                    : caseLabel(result.record),
+                },
+              ],
             },
-          ),
+          ],
+          {
+            subtitle: reason,
+            thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+          },
         ),
       );
     } catch (error) {
@@ -359,7 +361,6 @@ export const restrictionsDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("restrictions")
     .setDescription("List active restrictions or the configured roles")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
     .addUserOption((option) =>
       option
         .setName("user")
@@ -367,6 +368,7 @@ export const restrictionsDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.case",
+  guildOnly: true,
   async execute(interaction, services) {
     const guild = interaction.guild!;
     const target = interaction.options.getUser("user");
@@ -434,7 +436,6 @@ export const restrictionRolesDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("restriction-roles")
     .setDescription("Configure which role backs each restriction type")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
     .addStringOption((option) =>
       option
         .setName("type")
@@ -455,6 +456,7 @@ export const restrictionRolesDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "admin.config",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageRoles],
   async execute(interaction, services) {
     const guild = interaction.guild!;

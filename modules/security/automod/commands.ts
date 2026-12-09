@@ -126,7 +126,7 @@ function enabledRuleCount(config: AutomodConfig): number {
 export const automodCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("automod")
-    .setDescription("Inspect or reset automod heat")
+    .setDescription("Manage automod rules, exemptions, previews, and heat")
     .addSubcommand((sub) =>
       sub
         .setName("status")
@@ -280,6 +280,7 @@ export const automodCommand: CommandDefinition = {
             .setRequired(false),
         ),
     ),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     const guildId = interaction.guildId;
@@ -435,7 +436,11 @@ export const automodCommand: CommandDefinition = {
           );
           return;
         }
-        if (kind === "role" && !guild.roles.cache.has(id)) {
+        if (
+          kind === "role" &&
+          !guild.roles.cache.has(id) &&
+          !(await guild.roles.fetch(id).catch(() => null))
+        ) {
           await replyError(
             interaction,
             "Role not found",
@@ -443,7 +448,11 @@ export const automodCommand: CommandDefinition = {
           );
           return;
         }
-        if (kind === "channel" && !guild.channels.cache.has(id)) {
+        if (
+          kind === "channel" &&
+          !guild.channels.cache.has(id) &&
+          !(await guild.channels.fetch(id).catch(() => null))
+        ) {
           await replyError(
             interaction,
             "Channel not found",

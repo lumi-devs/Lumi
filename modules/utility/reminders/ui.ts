@@ -68,7 +68,10 @@ export function reminderCreatedCard(
   });
 }
 
-export function reminderListCard(reminders: ReminderRecord[]): CardReply {
+export function reminderListCard(
+  reminders: ReminderRecord[],
+  totalCount = reminders.length,
+): CardReply {
   if (reminders.length === 0) {
     return makeEmptyCard(
       "⏰ Your reminders",
@@ -85,9 +88,14 @@ export function reminderListCard(reminders: ReminderRecord[]): CardReply {
     return `\`${shortReminderId(reminder.id)}\` · ${formatTimestamp(reminder.remindAt, "R")} · ${cut(reminder.message, 120)}${repeat}${status}`;
   });
 
+  const footer =
+    totalCount > reminders.length
+      ? `Showing first ${reminders.length} of ${totalCount} active reminders`
+      : `${reminders.length} active reminder${reminders.length === 1 ? "" : "s"}`;
+
   return makeListCard("⏰ Your reminders", items, {
     subtitle: "Soonest first",
-    footer: `${reminders.length} active reminder${reminders.length === 1 ? "" : "s"}`,
+    footer,
   });
 }
 

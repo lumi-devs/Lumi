@@ -95,21 +95,35 @@ function boostHandler(
 ): Pick<ShopPerkDefinition, "grant" | "revoke"> {
   return {
     async grant(purchase: ShopPerkPurchase) {
-      const state = await readState(services, purchase.guildId, purchase.userId);
-      state.stacks[purchase.purchaseId] = {
-        multiplier,
-        expiresAt: purchase.expiresAt,
-      };
-      await writeState(services, purchase.guildId, purchase.userId, state);
+      const store = services.data.member(purchase.guildId, purchase.userId);
+      await store.withLock(BoostKey, async () => {
+        const state = await readState(
+          services,
+          purchase.guildId,
+          purchase.userId,
+        );
+        state.stacks[purchase.purchaseId] = {
+          multiplier,
+          expiresAt: purchase.expiresAt,
+        };
+        await writeState(services, purchase.guildId, purchase.userId, state);
+      });
       return {
         ok: true as const,
         detail: `${multiplier}x XP active.`,
       };
     },
     async revoke(purchase: ShopPerkPurchase) {
-      const state = await readState(services, purchase.guildId, purchase.userId);
-      delete state.stacks[purchase.purchaseId];
-      await writeState(services, purchase.guildId, purchase.userId, state);
+      const store = services.data.member(purchase.guildId, purchase.userId);
+      await store.withLock(BoostKey, async () => {
+        const state = await readState(
+          services,
+          purchase.guildId,
+          purchase.userId,
+        );
+        delete state.stacks[purchase.purchaseId];
+        await writeState(services, purchase.guildId, purchase.userId, state);
+      });
     },
   };
 }

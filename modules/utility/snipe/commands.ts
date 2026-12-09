@@ -76,7 +76,7 @@ async function sendAuditLog(
   if (!guild) return;
 
   const channel = await resolveGuildChannel(guild, logChannelId);
-  if (!channel || !("send" in channel) || typeof channel.send !== "function") {
+  if (!channel?.isSendable()) {
     services.observability?.logger?.warn?.(
       "[snipe] log channel is not a readable text channel",
       { guildId: guild.id, channelId: logChannelId },
@@ -104,11 +104,7 @@ async function sendAuditLog(
       index,
       entry,
     });
-    await (
-      channel as GuildBasedChannel & {
-        send: (options: CardReply) => Promise<unknown>;
-      }
-    ).send(card);
+    await channel.send(card);
   } catch (error) {
     services.observability?.logger?.warn?.("[snipe] log send failed", {
       guildId: guild.id,
@@ -159,7 +155,9 @@ async function runSnipeCommand(
       permissions,
     }))
   ) {
-    await interaction.reply(ephemeralCard(renderPermissionDeniedCard()));
+    await interaction.reply(
+      ephemeralCard(renderPermissionDeniedCard(config.allowModeratorsOnly)),
+    );
     return;
   }
 

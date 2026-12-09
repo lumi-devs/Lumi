@@ -141,6 +141,7 @@ function memberRolePositions(
 }
 
 export const dailyDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("daily")
     .setDescription("Claim your daily reward"),
@@ -215,6 +216,7 @@ export const dailyDef: CommandDefinition = {
 };
 
 export const weeklyDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("weekly")
     .setDescription("Claim your weekly reward"),
@@ -231,6 +233,7 @@ export const weeklyDef: CommandDefinition = {
 };
 
 export const workDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("work")
     .setDescription("Work for money"),

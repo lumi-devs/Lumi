@@ -12,7 +12,7 @@ import {
 import type { RoleMenusConfig } from "../config.js";
 import { pruneReactionBindingForRole } from "../reaction-menu.js";
 import { type GroupRecord, invalidateGroupCache } from "../service.js";
-import { commandPrefix } from "./shared.js";
+import { commandPrefix, deleteGroupTempRoles } from "./shared.js";
 
 export async function addOption(
   interaction: ChatInputCommandInteraction,
@@ -173,9 +173,7 @@ export async function removeOption(
 
   await services.db.roleMenus.deleteOption(option.id);
   await invalidateGroupCache(services, group.guildId, group.id);
-  await services.db.roleMenus
-    .deleteTempRolesForRole(group.guildId, option.roleId)
-    .catch(() => undefined);
+  await deleteGroupTempRoles(services, group.guildId, group.id, option.roleId);
   await pruneReactionBindingForRole(
     services,
     group.guildId,

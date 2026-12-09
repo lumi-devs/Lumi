@@ -1,12 +1,15 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, mapWithConcurrency } from "@lumi/module-kit";
 import type { Client, Guild } from "discord.js";
 import { SnapshotIntervalMinutes, StatsModuleName } from "./constants.js";
 import { bucketStart } from "./ranges.js";
+
+const SnapshotConcurrency = 5;
 
 interface SnapshotServices {
   client: Client;
   modules: { isEnabled(guildId: string, moduleName: string): boolean };
   db: Pick<ModuleServices["db"], "stats">;
+  observability: ModuleServices["observability"];
 }
 
 export interface SnapshotCounts {
@@ -81,22 +84,20 @@ export async function captureAllSnapshots(
   services: SnapshotServices,
   now: Date = new Date(),
 ): Promise<number> {
+  const guilds = [...services.client.guilds.cache.values()].filter((guild) =>
+    services.modules.isEnabled(guild.id, StatsModuleName),
+  );
   let captured = 0;
-  for (const guild of services.client.guilds.cache.values()) {
-    if (!services.modules.isEnabled(guild.id, StatsModuleName)) continue;
+  await mapWithConcurrency(guilds, SnapshotConcurrency, async (guild) => {
     try {
       await captureGuildSnapshot(services, guild, now);
       captured++;
     } catch (error) {
-      const logger = (
-        services as {
-          observability?: {
-            logger?: { warn?: (msg: string, meta?: unknown) => void };
-          };
-        }
-      ).observability?.logger;
-      logger?.warn?.("[stats] snapshot failed", { guildId: guild.id, error });
+      services.observability.logger.warn("[stats] snapshot failed", {
+        guildId: guild.id,
+        error,
+      });
     }
-  }
+  });
   return captured;
 }

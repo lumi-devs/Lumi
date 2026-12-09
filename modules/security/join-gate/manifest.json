@@ -68,6 +68,7 @@
       "label": "Raid Warn Roles",
       "type": "multi-role",
       "description": "Role IDs mentioned in log when raid mode activates",
+      "default": [],
       "category": "Joins"
     },
     {
@@ -150,7 +151,7 @@
       "key": "filterUsernamePatternEnabled",
       "label": "Filter: Username Pattern",
       "type": "boolean",
-      "description": "Flag members whose username contains configured substring",
+      "description": "Flag members whose username matches a configured regex pattern",
       "default": false,
       "category": "Filters"
     },
@@ -158,7 +159,8 @@
       "key": "filterUsernamePatterns",
       "label": "Username Patterns",
       "type": "multi-string",
-      "description": "Substrings matched against usernames (one per line)",
+      "description": "Regex patterns matched against usernames (one per line)",
+      "default": [],
       "category": "Filters"
     },
     {

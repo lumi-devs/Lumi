@@ -12,6 +12,10 @@ const MaxUnavailableEntries = 1_000;
 
 const unavailableUntil = new Map<string, number>();
 
+export function resetAuditLogCache(): void {
+  unavailableUntil.clear();
+}
+
 export interface AuditMatchOptions {
   readonly match?: ((entry: GuildAuditLogsEntry) => boolean) | undefined;
   readonly windowMs?: number | undefined;

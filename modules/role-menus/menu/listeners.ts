@@ -1,4 +1,9 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import {
+  type ComponentHandlerDefinition,
+  type ComponentInteraction,
+  DefaultPrefix,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
   ephemeralCard,
@@ -7,11 +12,12 @@ import {
   makeSuccessCard,
   makeWarningCard,
 } from "@lumi/ui";
-import { type Interaction, MessageFlags } from "discord.js";
+import { MessageFlags } from "discord.js";
 import { replyError } from "../../shared/replies.js";
 import { performGroupDelete } from "./commands/groups.js";
+import { renderRoleMenuListCard } from "./commands/posting.js";
 import { PermitNode } from "./commands/shared.js";
-import { RoleMenuIds } from "./ids.js";
+import { RoleMenuCustomIdPrefix, RoleMenuIds } from "./ids.js";
 import {
   applyRoleSelection,
   currentOptionRoleIds,
@@ -29,7 +35,7 @@ import {
 const ModuleName = "role-menus";
 
 async function allowedToManage(
-  interaction: Interaction,
+  interaction: ComponentInteraction,
   services: ModuleServices,
 ): Promise<boolean> {
   const guild = interaction.guild;
@@ -54,7 +60,7 @@ async function allowedToManage(
 }
 
 async function handleMenuManagement(
-  interaction: Interaction,
+  interaction: ComponentInteraction,
   services: ModuleServices,
   kind: "preview" | "delete",
   groupId: string,
@@ -146,7 +152,7 @@ async function handleMenuManagement(
 }
 
 async function handleComponent(
-  interaction: Interaction,
+  interaction: ComponentInteraction,
   services: ModuleServices,
 ): Promise<void> {
   if (!interaction.isButton() && !interaction.isStringSelectMenu()) return;
@@ -169,17 +175,25 @@ async function handleComponent(
     return;
   }
 
-  if (parsed.kind === "preview") {
-    await handleMenuManagement(
-      interaction,
-      services,
-      "preview",
-      parsed.groupId,
-      false,
-    );
-    return;
-  }
-  if (parsed.kind === "delete") {
+  if (parsed.kind === "preview" || parsed.kind === "delete") {
+    if (interaction.user.id !== parsed.userId) {
+      await replyError(
+        interaction,
+        "Not your menu",
+        "Only the person who opened this control can use it.",
+      );
+      return;
+    }
+    if (parsed.kind === "preview") {
+      await handleMenuManagement(
+        interaction,
+        services,
+        "preview",
+        parsed.groupId,
+        false,
+      );
+      return;
+    }
     await handleMenuManagement(
       interaction,
       services,
@@ -187,6 +201,32 @@ async function handleComponent(
       parsed.groupId,
       parsed.confirmed,
     );
+    return;
+  }
+
+  if (parsed.kind === "list") {
+    if (!interaction.isButton()) return;
+    if (interaction.user.id !== parsed.userId) {
+      await replyError(
+        interaction,
+        "Not your menu",
+        "Only the person who opened this list can page it.",
+      );
+      return;
+    }
+    const stored = await services.config
+      .get(interaction.guildId, "prefix")
+      .catch(() => null);
+    const prefix =
+      typeof stored === "string" && stored.length > 0 ? stored : DefaultPrefix;
+    const card = await renderRoleMenuListCard(
+      services,
+      interaction.guildId,
+      parsed.userId,
+      parsed.page,
+      prefix,
+    );
+    await interaction.update(card);
     return;
   }
 
@@ -276,9 +316,9 @@ async function handleComponent(
   await interaction.editReply(selectionSuccessCard(group, result));
 }
 
-export const roleMenuInteractionListener = {
-  event: "interactionCreate",
-  async handler(interaction: Interaction, services: ModuleServices) {
+export const roleMenuComponent: ComponentHandlerDefinition = {
+  customIdPrefix: `${RoleMenuCustomIdPrefix}:`,
+  async handler(interaction, services) {
     await handleComponent(interaction, services);
   },
 };

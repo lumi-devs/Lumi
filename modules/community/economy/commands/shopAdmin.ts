@@ -741,6 +741,7 @@ async function removeItem(
 }
 
 export const shopAdminDef: CommandDefinition = {
+  guildOnly: true,
   requiresAdmin: true,
   data: new SlashCommandBuilder()
     .setName("shop-admin")

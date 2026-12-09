@@ -1,3 +1,4 @@
+import { safeFetchImage } from "@lumi/module-kit";
 import { roundRect } from "@lumi/ui";
 import { createCanvas, type Image, loadImage } from "canvas";
 
@@ -43,7 +44,8 @@ export async function generateBalanceCard(
 
   let avatar: Image | null = null;
   try {
-    avatar = await loadImage(data.avatarUrl);
+    const { buffer } = await safeFetchImage(data.avatarUrl);
+    avatar = await loadImage(buffer);
   } catch {}
 
   const avatarSize = 104;

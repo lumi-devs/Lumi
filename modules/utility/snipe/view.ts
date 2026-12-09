@@ -189,10 +189,14 @@ export function renderIndexOutOfRangeCard(
   ]);
 }
 
-export function renderPermissionDeniedCard(): CardReply {
+export function renderPermissionDeniedCard(
+  allowModeratorsOnly = true,
+): CardReply {
   return makeErrorCard(
     "Missing permissions",
-    "You need the **Manage Messages** permission in the target channel to view cached message content.",
+    allowModeratorsOnly
+      ? "You need the **Manage Messages** permission in the target channel to view cached message content."
+      : "You need the **Manage Messages** permission in the target channel or the `utility.snipe` permit to view cached message content.",
   );
 }
 

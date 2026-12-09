@@ -2,6 +2,7 @@ import {
   type CommandDefinition,
   claimCooldown,
   defineModule,
+  isSnowflake,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
@@ -12,6 +13,7 @@ import {
   ephemeralCard,
   makeCard,
   makeEmptyCard,
+  makeErrorCard,
   mediaCard,
   type RenderedImage,
   renderAttachment,
@@ -24,6 +26,7 @@ import {
   type GuildMember,
   type Interaction,
   type Message,
+  MessageFlags,
   SlashCommandBuilder,
   type VoiceState,
 } from "discord.js";
@@ -66,6 +69,7 @@ async function requireGuildIdLocal(
 }
 
 const rankDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("rank")
     .setDescription("Check your or another user's level")
@@ -77,16 +81,16 @@ const rankDef: CommandDefinition = {
     const guildId = await requireGuildIdLocal(interaction);
     if (!guildId) return;
 
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
     const user = await services.db.leveling.findUser(guildId, target.id);
 
     if (!user) {
-      await interaction.reply(
-        ephemeralCard(
-          makeEmptyCard(
-            "No XP yet",
-            `${target.username} has not earned any XP.`,
-            "Send a message or join a voice channel to start earning XP.",
-          ),
+      await interaction.editReply(
+        makeEmptyCard(
+          "No XP yet",
+          `${target.username} has not earned any XP.`,
+          "Send a message or join a voice channel to start earning XP.",
         ),
       );
       return;
@@ -207,20 +211,18 @@ const rankDef: CommandDefinition = {
     }
 
     if (rendered) {
-      await interaction.reply({
-        ...ephemeralCard(
-          mediaCard("Rank", [sections[1]!], rendered.reference, [], {
-            ...options,
-            accent: "purple",
-          }),
-        ),
+      await interaction.editReply({
+        ...mediaCard("Rank", [sections[1]!], rendered.reference, [], {
+          ...options,
+          accent: "purple",
+        }),
         files: [renderAttachment(rendered)],
       });
       return;
     }
 
-    await interaction.reply(
-      ephemeralCard(makeCard("purple", "Rank", sections, options)),
+    await interaction.editReply(
+      makeCard("purple", "Rank", sections, options),
     );
   },
 };
@@ -239,6 +241,7 @@ async function renderLeaderboard(
   guildId: string,
   requestedPage: number,
   services: ModuleServices,
+  ownerId: string,
   boardType: LeaderboardType = "overall",
 ): Promise<CardReply> {
   const perPage = 10;
@@ -296,11 +299,12 @@ async function renderLeaderboard(
     page,
     totalPages,
     total,
-    customIdPrefix: `leveling:lb:${boardType}`,
+    customIdPrefix: `leveling:lb:${boardType}:${ownerId}`,
   });
 }
 
 const leaderboardDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("leaderboard")
     .setDescription("View the server XP leaderboard")
@@ -335,6 +339,7 @@ const leaderboardDef: CommandDefinition = {
       guildId,
       page,
       services,
+      interaction.user.id,
       boardType,
     );
     await interaction.reply(ephemeralCard(card));
@@ -350,24 +355,56 @@ const leaderboardListener: ListenerDefinition = {
     )
       return;
 
-    const [, , boardType, action, token] = interaction.customId.split(":");
+    const parts = interaction.customId.split(":");
+    if (parts.length !== 6) return;
+    const [, , boardType, ownerId, action, token] = parts;
+    if (!ownerId || !isSnowflake(ownerId)) return;
     if (action !== "prev" && action !== "next") return;
+    if (interaction.user.id !== ownerId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Not your panel",
+            "This leaderboard belongs to another member. Run `/leaderboard` to open your own.",
+          ),
+        ),
+      );
+      return;
+    }
 
     const page = Number.parseInt(token ?? "0", 10);
     const guildId = interaction.guildId;
     if (!Number.isFinite(page) || !guildId) return;
 
-    await interaction.deferUpdate();
-    const config = await getLevelingConfig(services, guildId);
-    const card = await renderLeaderboard(
-      config,
-      interaction.guild,
-      guildId,
-      page + 1,
-      services,
-      parseLeaderboardType(boardType),
-    );
-    await interaction.editReply(card);
+    try {
+      await interaction.deferUpdate();
+      const config = await getLevelingConfig(services, guildId);
+      const card = await renderLeaderboard(
+        config,
+        interaction.guild,
+        guildId,
+        page + 1,
+        services,
+        ownerId,
+        parseLeaderboardType(boardType),
+      );
+      await interaction.editReply(card);
+    } catch (error) {
+      services.observability.logger.warn(
+        "[leveling] leaderboard pagination failed",
+        { guildId, error },
+      );
+      if (interaction.deferred || interaction.replied) {
+        await interaction
+          .editReply(
+            makeErrorCard(
+              "Leaderboard unavailable",
+              "Could not load that leaderboard page.",
+            ),
+          )
+          .catch(() => undefined);
+      }
+    }
   },
 };
 
@@ -486,10 +523,9 @@ const onVoiceStateListener: ListenerDefinition = {
       }
     }
 
-    if (!rolesEarnXp(config, member.roles.cache.keys())) return;
-
     const was = isAudible(oldState);
-    const is = isAudible(newState);
+    const is =
+      rolesEarnXp(config, member.roles.cache.keys()) && isAudible(newState);
     const elapsed = voiceAudibleTransition(guildId, member.id, was, is, nowMs);
     if (elapsed === null) return;
     const minutes = Math.floor(elapsed / 60000);
@@ -548,18 +584,26 @@ const levelingModule: ModuleDefinition = defineModule({
   config: LevelingConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      const user = await services.db.leveling.findUser(guildId, userId);
-      if (!user) return null;
+      const [user, xpBoost] = await Promise.all([
+        services.db.leveling.findUser(guildId, userId),
+        services.data.member(guildId, userId).get("shop:xp-boost"),
+      ]);
+      if (!user && !xpBoost) return null;
       return {
-        guildId: user.guildId,
-        userId: user.userId,
-        xp: Number(user.xp),
-        level: user.level,
-        totalXp: Number(user.totalXp),
-        voiceMinutes: user.voiceMinutes,
-        messageCount: user.messageCount,
-        lastXpAt: user.lastXpAt,
-        updatedAt: user.updatedAt,
+        ...(user
+          ? {
+              guildId: user.guildId,
+              userId: user.userId,
+              xp: Number(user.xp),
+              level: user.level,
+              totalXp: Number(user.totalXp),
+              voiceMinutes: user.voiceMinutes,
+              messageCount: user.messageCount,
+              lastXpAt: user.lastXpAt,
+              updatedAt: user.updatedAt,
+            }
+          : {}),
+        ...(xpBoost ? { xpBoost } : {}),
       };
     },
     async deleteUserData(services, guildId, userId) {

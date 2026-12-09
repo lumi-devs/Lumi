@@ -48,49 +48,28 @@ const AfkConfigSchema = z.object({
 type AfkConfig = z.infer<typeof AfkConfigSchema>;
 
 const AfkConfigKey = "afk";
-const AfkConfigCacheMaxEntries = 2_000;
 
-interface AfkConfigCacheEntry {
-  readonly value: AfkConfig;
-  readonly expiresAtMs: number;
-}
-
-const afkConfigCache = new Map<string, AfkConfigCacheEntry>();
-
-function setAfkConfigCache(guildId: string, value: AfkConfig): void {
-  if (
-    afkConfigCache.size >= AfkConfigCacheMaxEntries &&
-    !afkConfigCache.has(guildId)
-  ) {
-    const oldestKey = afkConfigCache.keys().next().value;
-    if (oldestKey !== undefined) afkConfigCache.delete(oldestKey);
-  }
-  afkConfigCache.delete(guildId);
-  afkConfigCache.set(guildId, {
-    value,
-    expiresAtMs: Date.now() + TTL.moduleConfig,
-  });
-}
+const afkConfigCacheKey = (guildId: string): string => `afk:config:${guildId}`;
 
 const getAfkConfig = async (
   services: ModuleServices,
   guildId: string,
 ): Promise<AfkConfig> => {
-  const cached = afkConfigCache.get(guildId);
+  const cacheKey = afkConfigCacheKey(guildId);
+  const cached = await services.db?.cache
+    ?.get<AfkConfig>(cacheKey)
+    .catch(() => null);
   if (cached) {
-    if (cached.expiresAtMs > Date.now()) {
-      return cached.value;
+    const parsedCached = AfkConfigSchema.safeParse(cached);
+    if (parsedCached.success) {
+      return parsedCached.data;
     }
-    afkConfigCache.delete(guildId);
   }
 
   let stored: unknown = null;
   let readFailed = false;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      AfkConfigKey,
-    );
+    stored = await services.moduleConfig.read(guildId, AfkConfigKey);
   } catch (error) {
     readFailed = true;
     services.observability?.logger?.warn?.("afk config read failed", {
@@ -102,7 +81,9 @@ const getAfkConfig = async (
   const parsed = AfkConfigSchema.safeParse(stored ?? {});
   if (parsed.success) {
     if (!readFailed) {
-      setAfkConfigCache(guildId, parsed.data);
+      await services.db?.cache
+        ?.set(cacheKey, parsed.data, TTL.moduleConfig)
+        .catch(() => {});
     }
     return parsed.data;
   }
@@ -113,10 +94,23 @@ const getAfkConfig = async (
   );
   const defaults = AfkConfigSchema.parse({});
   if (!readFailed) {
-    setAfkConfigCache(guildId, defaults);
+    await services.db?.cache
+      ?.set(cacheKey, defaults, TTL.moduleConfig)
+      .catch(() => {});
   }
   return defaults;
 };
+
+let cachedMentionBotId: string | null = null;
+let cachedMentionRegex: RegExp | null = null;
+
+function getMentionRegex(botId: string): RegExp {
+  if (cachedMentionBotId !== botId || !cachedMentionRegex) {
+    cachedMentionBotId = botId;
+    cachedMentionRegex = new RegExp(`^<@!?${botId}>\\s*`);
+  }
+  return cachedMentionRegex;
+}
 
 const RemovalCooldownMs = 2000;
 
@@ -150,7 +144,7 @@ async function isAfkPrefixCommand(
 
   const botId = message.client?.user?.id;
   if (botId) {
-    const mentionMatch = new RegExp(`^<@!?${botId}>\\s*`).exec(content);
+    const mentionMatch = getMentionRegex(botId).exec(content);
     if (mentionMatch) {
       return isAfkCommandBody(content.slice(mentionMatch[0].length));
     }
@@ -189,12 +183,16 @@ const afkDef: CommandDefinition = {
     const rawReason = interaction.options.getString("reason") ?? "AFK";
     const reason = sanitizeAfkReason(rawReason, config.maxReasonLength);
 
+    const isPrefix =
+      "sourceMessage" in interaction && Boolean(interaction.sourceMessage);
     const [, existing] = await Promise.all([
-      services.db.utility.afk.setRemovalCooldown(
-        guildId,
-        interaction.user.id,
-        RemovalCooldownMs,
-      ),
+      isPrefix
+        ? services.db.utility.afk.setRemovalCooldown(
+            guildId,
+            interaction.user.id,
+            RemovalCooldownMs,
+          )
+        : Promise.resolve(),
       services.db.utility.afk.findEntry(guildId, interaction.user.id),
     ]);
 
@@ -290,6 +288,7 @@ const onMessageListener: ListenerDefinition = {
           userId: message.author.id,
           error,
         });
+        return;
       }
 
       const member = message.member;
@@ -370,7 +369,8 @@ const afkModule: ModuleDefinition = defineModule({
   listeners: [onMessageListener],
   tasks: [],
   async onUnload(services) {
-    afkConfigCache.clear();
+    cachedMentionBotId = null;
+    cachedMentionRegex = null;
     services.observability.logger.info("[afk] Module unloaded");
   },
 });

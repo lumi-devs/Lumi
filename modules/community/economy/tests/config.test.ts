@@ -57,7 +57,7 @@ describe("shop item helpers", () => {
       perUserLimit: 0,
       salePrice: null,
       saleEndsAt: null,
-      roleId: "role-1",
+      roleId: "100000000000000001",
     });
     expect(first.id).toBe("vip-access");
     expect(shopItemId([first], "VIP Access")).toBe("vip-access-2");
@@ -91,7 +91,7 @@ describe("shop item helpers", () => {
         description: "",
         price: 100,
         type: "role",
-        roleId: "role-1",
+        roleId: "100000000000000001",
         durationDays: 0,
         stock: null,
         perUserLimit: 0,
@@ -111,7 +111,7 @@ describe("shop item helpers", () => {
         description: "",
         price: 100,
         type: "role",
-        roleId: "role-1",
+        roleId: "100000000000000001",
         durationDays: 0,
         stock: null,
         perUserLimit: 0,
@@ -154,7 +154,7 @@ describe("global shop", () => {
           description: "",
           price: 1,
           type: "role",
-          roleId: "role-1",
+          roleId: "100000000000000001",
         },
       ],
     });

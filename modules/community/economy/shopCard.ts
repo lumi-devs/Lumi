@@ -1,3 +1,4 @@
+import { safeFetchImage } from "@lumi/module-kit";
 import { roundRect } from "@lumi/ui";
 import {
   type CanvasRenderingContext2D,
@@ -56,7 +57,8 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
   let guildIcon: Image | null = null;
   if (data.guildIconUrl) {
     try {
-      guildIcon = await loadImage(data.guildIconUrl);
+      const { buffer } = await safeFetchImage(data.guildIconUrl);
+      guildIcon = await loadImage(buffer);
     } catch {}
   }
 

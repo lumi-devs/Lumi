@@ -14,6 +14,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { inlineCode } from "../../shared/markdown.js";
 import { botMember, roleIdsOf } from "../../shared/roles.js";
 import { canChangeNickname } from "./hierarchy.js";
 
@@ -29,13 +30,24 @@ const NickConfigKey = "nick";
 const getNickConfig = async (
   services: ModuleServices,
   guildId: string,
-): Promise<NickConfig> =>
-  NickConfigSchema.parse(
-    (await services.moduleConfig.read(
+): Promise<NickConfig> => {
+  let stored: unknown = null;
+  try {
+    stored = await services.moduleConfig.read(guildId, NickConfigKey);
+  } catch (error) {
+    services.observability?.logger?.warn?.("[nick] config read failed", {
       guildId,
-      NickConfigKey,
-    )) ?? {},
+      error,
+    });
+  }
+  const parsed = NickConfigSchema.safeParse(stored ?? {});
+  if (parsed.success) return parsed.data;
+  services.observability?.logger?.warn?.(
+    "[nick] invalid configuration, using defaults",
+    { guildId, issues: parsed.error.issues },
   );
+  return NickConfigSchema.parse({});
+};
 
 type AnyGuildMember =
   GuildMember | APIInteractionGuildMember | null | undefined;
@@ -49,6 +61,8 @@ function topRolePosition(guild: Guild, member: AnyGuildMember): number {
 
 
 const nickDef: CommandDefinition = {
+  guildOnly: true,
+  botPermissions: [PermissionFlagsBits.ManageNicknames],
   data: new SlashCommandBuilder()
     .setName("nick")
     .setDescription("Change your nickname or a lower-ranked member's nickname")
@@ -144,6 +158,30 @@ const nickDef: CommandDefinition = {
         return;
       }
 
+      if (self.id === guild.ownerId) {
+        await interaction.reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Cannot change",
+              "The server owner's nickname cannot be changed.",
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (!self.manageable) {
+        await interaction.reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Cannot change",
+              "Your highest role is above mine.",
+            ),
+          ),
+        );
+        return;
+      }
+
       try {
         await self.setNickname(nextNickname, "Self nickname change");
       } catch {
@@ -165,7 +203,7 @@ const nickDef: CommandDefinition = {
               rows: [
                 {
                   label: "Nickname",
-                  value: nickname ? `\`${nickname}\`` : "Reset to username",
+                  value: nickname ? inlineCode(nickname) : "Reset to username",
                 },
               ],
             },
@@ -279,7 +317,7 @@ const nickDef: CommandDefinition = {
               { label: "Member", value: `<@${target.id}>` },
               {
                 label: "Nickname",
-                value: nickname ? `\`${nickname}\`` : "Reset to username",
+                value: nickname ? inlineCode(nickname) : "Reset to username",
               },
             ],
           },

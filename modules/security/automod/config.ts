@@ -8,7 +8,7 @@ import {
   type ModuleConfigResult,
   readModuleConfig,
 } from "../../shared/security.js";
-import { AutomodModuleName } from "./constants.js";
+import { AutomodLimits, AutomodModuleName } from "./constants.js";
 
 const SnowflakeSchema = z
   .string()
@@ -45,8 +45,11 @@ export const AutomodConfigSchema = z.object({
   lockdownMentionThreshold: z.number().int().min(0).max(10000).default(0),
   lockdownWindowSeconds: z.number().int().min(5).max(600).default(30),
   lockdownDurationMinutes: z.number().int().min(1).max(1440).default(10),
-  terms: z.array(z.string()).default([]),
-  regexRules: z.array(z.string()).default([]),
+  terms: z
+    .array(z.string().max(AutomodLimits.termLength))
+    .max(AutomodLimits.terms)
+    .default([]),
+  regexRules: z.array(z.string()).max(AutomodLimits.regexRules).default([]),
   blockInvites: z.boolean().default(false),
   inviteAllowlist: z.array(z.string()).default([]),
   blockLinks: z.boolean().default(false),
@@ -55,9 +58,18 @@ export const AutomodConfigSchema = z.object({
   maxCapsPercent: z.number().int().min(0).max(100).default(0),
   capsMinLength: z.number().int().min(1).max(500).default(12),
   filterTimeoutMinutes: z.number().int().min(0).max(40320).default(0),
-  exemptRoleIds: z.array(SnowflakeSchema).max(50).default([]),
-  exemptChannelIds: z.array(SnowflakeSchema).max(50).default([]),
-  exemptUserIds: z.array(SnowflakeSchema).max(50).default([]),
+  exemptRoleIds: z
+    .array(SnowflakeSchema)
+    .max(AutomodLimits.exemptIds)
+    .default([]),
+  exemptChannelIds: z
+    .array(SnowflakeSchema)
+    .max(AutomodLimits.exemptIds)
+    .default([]),
+  exemptUserIds: z
+    .array(SnowflakeSchema)
+    .max(AutomodLimits.exemptIds)
+    .default([]),
   rules: z.record(z.string(), AutomodRuleSettingsSchema).default({}),
 });
 

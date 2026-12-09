@@ -246,7 +246,14 @@ const onAuditLogListener: ListenerDefinition = {
     const config = result.config;
 
     const preGuard = resolveGuard(entry, config, guild.id, null);
-    if (!preGuard && entry.action !== AuditLogEvent.MemberRoleUpdate) return;
+    if (!preGuard) {
+      if (
+        entry.action !== AuditLogEvent.MemberRoleUpdate ||
+        !entry.changes.some((change) => change.key === "$remove")
+      ) {
+        return;
+      }
+    }
 
     const security = await getSecurityConfig(services, guild.id);
     if (!security) return;
@@ -281,6 +288,7 @@ const onAuditLogListener: ListenerDefinition = {
 
     if (!securityCounterStoreHealthy(services)) {
       await reportSecurityDegradation(services, guild.id, ModuleName);
+      return;
     }
 
     const totalCount = await incrementWindow(
@@ -350,7 +358,12 @@ const onAuditLogListener: ListenerDefinition = {
       reason,
     );
     if (outcome === "failed") {
-      await deleteStored(services, triggeredKey).catch(() => undefined);
+      await deleteStored(services, triggeredKey).catch((error: unknown) => {
+        services.observability?.logger?.warn?.(
+          "anti-nuke failed to clear trigger key",
+          { guildId: guild.id, triggeredKey, error },
+        );
+      });
     } else if (outcome === "banned" || outcome === "quarantined") {
       await setStoredJson(
         services,
@@ -413,6 +426,7 @@ const antinukeCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("antinuke")
     .setDescription("Show anti-nuke thresholds and status"),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     const guildId = await requireGuildId(
@@ -446,10 +460,17 @@ const antinukeCommand: CommandDefinition = {
     const enabled = services.modules.isEnabled(guildId, ModuleName);
     const healthy = securityCounterStoreHealthy(services);
     const trustedCount = security.trustedRoleIds.length;
+    const velocityParts: string[] = [];
+    if (config.trustedMaxPerMinute > 0) {
+      velocityParts.push(`${config.trustedMaxPerMinute}/minute`);
+    }
+    if (config.trustedMaxPerHour > 0) {
+      velocityParts.push(`${config.trustedMaxPerHour}/hour`);
+    }
     const velocity =
-      config.trustedMaxPerMinute === 0 || config.trustedMaxPerHour === 0
+      velocityParts.length === 0
         ? "Off"
-        : `${config.trustedMaxPerMinute}/minute · ${config.trustedMaxPerHour}/hour → ${responseLabel(config.responseTrustedAbuse)}`;
+        : `${velocityParts.join(" · ")} → ${responseLabel(config.responseTrustedAbuse)}`;
 
     await interaction.reply(
       ephemeralCard(

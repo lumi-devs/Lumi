@@ -45,7 +45,12 @@ export async function createTicketOpenSession(
   });
   await services.db.cache
     .set(key(session.token), session, SessionTtlMs)
-    .catch(() => undefined);
+    .catch((error) => {
+      services.observability?.logger?.warn?.(
+        "[tickets] open-session cache write failed",
+        { error },
+      );
+    });
   return session;
 }
 
@@ -56,7 +61,13 @@ export async function getTicketOpenSession(
   pruneMemory();
   const cached = await services.db.cache
     .get<TicketOpenSession>(key(token))
-    .catch(() => null);
+    .catch((error) => {
+      services.observability?.logger?.warn?.(
+        "[tickets] open-session cache read failed",
+        { error },
+      );
+      return null;
+    });
   if (cached) return cached;
   const entry = memory.get(token);
   if (!entry) return null;
@@ -78,7 +89,12 @@ export async function updateTicketOpenSession(
   });
   await services.db.cache
     .set(key(session.token), session, SessionTtlMs)
-    .catch(() => undefined);
+    .catch((error) => {
+      services.observability?.logger?.warn?.(
+        "[tickets] open-session cache update failed",
+        { error },
+      );
+    });
 }
 
 export async function deleteTicketOpenSession(
@@ -87,7 +103,12 @@ export async function deleteTicketOpenSession(
 ): Promise<void> {
   pruneMemory();
   memory.delete(token);
-  await services.db.cache.del(key(token)).catch(() => undefined);
+  await services.db.cache.del(key(token)).catch((error) => {
+    services.observability?.logger?.warn?.(
+      "[tickets] open-session cache delete failed",
+      { error },
+    );
+  });
 }
 
 export function clearTicketSessions(): void {

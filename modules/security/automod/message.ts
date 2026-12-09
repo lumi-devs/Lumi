@@ -140,8 +140,14 @@ export const onMessageListener: ListenerDefinition = {
 
     const evaluation = applyFilters(subjectFromMessage(message), config);
 
+    const panicState = await getStoredJson<{ until?: number }>(
+      services,
+      securityKey("panic", guild.id),
+    );
     const panicActive = Boolean(
-      await getStoredJson(services, securityKey("panic", guild.id)),
+      panicState &&
+        typeof panicState.until === "number" &&
+        panicState.until > Date.now(),
     );
 
     const { heat: total, previous } = await processUserHeat(

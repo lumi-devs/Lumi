@@ -11,7 +11,7 @@ import {
   caseDef,
   caseSearchPaginationComponent,
   casesDef,
-  casesPaginationListener,
+  casesPaginationComponent,
 } from "./commands/case.js";
 import {
   lockDef,
@@ -106,9 +106,10 @@ const modModule: ModuleDefinition = defineModule({
     appealOpenComponent,
     appealReasonComponent,
     appealDecisionComponent,
+    casesPaginationComponent,
     caseSearchPaginationComponent,
   ],
-  listeners: [casesPaginationListener],
+  listeners: [],
   tasks: [
     vcmuteExpiryTask,
     timeoutExpiryTask,

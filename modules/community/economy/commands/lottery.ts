@@ -25,6 +25,7 @@ const PurchaseFailure: Record<string, string> = {
 };
 
 export const lotteryDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("lottery")
     .setDescription("Buy lottery tickets and check the draw")

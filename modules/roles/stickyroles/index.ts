@@ -1,6 +1,5 @@
 import {
   canManageMember,
-  canManageRole,
   defineModule,
   type ListenerDefinition,
   type ModuleServices,
@@ -196,22 +195,17 @@ async function restoreMemberRoles(
     return;
   }
 
-  const allowedRoleIds = plan.applyRoleIds.filter((roleId) => {
-    const role = guild.roles.cache.get(roleId);
-    return role ? canManageRole(guild, role, me).ok : false;
-  });
-
-  if (allowedRoleIds.length === 0) {
-    await deleteStickySnapshot(services, guild.id, member.id);
-    return;
-  }
-
   try {
-    await member.roles.add([...allowedRoleIds], "Sticky roles restored");
+    await member.roles.add([...plan.applyRoleIds], "Sticky roles restored");
   } catch (error) {
     services.observability?.logger?.warn?.(
       "[stickyroles] role restore failed",
-      { guildId: guild.id, userId: member.id, roleIds: allowedRoleIds, error },
+      {
+        guildId: guild.id,
+        userId: member.id,
+        roleIds: plan.applyRoleIds,
+        error,
+      },
     );
     await deleteStickySnapshot(services, guild.id, member.id);
     return;
@@ -219,7 +213,7 @@ async function restoreMemberRoles(
 
   await deleteStickySnapshot(services, guild.id, member.id);
   await logRestore(services, guild, member, config, {
-    applyRoleIds: allowedRoleIds,
+    applyRoleIds: plan.applyRoleIds,
     skippedRoleIds: plan.skippedRoleIds,
     missingRoleIds: plan.missingRoleIds,
   });

@@ -71,7 +71,19 @@ const ticketsModule: ModuleDefinition = defineModule({
       return services.db.tickets.listTicketsForUser(guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      return services.db.tickets.anonymiseUserData(guildId, userId);
+      const tickets = (await services.db.tickets.listTicketsForUser(
+        guildId,
+        userId,
+      )) as Array<{ id: string }>;
+      const result = await services.db.tickets.anonymiseUserData(
+        guildId,
+        userId,
+      );
+      if (tickets.length > 0) {
+        const store = services.data.guild(guildId);
+        await Promise.all(tickets.map((t) => store.delete(`sla:${t.id}`)));
+      }
+      return result;
     },
   },
   commands: [ticketCommand],

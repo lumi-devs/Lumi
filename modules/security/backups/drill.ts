@@ -133,6 +133,7 @@ export function runRestoreDrill(input: RestoreDrillInput): RestoreDrill {
     );
   }
 
+  const channelIds = new Set(channels.map((channel) => channel.id));
   const categoryIds = new Set(
     channels
       .filter((channel) => channel.type === ChannelType.GuildCategory)
@@ -148,7 +149,7 @@ export function runRestoreDrill(input: RestoreDrillInput): RestoreDrill {
       continue;
     }
     if (channel.parentId) {
-      if (!channels.some((candidate) => candidate.id === channel.parentId)) {
+      if (!channelIds.has(channel.parentId)) {
         missingParents += 1;
       } else if (!categoryIds.has(channel.parentId)) {
         nonCategoryParents += 1;

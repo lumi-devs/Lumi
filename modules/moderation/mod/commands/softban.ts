@@ -16,7 +16,6 @@ export const softbanDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("softban")
     .setDescription("Softban a user (ban + immediate unban)")
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to softban").setRequired(true),
     )
@@ -29,6 +28,7 @@ export const softbanDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.ban",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.BanMembers],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {

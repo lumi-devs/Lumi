@@ -4,6 +4,7 @@ import {
   type ModuleServices,
 } from "@lumi/module-kit";
 
+import { resetAuditLogCache } from "./audit.js";
 import { LoggingConfigSchema } from "./config.js";
 import {
   onChannelCreate,
@@ -66,6 +67,7 @@ const loggingModule: ModuleDefinition = defineModule({
   rpcRoutes: loggingRpcRoutes,
   async onUnload(services: ModuleServices) {
     logRuntime.reset();
+    resetAuditLogCache();
     services.observability.logger.info("[logging] Module unloaded");
   },
 });

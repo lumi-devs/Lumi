@@ -22,8 +22,29 @@ const economyModule: ModuleDefinition = defineModule({
   version: "2.0.0",
   config: EconomyConfigSchema,
   dataLifecycle: {
-    exportUserData(services, guildId, userId) {
-      return services.db.economy.exportUserData(guildId, userId);
+    async exportUserData(services, guildId, userId) {
+      const dbData = await services.db.economy.exportUserData(guildId, userId);
+      const memberRows = await services.data
+        .member(guildId, userId)
+        .list({ limit: 100 });
+      const store = services.data.guild(guildId);
+      const [leases, perks, purchaseCounts] = await Promise.all([
+        store.list({ prefix: `lease:${userId}:`, limit: 100 }),
+        store.list({ prefix: `perk:${userId}:`, limit: 100 }),
+        store.list({ prefix: `shop-count:${userId}:`, limit: 100 }),
+      ]);
+      return {
+        ...(dbData as Record<string, unknown>),
+        memberState: memberRows.rows.map((r) => ({ key: r.key, value: r.value })),
+        shopState: {
+          leases: leases.rows.map((r) => ({ key: r.key, value: r.value })),
+          perks: perks.rows.map((r) => ({ key: r.key, value: r.value })),
+          purchaseCounts: purchaseCounts.rows.map((r) => ({
+            key: r.key,
+            value: r.value,
+          })),
+        },
+      };
     },
     async deleteUserData(services, guildId, userId) {
       const result = await services.db.economy.deleteUserData(guildId, userId);

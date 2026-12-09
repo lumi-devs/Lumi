@@ -11,6 +11,7 @@ import {
   makeListCard,
   makeSuccessCard,
   makeWarningCard,
+  paginatedCard,
   type Row,
   row,
 } from "@lumi/ui";
@@ -422,7 +423,19 @@ export function selectionErrorCard(
 export function roleMenuListCard(
   lines: readonly string[],
   prefix: string,
+  page = 0,
+  totalPages = 1,
+  pageCustomId?: string,
 ): CardReply {
+  if (totalPages > 1 && pageCustomId) {
+    return paginatedCard("🎭 Role menus", [{ rows: [...lines] }], {
+      accent: "info",
+      page,
+      totalPages,
+      pageCustomId,
+      footer: `Publish one with ${prefix}role-menu post.`,
+    });
+  }
   return makeListCard("🎭 Role menus", [...lines], {
     subtitle: "Self-service role pickers posted in your channels",
     footer: `Publish one with ${prefix}role-menu post.`,

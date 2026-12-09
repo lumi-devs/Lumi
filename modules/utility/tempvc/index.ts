@@ -1,5 +1,6 @@
 import {
   type CommandDefinition,
+  type ComponentHandlerDefinition,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
@@ -18,8 +19,6 @@ import {
   ChannelType,
   type DMChannel,
   type Guild,
-  type GuildMember,
-  type Interaction,
   type NonThreadGuildBasedChannel,
   SlashCommandBuilder,
   type VoiceState,
@@ -60,6 +59,7 @@ const tempVcReconcileTask: TaskDefinition = {
 };
 
 const tempvcCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("tempvc")
     .setDescription("Temporary voice channel controls and generator management")
@@ -115,7 +115,12 @@ const tempvcCommand: CommandDefinition = {
       return;
     }
 
-    const member = interaction.member as GuildMember | null;
+    const member =
+      interaction.guild?.members.cache.get(interaction.user.id) ??
+      (await interaction.guild?.members
+        .fetch(interaction.user.id)
+        .catch(() => null)) ??
+      null;
     const channelId = member?.voice?.channelId;
     if (!channelId) {
       await replyError(
@@ -155,17 +160,13 @@ const onVoiceStateListener: ListenerDefinition = {
   },
 };
 
-const onInteractionListener: ListenerDefinition = {
-  event: "interactionCreate",
-  async handler(interaction: Interaction, services: ModuleServices) {
-    if (
-      !interaction.isButton() &&
-      !interaction.isAnySelectMenu() &&
-      !interaction.isModalSubmit()
-    ) {
-      return;
+const tempvcComponent: ComponentHandlerDefinition = {
+  customIdPrefix: "tempvc:",
+  guildOnly: true,
+  async handler(interaction, services) {
+    if (interaction.isButton() || interaction.isAnySelectMenu()) {
+      await handleTempVcInteraction(interaction, services);
     }
-    await handleTempVcInteraction(interaction, services);
   },
 };
 
@@ -211,17 +212,26 @@ const tempvcModule: ModuleDefinition = defineModule({
     },
   },
   commands: [tempvcCommand],
+  components: [tempvcComponent],
   listeners: [
     onVoiceStateListener,
-    onInteractionListener,
     onChannelDeleteListener,
     onGuildDeleteListener,
   ],
   permitNodes: ["tempvc.admin"],
   tasks: [tempVcSweepTask, tempVcReconcileTask],
   async onLoad(services) {
-    void sweepExpiredTempChannels(services).catch(() => undefined);
-    void reconcileAllGuilds(services).catch(() => undefined);
+    void sweepExpiredTempChannels(services).catch((error) =>
+      services.observability?.logger?.warn?.("tempvc initial sweep failed", {
+        error,
+      }),
+    );
+    void reconcileAllGuilds(services).catch((error) =>
+      services.observability?.logger?.warn?.(
+        "tempvc initial reconcile failed",
+        { error },
+      ),
+    );
     services.observability.logger.info("[tempvc] Module loaded");
     return [];
   },

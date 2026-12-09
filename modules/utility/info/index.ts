@@ -1,7 +1,8 @@
 import {
   type CommandDefinition,
+  type ComponentHandlerDefinition,
   defineModule,
-  type ListenerDefinition,
+  isSnowflake,
   type ModuleDefinition,
 } from "@lumi/module-kit";
 import {
@@ -15,10 +16,10 @@ import {
   row,
 } from "@lumi/ui";
 import {
-  type ButtonInteraction,
   ButtonStyle,
   type ChatInputCommandInteraction,
   type GuildMember,
+  MessageFlags,
   SlashCommandBuilder,
   type User,
 } from "discord.js";
@@ -195,9 +196,12 @@ const bannerDef: CommandDefinition = {
   async execute(interaction) {
     const target = interaction.options.getUser("user") ?? interaction.user;
     const isSelf = target.id === interaction.user.id;
-    const user = await interaction.client.users.fetch(target.id, {
-      force: true,
-    });
+    await interaction.deferReply(
+      isSelf ? undefined : { flags: MessageFlags.Ephemeral },
+    );
+    const user = await interaction.client.users
+      .fetch(target.id, { force: true })
+      .catch(() => target);
     const banner = user.bannerURL({ size: 512, extension: "png" });
     const card = buildBannerCard({
       displayName: target.displayName,
@@ -206,23 +210,26 @@ const bannerDef: CommandDefinition = {
       reveal: isSelf,
     });
 
-    await interaction.reply(isSelf ? card : ephemeralCard(card));
+    await interaction.editReply(card);
   },
 };
 
-const utilityViewListener: ListenerDefinition = {
-  event: "interactionCreate",
-  async handler(interaction: ButtonInteraction) {
+const utilityViewComponent: ComponentHandlerDefinition = {
+  customIdPrefix: "utility:",
+  async handler(interaction) {
     if (!interaction.isButton()) return;
-    const kind = interaction.customId.startsWith("utility:avatar:view:")
-      ? "avatar"
-      : interaction.customId.startsWith("utility:banner:view:")
-        ? "banner"
-        : null;
+    const parts = interaction.customId.split(":");
+    if (parts.length !== 4 || parts[2] !== "view") return;
+    const kind =
+      parts[1] === "avatar"
+        ? "avatar"
+        : parts[1] === "banner"
+          ? "banner"
+          : null;
     if (!kind) return;
 
-    const userId = interaction.customId.split(":")[3];
-    if (!userId) return;
+    const userId = parts[3];
+    if (!userId || !isSnowflake(userId)) return;
     const user = await interaction.client.users
       .fetch(userId, { force: true })
       .catch(() => null);
@@ -243,9 +250,7 @@ const utilityViewListener: ListenerDefinition = {
         ? buildAvatarCard({
             displayName: user.displayName,
             userId: user.id,
-            avatarUrl: user.avatar
-              ? user.displayAvatarURL({ size: 4096, extension: "png" })
-              : null,
+            avatarUrl: user.displayAvatarURL({ size: 4096, extension: "png" }),
             reveal: true,
           })
         : buildBannerCard({
@@ -268,10 +273,7 @@ const whoisDef: CommandDefinition = {
     ),
   async execute(interaction) {
     const target = interaction.options.getUser("user") ?? interaction.user;
-    const member =
-      (interaction.guild?.members.cache.get(target.id) as
-        | GuildMember
-        | undefined) ?? null;
+    const member = interaction.guild?.members.cache.get(target.id) ?? null;
 
     await interaction.reply(buildUserProfileCard(target, member));
   },
@@ -359,7 +361,7 @@ async function showRoleInfo(
         {
           label: "Role",
           rows: [
-            { label: "Colour", value: `#${role.hexColor}` },
+            { label: "Colour", value: role.hexColor },
             { label: "Position", value: String(role.position) },
             { label: "Members", value: String(role.members.size) },
             { label: "Created", value: formatTimestamp(role.createdAt, "F") },
@@ -382,7 +384,7 @@ async function showChannelInfo(
   interaction: ChatInputCommandInteraction,
 ): Promise<void> {
   const channel =
-    interaction.options.getChannel("channel") ?? interaction.channel!;
+    interaction.options.getChannel("channel") ?? interaction.channel;
 
   if (!channel || !("guildId" in channel) || !channel.name) {
     await interaction.reply(
@@ -531,10 +533,7 @@ const infoDef: CommandDefinition = {
     const subcommand = interaction.options.getSubcommand(true);
     if (subcommand === "user") {
       const target = interaction.options.getUser("user") ?? interaction.user;
-      const member =
-        (interaction.guild?.members.cache.get(target.id) as
-          | GuildMember
-          | undefined) ?? null;
+      const member = interaction.guild?.members.cache.get(target.id) ?? null;
       await interaction.reply(buildUserProfileCard(target, member));
       return;
     }
@@ -552,14 +551,15 @@ const infoDef: CommandDefinition = {
 
 const utilityModule: ModuleDefinition = defineModule({
   name: "info",
-  displayName: "Utility",
+  displayName: "Info Commands",
   emoji: "🔧",
   description:
     "Avatar, banner, whois, serverinfo, and consolidated info command",
   version: "2.0.0",
   config: UtilityConfigSchema,
   commands: [avatarDef, bannerDef, whoisDef, serverinfoDef, infoDef],
-  listeners: [utilityViewListener],
+  components: [utilityViewComponent],
+  listeners: [],
   tasks: [],
 });
 

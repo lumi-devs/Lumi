@@ -26,7 +26,6 @@ export const banAdd: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("ban")
     .setDescription("Ban a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
     .addUserOption((o) =>
       o.setName("user").setDescription("User to ban").setRequired(false),
     )
@@ -53,6 +52,7 @@ export const banAdd: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.ban",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.BanMembers],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
@@ -146,7 +146,6 @@ export const banRemove: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("unban")
     .setDescription("Unban a user")
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
     .addStringOption((o) =>
       o.setName("user_id").setDescription("User ID to unban").setRequired(true),
     )
@@ -159,6 +158,7 @@ export const banRemove: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.unban",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.BanMembers],
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {

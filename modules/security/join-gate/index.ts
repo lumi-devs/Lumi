@@ -3,6 +3,7 @@ import {
   defineModule,
   findInvites,
   findLinks,
+  isSnowflake,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
@@ -44,7 +45,9 @@ const JoinGateConfigSchema = z.object({
   raidWindowSeconds: z.number().int().min(5).max(300).default(30),
   raidAction: z.enum(["kick", "timeout", "quarantine"]).default("kick"),
   raidAccountType: z.enum(["all", "suspicious"]).default("all"),
-  raidWarnRoleIds: z.array(z.string()).default([]),
+  raidWarnRoleIds: z
+    .array(z.string().refine(isSnowflake, "Expected a Discord snowflake ID."))
+    .default([]),
   filterNoAvatarEnabled: z.boolean().default(false),
   filterNoAvatarAction: z
     .enum(["log", "kick", "timeout", "quarantine"])
@@ -123,23 +126,36 @@ const onMemberAddListener: ListenerDefinition = {
     );
     if (!read.ok) return;
     const config = read.config;
-    warnInvalidRegexPatterns(
-      services,
-      "join-gate",
-      guild.id,
-      "filterUsernamePatterns",
-      config.filterUsernamePatterns,
-    );
 
     const security = await getSecurityConfig(services, guild.id);
     if (!security) return;
     if (isTrusted(member, guild, security)) return;
 
-    const joins = await incrementWindow(
-      services,
-      securityKey("join-gate", "raid", guild.id),
-      config.raidWindowSeconds,
-    );
+    if (config.filterUsernamePatternEnabled) {
+      warnInvalidRegexPatterns(
+        services,
+        "join-gate",
+        guild.id,
+        "filterUsernamePatterns",
+        config.filterUsernamePatterns,
+      );
+    }
+
+    let joins = 0;
+    if (securityCounterStoreHealthy(services)) {
+      try {
+        joins = await incrementWindow(
+          services,
+          securityKey("join-gate", "raid", guild.id),
+          config.raidWindowSeconds,
+        );
+      } catch (error) {
+        services.observability?.logger?.warn?.(
+          "join-gate raid counter increment failed",
+          { guildId: guild.id, error },
+        );
+      }
+    }
 
     let action: JoinAction = "log";
     const reasons: string[] = [];
@@ -205,7 +221,10 @@ const onMemberAddListener: ListenerDefinition = {
       outcome,
     });
 
-    const warns = config.raidWarnRoleIds.map((id) => `<@&${id}>`).join(" ");
+    const warns =
+      config.raidWarnRoleIds.length > 0
+        ? knownRoleMentions(config.raidWarnRoleIds)
+        : "";
     await sendSecurityLog(
       services,
       guild.id,
@@ -238,6 +257,7 @@ const joinGateCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("joingate")
     .setDescription("Show join gate configuration"),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     const guildId = await requireGuildId(

@@ -1,3 +1,4 @@
+import { safeFetchImage } from "@lumi/module-kit";
 import { roundRect } from "@lumi/ui";
 import {
   type CanvasRenderingContext2D,
@@ -240,7 +241,8 @@ function drawBackground(ctx: CanvasRenderingContext2D): void {
 async function loadIcon(url: string | undefined): Promise<Image | null> {
   if (!url) return null;
   try {
-    return await loadImage(url);
+    const { buffer } = await safeFetchImage(url);
+    return await loadImage(buffer);
   } catch {
     return null;
   }

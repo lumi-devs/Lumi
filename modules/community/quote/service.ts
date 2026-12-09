@@ -1,4 +1,8 @@
-import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  isSnowflake,
+  type ListenerDefinition,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import {
   type CardReply,
   createActionButton,
@@ -181,7 +185,10 @@ async function resolveSlashRequest(
   }
 
   const user = interaction.options.getUser("user") ?? interaction.user;
-  const member = interaction.guild?.members.cache.get(user.id) ?? null;
+  const member =
+    interaction.guild?.members.cache.get(user.id) ??
+    (await interaction.guild?.members.fetch?.(user.id).catch(() => null)) ??
+    null;
   return {
     ok: true,
     input: textQuoteInput(
@@ -263,6 +270,9 @@ async function resolveTargetChannel(
     .fetch(config.channelId)
     .catch(() => null);
   if (!channel?.isSendable()) return null;
+  if (!("guildId" in channel) || channel.guildId !== interaction.guildId) {
+    return null;
+  }
   return channel;
 }
 
@@ -275,13 +285,14 @@ async function acknowledge(
     return;
   }
 
-  await interaction.reply(
-    ephemeralCard(
-      makeSuccessCard("Quote posted", [
-        { rows: [{ label: "Channel", value: `<#${target.id}>` }] },
-      ]),
-    ),
-  );
+  const card = makeSuccessCard("Quote posted", [
+    { rows: [{ label: "Channel", value: `<#${target.id}>` }] },
+  ]);
+  if (interaction.deferred || interaction.replied) {
+    await interaction.editReply(card);
+    return;
+  }
+  await interaction.reply(ephemeralCard(card));
 }
 
 async function deliverQuote(
@@ -292,7 +303,7 @@ async function deliverQuote(
   services: ModuleServices,
   quotedAuthorId?: string,
   originalMessage?: Message,
-): Promise<{ quoteMessage: Message; linkMessage?: Message }> {
+): Promise<Message> {
   const removeButton = quotedAuthorId
     ? row(
         createActionButton({
@@ -338,15 +349,21 @@ async function deliverQuote(
         "[quote] configured channel send failed, falling back to the current channel",
         { channelId: target.id, error },
       );
-      await interaction.reply(payload);
-      quoteMessage = await interaction.fetchReply();
+      if (interaction.deferred || interaction.replied) {
+        quoteMessage = await interaction.editReply(payload);
+      } else {
+        await interaction.reply(payload);
+        quoteMessage = await interaction.fetchReply();
+      }
     }
+  } else if (interaction.deferred || interaction.replied) {
+    quoteMessage = await interaction.editReply(payload);
   } else {
     await interaction.reply(payload);
     quoteMessage = await interaction.fetchReply();
   }
 
-  return { quoteMessage, linkMessage: undefined };
+  return quoteMessage;
 }
 
 export async function executeQuote(options: {
@@ -383,6 +400,10 @@ export async function executeQuote(options: {
   if (!request.ok) {
     await replyError(interaction, request.title, request.body);
     return;
+  }
+
+  if (!interaction.sourceMessage && typeof interaction.deferReply === "function") {
+    await interaction.deferReply();
   }
 
   let buffer: Buffer;
@@ -432,7 +453,7 @@ export const quoteRemoveListener: ListenerDefinition = {
 
     const payload = interaction.customId.slice(QUOTE_REMOVE_PREFIX.length);
     const [authorId] = payload.split(":");
-    if (!authorId) return;
+    if (!authorId || !isSnowflake(authorId)) return;
 
     if (interaction.user.id !== authorId) {
       await interaction.reply(
@@ -459,7 +480,20 @@ export const quoteRemoveListener: ListenerDefinition = {
       return;
     }
 
-    await quoteMessage.delete().catch(() => undefined);
-    await interaction.deferUpdate().catch(() => undefined);
+    try {
+      await quoteMessage.delete();
+      await interaction.deferUpdate().catch(() => undefined);
+    } catch {
+      await interaction
+        .reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Could not remove quote",
+              "I could not delete that quote message. Check my permissions or ask a moderator to remove it.",
+            ),
+          ),
+        )
+        .catch(() => undefined);
+    }
   },
 };

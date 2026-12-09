@@ -4,11 +4,8 @@ import {
   type ModuleServices,
   withKeyLock,
 } from "@lumi/module-kit";
-import {
-  ephemeralCard,
-  makeSuccessCard,
-} from "@lumi/ui";
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { makeSuccessCard } from "@lumi/ui";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import { applyWarnEscalation, escalationFailure } from "../escalation.js";
@@ -58,21 +55,19 @@ async function closeWarning(
     modCase.targetId,
   );
 
-  await interaction.reply(
-    ephemeralCard(
-      makeSuccessCard("Warning removed", [
-        {
-          rows: [
-            { label: "Case", value: `#${modCase.caseNumber}` },
-            { label: "User", value: `<@${modCase.targetId}>` },
-            { label: "Remaining warnings", value: String(remaining) },
-            ...(modCase.reason
-              ? [{ label: "Reason", value: modCase.reason }]
-              : []),
-          ],
-        },
-      ]),
-    ),
+  await interaction.editReply(
+    makeSuccessCard("Warning removed", [
+      {
+        rows: [
+          { label: "Case", value: `#${modCase.caseNumber}` },
+          { label: "User", value: `<@${modCase.targetId}>` },
+          { label: "Remaining warnings", value: String(remaining) },
+          ...(modCase.reason
+            ? [{ label: "Reason", value: modCase.reason }]
+            : []),
+        ],
+      },
+    ]),
   );
 }
 
@@ -130,7 +125,6 @@ export const warnDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("warn")
     .setDescription("Warn a user or remove an active warning")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addSubcommand((sub) =>
       sub
         .setName("add")
@@ -172,8 +166,10 @@ export const warnDef: CommandDefinition = {
         ),
     ),
   requiredPermit: "mod.warn",
+  guildOnly: true,
   autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const guild = interaction.guild!;
     const sub = interaction.options.getSubcommand();
 
@@ -272,24 +268,22 @@ export const warnDef: CommandDefinition = {
       }
 
       const { warnCount, autoAction } = locked;
-      await interaction.reply(
-        ephemeralCard(
-          makeSuccessCard(
-            "Warning added",
-            [
-              {
-                rows: [
-                  { label: "User", value: target.tag },
-                  { label: "Warnings", value: `${warnCount} active` },
-                  { label: "Reason", value: reason },
-                  ...(autoAction
-                    ? [{ label: "Automatic action", value: autoAction }]
-                    : []),
-                ],
-              },
-            ],
-            { thumbnailUrl: target.displayAvatarURL({ size: 128 }) },
-          ),
+      await interaction.editReply(
+        makeSuccessCard(
+          "Warning added",
+          [
+            {
+              rows: [
+                { label: "User", value: target.tag },
+                { label: "Warnings", value: `${warnCount} active` },
+                { label: "Reason", value: reason },
+                ...(autoAction
+                  ? [{ label: "Automatic action", value: autoAction }]
+                  : []),
+              ],
+            },
+          ],
+          { thumbnailUrl: target.displayAvatarURL({ size: 128 }) },
         ),
       );
     } catch (e) {

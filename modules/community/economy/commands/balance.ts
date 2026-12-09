@@ -1,19 +1,19 @@
 import type { CommandDefinition } from "@lumi/module-kit";
 import {
-  ephemeralCard,
   makeCard,
   mediaCard,
   type RenderedImage,
   renderAttachment,
   renderImage,
 } from "@lumi/ui";
-import { SlashCommandBuilder } from "discord.js";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { BalanceCardData } from "../balanceCard.js";
 import { getEconomyConfig } from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
 import { getOrCreateUser } from "../store.js";
 
 export const balanceDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("balance")
     .setDescription("Check your or another user's balance")
@@ -23,6 +23,8 @@ export const balanceDef: CommandDefinition = {
   async execute(interaction, services) {
     const guild = await requireGuild(interaction);
     if (!guild) return;
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const target = interaction.options.getUser("user") ?? interaction.user;
     const config = await getEconomyConfig(services, guild.id);
@@ -79,17 +81,13 @@ export const balanceDef: CommandDefinition = {
     }
 
     if (rendered) {
-      await interaction.reply({
-        ...ephemeralCard(
-          mediaCard("Wallet", body, rendered.reference, [], options),
-        ),
+      await interaction.editReply({
+        ...mediaCard("Wallet", body, rendered.reference, [], options),
         files: [renderAttachment(rendered)],
       });
       return;
     }
 
-    await interaction.reply(
-      ephemeralCard(makeCard("info", "Wallet", body, options)),
-    );
+    await interaction.editReply(makeCard("info", "Wallet", body, options));
   },
 };

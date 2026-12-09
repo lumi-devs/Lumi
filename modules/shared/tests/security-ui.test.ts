@@ -4,13 +4,13 @@ import {
   gateLabel,
   responseLabel,
   thresholdLabel,
-} from "../../shared/security-ui.ts";
+} from "../security-ui.js";
 import {
   countLabel,
   durationLabel,
   knownRoleMentions,
   windowLabel,
-} from "../../shared/ui-text.ts";
+} from "../ui-text.js";
 
 describe("security status labels", () => {
   it("names every response in plain words", () => {

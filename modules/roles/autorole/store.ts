@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, withKeyLock } from "@lumi/module-kit";
 import { addMemberRoles, fetchMember } from "../../shared/roles.js";
 import { AutoroleModuleName, getAutoroleConfig } from "./config.js";
 import {
@@ -37,24 +37,30 @@ export async function enqueueAutorole(
   if (input.roleIds.length === 0) return null;
   const nowMs = input.nowMs ?? Date.now();
   const assignAt = resolveAssignAt(nowMs, input.delaySeconds);
-  const existing = await services.db.roles.autorole.findByUser(
-    input.guildId,
-    input.userId,
-  );
-  const roleIds = existing
-    ? mergePendingRoleIds(existing.roleIds ?? [], input.roleIds)
-    : [...new Set(input.roleIds)];
-  const mergedAssignAt = existing
-    ? choosePendingAssignAt(new Date(existing.assignAt), assignAt)
-    : assignAt;
+  return withKeyLock(
+    services,
+    `autorole:enqueue:${input.guildId}:${input.userId}`,
+    async () => {
+      const existing = await services.db.roles.autorole.findByUser(
+        input.guildId,
+        input.userId,
+      );
+      const roleIds = existing
+        ? mergePendingRoleIds(existing.roleIds ?? [], input.roleIds)
+        : [...new Set(input.roleIds)];
+      const mergedAssignAt = existing
+        ? choosePendingAssignAt(new Date(existing.assignAt), assignAt)
+        : assignAt;
 
-  return services.db.roles.autorole.upsertPending({
-    guildId: input.guildId,
-    userId: input.userId,
-    roleIds,
-    assignAt: mergedAssignAt,
-    nextAttemptAt: mergedAssignAt,
-  });
+      return services.db.roles.autorole.upsertPending({
+        guildId: input.guildId,
+        userId: input.userId,
+        roleIds,
+        assignAt: mergedAssignAt,
+        nextAttemptAt: mergedAssignAt,
+      });
+    },
+  );
 }
 
 export async function countPendingAutoroles(

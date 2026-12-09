@@ -1,6 +1,14 @@
-import type { EconomyGuard, ScopedDataStore } from "@lumi/module-kit";
+import {
+  type EconomyGuard,
+  isSnowflake,
+  type ScopedDataStore,
+} from "@lumi/module-kit";
 import { z } from "zod";
 import { EconomyConfigKey, GlobalShopKey } from "./constants.js";
+
+const SnowflakeSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
 
 const ShopItemBase = z.object({
   id: z.string().min(1),
@@ -16,7 +24,7 @@ const ShopItemBase = z.object({
 
 export const ShopRoleItemSchema = ShopItemBase.extend({
   type: z.literal("role"),
-  roleId: z.string().min(1),
+  roleId: SnowflakeSchema,
 });
 
 export const ShopPerkItemSchema = ShopItemBase.extend({
@@ -61,7 +69,7 @@ export const EconomyConfigSchema = z.object({
   startingBalance: z.coerce.number().int().min(0).default(0),
   dailyAmount: z.coerce.number().int().min(0).default(100),
   dailyRoleBonuses: z
-    .record(z.string(), z.coerce.number().int().min(0))
+    .record(SnowflakeSchema, z.coerce.number().int().min(0))
     .default({}),
   dailyBonusCap: z.coerce.number().int().min(0).default(0),
   weeklyAmount: z.coerce.number().int().min(0).default(500),

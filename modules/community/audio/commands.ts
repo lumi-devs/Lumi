@@ -11,6 +11,7 @@ import {
 import {
   type ChatInputCommandInteraction,
   type GuildMember,
+  MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
@@ -118,6 +119,7 @@ async function getMemberAndVoice(
 }
 
 export const playCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("play")
     .setDescription("Play a track or search query in your voice channel")
@@ -245,6 +247,7 @@ export const playCommand: CommandDefinition = {
 };
 
 export const pauseCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("pause")
     .setDescription("Pause audio playback"),
@@ -281,6 +284,7 @@ export const pauseCommand: CommandDefinition = {
 };
 
 export const resumeCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("resume")
     .setDescription("Resume paused audio playback"),
@@ -318,6 +322,7 @@ export const resumeCommand: CommandDefinition = {
 };
 
 export const skipCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("skip")
     .setDescription("Skip the current song or multiple songs")
@@ -361,6 +366,7 @@ export const skipCommand: CommandDefinition = {
 };
 
 export const stopCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop audio playback and clear the queue"),
@@ -377,6 +383,7 @@ export const stopCommand: CommandDefinition = {
 };
 
 export const nowPlayingCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("nowplaying")
     .setDescription("Show the currently playing song and interactive controls"),
@@ -406,6 +413,7 @@ export const nowPlayingCommand: CommandDefinition = {
 };
 
 export const queueCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("queue")
     .setDescription("View the current queue of upcoming songs")
@@ -435,11 +443,14 @@ export const queueCommand: CommandDefinition = {
     }
 
     const page = interaction.options.getInteger("page") ?? 1;
-    await interaction.reply(createQueueCard(queue.getStats(), page));
+    await interaction.reply(
+      createQueueCard(queue.getStats(), page, interaction.user.id),
+    );
   },
 };
 
 export const loopCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("loop")
     .setDescription("Set the loop playback mode")
@@ -480,6 +491,7 @@ export const loopCommand: CommandDefinition = {
 };
 
 export const shuffleCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("shuffle")
     .setDescription("Shuffle the upcoming songs in the queue"),
@@ -513,6 +525,7 @@ export const shuffleCommand: CommandDefinition = {
 };
 
 export const clearCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("clearqueue")
     .setDescription("Clear all upcoming songs from the queue"),
@@ -544,6 +557,7 @@ export const clearCommand: CommandDefinition = {
 };
 
 export const skiptoCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("skipto")
     .setDescription("Skip directly to a specific song number in the queue")
@@ -607,6 +621,7 @@ export const skiptoCommand: CommandDefinition = {
 };
 
 export const moveCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("move")
     .setDescription("Move a song to a different position in the queue")
@@ -681,6 +696,7 @@ export const moveCommand: CommandDefinition = {
 };
 
 export const removeCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("remove")
     .setDescription(
@@ -745,6 +761,7 @@ export const removeCommand: CommandDefinition = {
 };
 
 export const filterCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("filter")
     .setDescription("Apply real-time DSP audio filters")
@@ -792,6 +809,7 @@ export const filterCommand: CommandDefinition = {
 };
 
 export const autoplayCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("autoplay")
     .setDescription("Toggle smart recommendation autoplay when the queue ends"),
@@ -830,6 +848,7 @@ export const autoplayCommand: CommandDefinition = {
 };
 
 export const volumeCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("volume")
     .setDescription("Show or change the playback volume (0-100)")
@@ -894,6 +913,7 @@ export const volumeCommand: CommandDefinition = {
 };
 
 export const seekCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("seek")
     .setDescription("Seek to a position in the current track")
@@ -964,6 +984,7 @@ export const seekCommand: CommandDefinition = {
 };
 
 export const previousCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("previous")
     .setDescription("Play the previous track from the history"),
@@ -1003,6 +1024,7 @@ export const previousCommand: CommandDefinition = {
 };
 
 export const saveCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("save")
     .setDescription("Save the currently playing song to your personal library"),
@@ -1028,12 +1050,13 @@ export const saveCommand: CommandDefinition = {
 
     await interaction.reply({
       content: `❤️ Saved **[${current.title}](${current.uri})** by \`${current.author}\` to your favorites! Use \`/saved\` to view and replay anytime.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   },
 };
 
 export const savedCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("saved")
     .setDescription("View or play your saved favorite tracks")
@@ -1133,6 +1156,7 @@ export const savedCommand: CommandDefinition = {
 };
 
 export const historyCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("history")
     .setDescription("View the recently played tracks in this server"),
@@ -1168,6 +1192,7 @@ export const historyCommand: CommandDefinition = {
   },
 };
 export const lyricsCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("lyrics")
     .setDescription(
@@ -1184,7 +1209,7 @@ export const lyricsCommand: CommandDefinition = {
     const guildId = requireGuildId(interaction.guildId);
     if (!guildId) return;
 
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const query = interaction.options.getString("query");
 
     let title: string | undefined;
@@ -1197,11 +1222,9 @@ export const lyricsCommand: CommandDefinition = {
       const current = queue?.currentTrack;
       if (!current) {
         await interaction.editReply(
-          ephemeralCard(
-            makeEmptyCard(
-              "No song playing",
-              "Specify a song name to search lyrics for with `/lyrics query:<song>`.",
-            ),
+          makeEmptyCard(
+            "No song playing",
+            "Specify a song name to search lyrics for with `/lyrics query:<song>`.",
           ),
         );
         return;
@@ -1213,11 +1236,9 @@ export const lyricsCommand: CommandDefinition = {
     const res = await fetchLyrics(title, artist);
     if (!res?.lyrics) {
       await interaction.editReply(
-        ephemeralCard(
-          makeEmptyCard(
-            "Lyrics not found",
-            `Could not find lyrics for "${title}".`,
-          ),
+        makeEmptyCard(
+          "Lyrics not found",
+          `Could not find lyrics for "${title}".`,
         ),
       );
       return;

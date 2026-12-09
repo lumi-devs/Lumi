@@ -4,6 +4,7 @@ import {
   type ModuleDefinition,
   type ModuleServices,
   type TaskDefinition,
+  withKeyLock,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeWarningCard } from "@lumi/ui";
 import type { GuildBasedChannel } from "discord.js";
@@ -106,10 +107,10 @@ async function validateChannel(
 }
 
 const remindCommand: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("remind")
     .setDescription("Create and manage personal reminders")
-    .setDMPermission(false)
     .addSubcommand((sub) =>
       sub
         .setName("create")
@@ -261,39 +262,63 @@ const remindCommand: CommandDefinition = {
 
       const selectedId =
         interaction.options.getChannel("channel")?.id ?? interaction.channelId;
-      const channel = interaction.guild?.channels.cache.get(selectedId) ?? null;
+      const channel =
+        interaction.guild?.channels.cache.get(selectedId) ??
+        (await interaction.guild?.channels.fetch(selectedId).catch(() => null)) ??
+        null;
       if (!channel || !(await validateChannel(interaction, channel))) return;
 
-      const activeCount = await countActiveReminders(services, guildId, userId);
-      if (!canCreateReminder(activeCount, config.maxPerUser)) {
+      const result = await withKeyLock(
+        services,
+        `reminders:create:${guildId}:${userId}`,
+        async () => {
+          const activeCount = await countActiveReminders(
+            services,
+            guildId,
+            userId,
+          );
+          if (!canCreateReminder(activeCount, config.maxPerUser)) {
+            return { ok: false as const, activeCount };
+          }
+          const reminder = await createReminder(services, {
+            guildId,
+            userId,
+            channelId: channel.id,
+            message: truncateReminderMessage(text),
+            remindAt: new Date(now.getTime() + durationMs),
+            recurringCron,
+          });
+          return { ok: true as const, reminder };
+        },
+      );
+      if (!result.ok) {
         await interaction.reply(
           ephemeralCard(
             makeWarningCard(
               "Reminder limit reached",
-              `You already have ${activeCount} active reminders. The limit is ${config.maxPerUser}; cancel or snooze one first.`,
+              `You already have ${result.activeCount} active reminders. The limit is ${config.maxPerUser}; cancel or snooze one first.`,
             ),
           ),
         );
         return;
       }
 
-      const reminder = await createReminder(services, {
-        guildId,
-        userId,
-        channelId: channel.id,
-        message: truncateReminderMessage(text),
-        remindAt: new Date(now.getTime() + durationMs),
-        recurringCron,
-      });
       await interaction.reply(
-        ephemeralCard(reminderCreatedCard(reminder, reminder.remindAt)),
+        ephemeralCard(
+          reminderCreatedCard(result.reminder, result.reminder.remindAt),
+        ),
       );
       return;
     }
 
     if (sub === "list") {
-      const reminders = await listActiveReminders(services, guildId, userId);
-      await interaction.reply(ephemeralCard(reminderListCard(reminders)));
+      const [reminders, totalCount] = await Promise.all([
+        listActiveReminders(services, guildId, userId),
+        countActiveReminders(services, guildId, userId),
+      ]);
+      await interaction.reply(
+        ephemeralCard(reminderListCard(reminders, totalCount)),
+      );
       return;
     }
 

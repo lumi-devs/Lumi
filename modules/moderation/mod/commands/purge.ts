@@ -8,7 +8,6 @@ export const purgeDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("purge")
     .setDescription("Delete messages")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addIntegerOption((o) =>
       o
         .setName("amount")
@@ -42,6 +41,7 @@ export const purgeDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.purge",
+  guildOnly: true,
   botPermissions: [PermissionFlagsBits.ManageMessages],
   async execute(interaction) {
     const amount = interaction.options.getInteger("amount", true);

@@ -74,9 +74,7 @@ export async function readSnipeConfig(
       "[snipe] configuration read failed; feature disabled",
       { guildId, error },
     );
-    const result: SnipeConfigResult = { ok: false, reason: "read-failed" };
-    cacheConfig(guildId, result);
-    return result;
+    return { ok: false, reason: "read-failed" };
   }
 
   const parsed = SnipeConfigSchema.safeParse(stored ?? {});

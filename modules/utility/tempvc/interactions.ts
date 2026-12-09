@@ -1,7 +1,6 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { isSnowflake, requireGuildId } from "@lumi/module-kit";
 import {
-  type GuildMember,
   type Interaction,
   type MessageComponentInteraction,
   PermissionFlagsBits,
@@ -19,6 +18,7 @@ import {
   type ManagedChannel,
   type OwnershipTransferOutcome,
   resolveGuildVoiceChannel,
+  TrustPermissions,
   transferOwnership,
 } from "./panel.js";
 import { showCard } from "./reply.js";
@@ -29,14 +29,6 @@ import {
   deleteConfirmCard,
   memberActionCard,
 } from "./ui.js";
-
-const TrustPermissions = {
-  ViewChannel: true,
-  Connect: true,
-  Speak: true,
-  Stream: true,
-  UseVAD: true,
-} as const;
 
 const ClearTrustPermissions = {
   ViewChannel: null,
@@ -95,8 +87,9 @@ async function assertOwnerOrManage(
   managed: ManagedChannel,
 ): Promise<boolean> {
   if (managed.record.ownerId === interaction.user.id) return true;
-  const member = interaction.member as GuildMember | null;
-  const permissions = interaction.memberPermissions ?? member?.permissions;
+  const permissions =
+    interaction.memberPermissions ??
+    interaction.guild?.members.cache.get(interaction.user.id)?.permissions;
   if (permissions?.has?.(PermissionFlagsBits.ManageChannels)) return true;
   await replyError(
     interaction,
@@ -151,7 +144,7 @@ async function replyOwnershipFailure(
   await replyError(
     interaction,
     action === "claim" ? "Claim failed" : "Transfer failed",
-    "Ownership changed, but the channel permissions could not be updated.",
+    "Could not update channel permissions; ownership was restored.",
   );
 }
 

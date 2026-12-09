@@ -195,17 +195,16 @@ function matchRole(
   guildId: string,
   role: BackupRole,
   current: readonly BackupRole[],
+  currentById: ReadonlyMap<string, BackupRole>,
   claimed: ReadonlySet<string>,
 ): EntityMatch<BackupRole> {
   if (role.id === guildId) {
-    const everyone = current.find((candidate) => candidate.id === guildId);
+    const everyone = currentById.get(guildId);
     return everyone
       ? { kind: "existing", entity: everyone }
       : { kind: "missing" };
   }
-  const byId = current.find(
-    (candidate) => candidate.id === role.id && !claimed.has(candidate.id),
-  );
+  const byId = !claimed.has(role.id) ? currentById.get(role.id) : undefined;
   if (byId) return { kind: "existing", entity: byId };
   const byName = current.filter(
     (candidate) =>
@@ -223,11 +222,12 @@ function matchRole(
 function matchChannel(
   channel: BackupChannel,
   current: readonly BackupChannel[],
+  currentById: ReadonlyMap<string, BackupChannel>,
   claimed: ReadonlySet<string>,
 ): EntityMatch<BackupChannel> {
-  const byId = current.find(
-    (candidate) => candidate.id === channel.id && !claimed.has(candidate.id),
-  );
+  const byId = !claimed.has(channel.id)
+    ? currentById.get(channel.id)
+    : undefined;
   if (byId) return { kind: "existing", entity: byId };
   const sameName = current.filter(
     (candidate) =>
@@ -482,15 +482,14 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
   const currentRoles = input.current.roles;
   const everyoneRef = everyoneRefOf(guildId, backupRoles);
 
+  const currentRoleById = new Map(currentRoles.map((role) => [role.id, role]));
   const roleTargets = new Map<string, string | null>();
   const keptRoles = new Set<string>();
   if (everyoneRef) roleTargets.set(everyoneRef, guildId);
 
   for (const role of backupRoles) {
     if (everyoneRef && role.id === everyoneRef) {
-      const everyone = currentRoles.find(
-        (candidate) => candidate.id === guildId,
-      );
+      const everyone = currentRoleById.get(guildId);
       if (!everyone) {
         warnings.push("The backup has no @everyone role to compare against.");
         continue;
@@ -513,7 +512,13 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
       continue;
     }
 
-    const match = matchRole(guildId, role, currentRoles, keptRoles);
+    const match = matchRole(
+      guildId,
+      role,
+      currentRoles,
+      currentRoleById,
+      keptRoles,
+    );
     if (match.kind === "ambiguous") {
       warnings.push(
         `Role "${role.name}" matches ${match.entities.length} live roles; left untouched.`,
@@ -569,7 +574,7 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
       });
       continue;
     }
-    const live = currentRoles.find((candidate) => candidate.id === target);
+    const live = currentRoleById.get(target);
     if (!live) continue;
     if (live.position !== role.position) rolePositionChanged = true;
     rolePositionEntries.push({
@@ -590,6 +595,9 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
 
   const backupChannels = orderedChannels(input.backup.channels);
   const currentChannels = input.current.channels;
+  const currentChannelById = new Map(
+    currentChannels.map((channel) => [channel.id, channel]),
+  );
   const categoryRefs = new Set(
     backupChannels
       .filter((channel) => channel.type === ChannelType.GuildCategory)
@@ -610,7 +618,12 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
     const parentResolved =
       !channel.parentId || categoryRefs.has(channel.parentId);
 
-    const match = matchChannel(channel, currentChannels, keptChannels);
+    const match = matchChannel(
+      channel,
+      currentChannels,
+      currentChannelById,
+      keptChannels,
+    );
     if (match.kind === "ambiguous") {
       warnings.push(
         `Channel "#${channel.name}" matches ${match.entities.length} live channels; left untouched.`,

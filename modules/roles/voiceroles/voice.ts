@@ -6,7 +6,11 @@ import {
   removeMemberRoles,
 } from "../../shared/roles.js";
 import { getVoiceRolesConfig, VoiceRolesModuleName } from "./config.js";
-import { resolveGraceUntil, selectVoiceRoleMapping } from "./logic.js";
+import {
+  resolveGraceUntil,
+  selectVoiceRoleMapping,
+  type VoiceRoleMapping,
+} from "./logic.js";
 import {
   deleteMappingRecord,
   deleteVoiceSession,
@@ -76,6 +80,21 @@ async function expireGraceSession(
     await deleteVoiceSession(services, session.id);
     return "skipped";
   }
+  const userSessions = await services.db.roles.voiceRole.listSessionsForUser(
+    session.guildId,
+    session.userId,
+  );
+  const nowMs = Date.now();
+  const hasOtherActiveSession = userSessions.some(
+    (other) =>
+      other.id !== session.id &&
+      other.roleId === session.roleId &&
+      (other.graceUntil === null || other.graceUntil.getTime() > nowMs),
+  );
+  if (hasOtherActiveSession) {
+    await deleteVoiceSession(services, session.id);
+    return "skipped";
+  }
   const result = await removeMemberRoles(
     services,
     guild,
@@ -104,6 +123,24 @@ export async function handleVoiceStateUpdate(
   const userId = newState.id;
   const nowMs = Date.now();
 
+  const channel = newState.channel;
+  const member = newState.member;
+  let newMapping: VoiceRoleMapping | null = null;
+  if (
+    newState.channelId &&
+    channel?.isVoiceBased() &&
+    member &&
+    !member.user.bot
+  ) {
+    const mappings = await listVoiceRoleMappings(services, guild.id);
+    newMapping = selectVoiceRoleMapping(
+      mappings,
+      channel.id,
+      channel.parentId,
+    );
+  }
+
+  let movedSameRole = false;
   if (oldState.channelId) {
     const sessions = await findVoiceSessions(
       services,
@@ -112,6 +149,12 @@ export async function handleVoiceStateUpdate(
       oldState.channelId,
     );
     for (const session of sessions) {
+      if (newMapping && session.roleId === newMapping.roleId) {
+        cancelGraceExpiry(session.id);
+        await deleteVoiceSession(services, session.id);
+        movedSameRole = true;
+        continue;
+      }
       const mapping = await getVoiceRoleMapping(
         services,
         guild.id,
@@ -127,12 +170,12 @@ export async function handleVoiceStateUpdate(
         continue;
       }
       cancelGraceExpiry(session.id);
-      const member = await fetchMember(guild, session.userId);
-      if (member) {
+      const oldMember = await fetchMember(guild, session.userId);
+      if (oldMember) {
         await removeMemberRoles(
           services,
           guild,
-          member,
+          oldMember,
           [session.roleId],
           "Voice role removed",
         );
@@ -141,21 +184,9 @@ export async function handleVoiceStateUpdate(
     }
   }
 
-  if (!newState.channelId) {
+  if (!newState.channelId || !channel || !member || !newMapping) {
     return;
   }
-  const channel = newState.channel;
-  if (!channel?.isVoiceBased()) return;
-  const member = newState.member;
-  if (!member || member.user.bot) return;
-
-  const mappings = await listVoiceRoleMappings(services, guild.id);
-  const mapping = selectVoiceRoleMapping(
-    mappings,
-    channel.id,
-    channel.parentId,
-  );
-  if (!mapping) return;
 
   const existingSessions = await findVoiceSessions(
     services,
@@ -163,33 +194,38 @@ export async function handleVoiceStateUpdate(
     member.id,
     channel.id,
   );
-  const hasRole = member.roles.cache.has(mapping.roleId);
+  const hasRole = member.roles.cache.has(newMapping.roleId);
   const tracked =
-    existingSessions.some((session) => session.roleId === mapping.roleId) ||
+    movedSameRole ||
+    existingSessions.some((session) => session.roleId === newMapping.roleId) ||
     !hasRole;
   if (!tracked) return;
 
   for (const existing of existingSessions) {
-    if (existing.roleId === mapping.roleId) {
+    if (existing.roleId === newMapping.roleId) {
       cancelGraceExpiry(existing.id);
     }
+  }
+
+  if (!hasRole && !movedSameRole) {
+    const addResult = await addMemberRoles(
+      services,
+      guild,
+      member,
+      [newMapping.roleId],
+      "Voice role assigned",
+    );
+    if (addResult.failed.length > 0) return;
   }
 
   const upserted = await upsertVoiceSession(services, {
     guildId: guild.id,
     userId: member.id,
     channelId: channel.id,
-    roleId: mapping.roleId,
+    roleId: newMapping.roleId,
     nowMs,
   });
   cancelGraceExpiry(upserted.id);
-  await addMemberRoles(
-    services,
-    guild,
-    member,
-    [mapping.roleId],
-    "Voice role assigned",
-  );
 }
 
 export async function expireVoiceGraceSessions(

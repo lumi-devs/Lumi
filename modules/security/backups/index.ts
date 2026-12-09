@@ -40,7 +40,9 @@ import {
   snapshotGuild,
   toBackupRecord,
 } from "../../shared/backup-store/index.js";
+import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
 import { botMember } from "../../shared/roles.js";
+import { isJsonRecord } from "../../shared/rpc.js";
 import {
   readModuleConfig,
   securityCard,
@@ -455,6 +457,7 @@ const backupCommand: CommandDefinition = {
             .setRequired(false),
         ),
     ),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     if (!interaction.guildId) {
@@ -746,7 +749,7 @@ const restoreButtonListener: ListenerDefinition = {
     if (action !== "confirm" && action !== "prune") return;
 
     if (!services.modules.isEnabled(guildId, ModuleName)) {
-      await interaction.reply(
+      await interaction.update(
         ephemeralCard(
           makeErrorCard("Backups are off", [
             {
@@ -776,7 +779,7 @@ const restoreButtonListener: ListenerDefinition = {
         { memberPermissions: member.permissions },
       ))
     ) {
-      await interaction.reply(
+      await interaction.update(
         ephemeralCard(
           makeErrorCard("You cannot restore backups", [
             {
@@ -886,11 +889,24 @@ async function handleBackupRpc(
     return;
   }
 
-  const guild = services.client.guilds.cache.get(guildId) ?? null;
-  if (!guild) {
-    ctx.finish(404, { error: "guild_not_found" });
+  let actorId: unknown;
+  if (action === "preview") {
+    actorId = ctx.url.searchParams.get("actorId");
+  } else {
+    const body = await ctx.readJsonBody().catch(() => null);
+    if (!isJsonRecord(body)) {
+      ctx.finish(400, { error: "invalid_body" });
+      return;
+    }
+    actorId = body.actorId;
+  }
+
+  const actor = await authorizeDashboardActor(services, guildId, actorId);
+  if (!actor.ok) {
+    ctx.finish(actor.status, { error: actor.error });
     return;
   }
+  const guild = actor.actor.guild;
 
   let loaded: LoadedBackup;
   try {

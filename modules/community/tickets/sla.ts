@@ -1,5 +1,8 @@
-import type { ModuleServices } from "@lumi/module-kit";
-import { withKeyLock } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  mapWithConcurrency,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   cardCreateOptions,
   formatTimestamp,
@@ -221,18 +224,28 @@ export async function sweepTicketSla(
       .listOpenTickets(guildId)
       .catch(() => [])) as TicketRecord[];
 
-    for (const ticket of tickets.slice(0, 100)) {
-      const record = await ensureTicketSla(services, ticket, config);
-      if (!record) continue;
-      if (evaluateSlaBreaches(ticket, record, now).length === 0) continue;
+    const batch = tickets.slice(0, 100);
+    if (batch.length === 0) continue;
+
+    const store = services.data.guild(guildId);
+    const existingMap = await store.getMany<SlaRecord>(
+      batch.map((ticket) => slaKey(ticket.id)),
+    );
+
+    await mapWithConcurrency(batch, 5, async (ticket) => {
+      const existing = existingMap.get(slaKey(ticket.id)) ?? null;
+      const record =
+        existing && existing.priority === ticket.priority
+          ? existing
+          : await ensureTicketSla(services, ticket, config);
+      if (!record) return;
+      if (evaluateSlaBreaches(ticket, record, now).length === 0) return;
 
       await withKeyLock(
         services,
         `tickets:sla:${ticket.id}`,
         async () => {
-          const current = await services.data
-            .guild(guildId)
-            .get<SlaRecord>(slaKey(ticket.id));
+          const current = await store.get<SlaRecord>(slaKey(ticket.id));
           if (!current) return;
           const breaches = evaluateSlaBreaches(ticket, current, now);
           if (breaches.length === 0) return;
@@ -259,9 +272,7 @@ export async function sweepTicketSla(
             }
           }
           if (!sentAny) return;
-          await services.data
-            .guild(guildId)
-            .set(slaKey(ticket.id), next);
+          await store.set(slaKey(ticket.id), next);
         },
       ).catch((error) => {
         services.observability?.logger?.warn?.("tickets SLA sweep failed", {
@@ -270,7 +281,7 @@ export async function sweepTicketSla(
           error,
         });
       });
-    }
+    });
   }
   return notified;
 }

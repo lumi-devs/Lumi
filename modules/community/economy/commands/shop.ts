@@ -1,7 +1,8 @@
-import type {
-  CommandDefinition,
-  ComponentHandlerDefinition,
-  ModuleServices,
+import {
+  type CommandDefinition,
+  type ComponentHandlerDefinition,
+  isSnowflake,
+  type ModuleServices,
 } from "@lumi/module-kit";
 import {
   type CardReply,
@@ -24,6 +25,7 @@ import {
   type ButtonInteraction,
   type Guild,
   type GuildMember,
+  MessageFlags,
   SlashCommandBuilder,
 } from "discord.js";
 import { clipText } from "../../../shared/markdown.js";
@@ -152,6 +154,7 @@ function availableListings(
 }
 
 export const shopDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("shop")
     .setDescription("View the server shop")
@@ -166,6 +169,8 @@ export const shopDef: CommandDefinition = {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
     const requestedPage = interaction.options.getInteger("page") ?? 1;
     const { config, listings } = await getShopListings(services, guild.id);
     const symbol = config.currencySymbol;
@@ -178,13 +183,11 @@ export const shopDef: CommandDefinition = {
     );
 
     if (paginated.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeEmptyCard(
-            "Shop is empty",
-            "No items are on sale in this server.",
-            "An administrator can add items with `/shop-admin add`.",
-          ),
+      await interaction.editReply(
+        makeEmptyCard(
+          "Shop is empty",
+          "No items are on sale in this server.",
+          "An administrator can add items with `/shop-admin add`.",
         ),
       );
       return;
@@ -252,18 +255,14 @@ export const shopDef: CommandDefinition = {
     }
 
     if (rendered) {
-      await interaction.reply({
-        ...ephemeralCard(
-          mediaCard("Shop", sections, rendered.reference, [], options),
-        ),
+      await interaction.editReply({
+        ...mediaCard("Shop", sections, rendered.reference, [], options),
         files: [renderAttachment(rendered)],
       });
       return;
     }
 
-    await interaction.reply(
-      ephemeralCard(makeCard("info", "Shop", sections, options)),
-    );
+    await interaction.editReply(makeCard("info", "Shop", sections, options));
   },
 };
 
@@ -404,6 +403,7 @@ async function renderPurchaseResult(
 }
 
 export const buyDef: CommandDefinition = {
+  guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("buy")
     .setDescription("Buy an item from the shop")
@@ -507,8 +507,8 @@ export const buyDef: CommandDefinition = {
     await interaction.reply(
       ephemeralCard(
         confirmCard(`Buy ${clipText(listing.item.name, 60)}`, [{ rows }], {
-          confirmId: `${BuyPrefix}:confirm:${listing.item.id}`,
-          cancelId: `${BuyPrefix}:cancel`,
+          confirmId: `${BuyPrefix}:confirm:${interaction.user.id}:${listing.item.id}`,
+          cancelId: `${BuyPrefix}:cancel:${interaction.user.id}`,
           confirmLabel: clipText(`Buy for ${formatMoney(symbol, price)}`, 80),
           footer: `Nothing is charged until you confirm. Item ${listing.item.id}`,
         }),
@@ -539,12 +539,16 @@ export const buyDef: CommandDefinition = {
 async function handleBuyConfirm(
   interaction: ButtonInteraction,
   services: ModuleServices,
+  itemId: string,
 ): Promise<void> {
   const guild = interaction.guild;
   if (!guild) return;
-  await interaction.deferUpdate();
+  try {
+    await interaction.deferUpdate();
+  } catch {
+    return;
+  }
 
-  const itemId = interaction.customId.slice(`${BuyPrefix}:confirm:`.length);
   const { config, listings } = await getShopListings(services, guild.id);
   const listing = listings.find((entry) => entry.item.id === itemId);
   if (!listing) {
@@ -602,7 +606,21 @@ export const buyComponent: ComponentHandlerDefinition = {
   customIdPrefix: BuyPrefix,
   async handler(interaction, services) {
     if (!interaction.isButton()) return;
-    if (interaction.customId === `${BuyPrefix}:cancel`) {
+    if (interaction.customId.startsWith(`${BuyPrefix}:cancel`)) {
+      const ownerId = interaction.customId.slice(`${BuyPrefix}:cancel:`.length);
+      if (ownerId && isSnowflake(ownerId) && interaction.user.id !== ownerId) {
+        await interaction
+          .reply(
+            ephemeralCard(
+              makeErrorCard(
+                "Not your confirmation",
+                "This purchase confirmation belongs to another member.",
+              ),
+            ),
+          )
+          .catch(() => undefined);
+        return;
+      }
       await interaction
         .update(
           cardCreateOptions(
@@ -613,7 +631,27 @@ export const buyComponent: ComponentHandlerDefinition = {
       return;
     }
     if (!interaction.customId.startsWith(`${BuyPrefix}:confirm:`)) return;
-    await handleBuyConfirm(interaction, services);
+    const rest = interaction.customId.slice(`${BuyPrefix}:confirm:`.length);
+    const sep = rest.indexOf(":");
+    const maybeOwner = sep > 0 ? rest.slice(0, sep) : null;
+    if (maybeOwner && isSnowflake(maybeOwner)) {
+      if (interaction.user.id !== maybeOwner) {
+        await interaction
+          .reply(
+            ephemeralCard(
+              makeErrorCard(
+                "Not your confirmation",
+                "This purchase confirmation belongs to another member.",
+              ),
+            ),
+          )
+          .catch(() => undefined);
+        return;
+      }
+      await handleBuyConfirm(interaction, services, rest.slice(sep + 1));
+      return;
+    }
+    await handleBuyConfirm(interaction, services, rest);
   },
 };
 

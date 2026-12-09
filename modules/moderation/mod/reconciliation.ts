@@ -15,6 +15,7 @@ import {
   sendModlogCard,
 } from "./cases.js";
 import { getModerationConfig } from "./config.js";
+import { ModerationModuleName } from "./constants.js";
 
 /** A moderation action we can pair with a Discord audit-log entry. */
 export type ReconcileAction = "ban" | "kick" | "timeout" | "quarantine";
@@ -689,6 +690,9 @@ export async function runAuditReconciliation(
 ): Promise<number> {
   let total = 0;
   for (const guild of services.client.guilds.cache.values()) {
+    if (!(services.modules?.isEnabled(guild.id, ModerationModuleName) ?? true)) {
+      continue;
+    }
     try {
       total += await reconcileGuild(services, guild, now);
     } catch (error) {

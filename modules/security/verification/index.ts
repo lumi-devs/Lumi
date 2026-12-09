@@ -251,12 +251,9 @@ async function postChannelCard(
   const channelId =
     config.verificationChannelId ?? member.guild.systemChannelId;
   if (!channelId) return false;
-  if (!member.guild.channels.cache.has(channelId)) {
-    await member.guild.channels.fetch(channelId).catch(() => null);
-  }
-  const channel = await services.client.channels
-    .fetch(channelId)
-    .catch(() => null);
+  const channel =
+    member.guild.channels.cache.get(channelId) ??
+    (await services.client.channels.fetch(channelId).catch(() => null));
   if (!channel?.isTextBased()) return false;
   if (!("send" in channel)) return false;
   return channel
@@ -528,7 +525,21 @@ const onMemberAddListener: ListenerDefinition = {
 const onMemberRemoveListener: ListenerDefinition = {
   event: "guildMemberRemove",
   async handler(member: GuildMember, services: ModuleServices) {
-    await clearPending(services, member.guild.id, member.id);
+    await Promise.all([
+      clearPending(services, member.guild.id, member.id),
+      services.db.verification
+        .deleteTokensForUser(member.guild.id, member.id)
+        .catch((error: unknown) => {
+          services.observability?.logger?.warn?.(
+            "failed to revoke verification tokens on member leave",
+            {
+              guildId: member.guild.id,
+              userId: member.id,
+              error: errorMessage(error),
+            },
+          );
+        }),
+    ]);
   },
 };
 
@@ -840,7 +851,9 @@ const onInteractionListener: ListenerDefinition = {
   ) {
     if (interaction.isButton()) {
       if (!interaction.customId.startsWith(`${ButtonPrefix}:`)) return;
-      const [, , guildId, userId] = interaction.customId.split(":");
+      const parts = interaction.customId.split(":");
+      if (parts.length !== 4) return;
+      const [, , guildId, userId] = parts;
       if (!guildId || !userId) return;
       if (interaction.guildId && guildId !== interaction.guildId) return;
       await handleVerifyButton(interaction, guildId, userId, services);
@@ -848,7 +861,9 @@ const onInteractionListener: ListenerDefinition = {
     }
     if (interaction.isModalSubmit()) {
       if (!interaction.customId.startsWith(`${ButtonPrefix}:answer:`)) return;
-      const [, , , guildId, userId] = interaction.customId.split(":");
+      const parts = interaction.customId.split(":");
+      if (parts.length !== 5) return;
+      const [, , , guildId, userId] = parts;
       if (!guildId || !userId) return;
       if (interaction.guildId && guildId !== interaction.guildId) return;
       await handleVerifyModal(interaction, guildId, userId, services);
@@ -860,17 +875,20 @@ const verificationSweep: TaskDefinition = {
   name: "verification-sweep",
   cron: "*/1 * * * *",
   async handler(services) {
-    for (const guild of services.client.guilds.cache.values()) {
-      try {
-        const members = await services.db.cache.sMembers(
-          pendingSetKey(guild.id),
-        );
-        if (members.length === 0) continue;
+    await mapWithConcurrency(
+      [...services.client.guilds.cache.values()],
+      5,
+      async (guild) => {
+        try {
+          const members = await services.db.cache.sMembers(
+            pendingSetKey(guild.id),
+          );
+          if (members.length === 0) return;
 
-        const read = services.modules.isEnabled(guild.id, ModuleName)
-          ? await readConfig(services, guild.id)
-          : null;
-        const config = read?.ok ? read.config : null;
+          const read = services.modules.isEnabled(guild.id, ModuleName)
+            ? await readConfig(services, guild.id)
+            : null;
+          const config = read?.ok ? read.config : null;
 
         await mapWithConcurrency(members, 5, async (userId) => {
           await withTryKeyLock(
@@ -973,7 +991,8 @@ const verificationSweep: TaskDefinition = {
           { guildId: guild.id, error: errorMessage(error) },
         );
       }
-    }
+      },
+    );
   },
 };
 
@@ -1004,7 +1023,6 @@ const verificationCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("verification")
     .setDescription("Manage member verification")
-    .setDMPermission(false)
     .addSubcommand((sub) =>
       sub
         .setName("send")
@@ -1292,6 +1310,11 @@ const verificationModule: ModuleDefinition = defineModule({
   ],
   tasks: [verificationSweep, verificationTokenCleanup],
   async onLoad(services) {
+    services.modlog?.registerCaseType({
+      name: "verification",
+      defaultTitle: "Verification failure",
+      emoji: "🛡️",
+    });
     services.observability.logger.info(`[${ModuleName}] Module loaded`);
     return registerVerificationRoutes(services);
   },

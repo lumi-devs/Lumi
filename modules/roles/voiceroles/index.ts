@@ -1,5 +1,6 @@
 import {
   type CommandDefinition,
+  type ComponentHandlerDefinition,
   defineModule,
   type ListenerDefinition,
   type ModuleDefinition,
@@ -7,6 +8,7 @@ import {
 } from "@lumi/module-kit";
 import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
+  createPaginationRow,
   ephemeralCard,
   makeEmptyCard,
   makeErrorCard,
@@ -17,6 +19,7 @@ import {
   ChannelType,
   type DMChannel,
   type NonThreadGuildBasedChannel,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   type VoiceState,
 } from "discord.js";
@@ -49,6 +52,102 @@ import {
 
 const PermitNode = "roles.voiceroles";
 const SessionCountLimit = 1_000;
+const ListPageSize = 5;
+const ListCustomIdPrefix = "voiceroles:list:";
+
+async function renderVoiceRolesListCard(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  requestedPage: number,
+  iconUrl: string | undefined,
+) {
+  const mappings = await listVoiceRoleMappings(services, guildId);
+  if (mappings.length === 0) {
+    return makeEmptyCard(
+      "No voice roles yet",
+      "No channel is mapped to a role.",
+      "Add one with `/voiceroles add`.",
+    );
+  }
+
+  const config = await getVoiceRolesConfig(services, guildId);
+  const sessions = await listGuildVoiceSessions(
+    services,
+    guildId,
+    SessionCountLimit,
+  ).catch(() => []);
+  const enabled = mappings.filter((mapping) => mapping.enabled).length;
+  const totalPages = Math.max(1, Math.ceil(mappings.length / ListPageSize));
+  const page = Math.min(Math.max(0, requestedPage), totalPages - 1);
+  const visible = mappings.slice(page * ListPageSize, (page + 1) * ListPageSize);
+  const graceLabel = (seconds: number) =>
+    seconds > 0 ? formatDuration(seconds * 1000) : "None";
+
+  const actions =
+    totalPages > 1
+      ? [
+          createPaginationRow({
+            customIdPrefix: `${ListCustomIdPrefix}${userId}`,
+            currentPage: page,
+            totalPages,
+          }),
+        ]
+      : [];
+
+  return settingsCard(
+    "Voice roles",
+    "Roles granted while a member sits in a voice channel · add one with `/voiceroles add`",
+    [
+      {
+        label: "Mappings",
+        rows: visible.map((mapping) => ({
+          label: `<#${mapping.channelId}>`,
+          value: [
+            roleMentions([mapping.roleId]),
+            mapping.enabled ? "On" : "Off",
+            `grace ${graceLabel(mapping.graceSeconds)}`,
+            ...(mapping.categoryId
+              ? [`category <#${mapping.categoryId}>`]
+              : []),
+          ].join(" · "),
+        })),
+      },
+      {
+        label: "State",
+        rows: [
+          {
+            label: "Mappings",
+            value: `${mappings.length} total · ${enabled} on`,
+          },
+          {
+            label: "Default grace",
+            value: graceLabel(config.defaultGraceSeconds),
+          },
+          {
+            label: "Tracked sessions",
+            value:
+              sessions.length >= SessionCountLimit
+                ? `${SessionCountLimit}+ members`
+                : countLabel(sessions.length, "member"),
+          },
+        ],
+      },
+    ],
+    actions,
+    {
+      statusBadge: {
+        status: enabled > 0 ? "online" : "paused",
+        label: enabled > 0 ? "Active" : "All off",
+      },
+      thumbnailUrl: iconUrl,
+      footer:
+        totalPages > 1
+          ? `Page ${page + 1} of ${totalPages} · Reconciled every 10 minutes.`
+          : "Reconciled every 10 minutes and on every voice state change.",
+    },
+  );
+}
 
 const voiceRolesCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -125,6 +224,8 @@ const voiceRolesCommand: CommandDefinition = {
     ),
   aliases: ["voiceroles"],
   prefixOnly: true,
+  guildOnly: true,
+  botPermissions: [PermissionFlagsBits.ManageRoles],
   requiredPermit: PermitNode,
   async execute(interaction, services) {
     const guild = interaction.guild;
@@ -311,88 +412,47 @@ const voiceRolesCommand: CommandDefinition = {
       return;
     }
 
-    const mappings = await listVoiceRoleMappings(services, guild.id);
-    if (mappings.length === 0) {
+    const card = await renderVoiceRolesListCard(
+      services,
+      guild.id,
+      interaction.user.id,
+      0,
+      interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+    );
+    await interaction.reply(ephemeralCard(card));
+  },
+};
+
+const voiceRolesListComponent: ComponentHandlerDefinition = {
+  customIdPrefix: ListCustomIdPrefix,
+  async handler(interaction, services) {
+    if (!interaction.isButton()) return;
+    const rest = interaction.customId.slice(ListCustomIdPrefix.length);
+    const parts = rest.split(":");
+    const ownerId = parts[0];
+    const pageRaw = parts[2];
+    if (!ownerId || interaction.user.id !== ownerId) {
       await interaction.reply(
         ephemeralCard(
-          makeEmptyCard(
-            "No voice roles yet",
-            "No channel is mapped to a role.",
-            "Add one with `/voiceroles add`.",
-          ),
+          makeErrorCard("Not your menu", [
+            { label: "Why", value: "Only the person who opened this list can page it." },
+            { label: "Next", value: "Run `/voiceroles list` yourself." },
+          ]),
         ),
       );
       return;
     }
-
-    const sessions = await listGuildVoiceSessions(
+    const guildId = interaction.guildId;
+    if (!guildId) return;
+    const page = Number.parseInt(pageRaw ?? "0", 10);
+    const card = await renderVoiceRolesListCard(
       services,
-      guild.id,
-      SessionCountLimit,
-    ).catch(() => []);
-    const enabled = mappings.filter((mapping) => mapping.enabled).length;
-    const visible = mappings.slice(0, 5);
-    const graceLabel = (seconds: number) =>
-      seconds > 0 ? formatDuration(seconds * 1000) : "None";
-
-    await interaction.reply(
-      ephemeralCard(
-        settingsCard(
-          "Voice roles",
-          "Roles granted while a member sits in a voice channel · add one with `/voiceroles add`",
-          [
-            {
-              label: "Mappings",
-              rows: [
-                ...visible.map((mapping) => ({
-                  label: `<#${mapping.channelId}>`,
-                  value: [
-                    roleMentions([mapping.roleId]),
-                    mapping.enabled ? "On" : "Off",
-                    `grace ${graceLabel(mapping.graceSeconds)}`,
-                    ...(mapping.categoryId
-                      ? [`category <#${mapping.categoryId}>`]
-                      : []),
-                  ].join(" · "),
-                })),
-                ...(mappings.length > visible.length
-                  ? [`-# ${mappings.length - visible.length} more mappings.`]
-                  : []),
-              ],
-            },
-            {
-              label: "State",
-              rows: [
-                {
-                  label: "Mappings",
-                  value: `${mappings.length} total · ${enabled} on`,
-                },
-                {
-                  label: "Default grace",
-                  value: graceLabel(config.defaultGraceSeconds),
-                },
-                {
-                  label: "Tracked sessions",
-                  value:
-                    sessions.length >= SessionCountLimit
-                      ? `${SessionCountLimit}+ members`
-                      : countLabel(sessions.length, "member"),
-                },
-              ],
-            },
-          ],
-          [],
-          {
-            statusBadge: {
-              status: enabled > 0 ? "online" : "paused",
-              label: enabled > 0 ? "Active" : "All off",
-            },
-            thumbnailUrl: interaction.guild?.iconURL({ size: 256 }) ?? undefined,
-            footer: "Reconciled every 10 minutes and on every voice state change.",
-          },
-        ),
-      ),
+      guildId,
+      ownerId,
+      Number.isFinite(page) ? page : 0,
+      interaction.guild?.iconURL({ size: 256 }) ?? undefined,
     );
+    await interaction.update(card);
   },
 };
 
@@ -413,6 +473,19 @@ const onChannelDeleteListener: ListenerDefinition = {
     channel: DMChannel | NonThreadGuildBasedChannel,
     services: ModuleServices,
   ) {
+    if (channel.type === ChannelType.GuildCategory) {
+      const mappings = await listVoiceRoleMappings(services, channel.guildId);
+      for (const mapping of mappings) {
+        if (mapping.categoryId === channel.id) {
+          await deleteVoiceRoleMapping(
+            services,
+            channel.guildId,
+            mapping.channelId,
+          );
+        }
+      }
+      return;
+    }
     if (
       channel.type !== ChannelType.GuildVoice &&
       channel.type !== ChannelType.GuildStageVoice
@@ -455,6 +528,7 @@ const voiceRolesModule: ModuleDefinition = defineModule({
     },
   },
   commands: [voiceRolesCommand],
+  components: [voiceRolesListComponent],
   listeners: [onVoiceStateListener, onChannelDeleteListener],
   tasks: [
     {

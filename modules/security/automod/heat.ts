@@ -1,5 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { similarity, withKeyLock } from "@lumi/module-kit";
+import { mapWithConcurrency, similarity, withKeyLock } from "@lumi/module-kit";
 import {
   deleteStored,
   getStoredJson,
@@ -221,6 +221,22 @@ export async function processUserHeat(
   };
 }
 
+export async function clearUserHeat(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+): Promise<boolean> {
+  const hadHeat =
+    (await getStoredJson<HeatState>(services, heatKey(guildId, userId))) !==
+    null;
+  await Promise.all([
+    deleteStored(services, heatKey(guildId, userId)),
+    deleteStored(services, lastMessageKey(guildId, userId)),
+    removeHeatIndexMember(services, guildId, userId),
+  ]);
+  return hadHeat;
+}
+
 export interface HeatResetResult {
   readonly cleared: number;
   readonly scope: "guild" | "member";
@@ -233,22 +249,28 @@ export async function resetAutomodHeat(
 ): Promise<HeatResetResult> {
   const cache = services.db.cache;
   if (userId) {
-    await deleteStored(services, heatKey(guildId, userId));
-    await deleteStored(services, lastMessageKey(guildId, userId));
-    await removeHeatIndexMember(services, guildId, userId);
+    await clearUserHeat(services, guildId, userId);
     return { cleared: 1, scope: "member" };
   }
 
   const bucket = heatIndexBucket();
   const buckets = [bucket, bucket - 1];
   const tracked = await readHeatIndex(services, guildId, buckets);
-  for (const memberId of tracked) {
-    await deleteStored(services, heatKey(guildId, memberId));
-    await deleteStored(services, lastMessageKey(guildId, memberId));
-  }
-  for (const liveBucket of buckets) {
-    await cache.del(heatIndexKey(guildId, liveBucket)).catch(() => undefined);
-  }
-  await deleteStored(services, mentionWindowKey(guildId));
+  await mapWithConcurrency(
+    tracked,
+    20,
+    async (memberId) => {
+      await Promise.all([
+        deleteStored(services, heatKey(guildId, memberId)),
+        deleteStored(services, lastMessageKey(guildId, memberId)),
+      ]);
+    },
+  );
+  await Promise.all([
+    ...buckets.map((liveBucket) =>
+      cache.del(heatIndexKey(guildId, liveBucket)).catch(() => undefined),
+    ),
+    deleteStored(services, mentionWindowKey(guildId)),
+  ]);
   return { cleared: tracked.length, scope: "guild" };
 }

@@ -68,7 +68,7 @@ export interface TransferOwnershipOptions {
   readonly requireTargetPresent?: boolean;
 }
 
-const TrustPermissions = {
+export const TrustPermissions = {
   ViewChannel: true,
   Connect: true,
   Speak: true,
@@ -484,7 +484,7 @@ async function createTempVoiceChannelUnlocked(
       type: ChannelType.GuildVoice,
       ...(categoryParent ? { parent: categoryParent } : {}),
       ...(spawnPosition !== undefined ? { position: spawnPosition } : {}),
-      bitrate: config.defaultBitrate,
+      bitrate: Math.min(config.defaultBitrate, guild.maximumBitrate ?? 96000),
       userLimit: generator?.userLimit ?? config.defaultUserLimit,
       permissionOverwrites: [
         {
@@ -495,6 +495,7 @@ async function createTempVoiceChannelUnlocked(
             PermissionFlagsBits.Speak,
             PermissionFlagsBits.Stream,
             PermissionFlagsBits.UseVAD,
+            PermissionFlagsBits.ManageChannels,
             PermissionFlagsBits.MoveMembers,
             PermissionFlagsBits.MuteMembers,
             PermissionFlagsBits.DeafenMembers,
@@ -534,7 +535,9 @@ async function createTempVoiceChannelUnlocked(
   }
   scheduleChannelExpiration(services, guildId, channel.id, expiresAtMs);
 
-  const panel = await channel.send(buildControlPanel(channel, record));
+  const panel = await channel
+    .send(buildControlPanel(channel, record))
+    .catch(() => null);
   const panelMessageId: string | null = panel?.id ?? null;
   if (panelMessageId) {
     await updateTempRecord(services, channel.id, { panelMessageId });
@@ -720,24 +723,28 @@ export async function reconcileGuildTempChannels(
       cursor,
     );
     if (page.length === 0) break;
-    for (const row of page) {
-      summary.checked += 1;
+    const outcomes = await mapWithConcurrency(page, 5, async (row) => {
       const channel = channels.get(row.channelId);
       if (!channel || channel.type !== ChannelType.GuildVoice) {
         cancelChannelExpiration(row.channelId);
         await services.db.utility.tempvc.delete(row.channelId);
-        summary.removed += 1;
-        continue;
+        return { removed: 1, healed: 0 };
       }
-      if (channel.members.size > 0) continue;
-      if (row.expiresAt) continue;
+      if (channel.members.size > 0 || row.expiresAt) {
+        return { removed: 0, healed: 0 };
+      }
       const expiresAtMs = Date.now() + config.emptyTimeoutMs;
       const updated = await updateTempRecord(services, row.channelId, {
         expiresAt: new Date(expiresAtMs),
       });
-      if (!updated) continue;
+      if (!updated) return { removed: 0, healed: 0 };
       scheduleChannelExpiration(services, guildId, row.channelId, expiresAtMs);
-      summary.healed += 1;
+      return { removed: 0, healed: 1 };
+    });
+    summary.checked += page.length;
+    for (const outcome of outcomes) {
+      summary.removed += outcome.removed;
+      summary.healed += outcome.healed;
     }
     const last = page[page.length - 1]!;
     cursor = last.id;
@@ -765,6 +772,7 @@ async function grantOwner(
     MoveMembers: true,
     MuteMembers: true,
     DeafenMembers: true,
+    SetVoiceChannelStatus: true,
   });
 }
 
@@ -773,10 +781,11 @@ async function revokeOwner(
   userId: string,
 ): Promise<void> {
   await channel.permissionOverwrites.edit(userId, {
-    ManageChannels: false,
-    MoveMembers: false,
-    MuteMembers: false,
-    DeafenMembers: false,
+    ManageChannels: null,
+    MoveMembers: null,
+    MuteMembers: null,
+    DeafenMembers: null,
+    SetVoiceChannelStatus: null,
   });
 }
 

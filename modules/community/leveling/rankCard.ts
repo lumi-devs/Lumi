@@ -1,3 +1,4 @@
+import { safeFetchImage } from "@lumi/module-kit";
 import { roundRect } from "@lumi/ui";
 import { createCanvas, loadImage } from "canvas";
 
@@ -33,7 +34,8 @@ export async function generateRankCard(data: RankCardData): Promise<Buffer> {
 
   let avatar: Awaited<ReturnType<typeof loadImage>> | null = null;
   try {
-    avatar = await loadImage(data.avatarUrl);
+    const { buffer } = await safeFetchImage(data.avatarUrl);
+    avatar = await loadImage(buffer);
   } catch {
     avatar = null;
   }

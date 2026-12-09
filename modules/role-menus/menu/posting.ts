@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { isDiscordErrorCode, type ModuleServices } from "@lumi/module-kit";
 import {
   type CardReply,
   cardCreateOptions,
@@ -8,7 +8,12 @@ import {
   makeSuccessCard,
   row,
 } from "@lumi/ui";
-import { ButtonStyle, type Guild, type Message } from "discord.js";
+import {
+  ButtonStyle,
+  type Guild,
+  type Message,
+  RESTJSONErrorCodes,
+} from "discord.js";
 import { RoleMenuIds } from "./ids.js";
 import {
   buildRoleMenuCard,
@@ -144,9 +149,26 @@ export async function refreshRoleMenuMessage(
 
   const style = parseStyle(record.style);
   const card = buildRoleMenuCard(group, options, style, []);
-  await message.edit(cardMessage(card));
-
-  return "refreshed";
+  try {
+    await message.edit(cardMessage(card));
+    return "refreshed";
+  } catch (error) {
+    if (
+      isDiscordErrorCode(
+        error,
+        RESTJSONErrorCodes.UnknownMessage,
+        RESTJSONErrorCodes.UnknownChannel,
+      )
+    ) {
+      await services.db.roleMenus.deleteMenuMessage(record.id);
+      return "deleted";
+    }
+    services.observability?.logger?.warn?.(
+      "[role-menus] failed to refresh role menu message",
+      { messageId: record.messageId, channelId: record.channelId, error },
+    );
+    return "skipped";
+  }
 }
 
 export async function deleteRoleMenuMessage(
@@ -170,6 +192,7 @@ export function postSuccessCard(
   messageId: string,
   guildId: string,
   optionCount: number,
+  userId: string,
 ): CardReply {
   return makeSuccessCard(
     `🎭 ${group.name}`,
@@ -194,7 +217,7 @@ export function postSuccessCard(
       actionRows: [
         row(
           createActionButton({
-            customId: RoleMenuIds.preview(group.id),
+            customId: RoleMenuIds.preview(group.id, userId),
             label: "Preview",
             style: ButtonStyle.Secondary,
           }),

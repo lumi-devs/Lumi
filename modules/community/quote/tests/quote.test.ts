@@ -11,7 +11,12 @@ import {
   stripQuoteInvocation,
 } from "../reference.js";
 import type { QuoteRenderer } from "../render.js";
-import { executeQuote, type PrefixAwareInteraction } from "../service.js";
+import {
+  executeQuote,
+  type PrefixAwareInteraction,
+  QUOTE_REMOVE_PREFIX,
+  quoteRemoveListener,
+} from "../service.js";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../manifest.json", import.meta.url), "utf8"),
@@ -20,7 +25,7 @@ const manifest = JSON.parse(
 function fakeMessage(overrides: Record<string, unknown> = {}) {
   return {
     id: "message",
-    guildId: "guild",
+    guildId: "100000000000000001",
     content: "hello",
     author: {
       id: "author",
@@ -63,8 +68,10 @@ function fakeInteraction(
   const replies: unknown[] = [];
   const lastReply = { ref: null as Message | null };
   const interaction = {
-    guildId: "guild",
+    guildId: "100000000000000001",
     channelId: "channel",
+    deferred: false,
+    replied: false,
     channel:
       options.channel ??
       ({
@@ -78,9 +85,11 @@ function fakeInteraction(
         user: { id: "bot" },
         channels: { fetch: vi.fn(async () => null) },
       } as unknown),
-    guild: options.guild ?? ({ members: { cache: new Map() } } as unknown),
+    guild:
+      options.guild ??
+      ({ members: { cache: new Map(), fetch: vi.fn(async () => null) } } as unknown),
     user: {
-      id: "user",
+      id: "100000000000000010",
       username: "tester",
       globalName: "Tester",
       displayAvatarURL: () => "https://example.com/user.png",
@@ -89,12 +98,28 @@ function fakeInteraction(
       getString: (name: string) => options.strings?.[name] ?? null,
       getUser: () => options.userOption ?? null,
     },
-    reply: vi.fn(async (payload: unknown) => {
+    deferReply: vi.fn(async () => {
+      interaction.deferred = true;
+    }),
+    editReply: vi.fn(async (payload: unknown) => {
       replies.push(payload);
       const msg = {
         id: "reply-msg",
         channelId: "channel",
-        guildId: "guild",
+        guildId: "100000000000000001",
+        author: { id: "bot" },
+        reply: vi.fn(),
+      } as unknown as Message;
+      lastReply.ref = msg;
+      return msg;
+    }),
+    reply: vi.fn(async (payload: unknown) => {
+      interaction.replied = true;
+      replies.push(payload);
+      const msg = {
+        id: "reply-msg",
+        channelId: "channel",
+        guildId: "100000000000000001",
         author: { id: "bot" },
         reply: vi.fn(),
       } as unknown as Message;
@@ -246,6 +271,7 @@ describe("executeQuote integration", () => {
   it("quotes a replied message and posts it to the configured channel", async () => {
     const target = {
       id: "quotes",
+      guildId: "100000000000000001",
       isSendable: () => true,
       send: vi.fn(async (_payload: unknown) => undefined),
     };
@@ -313,7 +339,7 @@ describe("executeQuote integration", () => {
     const renderer = fakeRenderer();
     const { interaction, replies } = fakeInteraction({
       strings: {
-        message: "https://discord.com/channels/other/222/333",
+        message: "https://discord.com/channels/999000000000000002/222/333",
       },
     });
 
@@ -327,10 +353,38 @@ describe("executeQuote integration", () => {
     expect(replies).toHaveLength(1);
   });
 
+  it("ignores configured channels belonging to another server", async () => {
+    const foreignTarget = {
+      id: "foreign-quotes",
+      guildId: "999000000000000002",
+      isSendable: () => true,
+      send: vi.fn(async (_payload: unknown) => undefined),
+    };
+    const client = {
+      user: { id: "bot" },
+      channels: { fetch: vi.fn(async () => foreignTarget) },
+    };
+    const renderer = fakeRenderer();
+    const { interaction, replies } = fakeInteraction({
+      strings: { text: "stay local" },
+      client,
+    });
+
+    await executeQuote({
+      interaction,
+      services: fakeServices({ channelId: "foreign-quotes" }),
+      renderer,
+    });
+
+    expect(foreignTarget.send).not.toHaveBeenCalled();
+    expect(replies).toHaveLength(1);
+    expect(quotePayload(replies[0]).files).toHaveLength(1);
+  });
+
   it("reports a missing renderer without leaking the error", async () => {
     const renderer = {
       render: vi.fn(async () => {
-        throw new Error("Cannot find package 'makeitaquote'");
+        throw new Error("renderer exploded");
       }),
     } as unknown as QuoteRenderer;
     const { interaction, replies } = fakeInteraction({
@@ -345,5 +399,51 @@ describe("executeQuote integration", () => {
 
     expect(replies).toHaveLength(1);
     expect(JSON.stringify(replies[0])).not.toContain("Cannot find package");
+  });
+});
+
+describe("quoteRemoveListener", () => {
+  it("ignores non-snowflake author IDs", async () => {
+    const reply = vi.fn();
+    await quoteRemoveListener.handler({
+      isButton: () => true,
+      customId: `${QUOTE_REMOVE_PREFIX}not-a-snowflake`,
+      user: { id: "100000000000000010" },
+      reply,
+    } as never);
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("rejects removal attempts by another user", async () => {
+    const reply = vi.fn(async () => undefined);
+    const del = vi.fn(async () => undefined);
+    await quoteRemoveListener.handler({
+      isButton: () => true,
+      customId: `${QUOTE_REMOVE_PREFIX}100000000000000010`,
+      user: { id: "100000000000000099" },
+      message: { author: { id: "bot" }, delete: del },
+      client: { user: { id: "bot" } },
+      reply,
+    } as never);
+    expect(reply).toHaveBeenCalledOnce();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("replies ephemerally when deleting the quote message fails", async () => {
+    const reply = vi.fn(async () => undefined);
+    const del = vi.fn(async () => {
+      throw new Error("Missing Permissions");
+    });
+    await quoteRemoveListener.handler({
+      isButton: () => true,
+      customId: `${QUOTE_REMOVE_PREFIX}100000000000000010`,
+      user: { id: "100000000000000010" },
+      message: { author: { id: "bot" }, delete: del },
+      client: { user: { id: "bot" } },
+      reply,
+      deferUpdate: vi.fn(async () => undefined),
+    } as never);
+    expect(del).toHaveBeenCalledOnce();
+    expect(reply).toHaveBeenCalledOnce();
   });
 });

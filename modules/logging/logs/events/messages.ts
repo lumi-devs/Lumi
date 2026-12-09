@@ -263,7 +263,9 @@ export const onMessageCreate = logListener<[Message]>(
 export const onMessageUpdate = logListener<[Message | PartialMessage, Message]>(
   "messageUpdate",
   async (oldMessage, newMessage, services) => {
-    if (!newMessage.inGuild() || newMessage.author.bot) return;
+    if (!newMessage.inGuild() || !newMessage.author || newMessage.author.bot) {
+      return;
+    }
     if (oldMessage.content === newMessage.content) return;
     if (!isGuildOnThisProcess(services.client, newMessage.guild)) return;
 

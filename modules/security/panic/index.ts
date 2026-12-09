@@ -2,9 +2,11 @@ import {
   type CommandDefinition,
   type Disposer,
   defineModule,
+  errorMessage,
   type ListenerDefinition,
   type ModuleDefinition,
   type ModuleServices,
+  mapWithConcurrency,
   type TaskDefinition,
 } from "@lumi/module-kit";
 import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
@@ -18,7 +20,6 @@ import {
   settingsCard,
 } from "@lumi/ui";
 import { type ButtonInteraction, type Guild, SlashCommandBuilder } from "discord.js";
-import { z } from "zod";
 import { requireGuild } from "../../shared/guards.js";
 import {
   deleteStored,
@@ -34,22 +35,19 @@ import {
 } from "../../shared/security.js";
 import { durationLabel } from "../../shared/ui-text.js";
 import { PanicRoutes } from "./dashboard.js";
-import { endLockdown, engageLockdown, expireIfDue, readLockdown } from "./state.js";
+import {
+  clearLocalLockdownStates,
+  endLockdown,
+  engageLockdown,
+  expireIfDue,
+  type PanicConfig,
+  PanicConfigSchema,
+  readLockdown,
+} from "./state.js";
 
 const ModuleName = "panic";
-const ModuleNamePattern = /^[a-z][a-z0-9-]*$/;
 const ConfirmPrefix = "lumi:panic";
 const ConfirmTtlSeconds = 300;
-
-const PanicConfigSchema = z.object({
-  durationMinutes: z.number().int().min(1).max(1440).default(30),
-  notifyOwners: z.boolean().default(true),
-  lockedModules: z.array(z.string().regex(ModuleNamePattern)).max(20).default([
-    "mod",
-  ]),
-});
-
-type PanicConfig = z.infer<typeof PanicConfigSchema>;
 
 interface PendingConfirmation {
   readonly minutes: number;
@@ -166,20 +164,31 @@ const panicExpiryTask: TaskDefinition = {
   name: "panic-expiry",
   cron: "*/1 * * * *",
   async handler(services) {
-    for (const guild of services.client.guilds.cache.values()) {
-      if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-      const expired = await expireIfDue(services, guild.id);
-      if (!expired) continue;
-      await sendSecurityLog(
-        services,
-        guild.id,
-        securityCard(
-          "Panic mode lifted",
-          [{ rows: [{ label: "Reason", value: "Timer expired" }] }],
-          { accent: "success" },
-        ),
-      );
-    }
+    await mapWithConcurrency(
+      [...services.client.guilds.cache.values()],
+      5,
+      async (guild) => {
+        try {
+          if (!services.modules.isEnabled(guild.id, ModuleName)) return;
+          const expired = await expireIfDue(services, guild.id);
+          if (!expired) return;
+          await sendSecurityLog(
+            services,
+            guild.id,
+            securityCard(
+              "Panic mode lifted",
+              [{ rows: [{ label: "Reason", value: "Timer expired" }] }],
+              { accent: "success" },
+            ),
+          );
+        } catch (error) {
+          services.observability?.logger?.warn?.(
+            "panic expiry check failed for guild",
+            { guildId: guild.id, error: errorMessage(error) },
+          );
+        }
+      },
+    );
   },
 };
 
@@ -212,6 +221,7 @@ const panicCommand: CommandDefinition = {
     .addSubcommand((sub) =>
       sub.setName("status").setDescription("Show lockdown status"),
     ),
+  guildOnly: true,
   requiredPermit: "admin.config",
   async execute(interaction, services) {
     const guild = await requireGuild(interaction, "Panic mode runs per server.");
@@ -402,7 +412,16 @@ const confirmListener: ListenerDefinition = {
     }
 
     const guild = interaction.guild ?? services.client.guilds.cache.get(guildId);
-    if (!guild) return;
+    if (!guild) {
+      await interaction.update(
+        ephemeralCard(
+          makeErrorCard("Server unavailable", [
+            { label: "Why", value: "I cannot see this server right now." },
+          ]),
+        ),
+      );
+      return;
+    }
 
     if (action !== "confirm") {
       await deleteStored(services, confirmationKey(guildId, userId)).catch(
@@ -607,6 +626,7 @@ const panicModule: ModuleDefinition = defineModule({
     return disposers;
   },
   async onUnload(services) {
+    clearLocalLockdownStates();
     services.observability.logger.info(`[${ModuleName}] Module unloaded`);
   },
 });
