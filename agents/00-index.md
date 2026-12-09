@@ -9,19 +9,30 @@ convention, workflow, and research note that is still current is indexed here.
 
 | Document                                                            | Purpose                                                                                                                                              |
 | :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [docs/README.md](../docs/README.md)                                 | Public documentation index for operators and add-on authors.                                                                                         |
+| [docs/README.md](../docs/README.md)                                 | Public documentation index for operators and add-on authors (complete index).                                                                        |
 | [guides/economy-shop.md](../docs/guides/economy-shop.md)            | Operator guide for enabling modules, `/admin`, shop items, timed roles, sales, and perks.                                                            |
+| [modules/audio.md](../docs/modules/audio.md)                        | Music and audio module: voice playback, queues, filters, lyrics, and saved tracks.                                                                   |
+| [modules/automod.md](../docs/modules/automod.md)                    | Automod module: heat-based message screening, per-rule actions, and dry runs.                                                                        |
+| [modules/backups.md](../docs/modules/backups.md)                    | Backups module: scheduled role and channel snapshots with verified restores.                                                                         |
+| [modules/economy.md](../docs/modules/economy.md)                    | Economy module: wallets, banks, rewards, transfers, the shop, and the lottery.                                                                       |
+| [modules/logging.md](../docs/modules/logging.md)                    | Logging module: per-category audit logs for members, messages, roles, channels, voice, server, and moderation.                                       |
+| [modules/moderation.md](../docs/modules/moderation.md)              | Moderation module: cases, bans, timeouts, appeals, restriction roles, case search, and audit reconciliation.                                         |
+| [modules/snipe.md](../docs/modules/snipe.md)                        | Snipe module: recently deleted and edited messages in a channel.                                                                                     |
+| [modules/tickets.md](../docs/modules/tickets.md)                    | Tickets module: private support threads, priorities, SLAs, and inactivity handling.                                                                  |
 | [overview.md](../docs/architecture/overview.md)                     | System architecture, Mermaid diagrams, 3-tier cache, and module DAG lifecycle.                                                                       |
 | [reference-bots-map.md](../docs/architecture/reference-bots-map.md) | Structural map of the patterns borrowed from YAGPDB, Red-DiscordBot, and Skyra.                                                                      |
 | [deployment.md](../docs/operations/deployment.md)                   | Production Compose, health probes, metrics, sharding, and dashboard deployment.                                                                      |
 | [deploy-rollback.md](../docs/operations/deploy-rollback.md)         | Deploy and rollback drill for the Pi/VPS: build, tag, migrate, per-slice smoke, rollback.                                                            |
+| [backup-restore.md](../docs/operations/backup-restore.md)           | Backup restore runbook: verify, dry-run, restore, and roll back a server structure snapshot.                                                         |
 | [load-testing.md](../docs/operations/load-testing.md)               | HTTP and synthetic-guild load harnesses, measured 1k/10k results, 100k extrapolation.                                                                |
 | [ci.md](../docs/operations/ci.md)                                   | CI jobs, coverage gate, supply-chain checks, manual load tests, and the tag-driven release.                                                          |
+| [release-notes-v2.1.0.md](../docs/operations/release-notes-v2.1.0.md) | Release notes for v2.1.0: breaking changes, migrations, and module/dashboard updates.                                                              |
 | [authoring/module.md](../docs/authoring/module.md)                  | First-party module guide: manifest, `defineModule`, commands, components, listeners, tasks, permissions, `dataLifecycle`, testing, runnable example. |
 | [authoring/addon.md](../docs/authoring/addon.md)                    | Third-party add-on guide: the same surface, guideline findings, what is not isolated, install/update/pin.                                            |
 | [authoring/packaging.md](../docs/authoring/packaging.md)            | Packaging: required files, `requirements`, archives, version rules, `addon:validate` and the missing `addon:package`.                                |
 | [module-kit.md](../docs/developers/module-kit.md)                   | `@lumi/module-kit` API reference: data store, services, helpers, locks, testing.                                                                     |
 | [permits-and-rpc.md](../docs/developers/permits-and-rpc.md)         | Permit evaluation and the internal HTTP RPC contract.                                                                                                |
+| [security-and-moderation.md](../docs/developers/security-and-moderation.md) | Security and moderation reference: regex limits, lock TTLs, and role hierarchy checks.                                                       |
 | [version-guarantees.md](../docs/developers/version-guarantees.md)   | `apiVersion: 3` guarantees and compatibility policy.                                                                                                 |
 
 ---

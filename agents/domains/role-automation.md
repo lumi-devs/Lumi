@@ -16,8 +16,8 @@ from the manifest `configFields`.
 
 `/config autorole` and `/config voiceroles` open the generic module-settings
 panel (also reachable from `/lumi` → Modules) and edit only the manifest
-`configFields`. Queue and mapping actions live in the prefix-only `/autorole`
-and `/voice-roles` commands. Both command definitions are **prefix-only** and
+`configFields`. Queue and mapping actions live in the prefix-only `,autorole`
+and `,voice-roles` commands. Both command definitions are **prefix-only** and
 are not registered as slash commands; `/bulkrole` remains a slash command.
 
 ## Autorole
@@ -42,7 +42,7 @@ Module enablement is tracked strictly via the `GuildModule` database table. Sett
 ```
 
 Configuration for both modules is written through the prefix commands
-(`/autorole`, `/voice-roles`) and rendered in the generic `/lumi` module-settings
+(`,autorole`, `,voice-roles`) and rendered in the generic `/lumi` module-settings
 panel from `manifest.json` `configFields`. There is no module-specific admin
 panel.
 
@@ -65,7 +65,7 @@ delay, is enqueued and performed by the worker.
 5. A `*/1 * * * *` task processes rows whose `next_attempt_at` is due, ordered by
    `next_attempt_at`. Missing guilds/members, unconfigured rows, and rows for a
    disabled module are deleted. Paused queues are parked for an hour and released
-   when `/autorole resume` runs.
+   when `,autorole resume` runs.
 6. A failed assignment increments `attempts` and backs off 1m → 5m → 1h → 24h.
    At five attempts the row is hard-deleted and the failure is logged, so a
    permanently failing member cannot block newer joins at the head of the queue.
@@ -80,7 +80,7 @@ The bot must own a role higher than every target role. Managed roles and
 - `/config autorole` (or `/lumi` → Modules → Autorole) opens the generic
   module-settings panel for the manifest `configFields` (role IDs, delay,
   filters, jobs). Queue actions — run, resume, cancel, status — are the
-  `/autorole` prefix subcommands.
+  `,autorole` prefix subcommands.
 
 The prefix-only command remains available:
 
@@ -312,10 +312,10 @@ nix develop --command bun run typecheck
 
 ## Limitations
 
-- Autorole filters are evaluated at join time. An explicit `/autorole run user`
+- Autorole filters are evaluated at join time. An explicit `,autorole run user`
   applies the join path and is not blocked by `onlyOnJoin`.
 - Autorole rows survive five failed attempts at most; after that the member needs
-  a manual `/autorole run user` once the hierarchy or permissions are fixed.
+  a manual `,autorole run user` once the hierarchy or permissions are fixed.
 - Voice category mappings use one stored representative channel per mapping.
   Several category mappings for the same category resolve to the first enabled
   row returned by the database.

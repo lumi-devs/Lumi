@@ -65,7 +65,6 @@ The manifest is validated by `ModuleManifestSchema`
   "dependencies": {},
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "configFields": []
 }
 ```

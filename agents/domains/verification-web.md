@@ -12,9 +12,9 @@ Dashboard route: `apps/dashboard/src/routes/verify/[token]/`.
    row (`guildId`, `userId`, `tokenHash`, `expiresAt`). The raw token is never
    stored or logged.
 3. The member receives a Components V2 card with a Link button pointing at
-   `${webBaseUrl}/verify/${token}`. As with emoji mode, the card goes to the
-   configured security log channel when one exists, otherwise to the member's
-   DMs.
+   `${webBaseUrl}/verify/${token}`. Unlike emoji mode, the card is delivered
+   to the member's DMs only (never posted to a guild channel, because the
+   link is a bearer credential).
 4. `/verification send` issues the same web token/card for web mode.
 5. When the member leaves, the module clears the Redis pending entry. Expired
    Redis pending entries continue to be handled by `verification-sweep`.
@@ -32,9 +32,9 @@ field is empty or absent, the module falls back to the `WEB_BASE_URL`
 environment variable.
 
 If neither source yields a valid URL, or if the database token insert fails or
-the Prisma client is unavailable, the module logs a warning and sends the
-existing emoji verification card instead. The member is never left without a
-prompt. The pending role and timeout behaviour stay unchanged in that fallback.
+the Prisma client is unavailable, the module logs an error, posts an alert card
+to the configured security log channel (when available), and returns without
+falling back to an emoji verification card.
 
 ## Token contract
 

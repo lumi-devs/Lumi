@@ -10,9 +10,9 @@ locks and lockdown, softban, quarantine, voice mute, appeals, case search, and r
 
 ## Moderation commands and permits
 
-Each command checks a permit before it runs, and the dispatcher also reports a missing bot permission
-before Discord rejects the call. Punishment commands set the matching Discord member permission as
-their slash-command default, so members without it do not see the command.
+Each command checks a permit (`requiredPermit`) before it runs, and the dispatcher also reports a missing bot permission
+before Discord rejects the call. Access is controlled via `requiredPermit` and `/permits` rather than Discord's
+built-in `defaultMemberPermissions` on slash commands.
 
 | Command                        | Permit                 | Bot permission   |
 | :----------------------------- | :--------------------- | :--------------- |

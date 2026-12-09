@@ -28,7 +28,7 @@ my-addon/
 └── <feature files>
 ```
 
-Use the same `defineModule` shape and manifest contract as bundled modules.
+Use `defineAddon` from `@lumi/addon-kit` (which follows the same `defineModule` shape and manifest contract as bundled modules).
 
 ## Manifest
 
@@ -46,7 +46,7 @@ Use the same `defineModule` shape and manifest contract as bundled modules.
 ```
 
 - The manifest declares `entry`, `dependencies`, `requirements`, `conflicts`,
-  `capabilities`, `configFields`, and an optional `category`.
+  `configFields`, and an optional `category`.
 - `entry` is required and loaded directly by Bun; ship TypeScript, not compiled JS.
 - `requirements` are npm registry specs installed with
   `bun add --production --ignore-scripts --no-save`.
