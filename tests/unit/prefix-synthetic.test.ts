@@ -126,7 +126,7 @@ describe("prefix synthetic interaction", () => {
   });
 
   it("returns null for omitted boolean options and parses provided boolean values", async () => {
-    const message = fakeMessage(",test --explicit true");
+    const message = fakeMessage(",test true");
     let ran = false;
 
     const command = {
@@ -199,5 +199,87 @@ describe("prefix synthetic interaction", () => {
 
     await handlePrefixMessage(message as never, context as never);
     expect(capturedQuery).toBe("lo-fi beats to study to");
+  });
+
+  it("skips mention-only options when a positional token cannot fill them", async () => {
+    const message = fakeMessage(",snipe 2");
+    let channel: string | null = "unset";
+    let index: number | null = null;
+    const command = {
+      data: {
+        name: "snipe",
+        toJSON: () => ({
+          name: "snipe",
+          options: [
+            { name: "channel", type: 7 },
+            { name: "index", type: 4 },
+          ],
+        }),
+      },
+      execute: async (interaction: ChatInputCommandInteraction) => {
+        channel = interaction.options.getString("channel");
+        index = interaction.options.getInteger("index");
+      },
+    };
+
+    const context = {
+      client: message.client,
+      registry: {
+        get: (name: string) => (name === "snipe" ? command : undefined),
+      },
+      moduleLoader: { isEnabled: () => true },
+      services: {
+        configService: { get: async () => ",", getAll: async () => ({}) },
+        permits: {},
+        db: { cache: createCacheFacade(undefined) },
+      },
+      logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
+    };
+
+    await handlePrefixMessage(message as never, context as never);
+    expect(channel).toBe(null);
+    expect(index).toBe(2);
+  });
+
+  it("fills a channel option before the trailing index", async () => {
+    const message = fakeMessage(",snipe <#1580153251586637886> 2");
+    let channel: string | null = null;
+    let index: number | null = null;
+    const command = {
+      data: {
+        name: "snipe",
+        toJSON: () => ({
+          name: "snipe",
+          options: [
+            { name: "channel", type: 7 },
+            { name: "index", type: 4 },
+          ],
+        }),
+      },
+      execute: async (interaction: ChatInputCommandInteraction) => {
+        channel = interaction.options.getString("channel");
+        index = interaction.options.getInteger("index");
+      },
+    };
+
+    const context = {
+      client: message.client,
+      registry: {
+        get: (name: string) => (name === "snipe" ? command : undefined),
+      },
+      moduleLoader: { isEnabled: () => true },
+      services: {
+        configService: { get: async () => ",", getAll: async () => ({}) },
+        permits: {},
+        db: { cache: createCacheFacade(undefined) },
+      },
+      logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
+    };
+
+    await handlePrefixMessage(message as never, context as never);
+    expect(channel).toBe("<#1580153251586637886>");
+    expect(index).toBe(2);
   });
 });

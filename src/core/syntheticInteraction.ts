@@ -1,6 +1,10 @@
 import { isSnowflake } from "@lumi/module-kit";
 import { type CardReply, cardMessage } from "@lumi/ui";
-import type { ChatInputCommandInteraction, Message } from "discord.js";
+import {
+  ApplicationCommandOptionType,
+  type ChatInputCommandInteraction,
+  type Message,
+} from "discord.js";
 import type { RegisteredCommand } from "./modules.js";
 
 const UserMention = /^<@!?(\d+)>$/;
@@ -16,6 +20,26 @@ interface CommandOption {
 function idFromValue(value: string | null, pattern: RegExp): string | null {
   if (!value) return null;
   return pattern.exec(value)?.[1] ?? (isSnowflake(value) ? value : null);
+}
+
+function acceptsPositional(definition: CommandOption, value: string): boolean {
+  switch (definition.type) {
+    case ApplicationCommandOptionType.User:
+      return UserMention.test(value) || isSnowflake(value);
+    case ApplicationCommandOptionType.Channel:
+      return ChannelMention.test(value) || isSnowflake(value);
+    case ApplicationCommandOptionType.Role:
+      return RoleMention.test(value) || isSnowflake(value);
+    case ApplicationCommandOptionType.Mentionable:
+      return (
+        UserMention.test(value) ||
+        RoleMention.test(value) ||
+        ChannelMention.test(value) ||
+        isSnowflake(value)
+      );
+    default:
+      return true;
+  }
 }
 
 export function createSyntheticInteraction(
@@ -36,47 +60,48 @@ export function createSyntheticInteraction(
   const topOptions = (("options" in commandJson ? commandJson.options : []) ??
     []) as readonly CommandOption[];
   const group = topOptions.find(
-    (option) => option.type === 2 && option.name === args[0],
+    (option) =>
+      option.type === ApplicationCommandOptionType.SubcommandGroup &&
+      option.name === args[0],
   );
   const groupOptions = group?.options ?? [];
   const subcommand = group
     ? groupOptions.find(
-        (option) => option.type === 1 && option.name === args[1],
+        (option) =>
+          option.type === ApplicationCommandOptionType.Subcommand &&
+          option.name === args[1],
       )
-    : topOptions.find((option) => option.type === 1 && option.name === args[0]);
+    : topOptions.find(
+        (option) =>
+          option.type === ApplicationCommandOptionType.Subcommand &&
+          option.name === args[0],
+      );
   const definitions = group
     ? (subcommand?.options ?? [])
     : subcommand
       ? (subcommand.options ?? [])
-      : topOptions.filter((option) => option.type !== 1 && option.type !== 2);
+      : topOptions.filter(
+          (option) =>
+            option.type !== ApplicationCommandOptionType.Subcommand &&
+            option.type !== ApplicationCommandOptionType.SubcommandGroup,
+        );
   const rest = group ? args.slice(2) : subcommand ? args.slice(1) : args;
   const values = new Map<string, string>();
-  const positional: string[] = [];
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const value = rest[index]!;
-    if (value.startsWith("--")) {
-      const next = rest[index + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        values.set(value.slice(2), next);
-        index += 1;
-      }
-      continue;
-    }
-    positional.push(value);
-  }
 
   let position = 0;
   for (let defIdx = 0; defIdx < definitions.length; defIdx += 1) {
     const definition = definitions[defIdx]!;
-    if (values.has(definition.name)) continue;
-    if (position >= positional.length) break;
-    if (defIdx === definitions.length - 1 && definition.type === 3) {
-      values.set(definition.name, positional.slice(position).join(" "));
-      position = positional.length;
+    if (position >= rest.length) break;
+    if (!acceptsPositional(definition, rest[position]!)) continue;
+    if (
+      defIdx === definitions.length - 1 &&
+      definition.type === ApplicationCommandOptionType.String
+    ) {
+      values.set(definition.name, rest.slice(position).join(" "));
+      position = rest.length;
       break;
     }
-    values.set(definition.name, positional[position]!);
+    values.set(definition.name, rest[position]!);
     position += 1;
   }
 

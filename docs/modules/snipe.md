@@ -19,6 +19,9 @@ Both commands reply ephemerally and work only inside a server. `channel` default
 the command was used. `index` is 1-based: `1` is the most recent entry, `2` the one before it, and so
 on.
 
+With a prefix, `.snipe 2` reads the second newest entry because a bare number cannot be a channel, and
+`.snipe #general 2` targets another channel.
+
 ## Snipe access
 
 Access always requires **Manage Messages** in the target channel. When `allowModeratorsOnly` is
