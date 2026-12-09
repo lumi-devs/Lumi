@@ -7,6 +7,7 @@ import {
   createModuleLocks,
   createScopedDataStore,
   type Disposer,
+  isDiscordErrorCode,
   type ModlogCaseRecord,
   type ModlogCaseTypeDefinition,
   type ModlogCloseCaseInput,
@@ -953,12 +954,18 @@ export class ModuleHost implements AddonRuntime {
         ) {
           return;
         }
-        const execution = handler(...args, moduleServices).catch((error) =>
+        const execution = handler(...args, moduleServices).catch((error) => {
+          if (isDiscordErrorCode(error, 10062)) {
+            this.options.logger.warn(
+              `[${moduleName}] ${event} interaction expired before a response`,
+            );
+            return;
+          }
           this.options.logger.error(
             `[${moduleName}] listener ${event} failed:`,
             error,
-          ),
-        );
+          );
+        });
         this.trackInFlight(moduleName, execution);
       };
       const binding = { once: Boolean(listener.once), handler: wrapped };

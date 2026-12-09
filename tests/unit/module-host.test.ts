@@ -199,6 +199,23 @@ describe("ModuleHost", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it("warns instead of failing when the interaction already expired", async () => {
+    const demo = loadedModule("demo", { listeners: ["interactionCreate"] });
+    demo.definition.listeners[0].handler = async () => {
+      throw Object.assign(new Error("Unknown interaction"), { code: 10062 });
+    };
+    const { host, client, logger } = setup([demo]);
+    await host.load([demo]);
+
+    const listener = client.on.mock.calls.find(
+      ([event]) => event === "interactionCreate",
+    )?.[1] as (interaction: { guildId: string }) => void;
+    listener({ guildId: "guild" });
+
+    await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledOnce());
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it("re-registers commands after a reload", async () => {
     const demo = loadedModule("demo", { commands: ["ping"] });
     const { host, registry } = setup([demo]);
