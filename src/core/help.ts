@@ -63,7 +63,7 @@ type HelpInteraction =
 
 export const CoreCategory = "Core";
 const CoreKey = "__core";
-const ModulesPerPage = 5;
+const ModulesPerPage = 3;
 const CommandsPerPage = 5;
 
 const purposeOf = (text: string, limit = 96): string => {

@@ -46,6 +46,30 @@ const textOf = (card: CardReply): string =>
     .filter(Boolean)
     .join("\n");
 
+interface CountNode {
+  components?: readonly CountNode[];
+  accessory?: CountNode;
+}
+
+const countNodes = (nodes: readonly CountNode[]): number =>
+  nodes.reduce(
+    (total, node) =>
+      total +
+      1 +
+      countNodes(node.components ?? []) +
+      (node.accessory ? 1 + countNodes(node.accessory.components ?? []) : 0),
+    0,
+  );
+
+const componentCount = (card: CardReply): number =>
+  card.components.reduce(
+    (total, container) =>
+      total +
+      1 +
+      countNodes((container.toJSON() as unknown as CountNode).components ?? []),
+    0,
+  );
+
 const entry = (
   name: string,
   category: string,
@@ -71,7 +95,7 @@ const catalogue = (entries: readonly HelpEntry[]): HelpCatalogue => ({
 });
 
 describe("cataloguePages", () => {
-  it("keeps 5 modules per page and starts with Core", () => {
+  it("keeps 3 modules per page and starts with Core", () => {
     const entries = [
       entry("core", "Core"),
       ...Array.from({ length: 12 }, (_, index) =>
@@ -83,7 +107,7 @@ describe("cataloguePages", () => {
     expect(pages[0]?.category).toBe("Core");
     expect(pages[0]?.items).toHaveLength(1);
     expect(pages[1]?.category).toBe("Utility");
-    expect(pages.map((page) => page.items.length)).toEqual([1, 5, 5, 2]);
+    expect(pages.map((page) => page.items.length)).toEqual([1, 3, 3, 3, 3]);
   });
 
   it("sorts modules by display name inside a category", () => {
@@ -146,6 +170,46 @@ describe("renderCatalogue", () => {
     const card = renderCatalogue(catalogue([]), 0);
     expect(textOf(card)).toContain("No commands are available to you here.");
     expect(textOf(card)).toContain("**Try:**");
+  });
+
+  it("stays within Discord's 40-component limit on every page", () => {
+    const entries = [
+      entry("core", "Core"),
+      ...Array.from({ length: 40 }, (_, index) =>
+        entry(`module-${index}`, "Utility", {
+          displayName: `Module ${index}`,
+          purpose:
+            "A deliberately long purpose line so the card carries full rows.",
+          commands: [],
+        }),
+      ),
+      entry("tickets", "Community", { enabled: false, commands: [] }),
+    ];
+    const full: HelpCatalogue = {
+      ...catalogue(entries),
+      thumbnailUrl: "https://cdn.example/icon.png",
+    };
+
+    for (let page = 0; page < full.pages.length; page += 1) {
+      const card = renderCatalogue(full, page);
+      expect(componentCount(card)).toBeLessThanOrEqual(40);
+      expect(JSON.stringify(card)).not.toContain("Message truncated.");
+    }
+  });
+
+  it("keeps the category and page controls on a full page", () => {
+    const entries = [
+      entry("core", "Core"),
+      ...Array.from({ length: 9 }, (_, index) =>
+        entry(`module-${index}`, "Utility"),
+      ),
+    ];
+    const ids = customIds(renderCatalogue(catalogue(entries), 1));
+
+    expect(ids).toContain("help:goto");
+    expect(ids).toContain("help:page:prev:0");
+    expect(ids).toContain("help:page:next:2");
+    expect(ids).toContain("help:open:module-2:1");
   });
 });
 

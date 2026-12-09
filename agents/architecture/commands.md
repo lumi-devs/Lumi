@@ -36,9 +36,9 @@ links. It is available as both `/about` and `,about`.
 
 - a summary card with the enabled and total module count, category count, and
   the guild prefix;
-- one category card per page with up to 5 modules, each row carrying the module
+- one category card per page with up to 3 modules, each row carrying the module
   emoji (or `○` when the module is disabled), a one-line purpose, and an
-  **Open** button;
+  **Open** button; pages stay inside Discord's 40-component message budget;
 - an **Open** button swaps the message for that module's command card (5 per
   page, back button to the catalogue).
 
@@ -163,8 +163,10 @@ Prefix dispatch runs from `messageCreate`. It resolves the guild prefix (or a
 bot mention), looks up the same command registry, checks the module switch,
 `requiresAdmin`, and the command's `default_member_permissions`, then builds a
 synthetic chat-input interaction for the existing command body. This keeps one
-implementation per command. Prefix option parsing supports `--name value` and
-positional values for the subcommand's options.
+implementation per command. Prefix option parsing fills the subcommand's options
+with positional values in declaration order. A positional token that cannot fill
+a user, role, or channel option (no mention and no snowflake) moves on to the
+next option, so `.snipe 2` sets `index` and `.snipe #general 2` sets both.
 
 ## Command and channel policy
 
