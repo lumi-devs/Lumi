@@ -5,9 +5,9 @@ Package: `@lumi/db` (`packages/db`). Postgres + Prisma 7 + `@prisma/adapter-pg`.
 ## Layout
 
 - `packages/db/src/index.ts` — builds the `pg.Pool`, the `PrismaPg` adapter, and
-  the `prisma` singleton; exports `createDbHelpers(redis)`. The bare specifier is
-  client + context only.
-- `packages/db/src/cache.ts` — the Redis-backed `CacheFacade` used by helpers.
+  the `prisma` singleton; exports `createDatabaseServices(redis)`. The bare
+  specifier is client + context only.
+- `packages/db/src/cache.ts` — the Redis-backed `CacheFacade` used by repositories.
 - Domain subpaths, each its own directory with a barrel: `@lumi/db/tickets`,
   `@lumi/db/economy`, `@lumi/db/moderation` (`moderation`, `security`,
   `verification`), `@lumi/db/roles` (`roles`, `roleMenus`), `@lumi/db/community`
@@ -27,9 +27,10 @@ client is the default `@prisma/client` output.
 
 ## Client
 
-`packages/db/src/index.ts` constructs the pool and client at import time, but
-nothing connects until the first query or `connectDatabase()`. Exports:
-`prisma`, `connectDatabase()`, `disconnectDatabase()`, `createDbHelpers()`, and
+`packages/db/src/index.ts` constructs the pool and client lazily, but nothing
+connects until the first query or `connectDatabase()`. Exports:
+`configureDatabase`, `getDatabasePool`, `getPrismaClient`, `prisma`,
+`connectDatabase()`, `disconnectDatabase()`, `createDatabaseServices()`, and
 the `PrismaClient` / `Prisma` types. `disconnectDatabase()` disconnects Prisma,
 then ends the pool, logging (not rethrowing) failures; `src/index.ts` calls both
 during boot and shutdown.
@@ -42,14 +43,21 @@ migration.
 
 ## Helpers
 
-`createCoreServices()` builds one helper tree and exposes it as
-`services.db`. It is the only database/cache surface available to modules
-and add-ons:
+`createCoreServices()` builds one `DatabaseServices` tree and exposes it as
+`services.db`. It is the only database/cache surface available to first-party
+modules; add-ons see only `db.cache`:
 
 ```ts
 services.db.economy.getBalance(guildId, userId);
 services.db.leveling.applyXpBatch([
-  { guildId, userId, xp, messageCount: 1, voiceMinutes: 0, lastXpAt: new Date() },
+  {
+    guildId,
+    userId,
+    xp,
+    messageCount: 1,
+    voiceMinutes: 0,
+    lastXpAt: new Date(),
+  },
 ]);
 services.db.stats.addMessageCounts([
   { guildId, channelId, userId, bucketStart, count },
@@ -67,14 +75,15 @@ the Redis key layout. Modules never import `@prisma/client`, `@lumi/db`,
 
 Persistence lives with its domain:
 
-- `packages/db/src/<domain>/` — the module-facing database/cache API, one
+- `packages/db/src/<domain>/` — the module-facing database/cache API
+  (`tickets`, `economy`, `moderation`, `roles`, `community`, `analytics`), one
   subpath export per domain.
 - `packages/permits/src/repository.ts` — `PermitRepository`: permits,
   assignments, the per-target Redis quarantine marker, audit log, export/import.
-- `src/admin/services/ConfigService.ts` — per-guild settings stored as JSON in
+- `src/core/ConfigService.ts` — per-guild settings stored as JSON in
   `Guild.settings`, cached and invalidated through `NamespacedCache`.
-- `src/admin/services/ModuleManager.ts` — per-guild enablement in `GuildModule`,
-  mirrored into the in-process `ModuleLoader`.
+- `src/core/ModuleManager.ts` — per-guild enablement in `GuildModule`, mirrored
+  into the in-process `ModuleLoader`.
 
 Rules:
 
@@ -90,10 +99,19 @@ Rules:
 
 ## Schema
 
-`Guild`, `Permit`, `PermitAssignment`, `GuildModule`, `LevelingConfig`/
-`LevelingUser`, `EconomyConfig`/`EconomyUser`/`EconomyTransaction`,
-`TempVcConfig`/`TempVcChannel`, `AfkEntry`, `DownloaderRepo`/`DownloaderModule`,
-`ScheduledJob`, and `AuditLog`.
+Core: `Guild`, `Permit`, `PermitAssignment`, `GuildModule`, `ModuleData`,
+`ScheduledJob`, `AuditLog`, `SecurityBackup`, `DownloaderRepo`,
+`DownloaderModule`.
+
+Feature domains: `LevelingConfig`/`LevelingUser`,
+`EconomyConfig`/`EconomyUser`/`EconomyTransaction`, `TempVcConfig`/
+`TempVcChannel`, `AfkEntry`, `Reminder`, `StatsSnapshot`/`StatsMessageBucket`/
+`StatsVoiceBucket`/`StatsEvent`, `TicketCategory`/`TicketPanel`/`Ticket`/
+`TicketMessage`/`TicketNote`/`TicketBlacklist`/`TicketTag`/
+`TicketTagApplication`, `RoleMenuGroup`/`RoleMenuOption`/`RoleMenuMessage`/
+`RoleMenuTempRole`, `AutorolePending`, `VoiceRole`/`VoiceRoleSession`,
+`BulkRoleJob`, `VerificationToken`, `ModerationCase`, `GuildBlacklist`/
+`UserBlacklist`, and `AudioSavedTrack`/`AudioHistory`.
 
 ## Indexes
 

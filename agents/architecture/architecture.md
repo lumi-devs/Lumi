@@ -1,27 +1,34 @@
 # Architecture
 
+Lumi v2 is a Bun monorepo with one bot process, reusable packages, and a separate
+SvelteKit dashboard. This page maps the layout, boot order, process model, and
+dashboard RPC boundary.
+
 ## Layout
 
 ```
 src/                      deployable process: entry, composition root, dispatch,
                           built-in commands, Lumi control panel
-  core/                   gateway, lifecycle, interaction/prefix dispatch,
+  core/                   client options, lifecycle, interaction/prefix dispatch,
                           built-in commands, RPC control server, service wiring
   admin/                  module management, config, /lumi panel
-modules/                  bundled feature modules (toggleable, flat)
-  <module>/               manifest.json + entry + feature files
+modules/                  bundled feature modules grouped by category
+  <category>/<module>/    manifest.json + entry + feature files
   shared/                 non-module helpers (no manifest)
 packages/permits/         Built-in: permit evaluation, time-based, conditions
 packages/cache/           L1 LRU + Redis L2 cache, codec, single-flight
 packages/redis/           ioredis client, keys, TTLs, invalidation bus, locks
 packages/db/              Prisma schema, client, repositories
-packages/module-kit/      module/command/listener/context/service contracts
+packages/module-contracts/ type-only module and add-on surface
+packages/module-kit/      runtime module SDK, guards, locks, helpers, testing
 packages/module-runtime/  discovery, manifest validation, loader, lifecycle
+packages/addon-kit/       add-on SDK over the module surface
 packages/downloader/      git repository manager, addon validation, installs
 packages/cron/            standalone 5-field cron parser, schedule validation, timezone matching
 packages/ui/              card builders, palette, layout helpers
 packages/observability/   pino logger, Prometheus registry, metrics, /metrics + /healthz
-packages/scheduler/       per-replica cron with cluster-scoped Redis locks
+packages/scheduler/       per-replica cron with cluster-scoped Redis locks and durable one-off leases
+apps/dashboard/           SvelteKit SSR dashboard and verify page
 ```
 
 ## Three workspace roots, three responsibilities
@@ -53,36 +60,41 @@ independently.
 
 - `community-*` — `leveling` (XP, ranks, voice XP, role rewards, leaderboards),
   `economy` (currency, banking, rewards, shop), `stats` (message/voice/member
-  tracking and cards), `tickets` (private-thread ticket panels)
+  tracking and cards), `tickets` (private-thread ticket panels), `audio`
+  (NodeLink/Lavalink music), `quote` (message quotes)
 - `logs` — message, edit, delete, voice, moderation logging
 - `mod` — case-backed ban, kick, timeout, warn, purge, notes,
   lockdown, quarantine, softban, voice mute
 - `role-menus` — button/select/reaction role menus
-- `roles-*` — `autorole`, `bulkrole`, `voiceroles`
+- `roles-*` — `autorole`, `bulkrole`, `voiceroles`, `stickyroles`
 - `security-*` — `antinuke`, `automod`,
   `autorecovery`, `backups`, `join-gate`, `panic`, `verification`
 - `utility-*` — `afk` (AFK status + mention replies), `nick` (nickname changes
   with hierarchy checks), `tempvc` (join-to-create voice channels), `info`
-  (avatar, banner, whois, serverinfo, `/info user|channel|role|emoji`), `reminders`
+  (avatar, banner, whois, serverinfo, `/info user|channel|role|emoji`),
+  `reminders`, `snipe` (deleted/edited message cache)
 
 ## Dependency direction
 
 ```
-foundation        (pino)
-cron              (Intl; zero dependencies) <- scheduler
-observability     (prom-client)
+cron              (Intl; zero dependencies)
+observability     (pino, prom-client)
 redis             (ioredis) <- scheduler, permits
 db                (prisma, pg) <- downloader
+permits           (discord.js, prisma) <- src
+scheduler         (cron, observability, redis) <- src
+module-contracts  (type-only surface) <- module-kit, module-runtime
 module-kit        (discord.js) <- module-runtime <- downloader
 ui                (discord.js, canvas)
-cache             (devalue; Redis-shaped port injected at runtime)
+cache             (devalue, observability) <- src
 
 all packages <- src
 ```
 
 Rules:
 
-- `foundation` imports no other Lumi package.
+- `observability` and `cron` import no other Lumi package.
+
 - `cache`, `db`, `redis`, `scheduler`, `permits`, `observability` and `ui`
   never import `src` or `modules`.
 - `module-runtime` and `downloader` never import `src` or `modules`.
@@ -97,29 +109,33 @@ Rules:
 The exact wiring lives in `src/index.ts`; see [services.md](./services.md) for the
 service contracts and the projection rule. In order:
 
-1. `src/index.ts` creates the Redis client (`redisOptionsFromEnv()`) and connects
-   it, then connects the database, then creates the Discord client. (The logger
-   is created when `@lumi/core` is imported, before boot.)
+1. `src/index.ts` creates and connects the Redis client (`redisOptionsFromEnv()`),
+   starts the cluster registry and IPC, installs signal handlers, connects the
+   database, then creates the Discord client. (The logger is created when
+   `@lumi/observability` is imported, before boot.)
 2. `createCoreServices()` builds the invalidation bus, the cache namespaces, the
    `ConfigService`, the `PermitRepository`, the cluster-scoped distributed
-   scheduler, the health monitor, and the `@lumi/db` helper tree. Postgres,
+   scheduler, the health monitor, and the `@lumi/db` service tree. Postgres,
    Redis, gateway, module, cache, and scheduler checks are registered on the
    monitor and surface through `/healthz`.
 3. The module loader gets the bundled (`modules`) and add-on (`data/addons`)
-   roots. The RPC control server starts from `createRpcRouter()`
-   (`/healthz`, `/ready`, `/api/v1/...`); the metrics server starts on
-   `METRICS_PORT` unless `METRICS_ENABLED=false` (`/metrics`, `/healthz`).
-4. The `ModuleHost`, `CommandRegistry`, `ModuleManager`, `AddonManager`, and the
-   single `BotServices` object are constructed. Built-in commands are registered
-   with `module: null`.
-5. `loader.discover()` reads manifests; `host.load()` resolves dependencies,
-   imports entries, runs `onLoad`, attaches listeners, registers commands, and
-   syncs guild commands only once the client is ready.
-6. The `addons-autoupdate` job is registered on the scheduler.
+   roots. The command registry, component registry, capability registry, RPC
+   route registry, shop registry, command sync, module manager, and guild sync
+   are constructed, then the single `BotServices` object and `ModuleHost`.
+4. The RPC control server starts from `createRpcRouter()`
+   (`/healthz`, `/ready`, `/readyz`, `/api/v1/...`); the metrics server starts
+   on `METRICS_PORT` unless `METRICS_ENABLED=false` (`/metrics`, `/healthz`).
+5. Built-in commands are registered with `module: null`; `loader.discover()`
+   reads manifests; `host.load()` resolves dependencies, imports entries, runs
+   `onLoad`, attaches listeners, registers commands, components, RPC routes,
+   and tasks, and syncs guild commands only once the client is ready.
+6. `addons-autoupdate` and `module-data-retention` jobs are registered on the
+   scheduler.
 7. `registerClientEvents()` wires Discord event handlers, then `client.login()`
    runs.
-8. On ready: every guild's record and module state are synced, slash commands are
-   registered **per guild**, and the scheduler starts.
+8. On ready: every guild record is synced, module enablement is re-seeded,
+   slash commands are registered per guild, the scheduler starts, and module
+   `onReady` hooks run.
 9. `createShutdownCoordinator()` has been collecting teardown steps since Redis
    connected; signal handlers are installed right after cluster IPC starts, and
    `main().catch` runs the same teardown before exiting.
@@ -172,7 +188,7 @@ exclusively through the bot's **internal RPC control server** (default `127.0.0.
 - **Security**: The listener binds to `127.0.0.1` by default. Every route except
   the `/healthz`, `/ready` and `/readyz` probes requires `RPC_INTERNAL_TOKEN`
   unless the request socket is loopback; a token is mandatory for container or
-  remote deployments. Each caller gets a bounded sliding-window rate limit
+  remote deployments. Each caller gets a bounded fixed-window rate limit
   (`429` + `Retry-After` + `X-RateLimit-*`).
 - **Credential split**: The dashboard uses only `RPC_INTERNAL_TOKEN`. It never
   holds the bot token; Discord guild, role, channel and member reads are served
@@ -180,27 +196,44 @@ exclusively through the bot's **internal RPC control server** (default `127.0.0.
 
 ### RPC Endpoints
 
-| Endpoint                                        | Auth   | Purpose                                                                            |
-| ----------------------------------------------- | ------ | ---------------------------------------------------------------------------------- |
-| `GET /healthz`                                  | —      | Liveness + dependency checks                                                       |
-| `GET /ready`                                    | —      | Readiness (Discord gateway ready)                                                  |
-| `GET /api/v1/status`                            | Bearer | Bot identity, guild count, loaded modules                                          |
-| `GET /api/v1/permits/nodes?guild_id=`           | Bearer | Dynamic node catalog (built-ins + module commands + custom)                        |
-| `GET /api/v1/guilds/:id`                        | Bearer | Live guild info (name, icon, member count)                                         |
-| `GET /api/v1/guilds/:id/roles`                  | Bearer | Guild roles for config pickers and target validation                               |
-| `GET /api/v1/guilds/:id/channels`               | Bearer | Guild channels for config pickers and target validation                            |
-| `GET /api/v1/guilds/:id/members/:userId`        | Bearer | One member display profile                                                         |
-| `GET /api/v1/guilds/:id/modules`                | Bearer | Loaded module catalog (manifest metadata, config fields, per-guild enabled state)  |
-| `POST /api/v1/guilds/:id/modules/:module/state` | Bearer | Apply a module enable/disable change to the running bot (`{ "enabled": boolean }`) |
-| `GET /api/v1/addons`                            | Bearer | Add-on repositories, candidates, installed modules, and auto-update state          |
-| `POST /api/v1/addons/repos`                     | Bearer | Clone and register a repository                                                    |
-| `DELETE /api/v1/addons/repos/:name`             | Bearer | Remove a repository and its modules                                                |
-| `POST /api/v1/addons/repos/:name/update`        | Bearer | Fetch and update unpinned add-ons from a repository                                |
-| `POST /api/v1/addons/install`                   | Bearer | Install a module from a registered repository                                      |
-| `DELETE /api/v1/addons/modules/:name`           | Bearer | Uninstall an add-on module                                                         |
-| `POST /api/v1/addons/modules/:name/pin`         | Bearer | Pin or unpin an add-on module                                                      |
+| Endpoint                                          | Auth   | Purpose                                                                            |
+| ------------------------------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| `GET /healthz`                                    | —      | Liveness + dependency checks                                                       |
+| `GET /ready`                                      | —      | Readiness (Discord gateway ready)                                                  |
+| `GET /api/v1/status`                              | Bearer | Bot identity, guild/user counts, cluster count, loaded modules                     |
+| `GET /api/v1/permits/nodes?guild_id=`             | Bearer | Dynamic node catalog (built-ins + module commands + custom)                        |
+| `GET /api/v1/guilds/:id`                          | Bearer | Live guild info (name, icon, member count, cross-shard IPC fallback)               |
+| `GET /api/v1/guilds/:id/roles`                    | Bearer | Guild roles for config pickers and target validation                               |
+| `GET /api/v1/guilds/:id/channels`                 | Bearer | Guild channels for config pickers and target validation                            |
+| `GET /api/v1/guilds/:id/members/:userId`          | Bearer | One member display profile                                                         |
+| `GET /api/v1/guilds/:id/modules`                  | Bearer | Loaded module catalog (manifest metadata, config fields, per-guild enabled state)  |
+| `POST /api/v1/guilds/:id/modules/:module/state`   | Bearer | Apply a module enable/disable change to the running bot (`{ "enabled": boolean }`) |
+| `DELETE /api/v1/guilds/:id/modules/:module`       | Bearer | Remove a stale `GuildModule` row for an unloaded module                            |
+| `POST /api/v1/guilds/:id/settings`                | Bearer | Merge and Zod-validate one module config (`{ module, patch, actorId }`)            |
+| `POST /api/v1/guilds/:id/settings/core`           | Bearer | Save prefix, `enforcePermits`, and log channels                                    |
+| `DELETE /api/v1/guilds/:id/settings/:module`      | Bearer | Reset one module config to schema defaults                                         |
+| `POST /api/v1/guilds/:id/config/invalidate`       | Bearer | Delete the bot's cached guild config key                                           |
+| `POST/PATCH/DELETE /api/v1/guilds/:id/permits...` | Bearer | Create, edit, delete permits and assignments                                       |
+| `GET/POST /api/v1/guilds/:id/logs/config`         | Bearer | Read or save the logging module config                                             |
+| `GET/POST /api/v1/guilds/:id/economy/...`         | Bearer | Economy state, leaderboard, and audited adjustments                                |
+| `GET/POST /api/v1/guilds/:id/tickets/...`         | Bearer | Ticket close, reopen, claim, assign, and SLA reads                                 |
+| `GET/POST /api/v1/guilds/:id/moderation/...`      | Bearer | Case search/detail/archive, appeals, reconciliation, restrictions                  |
+| `GET/POST /api/v1/guilds/:id/role-menus/...`      | Bearer | Role-menu CRUD, option CRUD, post, and refresh                                     |
+| `GET/POST /api/v1/guilds/:id/security/panic`      | Bearer | Panic state, start, and end                                                        |
+| `GET/POST/DELETE /api/v1/guilds/:id/backups/...`  | Bearer | Backup preview, restore, and delete                                                |
+| `GET/POST /api/v1/guilds/:id/audio...`            | Bearer | Audio stats and transport controls                                                 |
+| `GET/POST /api/v1/verification/:token...`         | Bearer | Web verification renderer and completion                                           |
+| `GET /api/v1/addons`                              | Bearer | Add-on repositories, candidates, installed modules, and auto-update state          |
+| `POST /api/v1/addons/repos`                       | Bearer | Clone and register a repository                                                    |
+| `DELETE /api/v1/addons/repos/:name`               | Bearer | Remove a repository and its modules                                                |
+| `POST /api/v1/addons/repos/:name/update`          | Bearer | Fetch and update unpinned add-ons from a repository                                |
+| `POST /api/v1/addons/install`                     | Bearer | Install a module from a registered repository                                      |
+| `DELETE /api/v1/addons/modules/:name`             | Bearer | Uninstall an add-on module                                                         |
+| `POST /api/v1/addons/modules/:name/pin`           | Bearer | Pin or unpin an add-on module                                                      |
 
-Add-on operations are owner-only in the dashboard. The dashboard never reads
+The full endpoint contract, actor rules, and error codes are in
+[rpc-and-dashboard-contracts.md](./rpc-and-dashboard-contracts.md). Add-on
+operations are owner-only in the dashboard. The dashboard never reads
 `data/addons`; cloning, file materialization, validation, and mounting happen in
 the bot process.
 
@@ -213,18 +246,22 @@ the bot process.
    - All loaded module command `requiredPermit` nodes + namespace wildcards
    - Existing custom permit nodes from DB (via `PermitRepository.listPermits`)
 4. Dashboard renders multi-select with all available nodes
-5. On create, dashboard POSTs selected nodes to its own action → Prisma → DB
-6. Bot's `PermitRepository` invalidates cache via Redis pub/sub; next check sees new permit
+5. On create, the dashboard POSTs the selected nodes to its action, which calls
+   the bot's permit RPC; the bot validates the actor and writes the permits
+6. The bot's `PermitRepository` invalidates its cache by exact key; the next
+   check sees the new permit
 
 ### Dashboard DB Usage
 
-The dashboard **only** uses the database for:
+The dashboard reads Postgres directly for display data it can query without the
+bot: guild settings, permits, module overrides, tickets and economy aggregates,
+stats snapshots, backups, audit entries, and its own OAuth sessions. It sends
+mutations to the bot over RPC so validation, module reload, command sync, and
+cache invalidation happen once, in the process that owns the runtime.
 
-- Persistent config it owns: OAuth sessions, audit log entries it writes
-- Writing new permits/assignments (POST actions)
-- Guild list for the guild selector (from `guild` table)
-
-The dashboard **never** reads live bot state from the database.
+The dashboard **never** treats Postgres as the source of live bot state: loaded
+modules, guild/member cache, command registration, panic state, and all writes
+other than the dashboard's own `AuditLog` row go through the bot.
 
 ## What was removed from v1
 

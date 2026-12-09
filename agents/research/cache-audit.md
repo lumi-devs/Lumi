@@ -1,5 +1,7 @@
 # Lumi v2 Caching & State Invalidation Audit
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 ## Executive Summary
 
 Lumi v2 implements a **two-tier cache** (L1 in-process LRU + L2 Redis) with a **Pub/Sub invalidation bus** for cross-instance coherence. The architecture is solid but has significant gaps: **no circuit breaker, no cache warming, no permit cache invalidation, no negative cache telemetry, and fragile dashboard→bot cache sync**.

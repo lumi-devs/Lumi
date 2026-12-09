@@ -64,7 +64,7 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 - `panic` — Guild lockdown: freezes mutating commands for non-owners and locks the configured modules until the timer expires; exposes the `security.lockdown` capability
 - `backups` — Periodic server structure snapshots with per-backup stats; restore plan with dry-run diff, pre-restore safety snapshot, ordered/idempotent apply, optional prune, and a verify-only drill. Restore preflights the bot member and Manage Roles/Manage Channels before mutating; partial failures are reported per stage.
 - `autorecovery` — Automatic server restore from latest backup when panic triggers
-- `automod` — Heat-based automod with 13 filters, escalating punishments, permit-based immunity, per-rule term/regex management, alert/log/delete toggles, exemptions, reset scope, and dry-run preview
+- `automod` — Heat-based automod with nine rule families (term, regex, invite, link, mentions, caps, zalgo, duplicate, similar), escalating punishments, permit-based immunity, per-rule term/regex management, alert/log/delete toggles, exemptions, reset scope, and dry-run preview
 
 ## Layout
 
@@ -89,7 +89,9 @@ a module.
 
 - Any nested directory under `modules/` with a `manifest.json` is a module.
   `origin` is `bundled`; add-ons discovered under `data/addons/` are `addon`.
-  Duplicate manifest names are rejected; the first discovered module wins.
+  Duplicate manifest names are skipped with a warning; the first discovered
+  module wins.
+
 - Add-ons are validated on every discover and reload by `ModuleHost`, not only
   at install time; a `blocked` finding stops the load.
 - Each module has its own manifest, entry file, code, config schema,
@@ -105,8 +107,9 @@ a module.
   load failure: `loadAll` throws and the bot does not start.
 - `conflicts` lists module names that cannot coexist. A conflict is a load
   failure: `loadAll` throws.
-- Shared settings live in a normal module. Examples: `security`,
-  `logs`, `role-menus`.
+- Shared settings live in a normal module. For example, logging channels and
+  toggles live in `logs`, and role-menu defaults live in `role-menus`.
+
 - The `/lumi` Modules tab lists bundled and add-on modules, grouped by the
   optional manifest `category` (falling back to `Other`); add-on rows are marked
   `· Add-on`. Installing, updating, and uninstalling add-ons stays in the
@@ -129,10 +132,10 @@ a module.
 ## Stored Regex Safety
 
 Stored patterns from automod `regexRules`, join-gate `filterUsernamePatterns`,
-ticket auto-tags, and custom-command `regex` triggers are untrusted. They are
-compiled with `compileSafeRegex` (`modules/shared/regex.ts`), which limits length
-to 200 characters and rejects backreferences, lookbehind, nested repetition, and
-repeated alternation. Runtime matching is fail-closed through `safeRegexTest`.
+and ticket auto-tags are untrusted. They are compiled with `compileSafeRegex`
+(`packages/module-kit/src/regex.ts`), which limits length to 200 characters and
+rejects backreferences, lookbehind, nested repetition, and repeated alternation.
+Runtime matching is fail-closed through `safeRegexTest`.
 
 A pattern that fails compilation is ignored for that evaluation and logged once
 per guild, field, pattern, and error by `warnInvalidRegexPatterns`
@@ -220,13 +223,13 @@ show no editable settings.
 A manifest may set `configKey` when its stored settings key differs from its
 module name. The panel reads and writes that key, so module code and the panel
 must use the same key. Examples: `leveling` stores its settings under
-`leveling`, `security` under `security`, `logs` under
-`logs`, and `role-menus` under `role-menus`.
+`leveling`, `logs` under `logs`, and `role-menus` under `role-menus`. Modules
+without `configKey` use their manifest name.
 
 The loader verifies the definition `name` matches the manifest. The host
-attaches every command to its owning module; a command name that collides with
-an already-registered command is skipped with a warning. Listeners do not
-declare a module name.
+attaches every command to its owning module; a duplicate command name throws and
+fails the load instead of silently replacing the earlier command. Listeners do
+not declare a module name.
 
 ## Loading Order
 

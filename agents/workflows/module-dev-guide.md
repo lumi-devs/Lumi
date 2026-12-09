@@ -1,6 +1,6 @@
 # Module Development Guide
 
-This guide covers creating, testing, and publishing first-party modules for Lumi v2.
+The module guide covers creating, testing, and publishing first-party modules for Lumi v2.
 
 ## Quick Start
 
@@ -53,7 +53,7 @@ export default defineModule({
   }),
   commands: [],      // Add commands here
   listeners: [],     // Add listeners here
-  tasks: [],         // Reserved; see "Tasks" below
+  tasks: [],         // Scheduled jobs, registered as "<module>:<task.name>"
   // permitNodes: ["my-module.view"], // Optional nodes used by buttons/UI only
   async onLoad(services) {
     services.observability.logger.info("[my-module] Loaded");
@@ -106,22 +106,22 @@ modules/<category>/<module>/
 
 ## Manifest Fields
 
-| Field          | Required | Description                                           |
-| -------------- | -------- | ----------------------------------------------------- |
-| `apiVersion`   | ✅       | Must be `3`                                           |
-| `name`         | ✅       | Lowercase, hyphenated; matches the directory name     |
-| `displayName`  | ✅       | Human-readable name                                   |
-| `emoji`        | ✅       | Single emoji for UI                                   |
-| `description`  | ✅       | One-line description                                  |
-| `version`      | ✅       | Semver (e.g., `0.1.0`)                                |
-| `entry`        | ✅       | Entry file, relative to the module directory          |
-| `category`     | ❌       | Optional UI group label (1–32 characters)             |
-| `dependencies` | ❌       | Other modules: `{ "other-module": "^2.0.0" }`         |
-| `requirements` | ❌       | NPM packages: `["lodash@^4.17.21"]`                   |
-| `conflicts`    | ❌       | Module names that cannot co-exist                     |
-| `capabilities` | ❌       | Descriptive metadata only; validated but not acted on |
-| `configKey`    | ❌       | Stored settings key when it differs from `name`       |
-| `configFields` | ❌       | `/lumi` settings metadata; defaults to `[]`           |
+| Field          | Required | Description                                                                          |
+| -------------- | -------- | ------------------------------------------------------------------------------------ |
+| `apiVersion`   | ✅       | Must be `3`                                                                          |
+| `name`         | ✅       | Lowercase, hyphenated; matches the definition `name` (not necessarily the directory) |
+| `displayName`  | ✅       | Human-readable name                                                                  |
+| `emoji`        | ✅       | Single emoji for UI                                                                  |
+| `description`  | ✅       | One-line description                                                                 |
+| `version`      | ✅       | Semver (e.g., `0.1.0`)                                                               |
+| `entry`        | ✅       | Entry file, relative to the module directory                                         |
+| `category`     | ❌       | Optional UI group label (1–32 characters)                                            |
+| `dependencies` | ❌       | Other modules: `{ "other-module": "^2.0.0" }`                                        |
+| `requirements` | ❌       | NPM packages: `["lodash@^4.17.21"]`                                                  |
+| `conflicts`    | ❌       | Module names that cannot co-exist                                                    |
+| `capabilities` | ❌       | Descriptive metadata only; validated but not acted on                                |
+| `configKey`    | ❌       | Stored settings key when it differs from `name`                                      |
+| `configFields` | ❌       | `/lumi` settings metadata; defaults to `[]`                                          |
 
 ### Dependency policy
 
@@ -189,19 +189,19 @@ Declare these in `manifest.json` `configFields`; they are not part of
 `description`, `required`, `default`, `category`, `min`, `max`, `choices`, and
 `channelTypes`.
 
-| Type            | Zod                        | Control                               |
-| --------------- | -------------------------- | ------------------------------------- |
-| `string`        | `z.string()`               | Text modal                            |
-| `number`        | `z.number()`               | Number modal                          |
-| `boolean`       | `z.boolean()`              | On/Off toggle                         |
-| `channel`       | `z.string()`               | Channel picker                        |
-| `role`          | `z.string()`               | Role picker                           |
-| `multi-channel` | `z.array(z.string())`      | Multi-channel picker (`minValues: 0`) |
-| `multi-role`    | `z.array(z.string())`      | Multi-role picker (`minValues: 0`)    |
-| `select`        | `z.string()` + `choices`   | String select                         |
-| `multi-string`  | `z.string()`               | Text modal (stored as one string)     |
-| `json`          | `z.object()` / `z.array()` | JSON modal                            |
-| `escalation`    | `z.record(...)`            | Warning-count → action rule editor    |
+| Type            | Zod                        | Control                                          |
+| --------------- | -------------------------- | ------------------------------------------------ |
+| `string`        | `z.string()`               | Text modal                                       |
+| `number`        | `z.number()`               | Number modal                                     |
+| `boolean`       | `z.boolean()`              | On/Off toggle                                    |
+| `channel`       | `z.string()`               | Channel picker                                   |
+| `role`          | `z.string()`               | Role picker                                      |
+| `multi-channel` | `z.array(z.string())`      | Multi-channel picker (`minValues: 0`)            |
+| `multi-role`    | `z.array(z.string())`      | Multi-role picker (`minValues: 0`)               |
+| `select`        | `z.string()` + `choices`   | String select                                    |
+| `multi-string`  | `z.array(z.string())`      | Multi-line text input (stored as a string array) |
+| `json`          | `z.object()` / `z.array()` | JSON modal                                       |
+| `escalation`    | `z.record(...)`            | Warning-count → action rule editor               |
 
 Numeric fields set `min`; add `max` when there is a hard upper bound (omit it
 only when `0` means unlimited). Decimals set `integer: false`; integers default
@@ -280,16 +280,13 @@ export const myCommand: CommandDefinition = {
 
     // Use permits
     const hasPermit = (
-      await services.permits.explainPermit(
-        {
-          guildId,
-          userId: interaction.user.id,
-          channelId: interaction.channelId,
-          roleIds: [],
-          permitNode: "my-module.my-command",
-        },
-        services.client,
-      )
+      await services.permits.explainPermit({
+        guildId,
+        userId: interaction.user.id,
+        channelId: interaction.channelId,
+        roleIds: [],
+        permitNode: "my-module.my-command",
+      })
     ).allowed;
     void hasPermit;
 
@@ -377,42 +374,44 @@ Import from `discord.js` Events:
 
 ## Tasks (Scheduled Jobs)
 
-`ModuleDefinition.tasks` is a reserved field in the contract; the loader does not
-register or start module tasks today. Process-level jobs are registered on the
-shared scheduler in `src/index.ts` (for example the add-on auto-update job).
+`ModuleDefinition.tasks` is live. The module host registers each task on the
+shared scheduler as `<moduleName>:<task.name>` during `onLoad` and unregisters
+it on unload. Jobs run on every replica with a cluster-scoped lock, so a handler
+must iterate only the guilds this process can see and must never assume it is
+the only replica.
 
 ```ts
 import type { TaskDefinition } from "@lumi/module-kit";
 
 export const myTask: TaskDefinition = {
   name: "cleanup",
-  // Cron expression: minute hour day-of-month month day-of-week
   cron: "0 3 * * *", // Daily at 3 AM UTC
   timezone: "UTC",
   async handler(services) {
-    // Not currently invoked by the module loader.
     services.observability.logger.info("[my-module] cleanup");
   },
 };
 ```
 
-`@lumi/scheduler` runs minute-granularity jobs with a Redis lock per tick and
-exposes `register({ name, cron, handler, timezone?, lockTtlMs? })`; only
-fixed-interval expressions (`*/N * * * *`) are scheduled exactly.
+`@lumi/scheduler` runs minute-granularity cron with a Redis lock per tick.
+There is no fixed-interval-only restriction; full five-field cron expressions
+are parsed by `@lumi/cron`.
 
 ---
 
 ## Services Available to Modules
 
-The authoritative interface is `ModuleServices` in `packages/module-kit/src/types.ts`. Required
-members are `client`, `permits`, `modules` (`{ isEnabled }`), `moduleConfig`, `helpers`,
-`scheduler`, `config`, `ui`, `discord`, and `observability`. Optional members are `data`
-(`ScopedDataStore`), `cache` (`NamespacedCache`), `paths`, `capabilities`, `modlog`, `rpc`, and
-`moduleName`.
+The authoritative interface is `ModuleServices` in
+`packages/module-contracts/src/types.ts`. Required members are `client`,
+`permits`, `modules` (`{ isEnabled }`), `config` (`ModuleConfigAccess`),
+`moduleConfig`, `ui`, `scheduler`, `observability`, `discord`, `db`, `locks`,
+and `data`. Optional members are `cache` (`NamespacedCache`), `paths`,
+`capabilities`, `shop`, `modlog`, `rpc`, and `moduleName`.
 
-`DbHelpers` exposes `audio`, `economy`, `leveling`, `moderation`, `roleMenus`, `roles`, `security`,
-`stats`, `tickets`, `utility`, `verification`, `moduleData`, and `cache`. First-party modules cache
-through `services.db.cache`; add-ons use the top-level `services.cache`.
+`services.db` is a `DatabaseServices` tree with `audio`, `economy`, `leveling`,
+`moderation`, `roleMenus`, `roles`, `security`, `stats`, `tickets`, `utility`,
+`verification`, `moduleData`, and `cache`. First-party modules cache through
+`services.db.cache`; add-ons use the top-level `services.cache`.
 Modules must not import `@prisma/client`, `@lumi/db`, `@lumi/cache`,
 `@lumi/redis`, or `ioredis`; Biome blocks those imports under `modules/**`.
 The wide host bag (`prisma`, `redis`, `configService`, `moduleLoader`,
@@ -474,7 +473,7 @@ bunx vitest run modules/my-module/tests/my-module.test.ts
 
 ## Module Checklist (Pre-Ship)
 
-- [ ] Manifest validates (apiVersion: 3, name matches the directory, entry exists)
+- [ ] Manifest validates (apiVersion: 3, `name` matches the definition, entry exists)
 - [ ] Category (if set) is 1–32 characters and groups the module sensibly
 - [ ] Zod config schema covers all settings with defaults
 - [ ] Manifest `configFields` metadata matches schema types

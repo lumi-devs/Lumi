@@ -1,52 +1,36 @@
-# Security & Moderation Hardening
+# Security and moderation hardening
 
-Lumi v2 applies defense-in-depth guards across shared utilities, security modules, and moderation commands.
+Lumi's security modules and moderation commands share one set of guards, so a role hierarchy check or a lock behaves the same wherever it runs. This page lists the shared primitives, then the module-specific behaviour that depends on them, including the cases where a degraded dependency is reported instead of hidden.
 
----
+## Shared hardening utilities
 
-## 1. Shared Hardening Utilities (`modules/shared/`)
+**Regex compilation.** User-supplied patterns, such as automod rules and filter lists, go through `compileSafeRegex`, `safeRegexTest`, `invalidRegexPatterns`, and `RegexMaxLength` in `packages/module-kit/src/regex.ts`. The compiler enforces `RegexMaxLength = 200`, rejects backreferences, nested unbounded quantifiers, adjacent unbounded repetitions on overlapping atoms, and more than two sequential unbounded wildcard repetitions, and caches up to 256 compiled entries. Modules still ignore unsafe stored patterns at read time, because another writer can bypass the dashboard's check.
 
-### ReDoS-Safe Regex Compilation (`modules/shared/regex.ts`)
+**Locks and cooldowns.** `withKeyLock(services, key, fn, { deadlineMs, lockTtlMs, pollMs })` takes the distributed lock and throws if the deadline expires. `withTryKeyLock` makes one attempt and returns `{ acquired, result? }`, `tryKeyLock` returns a manual release function or `null`, and `claimCooldown` claims a key with `setNx`.
 
-User-supplied regular expressions (e.g., in automod filters) are validated and compiled through `compileSafeRegex`, `safeRegexTest`, and `invalidRegexPatterns`:
+**Role hierarchy.** `@lumi/module-kit` exports `canManageMember`, `canManageRole`, `resolveManageableRole`, and `findMissingPermissions`; `modules/shared/roles.ts` adds the guild wrappers. `canManageRole` rejects `@everyone`, integration-managed roles, a missing bot member, a missing Manage Roles permission, and a role at or above the bot's highest role. `canBotManageGuildRole`, `canActorManageGuildRole`, and `canManageGuildRole` add the actor hierarchy and guild-owner exemption before any role grant or removal.
 
-- Enforces `RegexMaxLength = 200`.
-- Rejects backreferences (`\1`–`\9`, `\k<name>`), nested unbounded quantifiers, adjacent unbounded repetitions on overlapping atoms, and more than 2 sequential unbounded wildcard repetitions.
-- Caches compiled `SafeRegexResult` entries up to `RegexCacheLimit = 256`.
+## Security module behaviour
 
-### Lock TTLs & Contention (`@lumi/module-kit`)
+- **Anti-nuke.** Per-action sliding windows plus one aggregate window cover every destructive action type. Trusted-role revocation (`revoke-trust`), `log`, `quarantine`, and `ban` responses come from `modules/shared/security.ts`. Window counters require Redis; when the store fails, the error propagates and the module registers an unhealthy `antinuke-counter-store` health check, so detection pauses visibly instead of silently counting in one process.
+- **Panic mode.** One guild state record plus module locks. The command gate refuses mutating commands for everyone except the guild owner and bot owners until the timer expires. It exposes the `security.lockdown` capability so anti-nuke and automod can engage it.
+- **Automod.** Custom regex rules use the shared compiler, message handling reads settings once per message, and bypass decisions are cached for 60 seconds. Trusted roles, channel exemptions, and `automod.bypass` are evaluated together.
+- **Join gate and verification.** Join actions can log, kick, time out, or quarantine. Verification validates tokens in `verification/token.ts`, supports an inline typed challenge with three attempts, delivers the prompt by DM with a fallback channel or the guild system channel, and never kicks a member whose prompt could not be delivered; that member keeps the pending role.
+- **Backups and auto recovery.** `security/backups` snapshots channels, roles, and settings through `modules/shared/backup-store/`, with validation, diffing, store limits, and restore ordering. `security/autorecovery` depends on `backups` and can restore the latest snapshot after panic mode or a nuke detection.
+- **Shared security settings.** `modules/shared/security-config.ts` defines one schema for the log channel, quarantine role, trusted roles, and related keys, and every security module reads it through `getSecurityConfig`.
 
-`withKeyLock(services, key, fn, { deadlineMs, lockTtlMs, pollMs })` waits for a
-key, then throws if the deadline expires; `withTryKeyLock(services, key, ttlMs,
-fn)` makes a single attempt and returns `{ acquired: boolean, result? }`; and
-`tryKeyLock(services, key, ttlMs)` returns a manual release function or `null`.
-Each helper takes a process-local lock and, when `services.db.cache`
-is distributed, a Redis lock via `takeLock(key, ttlMs)`.
+## Moderation behaviour
 
-### Role & Hierarchy Guards (`modules/shared/roles.ts`)
+- **Cases.** Every punishment is a case with a number, target, moderator, reason, optional expiry, and modlog card. `/case view` and `/case edit` are the read and reason-amend surfaces, with bounded pagination and filtering.
+- **Atomic state changes.** Quarantine and warn transitions use lock-guarded reads and writes. `/warn remove` closes an active warning, and warn escalation is an exhaustive switch over the configured actions, so an unhandled action does nothing instead of guessing.
+- **Action and case ordering.** The Discord mutation runs first. The case insert is retried once; a persistent failure reports "action succeeded, case not recorded" rather than claiming the punishment failed.
+- **Voice mute and timeout expiry.** Persistent voice mutes survive restarts and are swept from stored state. A five-minute task closes timeout cases whose `expiresAt` has passed.
+- **Channel locks.** `/lock` stores the `@everyone` Send Messages allow/deny snapshot in module data; `/unlock` restores it exactly, and `/unlockdown` restores every recorded channel.
+- **Restriction roles.** `/restrict` and `/unrestrict` assign a role per restriction type: attachments, embeds, emoji, voice, and threads. `/restriction-roles` binds the roles, durations default from module config, and a sweep removes expired restrictions.
+- **Appeals.** Ban, kick, timeout, quarantine, voice mute, and softban cases can be appealed. An appeal opens a private thread in the configured channel, enforces a per-user cooldown, and records a status. Staff can uphold, reduce, or revoke; reducing a punishment records a new case.
+- **Audit reconciliation.** When enabled, a 15-minute task compares recent cases with Discord audit-log entries and reports three kinds of drift: an action with no case, a case with no action, and an executor mismatch.
+- **Hierarchy checks.** Ban, kick, softban, timeout, channel, purge, note, quarantine, and restriction commands check target, actor, and bot hierarchy before any Discord call.
 
-- `canManageRole` checks `@everyone`, managed roles, `ManageRoles`, and position comparison.
-- `canBotManageGuildRole`, `canActorManageGuildRole`, and `canManageGuildRole` enforce **both** bot hierarchy and actor hierarchy (respecting guild ownership) before any role assignment or removal.
+## Failure handling
 
----
-
-## 2. Security Module Hardening (`modules/security/`)
-
-- **Anti-Nuke (`antinuke/`)**: Per-action sliding windows plus one aggregate window across every destructive action type, trusted-role revocation (`revoke-trust`), and `log`/`quarantine`/`ban` responses via `modules/shared/security.ts`. Counter windows fall back to an in-process store and report a health failure when the distributed store is unavailable, so detection never silently no-ops.
-- **Panic Mode (`panic/`)**: A real lockdown. It writes one guild state record plus module locks, and the command gate refuses mutating commands for everyone except the guild owner and bot owners until the timer expires. It exposes the `security.lockdown` capability so anti-nuke and automod can engage it, and it never trips on the guild owner's own actions.
-- **Automod (`automod/`)**: Uses `compileSafeRegex` / `safeRegexTest` for custom regex rules, a single batched settings read per message, and a 60 s cached bypass decision.
-- **Join Gate (`join-gate/`) & Verification (`verification/`)**: Hardened token validation (`verification/token.ts`), join-action enforcement (`log`, `kick`, `timeout`, `quarantine`), and member fetch fallbacks. The inline verification mode is a typed challenge submitted through a modal (three attempts), delivered by DM with a fallback prompt in a configured channel or the guild system channel. A member whose prompt could not be delivered keeps the pending role and is never kicked on timeout.
-- **Shared security settings (`modules/shared/security-config.ts`)**: One schema and reader for the guild-wide security settings (log channel, quarantine role, trusted roles) used by every security module.
-- **Backups (`backups/` & `modules/shared/backup-store/`)**: Hardened snapshot validation, diffing (`diff.ts`), store limits (`store.ts`), and safe restore ordering (`restore.ts`).
-
----
-
-## 3. Moderation Module Hardening (`modules/moderation/mod/`)
-
-- **Case Pagination (`commands/case.ts`)**: Hardened pagination bounds and filtering for guild moderation cases. `/case view` and `/case edit` are the read and reason-amend surfaces.
-- **Quarantine & Warn Atomicity (`commands/quarantine.ts`, `commands/warn.ts`, `helpers.ts`)**: Atomic lock-guarded state transitions and consistent case creation. `/warn remove` closes an active warning, and warn escalation is an exhaustive `WarnAction` switch whose unmatched branch performs no action.
-- **Action/Case Separation (`helpers.ts`, `commands/{ban,kick,timeout,softban,quarantine}.ts`)**: The Discord mutation runs first; the case insert is retried once and a persistent failure reports "action succeeded, case not recorded" instead of reporting the punishment as failed.
-- **Persistent Voice Mute Expiry (`commands/voice.ts`, `helpers.ts`)**: Persistent scheduled/stored `vcmute` expiration handling across restarts.
-- **Timeout Case Expiry (`commands/timeout.ts`)**: A five-minute task closes timeout cases whose `expiresAt` has passed.
-- **Reversible Channel Locks (`commands/channel.ts`)**: `/lock` stores the `@everyone` Send Messages allow/deny snapshot in module data; `/unlock` restores it exactly and `/unlockdown` restores every recorded channel.
-- **Hierarchy & Permission Checks (`commands/ban.ts`, `commands/kick.ts`, `commands/softban.ts`, `commands/timeout.ts`, `commands/channel.ts`, `commands/purge.ts`, `commands/note.ts`)**: Enforces target/actor/bot hierarchy and permission checks before applying moderation actions.
+A guard that cannot evaluate its rules denies access: permits fail closed, and the security health checks make a missing distributed counter store visible. Lock contention returns a user-facing "Already Running" card for commands. Every command failure is logged with the guild ID, module, and error, and the error store keeps a bounded trace, which owners can read with `/owner errors_list`.

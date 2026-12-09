@@ -54,8 +54,10 @@ The surface is `getOrLoad`, `set`, `delete`, `namespace`, `close`. Rules:
 
 ## Module cache access
 
-Modules and add-ons use `services.db.cache`, a Redis-backed
-`CacheFacade` from `@lumi/db`, not `@lumi/cache` and not a raw Redis client:
+First-party modules use `services.db.cache`, a Redis-backed `CacheFacade` from
+`@lumi/db`, not `@lumi/cache` and not a raw Redis client. Add-ons use the
+top-level `services.cache`, a `NamespacedCache` already scoped to
+`mod:<module>`.
 
 ```ts
 const key = "my-module:state:" + guildId;
@@ -64,7 +66,7 @@ const value = await services.db.cache.get<MyState>(key);
 await services.db.cache.del(key);
 ```
 
-Available primitives: `get`, `getString`, `set`, `setString`, `del`,
+Available primitives: `get`, `getMany`, `getString`, `set`, `setString`, `del`,
 `getOrLoad`, `setNx`, `incr`, `incrBy`, `sAdd`, `sRem`, `sMembers`, `sCard`,
 `takeLock`. `takeLock` returns `null` when Redis is absent or the lock is held,
 so check `cache.distributed` when the two cases need different handling. The
@@ -82,7 +84,7 @@ updates, tickets, warns, backups, autorecovery, and verification use them.
 
 ### `createTieredRecordCache<T>` (`@lumi/db`)
 
-DB helpers that serve high-frequency point lookups (such as `helpers.utility.tempvc.findChannel`)
+DB helpers that serve high-frequency point lookups (such as `services.db.utility.tempvc.findChannel`)
 can use `createTieredRecordCache<T>(cache, options)` from `packages/db/src/cache.ts`:
 
 ```ts

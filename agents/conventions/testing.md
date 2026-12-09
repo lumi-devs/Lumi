@@ -81,12 +81,13 @@ target base URL.
 ## Module tests
 
 Build fixture roots with `mkdtemp`, write `manifest.json` + entry files, and drive
-`ModuleLoader` with a fake `LumiServices`. Cover:
+`ModuleLoader` with a fake `ModuleServices` (a cast stub or
+`createMockModuleServices`). Cover:
 
 - dependency ordering
 - missing dependency throws
 - unsatisfied version range throws
-- command and listener ownership, reserved command collisions, builder mismatches
+- command and listener ownership, duplicate command collisions, builder mismatches
 - disabled module not loaded
 - reload unloads listeners/commands first
 

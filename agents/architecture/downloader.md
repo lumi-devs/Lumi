@@ -65,7 +65,7 @@ only then does it remove the directory, the backup, and — last — the row.
 
 ## Updates
 
-``updateRepo` is all-or-nothing:
+`updateRepo` is all-or-nothing:
 
 1. Fetch and compare the remote head with the recorded commit.
 2. Check out the new head.

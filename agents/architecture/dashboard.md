@@ -6,13 +6,12 @@ instances. It never opens a Discord gateway connection.
 
 ## Data sources
 
-| Source              | Used for                                                                                                 |
-| ------------------- | -------------------------------------------------------------------------------------------------------- |
-| Postgres (Prisma)   | Read-only loads: guild settings, permits, cases, module overrides, stats, backups, verification tokens.  |
-| Redis               | Sessions, OAuth state, rate limits, and the dashboard's own caches.                                      |
-| Discord OAuth REST  | Current user and the guilds they can manage.                                                             |
-| Discord bot REST    | Guild, role, channel, and user lookups for form validation and display.                                  |
-| Bot RPC (`RPC_URL`) | Every mutation: settings, module state/config, role menus, tickets, permits, panic, backups, verification. |
+| Source              | Used for                                                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Postgres (Prisma)   | Display reads: guild settings, permits, module overrides, tickets, economy aggregates, stats, backups, audit entries.                                                                      |
+| Redis               | Sessions, OAuth state, rate limits, and the dashboard's own caches.                                                                                                                        |
+| Discord OAuth REST  | Current user and the guilds they can manage.                                                                                                                                               |
+| Bot RPC (`RPC_URL`) | Live guild/role/channel/member lookups and every mutation: settings, module state/config, role menus, tickets, economy, logging, moderation, permits, panic, backups, audio, verification. |
 
 The bot owns every write. The dashboard loads from Postgres and Redis and sends
 all mutations through the bot's RPC so validation, cache invalidation, and audit
@@ -63,43 +62,46 @@ on each page load.
   relative, backslash, and ASCII control-character paths are rejected.
 
 Required env values live in `apps/dashboard/.env.example`.
-`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `SESSION_SECRET`, `DATABASE_URL`,
-and `RPC_INTERNAL_TOKEN` are mandatory. The dashboard never receives the bot
-token; Discord guild, role, channel and member reads go through the bot RPC.
+`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `SESSION_SECRET`, and
+`DATABASE_URL` are mandatory. `RPC_INTERNAL_TOKEN` is mandatory whenever the bot
+RPC is not loopback. The dashboard never receives the bot token; Discord guild,
+role, channel and member reads go through the bot RPC.
 `DASHBOARD_INSECURE_COOKIES=1` exists only for plain-HTTP local production
 smoke tests.
 
 ## Routes
 
-| Route                                | Load data                                                                     | Mutations                                                            |
-| ------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `/`                                  | Session redirect / login error                                                | —                                                                    |
-| `/guilds`                            | Discord guild list filtered to manageable guilds                              | —                                                                    |
-| `/guilds/[guildId]`                  | Dashboard summary: modules, permits, tickets, audit, stats, latest backup     | —                                                                    |
-| `/guilds/[guildId]/settings`         | Guild settings JSON                                                           | `save`                                                               |
-| `/guilds/[guildId]/modules`          | Module catalog plus per-guild enable overrides                                | `toggle`, `removeUnknown`                                            |
-| `/guilds/[guildId]/modules/[module]` | Module metadata, schema-driven config, generators                             | `save`, `reset`, `addGenerator`, `removeGenerator`                   |
-| `/guilds/[guildId]/features`         | Role menus, ticket categories, ticket panels, recent tickets, permit nodes     | Menu/category/panel CRUD, menu publish/refresh, ticket claim/close    |
-| `/guilds/[guildId]/tickets`          | Filtered, paginated ticket list                                               | —                                                                    |
-| `/guilds/[guildId]/tickets/[id]`     | Ticket metadata, archived messages, notes, SLA state                          | `close`, `reopen`, `assign`, `unassign`, `claim`                     |
-| `/guilds/[guildId]/economy`          | Balance totals, recent ledger, leaderboard, lottery state                     | `adjust`                                                             |
-| `/guilds/[guildId]/logs`             | Logging channels, ignored channels, and per-event toggles                     | `save`                                                               |
-| `/guilds/[guildId]/permits`          | Permits, assignments, bot permit-node catalog                                 | `create`                                                             |
-| `/guilds/[guildId]/permits/[id]`     | One permit, assignments, available nodes                                      | `update`, `delete`, `assign`, `unassign`                             |
-| `/guilds/[guildId]/security`          | Panic state, verification links, backups                                      | `startPanic`, `endPanic`, backup preview/restore/delete              |
-| `/guilds/[guildId]/cases`            | Filtered, paginated moderation cases (archive state, cursor paging)           | —                                                                    |
-| `/guilds/[guildId]/cases/[caseNumber]` | Case metadata, linked channel/message, appeal state                         | `archive`, `unarchive`                                               |
-| `/guilds/[guildId]/appeals`          | Open or decided appeals                                                       | `decide`                                                             |
-| `/guilds/[guildId]/audit`            | Latest audit-reconciliation report and drift items                            | —                                                                    |
-| `/guilds/[guildId]/restrictions`     | Active restriction roles and configured roles per type                        | —                                                                    |
-| `/guilds/[guildId]/stats`            | Latest snapshot, 14-snapshot history, 7-day counters, economy/level counts    | —                                                                    |
-| `/guilds/[guildId]/addons`           | Installed add-ons, repositories, and candidates via bot RPC (bot owners only) | `addRepo`, `removeRepo`, `updateRepo`, `install`, `uninstall`, `pin` |
-| `/verify/[token]`                    | Bot-rendered challenge, guild/user/role display                               | `default` (submit captcha)                                           |
+| Route                                | Load data                                                                  | Mutations                                                                                           |
+| ------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `/`                                  | Session redirect / login error                                             | —                                                                                                   |
+| `/guilds`                            | Discord guild list filtered to manageable guilds                           | —                                                                                                   |
+| `/guilds/[guildId]`                  | Dashboard summary: modules, permits, tickets, audit, stats, latest backup  | —                                                                                                   |
+| `/guilds/[guildId]/settings`         | Guild settings JSON                                                        | `save`                                                                                              |
+| `/guilds/[guildId]/modules`          | Module catalog plus per-guild enable overrides                             | `toggle`, `removeUnknown`                                                                           |
+| `/guilds/[guildId]/modules/[module]` | Module metadata, schema-driven config, generators                          | `save`, `reset`, `toggle`, `addGenerator`, `removeGenerator`                                        |
+| `/guilds/[guildId]/features`         | Role menus, ticket categories, ticket panels, recent tickets, permit nodes | Role-menu/category/panel CRUD, menu publish/refresh, ticket claim/close                             |
+| `/guilds/[guildId]/tickets`          | Filtered, paginated ticket list                                            | —                                                                                                   |
+| `/guilds/[guildId]/tickets/[id]`     | Ticket metadata, archived messages, notes, SLA state                       | `close`, `reopen`, `assign`, `unassign`, `claim`                                                    |
+| `/guilds/[guildId]/economy`          | Balance totals, recent ledger, leaderboard, lottery state                  | `adjust`                                                                                            |
+| `/guilds/[guildId]/logs`             | Logging channels, ignored channels, and per-event toggles                  | `save`                                                                                              |
+| `/guilds/[guildId]/music`            | Live audio player state and queue stats via RPC                            | `play`, `pause`, `resume`, `skip`, `skipto`, `stop`, `volume`, `loop`, `shuffle`, `clear`, `remove` |
+
+| `/guilds/[guildId]/permits` | Permits, assignments, bot permit-node catalog | `create` |
+| `/guilds/[guildId]/permits/[id]` | One permit, assignments, available nodes | `update`, `delete`, `assign`, `unassign` |
+| `/guilds/[guildId]/security` | Panic state, verification links, backups | `startPanic`, `endPanic`, backup preview/restore/cancel/delete |
+| `/guilds/[guildId]/cases` | Filtered, paginated moderation cases (archive state, cursor paging) | — |
+| `/guilds/[guildId]/cases/[caseNumber]` | Case metadata, linked channel/message, appeal state | `archive`, `unarchive` |
+| `/guilds/[guildId]/appeals` | Open or decided appeals | `decide` |
+| `/guilds/[guildId]/audit` | Latest audit-reconciliation report and drift items | — |
+| `/guilds/[guildId]/restrictions` | Active restriction roles and configured roles per type | — |
+| `/guilds/[guildId]/stats` | Latest snapshot, 14-snapshot history, 7-day counters, economy/level counts | — |
+| `/guilds/[guildId]/addons` | Installed add-ons, repositories, and candidates via bot RPC (bot owners only) | `addRepo`, `removeRepo`, `updateRepo`, `install`, `uninstall`, `pin` |
+| `/verify/[token]` | Bot-rendered challenge, guild/user/role display | `default` (submit captcha) |
 
 Module toggles, config saves, and entity CRUD all go through the bot. A module
 config patch is merged into the stored blob and validated against the module's
-own Zod schema; a module whose manifest declares `configFields` but whose
-definition has no schema fails at boot.
+own Zod schema; the settings route returns `module_config_schema_missing` when
+the definition has no schema.
 
 The economy, ticket, logging, and moderation sections are listed in the guild
 sidebar only while their module is enabled for that guild (the layout reads
@@ -149,79 +151,81 @@ and never reintroduce a dashboard-side role grant.
 
 ## RPC contract
 
-The dashboard calls these bot endpoints. Every guild-scoped mutation also carries
-`actorId`; the bot verifies that the actor holds Manage Server or an admin permit
-in that guild before writing, and only bot owners may create wildcard (`*`) or
-security-scoped permits.
+The dashboard calls these bot endpoints. Guild-scoped mutations that change
+config or moderation state carry `actorId`; the bot verifies that the actor holds
+Manage Server or an admin permit in that guild before writing, and only bot owners
+may create wildcard (`*`) or security-scoped permits. Backup preview/restore and
+audio control are token-guarded routes that do not take `actorId`.
 
-| Method   | Path                                              | Auth                                   |
-| -------- | ------------------------------------------------- | -------------------------------------- |
-| `GET`    | `/healthz`, `/ready`, `/readyz`                    | Public summary                         |
-| `GET`    | `/api/v1/status`                                   | Bearer token or loopback               |
-| `GET`    | `/api/v1/permits/nodes?guild_id=X`                 | Bearer token or loopback               |
-| `GET`    | `/api/v1/guilds/X`                                 | Bearer token or loopback               |
-| `GET`    | `/api/v1/guilds/X/roles`                           | Bearer token or loopback               |
-| `GET`    | `/api/v1/guilds/X/channels`                        | Bearer token or loopback               |
-| `GET`    | `/api/v1/guilds/X/members/:userId`                 | Bearer token or loopback               |
-| `GET`    | `/api/v1/guilds/X/modules`                         | Bearer token or loopback               |
-| `POST`   | `/api/v1/guilds/X/modules/Y/state`                 | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/modules/Y`                       | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/settings`                        | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/settings/core`                   | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/settings/:module`                | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/role-menus`                      | Bearer + guild actor check             |
-| `PATCH`  | `/api/v1/guilds/X/role-menus/:id`                  | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/role-menus/:id`                  | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/role-menus/:id/options`          | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/role-menus/:id/options/:optionId`| Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/role-menus/:id/post`             | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/role-menus/:id/refresh`          | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/ticket-categories`               | Bearer + guild actor check             |
-| `PATCH`  | `/api/v1/guilds/X/ticket-categories/:id`           | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/ticket-categories/:id`           | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/ticket-panels`                   | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/ticket-panels/:id`               | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/tickets/:id/close`               | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/tickets/:id/reopen`              | Bearer + ticket staff check            |
-| `POST`   | `/api/v1/guilds/X/tickets/:id/claim`               | Bearer + ticket staff check            |
-| `DELETE` | `/api/v1/guilds/X/tickets/:id/claim`               | Bearer + ticket staff check            |
-| `POST`   | `/api/v1/guilds/X/tickets/:id/assign`              | Bearer + ticket staff check            |
-| `GET`    | `/api/v1/guilds/X/tickets/:id/sla?actorId=`        | Bearer + ticket staff check            |
-| `GET`    | `/api/v1/guilds/X/economy/state?actorId=`          | Bearer + guild actor check             |
-| `GET`    | `/api/v1/guilds/X/economy/leaderboard?actorId=&page=` | Bearer + guild actor check          |
-| `POST`   | `/api/v1/guilds/X/economy/adjust`                  | Bearer + guild actor check             |
-| `GET`    | `/api/v1/guilds/X/logs/config?actorId=`            | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/logs/config`                     | Bearer + guild actor check             |
-| `GET`    | `/api/v1/guilds/X/moderation/cases?actorId=&filters` | Bearer + moderation staff check      |
-| `GET`    | `/api/v1/guilds/X/moderation/cases/:caseNumber?actorId=` | Bearer + moderation staff check  |
-| `POST`   | `/api/v1/guilds/X/moderation/cases/:caseNumber/archive` | Bearer + moderation staff check    |
-| `POST`   | `/api/v1/guilds/X/moderation/cases/:caseNumber/unarchive` | Bearer + moderation staff check  |
-| `GET`    | `/api/v1/guilds/X/moderation/appeals?actorId=&status=` | Bearer + moderation staff check     |
-| `POST`   | `/api/v1/guilds/X/moderation/appeals/:caseNumber/decision` | Bearer + `mod.manage`/admin      |
+| Method   | Path                                                         | Auth                            |
+| -------- | ------------------------------------------------------------ | ------------------------------- |
+| `GET`    | `/healthz`, `/ready`, `/readyz`                              | Public summary                  |
+| `GET`    | `/api/v1/status`                                             | Bearer token or loopback        |
+| `GET`    | `/api/v1/permits/nodes?guild_id=X`                           | Bearer token or loopback        |
+| `GET`    | `/api/v1/guilds/X`                                           | Bearer token or loopback        |
+| `GET`    | `/api/v1/guilds/X/roles`                                     | Bearer token or loopback        |
+| `GET`    | `/api/v1/guilds/X/channels`                                  | Bearer token or loopback        |
+| `GET`    | `/api/v1/guilds/X/members/:userId`                           | Bearer token or loopback        |
+| `GET`    | `/api/v1/guilds/X/modules`                                   | Bearer token or loopback        |
+| `POST`   | `/api/v1/guilds/X/modules/Y/state`                           | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/modules/Y`                                 | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/settings`                                  | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/settings/core`                             | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/settings/:module`                          | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/role-menus`                                | Bearer + guild actor check      |
+| `PATCH`  | `/api/v1/guilds/X/role-menus/:groupId`                       | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/role-menus/:groupId`                       | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/role-menus/:groupId/options`               | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/role-menus/:groupId/options/:optionId`     | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/role-menus/:groupId/post`                  | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/role-menus/:groupId/refresh`               | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/ticket-categories`                         | Bearer + guild actor check      |
+| `PATCH`  | `/api/v1/guilds/X/ticket-categories/:id`                     | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/ticket-categories/:id`                     | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/ticket-panels`                             | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/ticket-panels/:id`                         | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/tickets/:id/close`                         | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/tickets/:id/reopen`                        | Bearer + ticket staff check     |
+| `POST`   | `/api/v1/guilds/X/tickets/:id/claim`                         | Bearer + ticket staff check     |
+| `DELETE` | `/api/v1/guilds/X/tickets/:id/claim`                         | Bearer + ticket staff check     |
+| `POST`   | `/api/v1/guilds/X/tickets/:id/assign`                        | Bearer + ticket staff check     |
+| `GET`    | `/api/v1/guilds/X/tickets/:id/sla?actorId=`                  | Bearer + ticket staff check     |
+| `GET`    | `/api/v1/guilds/X/economy/state?actorId=`                    | Bearer + guild actor check      |
+| `GET`    | `/api/v1/guilds/X/economy/leaderboard?actorId=&page=`        | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/economy/adjust`                            | Bearer + guild actor check      |
+| `GET`    | `/api/v1/guilds/X/logs/config?actorId=`                      | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/logs/config`                               | Bearer + guild actor check      |
+| `GET`    | `/api/v1/guilds/X/moderation/cases?actorId=&filters`         | Bearer + moderation staff check |
+| `GET`    | `/api/v1/guilds/X/moderation/cases/:caseNumber?actorId=`     | Bearer + moderation staff check |
+| `POST`   | `/api/v1/guilds/X/moderation/cases/:caseNumber/archive`      | Bearer + moderation staff check |
+| `POST`   | `/api/v1/guilds/X/moderation/cases/:caseNumber/unarchive`    | Bearer + moderation staff check |
+| `GET`    | `/api/v1/guilds/X/moderation/appeals?actorId=&status=`       | Bearer + moderation staff check |
+| `POST`   | `/api/v1/guilds/X/moderation/appeals/:caseNumber/decision`   | Bearer + `mod.manage`/admin     |
 | `GET`    | `/api/v1/guilds/X/moderation/reconciliation/latest?actorId=` | Bearer + moderation staff check |
-| `GET`    | `/api/v1/guilds/X/moderation/restrictions?actorId=&userId=` | Bearer + moderation staff check |
-| `POST`   | `/api/v1/guilds/X/permits`                         | Bearer + guild actor check             |
-| `PATCH`  | `/api/v1/guilds/X/permits/:id`                     | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/permits/:id`                     | Bearer + guild actor check             |
-| `POST`   | `/api/v1/guilds/X/permits/:id/assignments`         | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/permits/:id/assignments/:assignmentId` | Bearer + guild actor check       |
-| `GET`    | `/api/v1/guilds/X/security/panic`                  | Bearer token or loopback               |
-| `POST`   | `/api/v1/guilds/X/security/panic`                  | Bearer + guild actor check             |
-| `DELETE` | `/api/v1/guilds/X/security/panic`                  | Bearer + guild actor check             |
-| `GET`    | `/api/v1/guilds/X/backups/Y/preview`               | Bearer token or loopback               |
-| `POST`   | `/api/v1/guilds/X/backups/Y/restore`               | Bearer token or loopback               |
-| `DELETE` | `/api/v1/guilds/X/backups/Y`                       | Bearer + guild actor check             |
-| `GET`    | `/api/v1/guilds/X/config/invalidate`               | Bearer token or loopback               |
-| `POST`   | `/api/v1/guilds/X/config/invalidate`               | Bearer token or loopback               |
-| `GET`    | `/api/v1/verification/:token`                      | Bearer (bot-side token lookup)         |
-| `POST`   | `/api/v1/verification/:token/complete`             | Bearer (bot-side token lookup)         |
-| `GET`    | `/api/v1/addons`                                   | Bearer token or loopback               |
-| `POST`   | `/api/v1/addons/repos`                             | Bearer token or loopback               |
-| `DELETE` | `/api/v1/addons/repos/:name`                       | Bearer token or loopback               |
-| `POST`   | `/api/v1/addons/repos/:name/update`                | Bearer token or loopback               |
-| `POST`   | `/api/v1/addons/install`                           | Bearer token or loopback               |
-| `DELETE` | `/api/v1/addons/modules/:name`                     | Bearer token or loopback               |
-| `POST`   | `/api/v1/addons/modules/:name/pin`                 | Bearer token or loopback               |
+| `GET`    | `/api/v1/guilds/X/moderation/restrictions?actorId=&userId=`  | Bearer + moderation staff check |
+| `POST`   | `/api/v1/guilds/X/permits`                                   | Bearer + guild actor check      |
+| `PATCH`  | `/api/v1/guilds/X/permits/:id`                               | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/permits/:id`                               | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/permits/:id/assignments`                   | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/permits/:id/assignments/:assignmentId`     | Bearer + guild actor check      |
+| `GET`    | `/api/v1/guilds/X/security/panic`                            | Bearer token or loopback        |
+| `POST`   | `/api/v1/guilds/X/security/panic`                            | Bearer + guild actor check      |
+| `DELETE` | `/api/v1/guilds/X/security/panic`                            | Bearer + guild actor check      |
+| `GET`    | `/api/v1/guilds/X/audio`                                     | Bearer token or loopback        |
+| `POST`   | `/api/v1/guilds/X/audio/control`                             | Bearer token or loopback        |
+| `GET`    | `/api/v1/guilds/X/backups/Y/preview`                         | Bearer token or loopback        |
+| `POST`   | `/api/v1/guilds/X/backups/Y/restore`                         | Bearer token or loopback        |
+| `DELETE` | `/api/v1/guilds/X/backups/Y`                                 | Bearer + guild actor check      |
+| `POST`   | `/api/v1/guilds/X/config/invalidate`                         | Bearer token or loopback        |
+| `GET`    | `/api/v1/verification/:token`                                | Bearer (bot-side token lookup)  |
+| `POST`   | `/api/v1/verification/:token/complete`                       | Bearer (bot-side token lookup)  |
+| `GET`    | `/api/v1/addons`                                             | Bearer token or loopback        |
+| `POST`   | `/api/v1/addons/repos`                                       | Bearer token or loopback        |
+| `DELETE` | `/api/v1/addons/repos/:name`                                 | Bearer token or loopback        |
+| `POST`   | `/api/v1/addons/repos/:name/update`                          | Bearer token or loopback        |
+| `POST`   | `/api/v1/addons/install`                                     | Bearer token or loopback        |
+| `DELETE` | `/api/v1/addons/modules/:name`                               | Bearer token or loopback        |
+| `POST`   | `/api/v1/addons/modules/:name/pin`                           | Bearer token or loopback        |
 
 Set `RPC_INTERNAL_TOKEN` identically in both processes when the RPC server is
 bound beyond loopback. Without a token, non-loopback requests are rejected.

@@ -1,36 +1,32 @@
-# Version Guarantees & Compatibility Policy
+# Version guarantees and compatibility
 
-Lumi v2 maintains explicit compatibility contracts between the core bot runtime, first-party modules, third-party addons, and the SvelteKit dashboard.
+Lumi keeps two explicit contracts: `apiVersion` for the module surface, and semver ranges for the bot version a manifest supports. This page states what each one covers, how breaking changes are handled, and which deployment assumptions the dashboard and bot share.
 
----
+## Module API version
 
-## 1. Module API Version (`apiVersion`)
+Every `manifest.json` must declare `"apiVersion": 3`. The manifest schema rejects any other literal.
 
-Every `manifest.json` must declare `"apiVersion": 3`.
+Within `apiVersion: 3`:
 
-- **Within `apiVersion: 3`**:
-  - `defineModule()` and `ModuleServices` keep their existing members across minor releases. The
-    authoritative member list is the `ModuleServices` interface in
-    [`packages/module-kit/src/types.ts`](../../packages/module-kit/src/types.ts): `discord`, `permits`,
-    `config`, `moduleConfig`, `ui`, `scheduler`, `observability`, `client`, `modules`, `helpers`, plus
-    the optional `data`, `cache`, `paths`, `capabilities`, `modlog`, `rpc`, and `moduleName`.
-  - `prisma`, `redis`, and raw loggers are never exposed to modules or add-ons. Logging goes through
-    `observability.logger`.
-  - `@lumi/module-kit` and `@lumi/ui` card builders (`makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard`, `makeWarningCard`, `ephemeralCard`) preserve their public signatures.
-- **Breaking runtime changes**:
-  - Any breaking change to `ModuleServices`, `ModuleDefinition`, or manifest validation bumps `apiVersion` or is gated behind a major release.
+- `defineModule()` and `ModuleServices` keep their existing members across minor releases. The authoritative list is the `ModuleServices` interface in `packages/module-contracts/src/types.ts`: required `client`, `discord`, `permits`, `config`, `moduleConfig`, `db`, `data`, `locks`, `scheduler`, `observability`, `modules`, and `ui`, plus optional `cache`, `paths`, `capabilities`, `shop`, `modlog`, `rpc`, and `moduleName`.
+- `prisma`, `redis`, and raw loggers are never exposed. Logging goes through `observability.logger`.
+- `@lumi/module-kit` exports and the `@lumi/ui` card builders (`makeCard`, `makeInfoCard`, `makeSuccessCard`, `makeErrorCard`, `makeWarningCard`, `ephemeralCard`) keep their public signatures.
+- Add-ons receive the same contracts with `db` narrowed to `{ cache }`.
 
----
+A breaking change to `ModuleServices`, `ModuleDefinition`, a manifest field, or a command/component field bumps `apiVersion` or ships only in a major release.
 
-## 2. Bot Version Gating (`minBotVersion` / `maxBotVersion`)
+## Bot version gating
 
-Modules and third-party addons may optionally declare semver bounds in `manifest.json`:
+A manifest may declare semver bounds:
 
 ```json
 {
-  "name": "example-addon",
-  "version": "1.2.0",
   "apiVersion": 3,
+  "name": "example-addon",
+  "displayName": "Example Add-on",
+  "emoji": "🧩",
+  "description": "Stores per-guild reaction counters in scoped module data.",
+  "version": "1.2.0",
   "entry": "index.ts",
   "minBotVersion": ">=2.0.0",
   "maxBotVersion": "<3.0.0",
@@ -38,30 +34,18 @@ Modules and third-party addons may optionally declare semver bounds in `manifest
 }
 ```
 
-- `ModuleLoader` requires a `botVersion` (`createModuleLoader({ botVersion })`) and throws at
-  construction without one, so version bounds cannot silently stop being enforced. The bot passes
-  its own version from the root `package.json`. A manifest outside that range fails the load with
-  both versions named in the error.
-- Dependencies, conflicts, and `onLoad` failures are enforced. `loadAll()` collects them and throws
-  `ModuleLoadError`, the bot logs `Failed to load N module(s): …`, and the process exits. There is no
-  partial boot and no silent skip.
+`createModuleLoader({ botVersion })` throws at construction when no version is supplied, so bounds cannot silently stop being enforced. The bot passes the version from the root `package.json`. A manifest outside the declared range fails the load, and the error names both the required range and the running version.
 
----
+Dependencies, conflicts, and `onLoad` failures are enforced the same way. `loadAll()` collects failures and throws `ModuleLoadError`; the bot logs `Failed to load N module(s): …` and exits. There is no partial boot and no silent skip. A duplicate module name is logged and the later copy is skipped during discovery, before this stage.
 
-## 3. Dashboard & Bot Coupling
+## Dashboard and bot coupling
 
-The SvelteKit dashboard (`apps/dashboard`) and bot daemon (`src/index.ts`) share the PostgreSQL schema and internal HTTP RPC contract (`/api/v1/*`):
+`apps/dashboard` and the bot share the PostgreSQL schema and the `/api/v1/*` RPC contract. Deploy both from the same release tag. A dashboard newer than the bot can call routes the bot does not serve, and an older dashboard can miss fields the bot now returns.
 
-- **Deploy the same release tag** for both the bot and dashboard containers.
-- Web verification: enable it only after the bot has **Manage Roles** and a role above the verified
-  and pending roles. See `agents/architecture/dashboard.md`.
-- Database migrations run before the new bot starts when using the Compose stack: the one-shot
-  `migrate` service must exit `0` and the `bot` service depends on it with
-  `condition: service_completed_successfully`. Outside Compose, run `bun run db:migrate:deploy`
-  **before** starting updated bot or dashboard replicas.
+Database migrations run before the new bot starts in Compose: the one-shot `migrate` service must exit `0`, and `bot` depends on it with `condition: service_completed_successfully`. Outside Compose, run `bun run db:migrate:deploy` before starting updated bot or dashboard replicas.
 
----
+Web verification requires the bot to hold Manage Roles and a role above the verified and pending roles. See `agents/architecture/dashboard.md` for the token and role flow.
 
-## 4. Compatibility Shims Policy
+## Compatibility shims
 
-Per `AGENTS.md`, Lumi v2 does **not** retain silent legacy compatibility shims (such as dual-tracking `Guild.settings[configKey].enabled` alongside `GuildModule`). Schema and contract changes are applied cleanly across callers with versioned Prisma migrations.
+Lumi does not keep silent legacy compatibility paths. Enablement lives only in `GuildModule`; there is no fallback that reads `Guild.settings[configKey].enabled`, and no alias keeps an old command name working. Schema and contract changes are applied to every caller with versioned Prisma migrations.

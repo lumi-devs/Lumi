@@ -1,115 +1,38 @@
-# Reference Bot Architectures Map
+# Reference bot architectures
 
-Lumi v2's architecture synthesizes battle-tested patterns from three full reference repositories in `refs/`—**YAGPDB**, **CorwinDev/Discord-Bot**, and **Red-DiscordBot**—alongside Sapphire/Skyra framework patterns documented in `agents/research/`.
+Lumi v2 borrows specific patterns from three mature Discord bots: YAGPDB (Go), CorwinDev/Discord-Bot (Node.js), and Red-DiscordBot (Python), with additional notes on Skyra and the Sapphire framework. The comparison is design-level; the notes behind it live in `agents/research/`, and the Lumi column is verifiable in this repository.
 
----
+## What each reference contributed
 
-## 1. Repository Comparison Matrix
+| Area             | YAGPDB                                                                   | CorwinDev/Discord-Bot             | Red-DiscordBot                                   | Lumi v2                                                                                   |
+| :--------------- | :----------------------------------------------------------------------- | :-------------------------------- | :----------------------------------------------- | :---------------------------------------------------------------------------------------- |
+| Runtime          | Go single binary with plugin packages                                    | Node.js with `discord.js` v14     | Python with `discord.py`                         | TypeScript on Bun, `discord.js` v14                                                       |
+| Persistence      | PostgreSQL                                                               | MongoDB with Mongoose             | JSON files or PostgreSQL through a config driver | PostgreSQL with Prisma and versioned migrations                                           |
+| Caching          | In-memory cache, Redis cache, single-flight cache sets, pub/sub eviction | In-memory query cache             | In-process config caches                         | L1 LRU, L2 Redis, generation-guarded single flight, circuit breaker, pub/sub invalidation |
+| Extension model  | Plugins compiled into the binary                                         | Dynamic command and event loaders | Cogs loaded and unloaded at runtime              | `manifest.json` plus a topological loader for modules and add-ons                         |
+| Third-party code | Not supported                                                            | Not supported                     | Git-backed cog downloader with pinned commits    | Git-backed add-on manager with static validation, pinned commits, atomic swaps            |
+| Web control      | Embedded web panel and internal API                                      | Webhook alerts                    | JSON-RPC on loopback                             | SvelteKit dashboard plus a bearer-authenticated HTTP API                                  |
+| Permissions      | Role and channel command overrides                                       | Permission bitfield helpers       | Privilege levels and command checks              | Numbered permits with wildcard nodes and whitelist scopes                                 |
+| Process health   | Metrics endpoint and request drain flag                                  | Shard lifecycle alerts            | Graceful cog unload and RPC cleanup              | `/healthz`, `/readyz`, drain flag, Prometheus metrics, shard heartbeat                    |
 
-| Dimension                  | YAGPDB (`refs/yagpdb`)                                           | CorwinDev/Discord-Bot (`refs/Discord-Bot`)     | Red-DiscordBot (`refs/Red-DiscordBot`)                 | Lumi v2 (`lumi-v2`)                                                     |
-| :------------------------- | :--------------------------------------------------------------- | :--------------------------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------- |
-| **Language / Runtime**     | Go                                                               | Node.js (CommonJS, `discord.js` v14)           | Python (`discord.py`)                                  | TypeScript / Bun monorepo (`discord.js` v14)                            |
-| **Database**               | PostgreSQL (`sqlboiler`)                                         | MongoDB (Mongoose)                             | JSON files or PostgreSQL (`BaseDriver`)                | PostgreSQL 18+ (Prisma ORM, versioned migrations)                       |
-| **Caching**                | `ccache` L1 + `rcache` + `cacheset` singleflight + Redis pub/sub | `ts-cache-mongoose` (in-memory 60s LRU)        | `WeakValueDictionary` + `Config` caches                | L1 LRU + L2 Redis + singleflight + circuit breaker + pub/sub            |
-| **Module / Plugin Model**  | Go `Plugin` interfaces compiled into binary                      | Dynamic file loaders mutating `client`         | `CogManager` + `load_extension` with rollback          | Topological DAG `ModuleLoader` + `manifest.json` + `loadOne`            |
-| **Third-Party Extensions** | None (monolithic plugins)                                        | None                                           | Git-backed `Downloader` + `info.json` + commit pinning | `isomorphic-git` `AddonManager` + AST/import validator + commit pinning |
-| **Web & RPC**              | Embedded `goji.io` web CP + internal REST API                    | Webhook alerts only                            | `aiohttp` JSON-RPC (`127.0.0.1`, `COG__METHOD`)        | SvelteKit SSR dashboard + Bearer/loopback HTTP RPC                      |
-| **Permissions**            | Role/channel command overrides                                   | `checkPerms` / `checkBotPerms` bitfield checks | `PrivilegeLevel` + `Requires` + `IssueDiagnoser`       | Numbered `Permit` chains + `explainPermit` + declarative preconditions  |
-| **Health & Shutdown**      | `/metrics`, `AcceptingRequests` drain flag, shard tracker        | Shard lifecycle webhook alerts                 | Graceful cog unload + RPC cleanup                      | `/healthz`, `/readyz` + drain flag, `/metrics`, shard telemetry         |
+## Patterns Lumi implements
 
----
+The table above names ideas; these are the concrete implementations.
 
-## 2. `refs/yagpdb` (Go) — Structural Map
+- **Tiered cache with single flight.** `packages/cache/src/cache.ts` keeps an L1 LRU, writes L2 with ±10% TTL jitter, coalesces concurrent loads per key with a generation counter, caches negative results for a bounded time, and uses a circuit breaker that fails open to the loader. YAGPDB's `cacheset` and pub/sub eviction are the closest analogue.
+- **Separate liveness and readiness.** `packages/observability/src/server.ts` serves `/healthz` and `/readyz`, and the shutdown coordinator sets the draining flag before stopping anything. `/readyz` returns 503 during drain, so a load balancer stops routing before the process closes connections.
+- **Exact-key invalidation.** `packages/redis/src/invalidation.ts` publishes the keys that changed; every replica drops those L1 entries and discards in-flight fills for them. This follows YAGPDB's pub/sub eviction rather than clearing whole namespaces.
+- **Manifest-driven loading with rollback.** `packages/module-runtime/src/loader.ts` validates each manifest, sorts modules by dependency, checks bot version bounds, and reloads transactionally: the previous definition is restored when the new `onLoad` throws. Red-DiscordBot's `load_extension` rollback is the model.
+- **Declarative command preconditions.** `src/core/commandGuards.ts` runs the same checks for slash and prefix commands: module enablement, command policy, panic and module locks, permits, admin access, Discord permissions, cooldowns, and concurrency. CorwinDev's permission helpers and Red's command checks cover the same ground with less shared code.
+- **Untrusted extension handling.** `packages/downloader/` validates the manifest, entry path, imports, symlinks, and vendored files; installs only registry dependencies with lifecycle scripts disabled; stages each install; and swaps directories atomically with rollback. Red's downloader is the origin of the git-and-pin model.
+- **Scoped configuration.** `ConfigService` holds guild settings behind one cache namespace, and `ScopedDataStore` gives each module typed access to guild, user, member, channel, role, global, or custom scopes. Red's `Config` categories are the inspiration; Lumi keeps enablement in `GuildModule` instead of in config.
+- **Dashboard request hardening.** `apps/dashboard/src/hooks.server.ts` rejects cross-origin mutating requests by checking `Origin` and then `Sec-Fetch-Site`, on top of per-form CSRF tokens. YAGPDB's web panel uses the same layered check.
 
-```text
-refs/yagpdb/
-├── cmd/
-│   ├── yagpdb/main.go             # Single-binary entrypoint registering ~40 plugins (-bot, -web, -feeds, -all)
-│   ├── shardorchestrator/main.go  # Multi-node shard supervisor (Redis node registry + :7448 status API)
-│   └── capturepanics/main.go      # Child panic wrapper
-├── common/
-│   ├── run/run.go                 # Process lifecycle coordinator & SIGINT/SIGTERM graceful shutdown
-│   ├── plugins.go                 # PluginInfo & PluginWithCommonRun interfaces
-│   ├── cache.go                   # Redis GET/SET helpers + ccache L1 LRU
-│   ├── coreserverconf.go          # rcache (1m TTL) for hot guild config reads
-│   ├── cacheset/cacheset.go       # Singleflight (sync.Cond) multi-slot typed cache + Prometheus metrics
-│   ├── featureflags/              # 10-way sharded guild flag cache + Redis SMEMBERS BatchInitCache
-│   ├── pubsub/                    # Persistent Redis SUBSCRIBE loop + FilterFunc + built-in evictions
-│   ├── multiratelimit/            # Keyed token-bucket rate limiter
-│   ├── internalapi/               # Internal HTTP RPC server
-│   └── prom/                      # Prometheus /metrics server with port-range scanning
-├── bot/
-│   ├── bot.go, discordevents.go   # dshardmanager + dstate in-memory state tracker
-│   ├── eventsystem/               # 3-phase ordered pipeline (SyncPreState -> SyncPostState -> AsyncPostState)
-│   ├── shardmemberfetcher/        # Negative-cached member lookups
-│   ├── readytracker.go            # Per-shard READY/RESUME readiness state
-│   └── metrics.go                 # Shard status, guild, and member gauges
-├── web/                           # goji.io muxes, OAuth2 + Redis CSRF state, Origin/Sec-Fetch-Site guard, Stop() drain
-└── <feature>/                     # 35+ self-contained plugins (automod, moderation, customcommands, tickets, etc.)
-```
+## Where the research notes live
 
-**Patterns adopted in Lumi v2:**
+- `agents/research/002-yagpdb-deep-dive.md` covers YAGPDB's cache tiers, pub/sub, shard handling, and web process.
+- `agents/research/003-skyra-deep-dive.md` covers Sapphire stores, container usage, workers, and scheduling.
+- `agents/research/004-redbot-deep-dive.md` covers config scopes, cog loading, the downloader, and RPC.
+- `agents/research/reference-bots-deep-dive.md` and `agents/research/reference-bots-reconnaissance.md` compare the three bots side by side.
 
-- **Separate `/readyz` + `/healthz` + drain flag**: `packages/observability/src/server.ts` and `src/index.ts` separate process liveness from readiness and flip a drain flag at the start of shutdown.
-- **Batched startup cache warming + pub/sub sync**: `src/core/guildSync.ts` batch-loads `GuildModule` rows in a single query on `clientReady`, and `InvalidationBus` broadcasts `"config"` and `"modules"` evictions across replicas.
-- **Origin / `Sec-Fetch-Site` defense-in-depth**: `apps/dashboard/src/hooks.server.ts` enforces cross-origin checks on mutating HTTP requests alongside `_csrf` form tokens.
-- **Singleflight + negative caching**: `packages/cache/src/cache.ts` coalesces concurrent misses and negatively caches misses with bounded TTLs.
-
----
-
-## 3. `refs/Discord-Bot` (CorwinDev/Discord-Bot, Node.js) — Structural Map
-
-```text
-refs/Discord-Bot/
-├── src/
-│   ├── index.js                   # Discord.ShardingManager spawner + shard lifecycle webhooks
-│   ├── bot.js                     # Per-shard Discord.Client + Kazagumo/Shoukaku Lavalink + Mongoose connect
-│   ├── config/                    # Static bot, emoji, changelog, and webhook configs
-│   ├── database/
-│   │   ├── connect.js             # ts-cache-mongoose (60s TTL, 5000 max entries)
-│   │   └── models/                # 65+ Mongoose schemas
-│   ├── handlers/
-│   │   ├── loaders/               # commands.js & event.js dynamic directory loaders
-│   │   ├── functions/             # client-mutating checkPerms/checkBotPerms/checkUserPerms, loadSubcommands
-│   │   ├── components/embed.js    # Standardized error/success embed helpers
-│   │   └── security/, games/      # Self-registering feature listeners
-│   ├── interactions/              # Top-level slash & context menu definitions
-│   ├── commands/                  # Subcommand implementations by domain
-│   ├── events/                    # Discord events + errorCreate.js (10-char error code + webhook)
-│   └── music/                     # Lavalink playback event handlers
-```
-
-**Patterns adopted in Lumi v2:**
-
-- **Declarative `botPermissions` / `userPermissions` preconditions**: Commands can declare required Discord `PermissionResolvable[]` flags checked before execution in `src/core/dispatch.ts` and `src/core/prefix.ts`, surfacing exact missing permission names.
-- **Shard & gateway lifecycle telemetry**: `src/core/clientEvents.ts` monitors `shardError`, `shardDisconnect`, `shardReconnecting`, and `shardResume` events with structured logging and `ErrorStore` capture.
-
----
-
-## 4. `refs/Red-DiscordBot` (Python) — Structural Map
-
-```text
-refs/Red-DiscordBot/
-├── redbot/
-│   ├── __main__.py, setup.py      # CLI entrypoint & instance bootstrap
-│   ├── core/
-│   │   ├── bot.py                 # Red(GroupMixin, RPCMixin, AutoShardedBot): load_extension rollback, cog_add/remove
-│   │   ├── _cog_manager.py        # Cog discovery path priority (install > temp > user > core)
-│   │   ├── _downloader/           # Git Repo manager, info_schemas.py, commit pinning, shared-lib installs
-│   │   ├── config.py, _drivers/   # Scoped ConfigCategory (GLOBAL/GUILD/USER/MEMBER) + Json/Postgres drivers
-│   │   ├── _rpc.py                # aiohttp JSON-RPC bound to 127.0.0.1 with COG__METHOD auto-deregistration
-│   │   ├── commands/requires.py   # PrivilegeLevel + PermState ChainMap evaluation
-│   │   └── _diagnoser.py          # IssueDiagnoser synthetic-context permission/check tree
-│   ├── cogs/                      # 20 bundled cogs (admin, mod, modlog, permissions, downloader, economy, etc.)
-│   ├── pytest/                    # Reusable pytest plugin & fixtures for cog authors
-│   └── _update/                   # Self-updater & cog compatibility checker
-├── schema/                        # JSON Schemas for red_cog & red_cog_repo
-└── docs/                          # 4-tier Sphinx docs (install, user cog guides, framework ref, incompatible changes)
-```
-
-**Patterns adopted in Lumi v2:**
-
-- **Atomic module reload rollback**: `ModuleLoader.reload()` snapshots `(manifest, definition, disposers)` before unloading and restores the previous working module if `onLoad()` throws.
-- **Manifest version gating & EUD statements**: `ModuleManifestSchema` supports `minBotVersion`, `maxBotVersion`, and `endUserDataStatement` alongside `apiVersion: 3`.
-- **Untrusted addon quarantine & commit pinning**: `packages/downloader/` validates imports via static scanning, blocks vendored `package.json` and dangerous builtins, installs dependencies with `--ignore-scripts --no-save`, and pins commits.
-- **Four-tier documentation hierarchy**: `docs/` separates Operations, Architecture, Developer Guides, and Version Guarantees.
+Those notes describe external repositories that are not vendored in this workspace. The Lumi behaviour they influenced is tested in this repository, so the tests and source are the authority when a note and the code disagree.

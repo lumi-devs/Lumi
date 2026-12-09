@@ -1,6 +1,6 @@
 # Repository audit notes
 
-These are the conclusions from the November 2026 scout pass over this repository that still hold. The
+The conclusions below come from the November 2026 scout pass over this repository and still hold. The
 six original reports were written against a moving branch and made claims that did not survive
 (`src/container.ts`, `@lumi/logger`, an admin `registry.ts`). Their full text is archived under
 `.planning/audit-2026-12/archive/agents-audits-2026-11-25/`; do not treat it as a contract.
@@ -40,8 +40,9 @@ six original reports were written against a moving branch and made claims that d
   `services.moduleConfig` and `defineModule`.
 - `@lumi/audio` and `@lumi/clustering` were folded into the bot: audio lives in
   `modules/community/audio`, sharding in `src/core/cluster/`.
-- The admin panel registry was deleted; module admin surfaces live in `modules/<category>/<module>/admin.ts`
-  and `src/admin/panel/` only delegates.
+- The admin panel registry was deleted; module components register through
+  `components`, and `src/admin/panel/` only delegates from the generic `/lumi`
+  hub.
 
 ## Where to look now
 

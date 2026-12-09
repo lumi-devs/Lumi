@@ -21,8 +21,8 @@ Dashboard route: `apps/dashboard/src/routes/verify/[token]/`.
 6. `verification-token-cleanup` runs hourly and deletes `VerificationToken` rows
    whose `expiresAt` is in the past.
 
-The module does **not** grant roles for web verification and does not serve the
-web page. The dashboard is responsible for completing verification.
+The bot RPC serves web verification. The dashboard renders what the bot returns
+and proxies the submit; it never reads the token table and never grants a role.
 
 ## Config and environment
 
@@ -40,25 +40,26 @@ prompt. The pending role and timeout behaviour stay unchanged in that fallback.
 
 Table: `VerificationToken` (`packages/db/prisma/schema.prisma`).
 
-| Column      | Contract                                                       |
-| ----------- | -------------------------------------------------------------- |
-| `guildId`   | Guild that issued the challenge.                               |
-| `userId`    | Member who must verify.                                        |
-| `tokenHash` | SHA-256 hex of the raw URL-safe token (`@unique`).             |
-| `expiresAt` | `createdAt + timeoutMinutes`; after this the token is dead.    |
-| `usedAt`    | Set by the dashboard on first successful use; non-null = dead. |
+| Column      | Contract                                                            |
+| ----------- | ------------------------------------------------------------------- |
+| `guildId`   | Guild that issued the challenge.                                    |
+| `userId`    | Member who must verify.                                             |
+| `tokenHash` | SHA-256 hex of the raw URL-safe token (`@unique`).                  |
+| `expiresAt` | `createdAt + timeoutMinutes`; after this the token is dead.         |
+| `usedAt`    | Set by the bot RPC on first successful completion; non-null = dead. |
 
 Dashboard responsibilities for `/verify/[token]`:
 
 1. Rate-limit page loads and submissions per client IP before touching Redis or
-   Discord.
-2. Read `VerificationToken` by `tokenHash = sha256hex(token)`.
-3. Reject when the row is missing, `usedAt` is non-null, or `expiresAt <= now`.
-4. Issue a short-lived math captcha in Redis for ready tokens, then consume it
-   once on submit.
-5. Grant `verifiedRoleId` and remove `pendingRoleId` through Discord REST.
-6. Mark `usedAt` so the link is one-time, then delete the pending Redis entry
-   and write an audit record.
+   the bot.
+2. Call the bot's renderer route with the raw token; the bot hashes it and
+   enforces `usedAt` and `expiresAt`.
+3. Render the captcha question the bot issues.
+4. Submit the nonce and answer to the bot's complete route.
+
+The bot hashes the token, consumes the captcha once, grants `verifiedRoleId`,
+removes `pendingRoleId`, marks `usedAt`, clears the pending Redis entry, and
+writes the audit record.
 
 Token helper functions live in `modules/security/verification/token.ts` and are
 unit-tested without Discord or the database.
@@ -71,8 +72,9 @@ unit-tested without Discord or the database.
   challenge until it expires or is used.
 - Enforce expiry and one-time use on the server side (`expiresAt`, `usedAt`);
   never rely on the card text or client-side checks.
-- Captchas and rate-limit counters use the `lumi:dashboard:` namespace and
-  expire automatically. Captcha answers are never sent to the browser.
+- Dashboard rate-limit counters use the `lumi:dashboard:` namespace; the bot's
+  verification captcha uses the security cache namespace. Both expire
+  automatically, and the captcha answer is never sent to the browser.
 - The cleanup task removes expired rows. It does not remove unexpired unused
   rows, so a re-issued prompt can coexist with an older link until that older
   link expires.

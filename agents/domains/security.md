@@ -75,9 +75,9 @@ members that actually accrued heat.
 ## Stored regex safety
 
 Automod `regexRules` and join-gate `filterUsernamePatterns` are untrusted.
-They are compiled with `compileSafeRegex` and matched with `safeRegexTest`;
-invalid patterns are skipped for that evaluation and warned once by
-`warnInvalidRegexPatterns`. Never compile stored patterns with `new RegExp`.
+Stored patterns are compiled with `compileSafeRegex` and matched with
+`safeRegexTest`; invalid patterns are skipped for that evaluation and warned once
+by `warnInvalidRegexPatterns`. Never compile stored patterns with `new RegExp`.
 
 ## Backups: plan, drill, then restore
 
@@ -89,7 +89,7 @@ snapshot, re-plan against the live guild, execute. Commands, buttons, and the
 RPC routes only render its outcome.
 
 - `plan.ts` is pure. `buildRestorePlan({ guildId, backup, current, prune,
-  protectedChannelIds })` compares two snapshots and returns the ordered
+protectedChannelIds })` compares two snapshots and returns the ordered
   operation list (roles → categories → channels → overwrites → positions →
   prune) plus counts and warnings. Keep the diff logic here; do not compare
   live Discord objects directly.
@@ -114,4 +114,3 @@ operations for them without extending the snapshot format first.
 
 `modules/shared/backup-store/restore.ts` still provides `restoreBackup` for auto
 recovery. Do not add new callers; the backups module uses the plan pipeline.
-

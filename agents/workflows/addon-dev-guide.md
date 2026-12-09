@@ -73,7 +73,7 @@ Rejected by validation:
 Allowed runtime imports:
 
 - `discord.js`, `@discordjs/builders`, `@discordjs/formatters`, `zod`
-- `@lumi/module-kit`, `@lumi/ui`
+- `@lumi/addon-kit`, `@lumi/module-kit`, `@lumi/ui`
 - `node:*`, `bun`, `bun:*`
 - Anything declared in `requirements`
 
@@ -82,7 +82,8 @@ Allowed runtime imports:
 Add-ons receive `client`, `permits`, `config` (a `ModuleConfigAccess`), `moduleConfig`, `modules`
 (`{ isEnabled }`), `scheduler`, `ui`, `discord`, `observability` (`{ healthMonitor, logger }`),
 `data` (a `ScopedDataStore`), `cache` (a `NamespacedCache` already scoped to `mod:<name>`), `locks`,
-and an optional `moduleName`. `services.db` is stripped from the add-on view, so there is no Prisma
+and an optional `moduleName`. Optional shared registries are `paths`, `capabilities`, `shop`,
+`modlog`, and `rpc`. `services.db` is stripped from the add-on view, so there is no Prisma
 or repository access. Use `services.data` for state, `services.cache` for ephemeral values, and
 `@lumi/addon-kit` for `defineAddon`, `defineConfig`, `hasPermit` and the GDPR hooks. `prisma`,
 `redis`, the raw cache client, `moduleLoader`, `moduleManager`, `configService`, and `addons` are not

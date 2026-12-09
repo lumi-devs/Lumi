@@ -4,7 +4,7 @@
 does not warrant its own table or typed helper namespace. Rows are scoped to a
 guild, a user, or the bot as a whole.
 
-Source: `packages/db/src/helpers/moduleData.ts`; Prisma model `ModuleData`;
+Source: `packages/db/src/community/moduleData.ts`; Prisma model `ModuleData`;
 schema export types `ModuleDataEntry`, `ModuleDataListPage`, `ModuleDataScope`.
 
 ## Shape
@@ -19,16 +19,9 @@ arbitrary JSON `value` plus an optional `expiresAt`.
 - A database CHECK constraint enforces the scope/nullability pairing.
 
 ```ts
-await services.db.moduleData.set(
-  guildId,
-  moduleName,
-  targetId,
-  key,
-  value,
-  {
-    ttlMs: 60_000,
-  },
-);
+await services.db.moduleData.set(guildId, moduleName, targetId, key, value, {
+  ttlMs: 60_000,
+});
 const value = await services.db.moduleData.get<T>(
   guildId,
   moduleName,

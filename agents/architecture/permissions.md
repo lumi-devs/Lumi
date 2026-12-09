@@ -73,8 +73,8 @@ quarantine suspends custom grants.
   (`Grant` or `Deny`), priority `position`, optional
   expiry/schedule/conditions, security `whitelistScopes`, and a `builtin` flag.
   The global `id` remains the storage key; `number` is the visible per-guild
-  label. New custom permits take the smallest free number from 6 upward, so
-  deleting a permit reuses its number. Numbers 1, 4, and 5 are reserved for
+  label. New custom permits take the smallest free number from 3 upward, so
+  deleting a permit reuses its number. Numbers 1 and 2 are reserved for the two
   built-ins.
 - `permitAssignment` rows target user, role, or channel and may carry their own
   expiry. Built-in permits only accept user assignments.

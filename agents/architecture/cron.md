@@ -49,6 +49,39 @@ const parts = zonedTimeParts(new Date(), "Europe/London");
 - `@lumi/scheduler` — Cron scheduler that runs every due job on every replica, with job names and Redis locks scoped to `CLUSTER_ID`, plus the durable one-off job manager (`scheduled_jobs`) leased across replicas.
 - `modules/utility/reminders` — Recurring reminder schedules with timezone offsets.
 
+## Durable one-off jobs and leases
+
+`DistributedScheduler` runs two job kinds:
+
+- Cron jobs: `register({ name, cron, handler, timezone?, lockTtlMs? })`. The
+  scheduler ticks every minute, takes `scheduler:<clusterId>:<name>` in Redis,
+  and the handler must process only the guilds visible to this replica.
+- Persistent one-off jobs: `register(name, handler)`, then `scheduleAt(name,
+runAt, payload, { guildId? })`, `scheduleIn(name, delayMs, payload, {
+guildId? })`, `cancel(id)`, or `reschedule(id, runAt, payload?)`.
+
+The `@lumi/db` store claims due `scheduled_jobs` rows with
+`FOR UPDATE SKIP LOCKED` and returns a `lockToken` with each job. Every
+completion, retry, reschedule, or failure write must present that token, so a
+worker whose lease expired cannot overwrite the new owner's result.
+
+A claimed job runs under a `leaseMs` default of 60 s. The handler receives
+`{ id, name, guildId, payload, attempt, runAt }` and returns:
+
+- `{ finished: true }` or nothing — complete and delete the job.
+- `{ delay }` — reschedule after the delay; `update` replaces the payload.
+- `{ update }` — reschedule immediately with the new payload.
+- `{ ignore: true }` — release the lease and retry with exponential backoff
+  without recording an error.
+
+Errors retry with exponential backoff from `retryBaseMs` (1 s) up to
+`retryMaxMs` (5 min) and fail permanently after `maxAttempts` (5). A handler
+that is missing for a claimed name is retried, then failed. Claims are bounded
+by `batchSize` (25) and run with `concurrency` (5) per tick.
+
+Cron jobs need no store. Persistent jobs throw when the scheduler was built
+without `createSchedulerStore(prisma)`.
+
 ## Rules
 
 - Keep `@lumi/cron` completely independent of external dependencies and Discord.js.

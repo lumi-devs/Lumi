@@ -1,5 +1,7 @@
 # Skyra Discord Bot — Deep Architectural Analysis
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 **Repository**: `/home/rebiz/opt/workdir/.lumi-agents/research/repos/skyra`  
 **Framework**: Sapphire Framework v5.3.3  
 **Language**: TypeScript (ESM, Node 22+)  

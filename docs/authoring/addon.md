@@ -20,11 +20,12 @@ data/addons/authoring-addon/
 ```
 
 - Discovery under `data/addons/` is flat: only direct child directories are examined, never nested
-  ones. The directory name should equal `manifest.name`; a mismatch is an advisory finding.
+  ones. The installer requires the directory name to equal `manifest.name`; validating a directory
+  that is not installed yet reports a mismatch as an advisory finding.
 - Symbolic links are skipped by discovery and rejected by the validator. A linked directory is not
   an install.
-- `package.json`, `node_modules/`, `.npmrc`, and `bunfig.toml` may not be shipped. The installer
-  generates them from `manifest.requirements` after validation.
+- `package.json`, `node_modules/`, `.npmrc`, and `bunfig.toml` may not be shipped. When
+  `manifest.requirements` is non-empty, the installer generates them after validation.
 - One directory is one add-on. A repository may contain several add-on directories side by side; the
   add-on manager lists the direct children that contain a `manifest.json`.
 
@@ -33,33 +34,34 @@ data/addons/authoring-addon/
 ## 2. The module surface
 
 `ModuleServices` is the same interface for both tracks
-([`packages/module-contracts/src/types.ts`](../../packages/module-contracts/src/types.ts)). There is no
-`services.db`, `services.prisma`, or `services.redis` for anyone; the projection in
-`servicesForModule()` never copies them.
+([`packages/module-contracts/src/types.ts`](../../packages/module-contracts/src/types.ts)). The
+projection in `servicesForModule()` narrows it for add-ons: first-party modules receive the full
+`services.db` repository set, while add-ons receive `db` as the cache facade only. Neither track
+receives a Prisma client, a Redis client, or a raw logger.
 
 What an add-on can use:
 
-| Field | Notes |
-| :--- | :--- |
-| `services.data` | `ScopedDataStore` with `guild`, `user`, `member`, `channel`, `role`, `global`, `custom`. |
-| `services.cache` | `NamespacedCache`, already scoped to `mod:<name>`. This is the add-on cache API. |
-| `services.moduleConfig` | `read` / `save` JSON under `manifest.configKey`. |
-| `services.config` | Guild settings (`prefix`, `enforcePermits`, …). |
-| `services.permits` | Permit checks: use `hasPermit(services, interaction, node)` from `@lumi/addon-kit`. |
-| `services.ui` | `@lumi/ui` card builders. |
-| `services.paths` | `dataDir`, `resolveData(...parts)`. |
-| `services.capabilities` | `provide`, `get`, `has`; removed on unload. |
-| `services.shop` | Register perks the economy shop can sell; removed on unload. |
-| `services.modlog` | `registerCaseType`, `createCase`. |
-| `services.rpc` | `registerRoute` for imperative routes; declarative `rpcRoutes` also work. |
-| `services.scheduler` | `DistributedScheduler` for dynamic jobs. |
-| `services.observability` | `{ logger, healthMonitor? }`. |
-| `services.discord` | `{ PermissionFlagsBits }`. |
-| `services.client` | Discord.js client. |
-| `services.modules` | `isEnabled(guildId, name)`. |
-| `services.locks` | Distributed lock primitive used by `withKeyLock` and `claimCooldown`. |
+| Field                    | Notes                                                                                    |
+| :----------------------- | :--------------------------------------------------------------------------------------- |
+| `services.data`          | `ScopedDataStore` with `guild`, `user`, `member`, `channel`, `role`, `global`, `custom`. |
+| `services.cache`         | `NamespacedCache`, already scoped to `mod:<name>`. This is the add-on cache API.         |
+| `services.moduleConfig`  | `read` / `save` JSON under `manifest.configKey`.                                         |
+| `services.config`        | Guild settings (`prefix`, `enforcePermits`, …).                                          |
+| `services.permits`       | Permit checks: use `hasPermit(services, interaction, node)` from `@lumi/addon-kit`.      |
+| `services.ui`            | `@lumi/ui` card builders.                                                                |
+| `services.paths`         | `dataDir`, `resolveData(...parts)`.                                                      |
+| `services.capabilities`  | `provide`, `get`, `has`; removed on unload.                                              |
+| `services.shop`          | Register perks the economy shop can sell; removed on unload.                             |
+| `services.modlog`        | `registerCaseType`, `createCase`.                                                        |
+| `services.rpc`           | `registerRoute` for imperative routes; declarative `rpcRoutes` also work.                |
+| `services.scheduler`     | `DistributedScheduler` for dynamic jobs.                                                 |
+| `services.observability` | `{ logger, healthMonitor? }`.                                                            |
+| `services.discord`       | `{ PermissionFlagsBits }`.                                                               |
+| `services.client`        | Discord.js client.                                                                       |
+| `services.modules`       | `isEnabled(guildId, name)`.                                                              |
+| `services.locks`         | Distributed lock primitive used by `withKeyLock` and `claimCooldown`.                    |
 
-Add-ons never receive `services.db`: the database repositories are stripped from the add-on view, so
+Add-ons never receive the database repositories: `services.db` is reduced to the `cache` facade, so
 there is no Prisma path into bot-owned tables. Use `services.data` for state and `services.cache` for
 ephemeral values. Do not import `@lumi/cache`, `@lumi/redis`, `@lumi/db`, `ioredis`, or
 `@prisma/client`: Biome blocks those imports for `data/addons/**`.
@@ -93,7 +95,9 @@ function slotPerk(services: AddonServices): ShopPerkDefinition {
       return { ok: true };
     },
     async revoke(purchase) {
-      await services.data.guild(purchase.guildId).delete(`slot:${purchase.userId}`);
+      await services.data
+        .guild(purchase.guildId)
+        .delete(`slot:${purchase.userId}`);
     },
   };
 }
@@ -111,7 +115,6 @@ quantity }`; return `{ ok: false, detail }` when delivery is impossible, and mak
 call twice. Keep the state in `services.data`, not in memory: a restart must not lose an active
 purchase. A disabled add-on is removed from the registry, so new purchases fail instead of charging
 for nothing.
-
 
 ---
 
@@ -146,30 +149,30 @@ into two severities.
 
 **Blocked**: the add-on cannot work as packaged. An install or load stops.
 
-| Code | Cause |
-| :--- | :--- |
-| `root` | The add-on directory is a symlink or not a directory. |
-| `manifest` | `manifest.json` is missing or fails `ModuleManifestSchema`. |
-| `manifest-name` | Installed name does not match `manifest.name`. |
-| `entry` | `entry` escapes the directory, is not a script, or does not exist. |
-| `requirement` | A `requirements` entry is not a registry package spec. |
-| `vendored` | `package.json`, `node_modules`, `.npmrc`, or `bunfig.toml` is present before install. |
-| `symlink` | A symbolic link exists anywhere in the tree. |
-| `unsupported-file` | A non-regular file (socket, FIFO, device) exists in the tree. |
-| `import-escape` | A relative import resolves outside the add-on directory. |
+| Code               | Cause                                                                                 |
+| :----------------- | :------------------------------------------------------------------------------------ |
+| `root`             | The add-on directory is a symlink or not a directory.                                 |
+| `manifest`         | `manifest.json` is missing or fails `ModuleManifestSchema`.                           |
+| `manifest-name`    | Installed name does not match `manifest.name`.                                        |
+| `entry`            | `entry` escapes the directory, is not a script, or does not exist.                    |
+| `requirement`      | A `requirements` entry is not a registry package spec.                                |
+| `vendored`         | `package.json`, `node_modules`, `.npmrc`, or `bunfig.toml` is present before install. |
+| `symlink`          | A symbolic link exists anywhere in the tree.                                          |
+| `unsupported-file` | A non-regular file (socket, FIFO, device) exists in the tree.                         |
+| `import-escape`    | A relative import resolves outside the add-on directory.                              |
 
 **Advisory**: a guideline, shown to the installer and logged at load. It never blocks.
 
-| Code | Cause |
-| :--- | :--- |
-| `builtin` | Imports a Node/Bun builtin outside `crypto`, `path`, `util`, `buffer`, `events`, `stream`, `url`, `assert`. |
-| `internal-package` | Imports an internal host package other than `@lumi/addon-kit`, `@lumi/module-kit`, and `@lumi/ui`. |
-| `undeclared-package` | Imports a package that is not a host runtime package and is not in `requirements`. |
-| `computed-import` | Uses `import()` / `require()` with a non-literal specifier, or `import.meta.require`. |
-| `manifest-name` | Pre-install directory name differs from `manifest.name`. |
-| `internal-requirement` | `requirements` lists an internal `@lumi/*` package. |
-| `hard-link` | A file has more than one hard link. |
-| `path-unreadable` | A path could not be inspected. |
+| Code                   | Cause                                                                                                       |
+| :--------------------- | :---------------------------------------------------------------------------------------------------------- |
+| `builtin`              | Imports a Node/Bun builtin outside `crypto`, `path`, `util`, `buffer`, `events`, `stream`, `url`, `assert`. |
+| `internal-package`     | Imports an internal host package other than `@lumi/addon-kit`, `@lumi/module-kit`, and `@lumi/ui`.          |
+| `undeclared-package`   | Imports a package that is not a host runtime package and is not in `requirements`.                          |
+| `computed-import`      | Uses `import()` / `require()` with a non-literal specifier, or `import.meta.require`.                       |
+| `manifest-name`        | Pre-install directory name differs from `manifest.name`.                                                    |
+| `internal-requirement` | `requirements` lists an internal `@lumi/*` package.                                                         |
+| `hard-link`            | A file has more than one hard link.                                                                         |
+| `path-unreadable`      | A path could not be inspected.                                                                              |
 
 Host runtime packages, importable without a `requirements` entry: `discord.js`,
 `@discordjs/builders`, `@discordjs/formatters`, `zod`, `@lumi/addon-kit`, `@lumi/module-kit`,
@@ -178,7 +181,7 @@ allowlist, so importing it is an advisory; avoid it.
 
 ---
 
-## 5. What is *not* isolated
+## 5. What is _not_ isolated
 
 Be honest about this before installing anything:
 
@@ -242,7 +245,8 @@ All of this is driven by the dashboard's add-on page or the RPC endpoints in
    `intervalMinutes` (5 to 10080, default 360), and `lastCheckedAt`. A scheduler job runs every minute,
    takes a 15-minute lock, and updates only when the interval has elapsed.
 
-Uninstalling removes the directory and the database row but leaves the cloned repository in place.
+Uninstalling removes the installed directory, its backup copy, and the database row, but leaves the
+cloned repository in place.
 
 ---
 
@@ -302,11 +306,11 @@ const ConfigSchema = z.object({
 
 const PermitNode = "authoring-addon.greet";
 
-async function greeting(services: ModuleServices, guildId: string): Promise<string> {
-  const stored = await services.moduleConfig.read(
-    guildId,
-    "authoring-addon",
-  );
+async function greeting(
+  services: ModuleServices,
+  guildId: string,
+): Promise<string> {
+  const stored = await services.moduleConfig.read(guildId, "authoring-addon");
   return ConfigSchema.parse(stored ?? {}).greeting;
 }
 
@@ -319,7 +323,9 @@ const helloCommand: CommandDefinition = {
     const guildId = interaction.guildId;
     if (!guildId || !services.data || !services.cache) {
       await interaction.reply(
-        ephemeralCard(makeInfoCard("Unavailable", "This command needs a server.")),
+        ephemeralCard(
+          makeInfoCard("Unavailable", "This command needs a server."),
+        ),
       );
       return;
     }
@@ -373,12 +379,14 @@ const dataLifecycle: ModuleDataLifecycle = {
     return services.data?.member(guildId, userId).get("welcomedAt") ?? null;
   },
   async deleteUserData(services, guildId, userId) {
-    const existed = await services.data?.member(guildId, userId).delete("welcomedAt");
+    const existed = await services.data
+      ?.member(guildId, userId)
+      .delete("welcomedAt");
     return { deleted: existed ? 1 : 0 };
   },
 };
 
-export default defineModule({
+export default defineAddon({
   name: "authoring-addon",
   displayName: "Authoring Add-on",
   emoji: "🔌",
@@ -408,5 +416,6 @@ bun run addon:validate tests/unit/fixtures/authoring-addon
 # ✅  [PASS] authoring-addon
 ```
 
-The same validator runs inside the bot when an add-on is installed or mounted, so a directory that
-passes this command loads.
+The same validator runs inside the bot when an add-on is installed or mounted. The installer
+additionally requires the directory name to equal `manifest.name`; standalone validation reports that
+mismatch only as an advisory.

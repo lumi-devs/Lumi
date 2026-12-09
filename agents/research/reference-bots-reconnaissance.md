@@ -1,5 +1,7 @@
 # Reference Bot Architecture Reconnaissance: YAGPDB, Discord-Bot, and Red-DiscordBot
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 > **Evaluation Target:** Deep architectural reconnaissance of three major reference Discord bot codebases:
 >
 > 1. **YAGPDB** (`/home/rebiz/opt/workdir/refs/yagpdb`) — High-scale Go enterprise bot with multi-process clustering, 3-tier event pipelines, PostgreSQL/SQLBoiler, and two-stage scheduled tasks.

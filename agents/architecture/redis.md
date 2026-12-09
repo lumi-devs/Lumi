@@ -18,19 +18,17 @@ cluster/sentinel branches without a measured requirement.
 
 ## Keys
 
-All keys come from `createKeys(namespace)` (`packages/redis/src/keys.ts`).
+Keys for coordination state come from `createKeys(namespace)`
+(`packages/redis/src/keys.ts`): `quarantine`, `panic`, `lock`, and
+`moduleLock`.
 
 ```ts
 const keys = createKeys("lumi");
-keys.guildConfig(guildId, module);
+keys.moduleLock(guildId, moduleName);
 ```
 
-Never hand-build a key in a module. Add a builder and a TTL to `keys.ts` when you
-need a new shape.
-
-Panel sessions (`panelSession(messageId)`, one hour) store `<ownerId>:<guildId>`
-for `/lumi` interactions. They are refreshed on every click and are intentionally
-plain keys, not cached values: the global dispatcher may run on any replica.
+Never hand-build a coordination key in a module. Add a builder and a TTL to
+`keys.ts` when you need a new shape.
 
 ## Invalidation
 
@@ -51,10 +49,12 @@ cache clears its local state. Writes must call this after commit.
 
 ## Locks and cooldowns
 
-- `withLock(redis, key, fn, options?)` — acquires a SET NX PX lock, runs `fn`,
-  and releases with a compare-and-delete Lua script.
-- `createLock(redis, key, options?)` / `DistributedLock` — manual acquire/release
-  with the same semantics.
+- `DistributedLock` — SET NX PX acquire with a compare-and-delete Lua release,
+  used by the scheduler for cluster-scoped cron jobs. `RELEASE_LOCK_SCRIPT` is
+  the shared release script.
+- Module-facing locks and cooldowns use `services.locks`
+  (`withKeyLock`/`tryKeyLock`/`claimCooldown` from `@lumi/module-kit`), not this
+  class.
 
 Do not use a local `Map` for cross-process coordination.
 

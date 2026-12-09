@@ -1,6 +1,6 @@
 # Lumi Addon Audit, Security & Best Practices Guide
 
-This guide establishes the canonical audit procedures, security hardening guidelines, and operational patterns for first-party and third-party Lumi addons. It synthesizes findings from deep audits across all 11 first-party addons in `lumi-addons` and architectural patterns from reference Discord bot ecosystems.
+The add-on audit guide establishes the canonical audit procedures, security hardening guidelines, and operational patterns for first-party and third-party Lumi add-ons. It synthesizes findings from deep audits across all 11 first-party add-ons in `lumi-addons` and architectural patterns from reference Discord bot ecosystems.
 
 ---
 
@@ -39,7 +39,7 @@ The Lumi v2 addon ecosystem comprises 11 modular extensions dynamically loaded v
 
 - **Vulnerability**: Multiple bot instances running cron tasks (`runSweepTask`, `sweepExpiredTempChannels`) concurrently execute overlapping role assignments or channel mutations.
 - **Defense-in-Depth Invariant**:
-  - All cron handlers MUST acquire a distributed Redis lock (`helpers.takeLock(lockKey, ttlMs)`) before processing.
+  - All cron handlers MUST acquire a distributed Redis lock (`services.locks.takeLock(lockKey, ttlMs)`) before processing.
   - Sweeps must release the lock in a `finally` block or let it expire gracefully on crash.
 
 ### 2.3 Unbounded Member & Channel Sweeps
@@ -68,7 +68,7 @@ Synthesized from comprehensive code inspection and unit test suites:
 
 1. **Status Substring False Positives**: `statusMatches` used raw substring matching without word boundaries. Fixed with regex word boundaries `\b(text)\b` or exact match options.
 2. **Sequential Unbounded Sweep**: `sweepGuild` fetched all members sequentially. Must use chunked batching.
-3. **No Distributed Lock**: Multiple instances would run sweeps at the same minute. Added `takeLock` requirement.
+3. **No Distributed Lock**: Multiple instances would run sweeps at the same minute. Added `services.locks.takeLock` requirement.
 
 ### 3.2 `thread-cleaner`
 

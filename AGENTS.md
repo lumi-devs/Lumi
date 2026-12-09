@@ -10,7 +10,7 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
   - `@lumi/db` (Prisma client + `DatabaseServices`), with `tickets`, `economy`, `moderation`, `roles`, `community` and `analytics` subpaths; `@lumi/redis`, `@lumi/cache` (`NamespacedCache`)
   - `@lumi/permits`, `@lumi/scheduler`, `@lumi/cron`, `@lumi/ui` (Components V2)
   - `@lumi/module-contracts` (type-only module, manifest and service contracts), `@lumi/module-runtime` (DAG loader, manifest schema), `@lumi/module-kit` (runtime module SDK + `testing`), `@lumi/addon-kit` (add-on SDK), `@lumi/downloader` (addon git/install)
-- `modules/<category>/<module>/`: First-party toggleable modules (`manifest.json`, entry, optional `admin.ts`).
+- `modules/<category>/<module>/`: First-party toggleable modules (`manifest.json`, entry, feature files, optional `components` handlers).
 - `apps/dashboard/`: SvelteKit SSR dashboard (communicates with bot via internal HTTP RPC).
 - `agents/00-index.md`: Internal architecture, domain, convention, and workflow index.
 - `docs/README.md`: Public operator & module-author docs.
@@ -26,7 +26,7 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
 - **All modules are toggleable.** No privileged "core" module, no `essential`/`disableable` escape hatch. Always-on behavior belongs in `src/` as built-in commands/listeners (`module: null`).
 - **Single enablement source of truth:** `GuildModule` DB table. Never dual-track or write enablement flags into `Guild.settings[configKey].enabled`.
 - **Explicit discovery:** Modules are discovered from `manifest.json` and loaded from an explicit entry file. No hidden global registries, no side-effect imports.
-- **Decoupled admin panels:** Module interactive admin UIs, action handlers, and modals belong in `modules/<category>/<module>/admin.ts`. `src/admin/panel/` is strictly the delegating router and top-level container.
+- **Decoupled admin panels:** Module interactive admin UIs, action handlers, and modals live in the module and register through `components` on the module definition. `src/admin/panel/` is the generic `/lumi` hub and delegating router; it must not import module internals.
 - **No compatibility shims or silent fallbacks.** Change callers directly; never keep legacy aliases or fallback paths.
 
 ### Security & Moderation
@@ -95,7 +95,7 @@ Accessor methods:
 - `RpcRouteRegistry` (`src/core/rpcRouter.ts`): `register(route, { module, services })`, `removeModule(name)`, `dispatch(req, res, { token, logger })`. Exposed to modules via `services.rpc.registerRoute(route)` and `ModuleDefinition.rpcRoutes`.
 - `ComponentRegistry` (`src/core/modules.ts`): `add(component)` (requires `customIdPrefix` or `customIdPattern`, sorted by specificity), `removeModule(name)`, `find(customId)`. Populated from `ModuleDefinition.components`.
 - `CapabilityRegistry` (`src/core/modules.ts`): `provide(name, api, version?, owner?)`, `get<T>(name)`, `has(name)`, `removeModule(name)`. Scoped to modules as `services.capabilities` (`ModuleCapabilityRegistry`).
-- `ModuleModlogService` (`packages/module-kit/src/types.ts`, `src/core/modules.ts`): `registerCaseType(def)`, `createCase(input)` (single case-creation path; inserts the row and posts the modlog card), `closeCase(input)` (guild-scoped close + closure card), and `listExpiredCases(guildId?)` via `services.modlog`, keeping modules decoupled from any specific modlog implementation.
+- `ModuleModlogService` (`packages/module-contracts/src/types.ts`, `src/core/modules.ts`): `registerCaseType(def)`, `createCase(input)` (single case-creation path; inserts the row and posts the modlog card), `closeCase(input)` (guild-scoped close + closure card), and `listExpiredCases(guildId?)` via `services.modlog`, keeping modules decoupled from any specific modlog implementation.
 - `ShopPerkRegistry` (`src/core/shopPerks.ts`): `register`, `get`, `list`, `removeModule`; scoped to modules as `services.shop`. Modules and add-ons register `ShopPerkDefinition` handlers; the economy module owns pricing, charging, refunds, and the expiry sweep. Keys are unique and removed on unload.
 
 ---

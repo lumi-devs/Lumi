@@ -1,5 +1,7 @@
 # Red-DiscordBot Deep Architectural Analysis
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 **Repository**: `/home/rebiz/opt/workdir/.lumi-agents/research/repos/redbot`
 **Analysis Date**: 2026-11-14
 

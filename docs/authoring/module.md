@@ -4,14 +4,14 @@ A module is a directory with a `manifest.json` and an entry file whose default e
 `defineModule()` definition. The core discovers it, validates it, and loads it on demand; nothing is
 imported by the core at build time and there is no registry to edit.
 
-First-party modules live in `modules/<category>/<name>/`. Third-party add-ons use the identical SDK
-from `data/addons/<name>/` too. See [addon.md](./addon.md). The only difference is trust and where
-the files come from.
+First-party modules live in `modules/<category>/<name>/`. Third-party add-ons use the same module
+contracts from `data/addons/<name>/`; they differ in trust, origin, and the service projection, which
+strips the database repositories. See [addon.md](./addon.md).
 
 The source of truth for every type in this page is
-[`packages/module-kit/src/types.ts`](../../packages/module-kit/src/types.ts) and
-[`packages/module-kit/src/index.ts`](../../packages/module-kit/src/index.ts). If they disagree with
-this page, the code wins.
+[`packages/module-contracts/src/types.ts`](../../packages/module-contracts/src/types.ts), re-exported
+through [`packages/module-kit/src/index.ts`](../../packages/module-kit/src/index.ts). If they disagree
+with this page, the code wins.
 
 ---
 
@@ -23,14 +23,18 @@ modules/utility/my-module/
 ├── index.ts             required: default export from defineModule()
 ├── config.ts            optional: Zod schema and config reader
 ├── commands/            optional: one file per command
-├── tests/               optional: *.test.ts picked up by Vitest
-└── admin.ts             optional: interactive admin panel surfaces
+├── components/          optional: button, select, and modal handlers
+└── tests/               optional: *.test.ts picked up by Vitest
 ```
 
 Bundled discovery walks `modules/` up to four levels deep, so `modules/<category>/<name>/` and
 `modules/<category>/<group>/<name>/` both work. Directories starting with `.`, `node_modules`, and
-`data` are skipped. Two manifests with the same `name` are a load error; the first one discovered
-wins and the duplicate is logged.
+`data` are skipped. Two manifests with the same `name` are a discovery error: the later copy is logged
+and skipped, so the first one discovered is the one that loads.
+
+Interactive admin surfaces are ordinary `components` handlers with a `customIdPrefix` or
+`customIdPattern`. They live in the module directory and are registered when the module attaches; the
+`/lumi` hub only routes to them.
 
 The entry file must be inside the module directory, must end in `.js`, `.ts`, `.jsx`, `.tsx`,
 `.mjs`, `.cjs`, `.mts`, or `.cts`, and must be relative (`index.ts`, `src/index.ts`). Absolute paths
@@ -66,24 +70,24 @@ The manifest is validated by `ModuleManifestSchema`
 }
 ```
 
-| Field | Rule |
-| :--- | :--- |
-| `apiVersion` | Must be the literal `3`. |
-| `name` | `^[a-z][a-z0-9-]*$`, at most 64 characters, equal to the directory name for add-ons. |
-| `displayName` | 1 to 50 characters. |
-| `emoji` | 1 to 10 characters. |
-| `description` | 1 to 200 characters. Shown in `/lumi` and the dashboard. |
-| `version` | `\d+\.\d+\.\d+` with an optional `-prerelease` or `+build` suffix. |
-| `category` | Optional, at most 32 characters. Grouping label only. |
-| `entry` | Relative script path inside the module directory. |
-| `configKey` | Optional key used by the dashboard when it stores this module's config. |
+| Field                             | Rule                                                                                                                                                                               |
+| :-------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apiVersion`                      | Must be the literal `3`.                                                                                                                                                           |
+| `name`                            | `^[a-z][a-z0-9-]*$`, at most 64 characters, equal to the directory name for add-ons.                                                                                               |
+| `displayName`                     | 1 to 50 characters.                                                                                                                                                                |
+| `emoji`                           | 1 to 10 characters.                                                                                                                                                                |
+| `description`                     | 1 to 200 characters. Shown in `/lumi` and the dashboard.                                                                                                                           |
+| `version`                         | `\d+\.\d+\.\d+` with an optional `-prerelease` or `+build` suffix.                                                                                                                 |
+| `category`                        | Optional, at most 32 characters. Grouping label only.                                                                                                                              |
+| `entry`                           | Relative script path inside the module directory.                                                                                                                                  |
+| `configKey`                       | Optional key used by the dashboard when it stores this module's config.                                                                                                            |
 | `minBotVersion` / `maxBotVersion` | Optional semver ranges, enforced against the bot's own version (read from the root `package.json`). The loader refuses to start without a version, so a range is never decorative. |
-| `defaultEnabled` | Optional. Set `false` to make the module opt-in for new guilds. Security modules use this. |
-| `endUserDataStatement` | Optional, at most 1000 characters. Required reading for `dataLifecycle`. |
-| `dependencies` | Map of module name to semver range; resolved by the topological loader. |
-| `requirements` | npm specs for add-ons. Always `[]` for first-party modules, which use the workspace. |
-| `conflicts` | Module names that may not be loaded at the same time (checked in both directions). |
-| `configFields` | Dashboard form definition. Every field is rendered by the dashboard; the module still parses the stored JSON itself. |
+| `defaultEnabled`                  | Optional. Set `false` to make the module opt-in for new guilds. Security modules use this.                                                                                         |
+| `endUserDataStatement`            | Optional, at most 1000 characters. Required reading for `dataLifecycle`.                                                                                                           |
+| `dependencies`                    | Map of module name to semver range; resolved by the topological loader.                                                                                                            |
+| `requirements`                    | npm specs for add-ons. Always `[]` for first-party modules, which use the workspace.                                                                                               |
+| `conflicts`                       | Module names that may not be loaded at the same time (checked in both directions).                                                                                                 |
+| `configFields`                    | Dashboard form definition. Every field is rendered by the dashboard; the module still parses the stored JSON itself.                                                               |
 
 `configFields` entries accept `key`, `label`, `type`, `description`, `required`, `default`,
 `choices`, `channelTypes`, `category`, `min`, `max`, and `integer`. `type` is one of `boolean`,
@@ -121,12 +125,12 @@ fails the build rather than the boot. `name`, `displayName`, `emoji`, `descripti
 `config`, `commands`, `listeners`, and `tasks` are required. `onLoad` and `onUnload` are optional, so
 a module with nothing to set up can leave them out.
 
-| Hook | Contract |
-| :--- | :--- |
-| `onLoad(services)` | Runs while the module is being loaded. Return a `Disposer[]`; disposers run on unload and on reload before the new `onLoad`. A throw fails the load and the module is not mounted. |
-| `onUnload(services)` | Runs before disposers during unload and reload. |
-| `onReady(services)` | Runs once the Discord client is ready, and again after a reload if the client is already ready. |
-| `onCommandError(error, interaction, services)` | Runs when a command from this module throws. Return `true` to suppress the default error card and error-store record. |
+| Hook                                           | Contract                                                                                                                                                                                                                                        |
+| :--------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onLoad(services)`                             | Runs while the module is being loaded. Return a `Disposer[]`; disposers run on unload and on reload before the new `onLoad`. A throw fails the load and the module is not mounted. The hook has 30 seconds before the loader reports a timeout. |
+| `onUnload(services)`                           | Runs before disposers during unload and reload.                                                                                                                                                                                                 |
+| `onReady(services)`                            | Runs once the Discord client is ready, and again after a reload if the client is already ready.                                                                                                                                                 |
+| `onCommandError(error, interaction, services)` | Runs when a command from this module throws. Return `true` to suppress the default error card and error-store record.                                                                                                                           |
 
 Loading is transactional: `reload()` snapshots the manifest and definition, runs `onUnload`, runs
 disposers, then runs the new `onLoad`. If the new `onLoad` throws, the previous definition is loaded
@@ -150,6 +154,7 @@ RPC (`POST /api/v1/guilds/:id/settings`), which safe-parses a dashboard patch ag
 storing. If `config` is not a Zod schema, that write is rejected with `module_config_schema_missing`.
 
 ```ts
+import type { ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
 
 const ConfigKey = "my-module";
@@ -161,19 +166,18 @@ const ConfigSchema = z.object({
 
 type Config = z.infer<typeof ConfigSchema>;
 
-async function readConfig(services: ModuleServices, guildId: string): Promise<Config> {
-  const stored = await services.moduleConfig.read(
-    guildId,
-    services.moduleName ?? ConfigKey,
-    ConfigKey,
-  );
+async function readConfig(
+  services: ModuleServices,
+  guildId: string,
+): Promise<Config> {
+  const stored = await services.moduleConfig.read(guildId, ConfigKey);
   return ConfigSchema.parse(stored ?? {});
 }
 ```
 
-`services.moduleConfig` has two methods: `read(guildId, moduleName, key?)` and
-`save(guildId, moduleName, key, value)`. Both store JSON in the guild settings record under `key`;
-pass the manifest's `configKey`. Parse defensively: a guild may still hold an older shape.
+`services.moduleConfig` has two methods: `read(guildId, key)` and `save(guildId, key, value)`.
+Both store JSON in the guild settings record under `key`; pass the manifest's `configKey`, or the
+module name when the manifest has none. Parse defensively: a guild may still hold an older shape.
 
 Never add an `enabled` key to a config schema. Enablement lives in `GuildModule`.
 
@@ -214,20 +218,20 @@ const ping: CommandDefinition = {
 - Every guard below is enforced in [`src/core/commandGuards.ts`](../../src/core/commandGuards.ts)
   before `execute`, for slash and prefix commands alike:
 
-| Field | Effect |
-| :--- | :--- |
-| `botPermissions` | Replies `Missing Bot Permissions` naming the flags the bot lacks. |
-| `userPermissions` | Replies `Missing Permissions` naming the flags the member lacks. |
-| `requiredPermit` | Evaluates the permit node via `hasPermitAccess`; replies `Missing Permit`. |
-| `requiresAdmin` | Requires Manage Server or an admin permit; replies `Missing Permissions`. |
-| `ownerOnly` | Bot owners only (`OWNER_IDS` plus the application owner). |
-| `guildOnly` | Server-only; module commands are already server-only. |
-| `dmPermission` | `false` behaves like `guildOnly` for built-ins. |
-| `defaultMemberPermissions` | Applied to the slash payload and re-checked for prefix commands. |
-| `cooldownSeconds` | Per-user, per-command cooldown; replies `Slow Down`. |
-| `concurrency` | Per-user in-flight limit; replies `Already Running`. |
-| `timeoutMs` | Lock TTL for the concurrency slot. |
-| `aliases`, `prefixOnly` | Prefix-command matching; `prefixOnly` keeps the command out of the slash payload. |
+| Field                      | Effect                                                                            |
+| :------------------------- | :-------------------------------------------------------------------------------- |
+| `botPermissions`           | Replies `Missing Bot Permissions` naming the flags the bot lacks.                 |
+| `userPermissions`          | Replies `Missing Permissions` naming the flags the member lacks.                  |
+| `requiredPermit`           | Evaluates the permit node via `hasPermitAccess`; replies `Missing Permit`.        |
+| `requiresAdmin`            | Requires Manage Server or an admin permit; replies `Missing Permissions`.         |
+| `ownerOnly`                | Bot owners only (`OWNER_IDS` plus the application owner).                         |
+| `guildOnly`                | Server-only; module commands are already server-only.                             |
+| `dmPermission`             | `false` behaves like `guildOnly` for built-ins.                                   |
+| `defaultMemberPermissions` | Applied to the slash payload and re-checked for prefix commands.                  |
+| `cooldownSeconds`          | Per-user, per-command cooldown; replies `Slow Down`.                              |
+| `concurrency`              | Per-user in-flight limit; replies `Already Running`.                              |
+| `timeoutMs`                | Lock TTL for the concurrency slot.                                                |
+| `aliases`, `prefixOnly`    | Prefix-command matching; `prefixOnly` keeps the command out of the slash payload. |
 
 Panic mode and module locks also short-circuit module commands before `execute`.
 
@@ -239,6 +243,7 @@ Buttons, select menus, and modal submits are declared, not wired as `interaction
 
 ```ts
 import type { ComponentHandlerDefinition } from "@lumi/module-kit";
+import { ephemeralCard, makeInfoCard } from "@lumi/ui";
 
 const dismiss: ComponentHandlerDefinition = {
   customIdPrefix: "my-module:dismiss:",
@@ -252,7 +257,8 @@ const dismiss: ComponentHandlerDefinition = {
 };
 ```
 
-- Exactly one of `customIdPrefix` or `customIdPattern` is required; the registry throws otherwise.
+- At least one of `customIdPrefix` or `customIdPattern` is required; the registry throws otherwise.
+  When both are set, the pattern is matched first.
 - Prefix handlers are sorted longest-prefix-first, so `my-module:dismiss:` wins over `my-module:`.
 - `handler(interaction, services)` receives `MessageComponentInteraction | ModalSubmitInteraction`.
 - The same guard fields as commands apply: `guildOnly`, `requiresAdmin`, `ownerOnly`,
@@ -307,8 +313,9 @@ const sweep: TaskDefinition = {
 - Five-field cron (`minute hour day-of-month month day-of-week`), validated by `@lumi/cron` when the
   module attaches. An invalid expression logs an error and the task is not registered.
 - The job name is `<module>:<name>`; `timezone` is optional.
-- Every replica runs every due job, guarded by a distributed lock. A task must iterate only the
-  guilds its own process can see and must be safe to run twice.
+- Each cluster runs each due job once. The lock key includes `CLUSTER_ID`, so replicas inside one
+  cluster cannot run the same task twice, while clusters that own different shard slices each run it.
+  A task must iterate only the guilds its own process can see and must tolerate a retry.
 - Task handlers receive `ModuleServices` only; they do not receive an interaction.
 
 ---
@@ -318,27 +325,27 @@ const sweep: TaskDefinition = {
 `ModuleServices` is the only surface a module may use. It exposes no Prisma client, no Redis client,
 and no raw logger. `prisma` and `redis` are never projected.
 
-| Field | Type | Notes |
-| :--- | :--- | :--- |
-| `client` | `Client` | Discord.js client. |
-| `permits` | `PermitRepository` | Permit chains; prefer `hasPermitAccess`. |
-| `config` | `ModuleConfigAccess` | Guild settings: `get`, `getAll`, `set`, `update`, `reset`. |
-| `moduleConfig` | `ModuleConfigService` | `read` / `save` JSON under the manifest `configKey`. |
-| `ui` | `typeof @lumi/ui` | Card builders. |
-| `scheduler` | `DistributedScheduler` | Cron `tasks` plus durable one-off jobs (`registerHandler`, `scheduleIn`, `scheduleAt`, `cancel`, `reschedule`). |
-| `observability` | `{ logger, healthMonitor? }` | Structured logging. |
-| `modules` | `{ isEnabled(guildId, name) }` | Read-only enablement view. |
-| `db` | `DatabaseServices` | Typed repositories per domain (`db.economy`, `db.tickets`, `db.roles`, `db.moderation`, `db.community`, `db.analytics`) plus the Redis `cache` facade. |
-| `data` | `ScopedDataStore` | Scoped key-value store on `module_data`. |
-| `cache` | `NamespacedCache` (optional) | Namespaced L1+L2 cache, already scoped to this module. |
-| `locks` | `ModuleLockService` | Distributed lock and cooldown primitives used by `withKeyLock` and `claimCooldown`. |
-| `paths` | `ModulePaths` (optional) | `dataDir` = `data/modules/<name>`; `resolveData(...parts)` rejects traversal. |
-| `capabilities` | `ModuleCapabilityRegistry` (optional) | `provide`, `get`, `has`; entries are removed on unload. |
-| `shop` | `ModuleShopService` (optional) | Register perks the economy shop can sell. Entries are removed on unload. |
-| `modlog` | `ModuleModlogService` (optional) | `registerCaseType`, `createCase`. |
-| `rpc` | `ModuleRpcService` (optional) | `registerRoute` for imperative routes. |
-| `moduleName` | `string` (optional) | Set when the host acts on behalf of a module. |
-| `discord` | `{ PermissionFlagsBits }` | Permission flag constants without importing discord.js internals. |
+| Field           | Type                                  | Notes                                                                                                                                                                                                                               |
+| :-------------- | :------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`        | `Client`                              | Discord.js client.                                                                                                                                                                                                                  |
+| `permits`       | `PermitRepository`                    | Permit chains; prefer `hasPermitAccess`.                                                                                                                                                                                            |
+| `config`        | `ModuleConfigAccess`                  | Guild settings: `get`, `getAll`, `set`, `update`, `reset`.                                                                                                                                                                          |
+| `moduleConfig`  | `ModuleConfigService`                 | `read` / `save` JSON under the manifest `configKey`.                                                                                                                                                                                |
+| `ui`            | `typeof @lumi/ui`                     | Card builders.                                                                                                                                                                                                                      |
+| `scheduler`     | `DistributedScheduler`                | Cron `tasks` plus durable one-off jobs (`registerHandler`, `scheduleIn`, `scheduleAt`, `cancel`, `reschedule`).                                                                                                                     |
+| `observability` | `{ logger, healthMonitor? }`          | Structured logging.                                                                                                                                                                                                                 |
+| `modules`       | `{ isEnabled(guildId, name) }`        | Read-only enablement view.                                                                                                                                                                                                          |
+| `db`            | `DatabaseServices`                    | Typed repositories (`db.leveling`, `db.economy`, `db.stats`, `db.tickets`, `db.roleMenus`, `db.roles`, `db.security`, `db.verification`, `db.utility`, `db.moderation`, `db.audio`, `db.moduleData`) plus the Redis `cache` facade. |
+| `data`          | `ScopedDataStore`                     | Scoped key-value store on `module_data`.                                                                                                                                                                                            |
+| `cache`         | `NamespacedCache` (optional)          | Namespaced L1+L2 cache, already scoped to this module.                                                                                                                                                                              |
+| `locks`         | `ModuleLockService`                   | Distributed lock and cooldown primitives used by `withKeyLock` and `claimCooldown`.                                                                                                                                                 |
+| `paths`         | `ModulePaths` (optional)              | `dataDir` = `data/modules/<name>`; `resolveData(...parts)` rejects traversal.                                                                                                                                                       |
+| `capabilities`  | `ModuleCapabilityRegistry` (optional) | `provide`, `get`, `has`; entries are removed on unload.                                                                                                                                                                             |
+| `shop`          | `ModuleShopService` (optional)        | Register perks the economy shop can sell. Entries are removed on unload.                                                                                                                                                            |
+| `modlog`        | `ModuleModlogService` (optional)      | `registerCaseType`, `createCase`, `closeCase`, `listExpiredCases`.                                                                                                                                                                  |
+| `rpc`           | `ModuleRpcService` (optional)         | `registerRoute` for imperative routes.                                                                                                                                                                                              |
+| `moduleName`    | `string` (optional)                   | Set when the host acts on behalf of a module.                                                                                                                                                                                       |
+| `discord`       | `{ PermissionFlagsBits }`             | Permission flag constants without importing discord.js internals.                                                                                                                                                                   |
 
 ### Durable one-off jobs
 
@@ -353,17 +360,21 @@ services.scheduler.registerHandler<{ guildId: string; userId: string }>(
   },
 );
 
-const job = await services.scheduler.scheduleIn("reminder:deliver", 60_000, payload);
+const job = await services.scheduler.scheduleIn(
+  "reminder:deliver",
+  60_000,
+  payload,
+);
 await services.scheduler.cancel(job.id);
 ```
 
 Handlers may return `{ finished: true }`, `{ delay, update }`, `{ update }`, or `{ ignore: true }`.
-Crashes release the lease after expiry and another replica retries with exponential backoff.
+When a worker crashes, its lease expires and another replica retries with exponential backoff.
 
 ### Persistence
 
 Use `services.data` for feature state. It is backed by `module_data` with L1+L2 caching and per-key
-locking, and it is the only store the GDPR hooks can reach.
+locking, and `dataLifecycle` hooks receive the same store when they export or delete user data.
 
 ```ts
 import { TTL } from "@lumi/module-kit";
@@ -384,7 +395,11 @@ registry is core-owned, so load order does not matter, and the entry is removed 
 unloaded.
 
 ```ts
-import { defineModule, type ModuleServices, type ShopPerkDefinition } from "@lumi/module-kit";
+import {
+  defineModule,
+  type ModuleServices,
+  type ShopPerkDefinition,
+} from "@lumi/module-kit";
 
 function xpBoost(services: ModuleServices): ShopPerkDefinition {
   return {
@@ -418,7 +433,7 @@ export default defineModule({
 Economy handles the price, debit, refund, stock, limits, sales, and the expiry sweep. `grant` gets
 `{ guildId, userId, purchaseId, expiresAt, quantity }`; return `{ ok: false, detail }` when you cannot
 deliver, and make `revoke` safe to call twice. Store your own state in `services.data`. Perks show up
-in `/shop-admin perks`; owners add them with `/shop-admin add kind:Perk perk:my-module.xp_boost`.
+in `/shop-admin perks`; owners add them with `/shop-admin add kind:perk perk:my-module.xp_boost`.
 
 ### Caching
 
@@ -459,8 +474,9 @@ const allowed = await hasPermitAccess(
 ```
 
 Node names are dot-separated (`mod.ban`, `tickets.claim`, `my-module.manage`). `*` and the security
-whitelist scopes are bot-owner only. Enforcement is off until a guild enables `enforcePermits`, in
-which case server managers keep a bypass.
+whitelist scopes are bot-owner only. While a guild leaves `enforcePermits` off, members with
+Administrator or Manage Server are allowed without a permit. Turning `enforcePermits` on removes that
+bypass, so managers need a real permit like everyone else.
 
 ---
 
@@ -470,13 +486,17 @@ A module can publish HTTP routes while it is loaded. Declarative routes are moun
 with the module; `services.rpc.registerRoute(...)` does the same imperatively and returns a disposer.
 
 ```ts
+import type { ModuleRpcRoute } from "@lumi/module-kit";
+
 const routes: readonly ModuleRpcRoute[] = [
   {
     path: "/api/v1/guilds/:guildId/my-module",
     method: "GET",
     async handler(ctx, services) {
       const guildId = ctx.params.guildId ?? "";
-      ctx.finish(200, { enabled: services.modules.isEnabled(guildId, "my-module") });
+      ctx.finish(200, {
+        enabled: services.modules.isEnabled(guildId, "my-module"),
+      });
     },
   },
 ];
@@ -501,12 +521,16 @@ Existing examples: `modules/security/backups/index.ts` (backup preview/restore) 
 Any module that stores user-scoped state must implement both hooks:
 
 ```ts
+import type { ModuleDataLifecycle } from "@lumi/module-kit";
+
 const dataLifecycle: ModuleDataLifecycle = {
   async exportUserData(services, guildId, userId) {
     return services.data.guild(guildId).get(`profile:${userId}`);
   },
   async deleteUserData(services, guildId, userId) {
-    const existed = await services.data.guild(guildId).delete(`profile:${userId}`);
+    const existed = await services.data
+      .guild(guildId)
+      .delete(`profile:${userId}`);
     return { deleted: existed ? 1 : 0 };
   },
 };
@@ -525,7 +549,7 @@ const dataLifecycle: ModuleDataLifecycle = {
 
 `@lumi/module-kit/testing` exports `createMockModuleServices(overrides?)`: in-memory `data`,
 `db` (including `db.cache` and `db.moduleData`), `locks`, `cache`, `moduleConfig`,
-`modules.isEnabled`, a no-op logger, and a stub client. No PostgreSQL, Redis, or gateway connection is required.
+`modules.isEnabled`, a silent logger, and a minimal client object. No PostgreSQL, Redis, or gateway connection is required.
 
 ```ts
 import { createMockModuleServices } from "@lumi/module-kit/testing";
@@ -554,7 +578,8 @@ Tests live in `modules/<category>/<name>/tests/*.test.ts` or `tests/unit/*.test.
 The module below is checked into the repository at
 [`tests/unit/fixtures/authoring-example/`](../../tests/unit/fixtures/authoring-example/) and its
 manifest is validated by `tests/unit/authoring-example.test.ts` on every test run. Copy the
-directory into `modules/<category>/authoring-example/` to run it against a real guild.
+directory into `modules/<category>/authoring-example/`, run the bot, and enable the module from
+`/lumi` to exercise it against a real guild.
 
 `manifest.json`
 
@@ -632,11 +657,7 @@ async function readConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config> {
-  const stored = await services.moduleConfig.read(
-    guildId,
-    services.moduleName ?? ConfigKey,
-    ConfigKey,
-  );
+  const stored = await services.moduleConfig.read(guildId, ConfigKey);
   return ConfigSchema.parse(stored ?? {});
 }
 
@@ -685,7 +706,11 @@ const highlightCommand: CommandDefinition = {
     }
 
     const text = interaction.options.getString("text", true);
-    await store.set("last", { userId: interaction.user.id, text, at: Date.now() });
+    await store.set("last", {
+      userId: interaction.user.id,
+      text,
+      at: Date.now(),
+    });
     await interaction.reply(
       ephemeralCard(
         makeSuccessCard("Highlight posted", [

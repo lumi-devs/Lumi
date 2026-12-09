@@ -3,8 +3,9 @@
 Commands come from two sources:
 
 - Built-ins: `createPingCommand()`, `createAboutCommand()`, `createHelpCommand()`,
-  the owner commands, and the `moduleCommands` registry (`/lumi`, `/config`,
-  `/permit`) in `src/admin/commands/index.ts`.
+  `createAdminCommand()`, `createCommandPolicyCommand()`, the owner commands, and
+  the `moduleCommands` registry (`/lumi`, `/config`, `/permit`) in
+  `src/admin/commands/index.ts`.
 - Module commands: the `commands` array returned by `defineModule` in each module.
 
 Slash and prefix commands share the same definitions. The default prefix is `,`
@@ -49,9 +50,10 @@ links. It is available as both `/about` and `,about`.
   (`client.shard.ids` plus `guild.shardId`).
 - The stale global command set is cleared only by cluster `0` when it owns shard
   `0`; every other replica leaves it alone.
-- Guild and global writes take short-TTL Redis locks (`command-sync:guild:<id>`,
-  `command-sync:global`), so a restart or reconnect cannot start a duplicate
-  registration storm.
+- Guild and global writes take short-TTL Redis locks
+  (`lumi:command-sync:guild:<id>`, `lumi:command-sync:global`), so a restart or
+  reconnect cannot start a duplicate registration storm.
+
 - Payloads are capped at Discord's 100-command limit, and `syncAll()` logs an
   owned/skipped/registered/failed summary.
 
@@ -69,8 +71,9 @@ Catalogue state lives in the custom ids: `help:page:<n>`,
 `help:page:prev|next:<n>`, `help:goto` (category select values are page
 indexes), `help:open:<module>:<cataloguePage>`, and
 `help:commands:<module>:<cataloguePage>:<prev|next>:<n>`. `handleHelpComponent`
-in `src/core/help.ts` resolves them inside `dispatch.ts` before the admin hub,
-so the catalogue works for members without panel access.
+in `src/core/help.ts` runs inside `dispatch.ts` after the admin hub and before
+the composed `/lumi`/owner hook, so the catalogue works for members without
+panel access.
 
 `/lumi` opens the guild control hub with Overview, Modules, Settings,
 Permissions, and Add-ons tabs. It replies ephemerally and has no close button.
@@ -142,13 +145,16 @@ Interaction dispatch is in `src/core/dispatch.ts`:
    state from `GuildModule`), the panic module lock, and — when the `panic`
    module is enabled and a lockdown is active — refuse mutating commands for
    everyone except the guild owner, bot owners, and `/panic` itself.
-5. For `requiresAdmin` commands, check **Manage Server** or an `admin.*`/`*`
-   permit.
-6. Acquire the declared `concurrency` slot (a Redis counter, TTL from
+5. Reject `ownerOnly` commands for non-owners and `guildOnly` commands in DMs.
+6. For `requiresAdmin` commands, check **Manage Server** or an `admin.*`/`*`
+   permit; for `requiredPermit`, evaluate the node.
+7. Check Discord's `default_member_permissions` (prefix only), `userPermissions`,
+   and `botPermissions`.
+8. Acquire the declared `concurrency` slot (a Redis counter, TTL from
    `timeoutMs`, released when the run finishes or the cooldown rejects it), then
    apply `cooldownSeconds`.
-7. Run `execute`, then record command metrics.
-8. On failure, reply with an ephemeral error card.
+9. Run `execute`, then record command metrics.
+10. On failure, reply with an ephemeral error card.
 
 `findMissingPermissions` reports nothing for a member holding **Administrator**,
 so `botPermissions`/`userPermissions` never block an administrator.
@@ -199,11 +205,10 @@ autocompletes disableable commands and module groups.
 
 Module `interactionCreate` listeners are normal Discord listeners attached by the
 loader; they run independently of the dispatcher. Within `handleComponent` the
-order is: built-in `ping:` handlers, the `help:` catalogue, the `lumi:` hub
-(modules, settings, permissions, and add-ons views), then the `permit_` panel.
-`owner:` confirmation buttons are resolved by the composed
-`handleComponentInteraction` hook in `src/index.ts` before the hub. Each handler
-ignores custom IDs it does not own.
+order is: built-in `ping:` handlers, `admin:` pagination, the `help:` catalogue,
+the composed hook (`owner:` confirmations, then `lumi:` hub), registered module
+components, and finally the `permit_` panel. Each handler ignores custom IDs it
+does not own.
 
 ## Service bags
 
@@ -215,13 +220,14 @@ use `BuiltinCommandDefinition = CommandDefinition<BotServices>` from
 `command.module === null`.
 
 - Module commands receive `client`, `permits`, `config` (a `ModuleConfigAccess`),
-  `moduleConfig`, `ui`, `scheduler`, `observability`, `modules`, `helpers`,
-  `discord`, and an optional `moduleName`. They never receive `prisma`, `redis`,
-  or the raw cache client; persistence goes through `services.db`.
+  `moduleConfig`, `ui`, `scheduler`, `observability`, `modules`, `discord`,
+  `db`, `locks`, `data`, and an optional `moduleName`. They never receive
+  `prisma`, `redis`, or the raw cache client; persistence goes through
+  `services.db`.
 - Built-in commands receive the wide `BotServices` assembled in `src/index.ts`
-  (`client`, `redis`, `prisma`, `helpers`, `configService`, `permits`,
-  `scheduler`, `moduleLoader`, `moduleManager`, `addons`, `moduleConfig`,
-  `modules`, `ui`, `discord`, `observability`).
+  (`client`, `redis`, `prisma`, `db`, `configService`, `permits`, `scheduler`,
+  `moduleLoader`, `moduleManager`, `addons`, `moduleConfig`, `modules`, `ui`,
+  `discord`, `observability`).
 
 `servicesForModule()` in `src/core/modules.ts` is the only projection between the
 two. Static built-ins that need process handles are factories closed over them,

@@ -1,5 +1,7 @@
 # Lumi v2 Dashboard Data Flow Audit
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 ## Executive Summary
 
 This audit documents the Lumi v2 Discord bot dashboard data flow, covering authentication, RPC communication, module configuration, caching/invalidation, guild data, and identified gaps (no real-time updates, no concurrent edit protection).

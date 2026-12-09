@@ -1,15 +1,13 @@
-# `@lumi/module-kit` API Reference
+# `@lumi/module-kit` reference
+
+`@lumi/module-kit` (`packages/module-kit/`) is the runtime SDK shared by first-party modules and add-ons. It provides `defineModule`, the scoped data store, lock and cooldown helpers, Discord guards, text filters, and a test mock. Modules should import from `@lumi/module-kit` rather than host internals.
 
 ```ts
 import { defineModule, TTL, withKeyLock } from "@lumi/module-kit";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 ```
 
-`@lumi/module-kit` (`packages/module-kit/`) is the public contract between Lumi and first-party modules (`modules/*`) or third-party addons (`data/addons/*`). Modules should only import from `@lumi/module-kit`, never from host internals.
-
----
-
-## 1. Module Definition & Lifecycle
+## Module definition and lifecycle
 
 ```ts
 export type Disposer = () => void | Promise<void>;
@@ -17,40 +15,36 @@ export type Disposer = () => void | Promise<void>;
 export function defineModule<T extends ModuleDefinition>(def: T): T;
 ```
 
-| Field                                                    | Type                                                | Notes                                                                     |
-| :------------------------------------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------ |
-| `name`, `displayName`, `emoji`, `description`, `version` | `string`                                            | Required metadata.                                                        |
-| `config`                                                 | `unknown`                                           | Module config schema/fields.                                              |
-| `commands`                                               | `readonly CommandDefinition[]`                      | Slash and prefix commands (`src/core/dispatch.ts`, `src/core/prefix.ts`). |
-| `components`                                             | `readonly ComponentHandlerDefinition[]`             | Declarative button, select menu, and modal handlers.                      |
-| `rpcRoutes`                                              | `readonly ModuleRpcRoute[]`                         | HTTP RPC routes mounted while the module is loaded.                       |
-| `listeners`                                              | `readonly ListenerDefinition[]`                     | Discord.js event listeners (`event`, `handler`, `once`).                  |
-| `tasks`                                                  | `readonly TaskDefinition[]`                         | Cron jobs, run once per replica per due minute (`name`, `cron`, `handler`, `timezone`). Iterate only your own shard set. |
-| `permitNodes`                                            | `readonly string[]`                                 | Custom permit nodes exposed via `GET /api/v1/permits/nodes`.              |
-| `dataLifecycle`                                          | `ModuleDataLifecycle`                               | Optional GDPR `exportUserData` / `deleteUserData` hooks.                  |
-| `dependencies`                                           | `Readonly<Record<string, string>>`                  | Module dependency version constraints.                                    |
-| `requirements`, `conflicts`                              | `readonly string[]`                                 | Required or conflicting module names.                                     |
-| `onLoad(services)`                                       | `(services: ModuleServices) => Promise<Disposer[]>` | Runs on load; returned disposers run in reverse/cleanup order on unload.  |
-| `onUnload(services)`                                     | `(services: ModuleServices) => Promise<void>`       | Runs on unload after disposers finish.                                    |
-| `onReady(services)`                                      | `(services: ModuleServices) => Promise<void>`       | Optional; runs once the Discord client is ready.                          |
-| `onCommandError(error, interaction, services)`           | `(...) => Promise<boolean>`                         | Optional; return `true` to suppress default error handling.               |
+`defineModule` is an identity function that preserves the literal type, so a misspelled field fails the build.
 
----
+| Field                                                    | Type                                                 | Notes                                                                                                                                    |
+| :------------------------------------------------------- | :--------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `displayName`, `emoji`, `description`, `version` | `string`                                             | Required metadata. `name` must match the manifest.                                                                                       |
+| `config`                                                 | `unknown`                                            | Module config schema. The settings RPC requires a Zod schema to accept writes.                                                           |
+| `commands`                                               | `readonly CommandDefinition[]`                       | Slash and prefix commands, dispatched by `src/core/dispatch.ts` and `src/core/prefix.ts`.                                                |
+| `components`                                             | `readonly ComponentHandlerDefinition[]`              | Optional button, select menu, and modal handlers.                                                                                        |
+| `rpcRoutes`                                              | `readonly ModuleRpcRoute[]`                          | Optional HTTP routes mounted while the module is loaded.                                                                                 |
+| `listeners`                                              | `readonly ListenerDefinition[]`                      | Discord.js event listeners with `event`, `handler`, and optional `once`.                                                                 |
+| `tasks`                                                  | `readonly TaskDefinition[]`                          | Cron jobs with `name`, `cron`, `handler`, and optional `timezone`.                                                                       |
+| `permitNodes`                                            | `readonly string[]`                                  | Optional nodes exposed through `GET /api/v1/permits/nodes`.                                                                              |
+| `dataLifecycle`                                          | `ModuleDataLifecycle`                                | Optional `exportUserData` and `deleteUserData` hooks.                                                                                    |
+| `onLoad(services)`                                       | `(services: ModuleServices) => Promise<Disposer[]>`  | Runs on load. Returned disposers run in array order on unload and on reload before the next `onLoad`. The hook is limited to 30 seconds. |
+| `onUnload(services)`                                     | `(services: ModuleServices) => Promise<void>`        | Optional. Runs before disposers during unload and reload.                                                                                |
+| `onReady(services)`                                      | `(services: ModuleServices) => Promise<void>`        | Optional. Runs when the Discord client is ready and again after a reload if it is already ready.                                         |
+| `onCommandError(error, interaction, services)`           | `(error, interaction, services) => Promise<boolean>` | Optional. Return `true` to suppress the default error card and error-store record.                                                       |
 
-## 2. `ScopedDataStore` (`services.data`)
+## `ScopedDataStore`
 
-Isolated key-value persistence backed by `moduleData` (L1+L2 cached) with per-key locking.
+`services.data` is the only persistence surface for module state. It wraps `module_data` with L1 and L2 caching and per-key locking. The available scopes are:
 
-### Scopes
-
-- `guild(guildId): ScopedDataAccessor`
-- `user(userId): ScopedDataAccessor`
-- `member(guildId, userId): ScopedDataAccessor`
-- `channel(guildId, channelId): ScopedDataAccessor`
-- `role(guildId, roleId): ScopedDataAccessor`
-- `global(): ScopedDataAccessor`
-- `custom(namespace, ...ids): ScopedDataAccessor`
-- `defineSchema<S extends Record<string, unknown>>(scope, defaults): TypedDataStore<S>`
+- `guild(guildId)`
+- `user(userId)`
+- `member(guildId, userId)`
+- `channel(guildId, channelId)`
+- `role(guildId, roleId)`
+- `global()`
+- `custom(namespace, ...ids)`
+- `defineSchema(accessor, defaults)` returns a typed store built with `createTypedStore`.
 
 ### `ScopedDataAccessor`
 
@@ -69,13 +63,11 @@ clear(): Promise<number>
 withLock<T>(key: string, fn: () => Promise<T>, ttlMs?: number): Promise<T>
 ```
 
-- `get` returns `null` when missing and no `defaultValue` is passed; `getOrDefault` always returns `T`.
-- `incrBounded` performs an atomic check-and-increment; when out of bounds, `ok` is `false` and `value` is unchanged.
-- `take` and `takeIf` atomically read and delete matching entries, returning `null` if absent or predicate returns `false`.
+`get` returns `null` when a key is missing and no default is given. `incrBounded` is atomic: when the result would leave the range, it returns `ok: false` and the unchanged value. `take` and `takeIf` delete the entry as they read it.
 
-### `TypedDataStore<S>`
+### `TypedDataStore`
 
-Created via `services.data.defineSchema(scope, defaults)` or `createTypedStore(scope, defaults)`:
+Created with `services.data.defineSchema(scope, defaults)` or `createTypedStore(scope, defaults)`. Every read falls back to the schema default, `update` serializes through a key lock, and `getAll` pages through stored rows to build a full object. Use it instead of parsing stored JSON by hand:
 
 ```ts
 get<K extends keyof S & string>(key: K): Promise<S[K]>
@@ -87,26 +79,37 @@ reset<K extends keyof S & string>(key: K): Promise<void>
 clear(): Promise<number>
 ```
 
----
+## `ModuleServices` fields
 
-## 3. `ModuleServices` Extension Points
+| Service         | Type                                  | Contract                                                                            |
+| :-------------- | :------------------------------------ | :---------------------------------------------------------------------------------- |
+| `client`        | `Client`                              | Discord.js client.                                                                  |
+| `discord`       | `{ PermissionFlagsBits }`             | Permission constants without importing discord.js internals.                        |
+| `permits`       | `PermitRepository`                    | Permit chains. Prefer `hasPermitAccess` for checks.                                 |
+| `config`        | `ModuleConfigAccess`                  | Guild settings: `get`, `getAll`, `set`, `update`, `reset`.                          |
+| `moduleConfig`  | `ModuleConfigService`                 | JSON config read and write under a module key.                                      |
+| `db`            | `DatabaseServices`                    | Typed repositories plus the Redis `cache` facade. Add-ons receive only `{ cache }`. |
+| `data`          | `ScopedDataStore`                     | Scoped state on `module_data`.                                                      |
+| `locks`         | `ModuleLockService`                   | Distributed lock, `setNx`, and `getString`, used by the lock helpers.               |
+| `scheduler`     | `DistributedScheduler`                | Cron registration and durable one-off jobs.                                         |
+| `observability` | `{ logger, healthMonitor? }`          | Structured logging and health registration.                                         |
+| `modules`       | `{ isEnabled(guildId, name) }`        | Read-only enablement view.                                                          |
+| `ui`            | `typeof @lumi/ui`                     | Card builders.                                                                      |
+| `cache`         | `NamespacedCache<unknown>` (optional) | L1 and L2 cache already scoped to `mod:<module>`.                                   |
+| `paths`         | `ModulePaths` (optional)              | `dataDir` and `resolveData(...parts)`, which rejects traversal.                     |
+| `capabilities`  | `ModuleCapabilityRegistry` (optional) | `provide`, `get`, `has`; entries are removed on unload.                             |
+| `shop`          | `ModuleShopService` (optional)        | `register`, `get`, `list`; entries are removed on unload.                           |
+| `modlog`        | `ModuleModlogService` (optional)      | `registerCaseType`, `createCase`, `closeCase`, `listExpiredCases`.                  |
+| `rpc`           | `ModuleRpcService` (optional)         | `registerRoute`, which returns a disposer.                                          |
+| `moduleName`    | `string` (optional)                   | Set when the host acts on behalf of a module.                                       |
 
-| Service                 | Type                       | Contract                                                                                                                                                 |
-| :---------------------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `services.cache`        | `NamespacedCache<unknown>` | L1+L2 cache already scoped to `mod:<module>` (`getOrLoad`, `set`, `delete`, `namespace`, `close`). Add-ons use this; first-party modules use `services.db.cache`. |
-| `services.paths`        | `ModulePaths`              | Module-scoped filesystem paths (`dataDir`, optional `bundledDir`, `resolveData(...parts)`).                                                              |
-| `services.capabilities` | `ModuleCapabilityRegistry` | Cross-module registry (`provide<T>(name, api, version?): () => void`, `get<T>(name): T                                                                   | undefined`, `has(name): boolean`). Provided capabilities are auto-removed on unload. |
-| `services.shop`         | `ModuleShopService`        | Register `ShopPerkDefinition` entries the economy shop can sell (`register`, `get`, `list`). Entries are auto-removed on unload.                         |
-| `services.modlog`       | `ModuleModlogService`      | `registerCaseType(def)` and `createCase(input): Promise<ModlogCaseRecord                                                                                 | null>`.                                                                              |
-| `services.rpc`          | `ModuleRpcService`         | `registerRoute(route): () => void` for imperative HTTP RPC routes (auto-cleaned on unload), alongside declarative `rpcRoutes`.                           |
+## Declarative component routing
 
----
-
-## 4. Declarative `components` Routing
-
-Declare `components` on `ModuleDefinition` instead of wiring raw `interactionCreate` listeners:
+Declare `components` on the module instead of wiring raw `interactionCreate` listeners:
 
 ```ts
+import { PermissionFlagsBits } from "discord.js";
+
 components: [
   {
     customIdPrefix: "mymod:confirm:",
@@ -120,69 +123,87 @@ components: [
 ];
 ```
 
-`ComponentHandlerDefinition` fields: `customIdPrefix`, `customIdPattern`, `guildOnly`, `requiresAdmin`, `ownerOnly`, `requiredPermit`, `botPermissions`, `userPermissions`, `cooldownSeconds`, `handler`.
+`ComponentHandlerDefinition` accepts `customIdPrefix`, `customIdPattern`, `guildOnly`, `requiresAdmin`, `ownerOnly`, `requiredPermit`, `botPermissions`, `userPermissions`, `cooldownSeconds`, and `handler`. At least one of `customIdPrefix` or `customIdPattern` is required; when both are present, the pattern is matched first. Prefix handlers are sorted longest-first.
 
----
+## Config and cache access
 
-## 5. Helpers (`@lumi/module-kit`)
+Read guild-level settings through `services.config`. Read module config with `services.moduleConfig.read(guildId, key)` and write it with `services.moduleConfig.save(guildId, key, value)`. The module owns the Zod schema. The dashboard validates patches against `definition.config` before storing, so `config` must be a Zod schema for the settings RPC to accept writes.
 
-### Config
+The two cache APIs are not interchangeable:
 
-Read guild-level settings through `services.config` (`get`, `getAll`, `set`, `update`, `reset`).
-Module config lives in `services.moduleConfig.read(guildId, configKey)` and
-`services.moduleConfig.save(guildId, configKey, value)`. The module owns its Zod schema;
-the dashboard validates patches against `definition.config` before storing them, so `config` must be
-a Zod schema for the settings RPC to accept writes.
+- First-party modules use `services.db.cache` (`CacheFacade`). It is a plain Redis JSON facade with no namespace, so prefix every key with the module name.
+- Add-ons use `services.cache` (`NamespacedCache`), already scoped to `mod:<module>`, with `getOrLoad`, `set`, `delete`, `namespace`, and `close`.
 
-Caches are split: first-party modules use `services.db.cache` (`CacheFacade`, not namespaced,
-prefix keys yourself), add-ons use `services.cache` (`NamespacedCache`, already scoped).
+Permit checks live in `@lumi/permits`: `hasPermitAccess(services, actor, node, { memberPermissions })` is the single gate. `permitActorFromInteraction(interaction)` builds the actor.
 
-Permit checks live in `@lumi/permits`, not this package:
-`hasPermitAccess(services, actor, node, { memberPermissions })` is the single gate.
+## `TTL`
 
-### `TTL`
+`TTL` is the only source of cache budgets, in milliseconds:
 
-`TTL` (`@lumi/module-kit`) is the only source of cache budgets, in milliseconds:
-`cacheL1`, `cacheNegative`, `guildConfig`, `moduleConfig`, `moduleData`,
-`moduleDataL1`, `moduleDataNegative`, `moduleDataVersion`, `blacklist`.
-`packages/module-kit/tests/ttl.test.ts` pins the membership.
+| Key                  | Value   |
+| :------------------- | :------ |
+| `cacheL1`            | 5,000   |
+| `cacheNegative`      | 15,000  |
+| `guildConfig`        | 60,000  |
+| `moduleConfig`       | 15,000  |
+| `moduleData`         | 60,000  |
+| `moduleDataVersion`  | 120,000 |
+| `moduleDataNegative` | 10,000  |
+| `moduleDataL1`       | 10,000  |
+| `blacklist`          | 60,000  |
 
-### Discord Entities & Permissions
+`packages/module-kit/tests/ttl.test.ts` pins this membership.
 
-- `resolveGuild(services, guildId): Promise<Guild | null>`: Cache-first, falls back to `fetch`; returns `null` on failure.
-- `resolveMember(guild, userId): Promise<GuildMember | null>`: Cache-first, falls back to `fetch`; returns `null` on failure.
-- `resolveBotMember(guild): Promise<GuildMember | null>`: `guild.members.me ?? fetchMe()`; returns `null` on failure.
-- `canManageMember(guild, member, me?): { ok: boolean; reason?: string }`: Rejects bots, guild owner, missing `me`, missing `ManageRoles`, or role hierarchy `>= me`.
-- `canManageRole(guild, role, me?): { ok: boolean; reason?: string }`: Rejects `@everyone`, integration-managed roles, missing `me`, missing `ManageRoles`, or role hierarchy `>= me`.
-- `resolveManageableRole(guild, roleId): Promise<{ ok: true; role: Role } | { ok: false; role: Role | null; reason: string }>`: Fetches role and bot member, then checks `canManageRole`.
-- `findMissingPermissions(required, held): string[]`: Returns missing Discord permission flag names.
-- `isDiscordErrorCode(error, ...codes): boolean`: Matches `error.code` or `error.rawError.code`.
+## Discord guards
 
-### Guards, Concurrency & Network
+- `resolveGuild(services, guildId)`: cache first, then fetch; returns `null` on failure.
+- `resolveMember(guild, userId)`: cache first, then fetch; returns `null` on failure.
+- `resolveBotMember(guild)`: `guild.members.me`, then `fetchMe()`; returns `null` on failure.
+- `canManageMember(guild, member, me?)`: rejects bots, the guild owner, a missing bot member, a missing Manage Roles permission, and a member whose highest role is at or above the bot's.
+- `canManageRole(guild, role, me?)`: rejects `@everyone`, integration-managed roles, a missing bot member, a missing Manage Roles permission, and a role at or above the bot's highest role.
+- `resolveManageableRole(guild, roleId)`: fetches the role and bot member, then applies `canManageRole`.
+- `findMissingPermissions(required, held)`: returns missing Discord permission names. An Administrator holder is missing nothing.
+- `isDiscordErrorCode(error, ...codes)`: matches `error.code` or `error.rawError.code`.
 
-- `isSnowflake(value): boolean`: Matches `/^\d{17,20}$/`.
-- `requireGuild(interaction, message?): Guild`: Throws `Error` when called outside a guild.
-- `requireGuildId(guildId): string | null`: Returns the guild ID when it is a non-empty string, otherwise `null`.
-- `asIdList(value, options?): string[]`: Filters array entries to valid snowflakes, optionally de-duplicated.
-- `clamp(value, min, max): number`: Clamps a number to an inclusive range.
-- `errorMessage(error): string`: Message for an `Error`, else `String(error)`.
-- `AppError`: Error subclass carrying a stable `code`.
-- `compileSafeRegex` / `safeRegexTest` / `invalidRegexPatterns` / `RegexMaxLength`: ReDoS-bounded user regex compilation.
-- `findInvites` / `findLinks` / `isHostAllowed` / `countZalgo` / `similarity` / `countMentions`: Text filter helpers.
+## Guards, concurrency, and network
+
+- `isSnowflake(value)`: matches `/^\d{17,20}$/`.
+- `requireGuild(interaction, message?)`: returns the guild or throws.
+- `requireGuildId(guildId)`: returns the id, or `null` for an empty or non-string value.
+- `asIdList(value, options?)`: keeps valid snowflakes, optionally deduplicated.
+- `clamp(value, min, max)`: clamps to an inclusive range.
+- `errorMessage(error)`: the message for an `Error`, otherwise `String(error)`.
+- `AppError`: error subclass with a stable `code`.
+- `compileSafeRegex`, `safeRegexTest`, `invalidRegexPatterns`, `RegexMaxLength`: bounded regular-expression compilation and testing.
+- `findInvites`, `findLinks`, `isHostAllowed`, `countZalgo`, `similarity`, `countMentions`: text filters.
 - `DefaultPrefix`: `DEFAULT_PREFIX` with a `,` fallback.
-- `mapWithConcurrency<T, R>(items, limit, fn): Promise<R[]>`: Bounded concurrent async map preserving input order.
-- `safeFetchImage(url, options?): Promise<{ buffer: Buffer; contentType: string }>`: SSRF-hardened, DNS-pinned image fetch (`maxBytes = 8 MiB`, `timeoutMs = 10_000`, max 3 redirects). Throws `Error` on private/loopback/link-local/metadata IPs, >3 redirects, non-2xx HTTP status, non-`image/*` content type, timeout, or size overflow.
+- `mapWithConcurrency(items, limit, fn)`: bounded async map that preserves input order.
+- `safeFetchImage(url, options?)`: DNS-pinned image fetch with `maxBytes` (8 MiB) and `timeoutMs` (10 seconds), at most three redirects. It throws on private, loopback, link-local, or metadata addresses, too many redirects, a non-2xx response, a non-`image/*` content type, a timeout, or an oversized body.
 
-### Locks & Cooldowns
+## Locks and cooldowns
 
-- `withKeyLock<T>(services, key, task, options?): Promise<T>`: Local + distributed lock (`deadlineMs = 5_000`, `lockTtlMs = 30_000`, `pollMs = 20`). Throws `Error` if the distributed lock is not acquired before `deadlineMs`.
-- `tryKeyLock(services, key, ttlMs): Promise<LockRelease | null>`: Non-blocking lock attempt; returns `null` if held.
-- `withTryKeyLock<T>(services, key, ttlMs, fn): Promise<TryKeyLockResult<T>>`: Runs `fn` only if lock is acquired (`{ acquired: true, result } | { acquired: false }`), always releasing in `finally`.
-- `withCoalescedKeyLock<I, R>(key, input, fn, services?, ttlMs?): Promise<R>`: Single-slot in-flight coalescing (latest `input` wins) with optional `withKeyLock` serialization.
-- `claimCooldown(services, key, ttlMs): Promise<CooldownClaimResult>`: Returns `{ ok: boolean; remainingMs: number; expiresAt: number }`. Uses distributed `setNx`/`getString` when available, with a bounded (4096-entry) in-memory fallback.
+- `withKeyLock(services, key, task, options?)`: takes the distributed lock and throws when it is not acquired before `deadlineMs`. Defaults are `deadlineMs = 5_000`, `lockTtlMs = 30_000`, and `pollMs = 20`.
+- `tryKeyLock(services, key, ttlMs)`: single non-blocking attempt; returns a release function or `null`.
+- `withTryKeyLock(services, key, ttlMs, fn)`: runs `fn` only when the lock is acquired and returns `{ acquired: true, result }` or `{ acquired: false }`.
+- `withCoalescedKeyLock(key, input, fn, services?, ttlMs?)`: one in-flight slot per key where the latest input wins, optionally serialized with `withKeyLock`.
+- `claimCooldown(services, key, ttlMs)`: returns `{ ok, remainingMs, expiresAt }` from the distributed `setNx`/`getString` pair.
 
----
+## Testing mock
 
-## 6. Testing (`@lumi/module-kit/testing`)
+`@lumi/module-kit/testing` exports `createMockModuleServices(overrides?)`. It returns a `ModuleServices` with an in-memory `module_data` helper, an in-memory `CacheFacade` and `NamespacedCache`, `locks`, `config` and `moduleConfig` maps, `modules.isEnabled` returning `true`, a silent logger, and a minimal client object. No PostgreSQL, Redis, or gateway connection is used.
 
-- `createMockModuleServices(overrides?): ModuleServices`: Returns an in-memory `ModuleServices` mock with working `moduleData` (`getMany`, `incrBounded`, `takeIf`, TTLs), `data` (`ScopedDataStore`), `cache` (`NamespacedCache`), `helpers.cache`, `moduleConfig`, `modules.isEnabled`, `observability.logger`, and `client`.
+```ts
+import { createMockModuleServices } from "@lumi/module-kit/testing";
+import { describe, expect, it } from "vitest";
+import myModule from "../index.ts";
+
+describe("my-module", () => {
+  it("runs its scheduled task", async () => {
+    const services = createMockModuleServices();
+    for (const task of myModule.tasks) {
+      await task.handler(services);
+    }
+    expect(services.data).toBeDefined();
+  });
+});
+```

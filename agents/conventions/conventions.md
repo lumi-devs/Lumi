@@ -4,7 +4,8 @@
 
 - ESM, `strict`, `noImplicitOverride`, `noFallthroughCasesInSwitch`,
   `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`.
-- Use `.ts` extensions on relative imports.
+- Use `.js` extensions on relative imports (TypeScript ESM output).
+
 - Import types with `import type`.
 - No `any`. Use `unknown` and narrow. Biome enforces this outside tests.
 - Prefer `readonly` on public data.
@@ -41,7 +42,9 @@ Message strings are constant; data goes in the object.
 - `devalue` for cache serialization.
 - Small helpers (`cutText`, chunking, null filters) are written locally in the
   package that needs them rather than pulled from a utility package.
-- Add-on installs use the system `git` CLI (`execFileSync`); do not vendor a git implementation.
+- Add-on installs use `isomorphic-git` over HTTPS with SSRF validation; do not
+  shell out to the system git binary.
+
 - Do not add a dependency for a few lines.
 
 ## Security

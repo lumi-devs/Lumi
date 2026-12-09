@@ -1,5 +1,7 @@
 # Research Summary: Production Discord Bot Caching & Invalidation Architecture
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 **Date**: 2026-11-14  
 **Author**: Lead Architecture Agent  
 **Subject**: Tiered In-Memory + Redis Caching with Pub/Sub Coherence for High-Load Discord Bots

@@ -1,5 +1,7 @@
 # Skyra Deep Architectural Audit
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 ## Executive Summary
 
 Skyra is a sophisticated Discord bot built on **Sapphire Framework** (TypeScript) with a Bun monorepo structure. It demonstrates production-grade patterns for:

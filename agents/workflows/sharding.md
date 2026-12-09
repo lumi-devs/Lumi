@@ -19,12 +19,12 @@ the per-shard limit you must never approach. Shard assignment is
 `(guild_id >> 22) % TOTAL_SHARDS`, so you cannot hand-pick which guilds land on
 which shard — size for the average and leave headroom for growth.
 
-| Guilds | Shards at 1,000/shard | Minimum at 2,500/shard | Gateway processes at 25 shards | Cold-start identifies |
-| ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 1 | 1 | 1 | 1 |
-| 10,000 | 10 | 4 | 1 | 10 |
-| 50,000 | 50 | 20 | 2 | 50 |
-| 100,000 | 100 | 40 | 4 | 100 |
+|  Guilds | Shards at 1,000/shard | Minimum at 2,500/shard | Gateway processes at 25 shards | Cold-start identifies |
+| ------: | --------------------: | ---------------------: | -----------------------------: | --------------------: |
+|   1,000 |                     1 |                      1 |                              1 |                     1 |
+|  10,000 |                    10 |                      4 |                              1 |                    10 |
+|  50,000 |                    50 |                     20 |                              2 |                    50 |
+| 100,000 |                   100 |                     40 |                              4 |                   100 |
 
 At 100k guilds, 100 shards gives exactly 1,000 guilds/shard on average. The
 binomial spread across 100 shards is roughly ±100 guilds at three standard
@@ -45,11 +45,11 @@ recommendation for long.
 So the daily cold-start budget is `floor(1000 / TOTAL_SHARDS)`:
 
 | Shards | Full cold starts/day |
-| ---: | ---: |
-| 1 | 1,000 |
-| 10 | 100 |
-| 50 | 20 |
-| 100 | 10 |
+| -----: | -------------------: |
+|      1 |                1,000 |
+|     10 |                  100 |
+|     50 |                   20 |
+|    100 |                   10 |
 
 A crash loop is expensive at scale: at 100 shards, ten bad restarts exhaust the
 day's budget and the bot cannot identify again until Discord's window resets
@@ -62,11 +62,11 @@ shard every **5 seconds**. The whole token shares those buckets, so the ramp is
 global, not per process:
 
 | Shards | Approx. `max_concurrency` | Ramp to fully connected |
-| ---: | ---: | ---: |
-| 1 | 1 | ~5 s |
-| 10 | 1 | ~50 s |
-| 50 | 3 | ~85 s |
-| 100 | 6–7 | ~75 s |
+| -----: | ------------------------: | ----------------------: |
+|      1 |                         1 |                    ~5 s |
+|     10 |                         1 |                   ~50 s |
+|     50 |                         3 |                   ~85 s |
+|    100 |                       6–7 |                   ~75 s |
 
 Plan deploys around that ramp, not around container start time.
 
@@ -80,21 +80,21 @@ Explicit `SHARDS` wins and is the supported form for production.
 
 ### 1,000 guilds — 1 shard, 1 process
 
-| Setting | Value |
-| :--- | :--- |
-| `TOTAL_SHARDS` | `1` |
+| Setting              | Value         |
+| :------------------- | :------------ |
+| `TOTAL_SHARDS`       | `1`           |
 | `SHARDS_PER_CLUSTER` | `25` (unused) |
-| `CLUSTER_ID` | `0` |
-| `SHARDS` | `0` |
+| `CLUSTER_ID`         | `0`           |
+| `SHARDS`             | `0`           |
 
 ### 10,000 guilds — 10 shards, 1 process
 
-| Setting | Value |
-| :--- | :--- |
-| `TOTAL_SHARDS` | `10` |
-| `SHARDS_PER_CLUSTER` | `25` |
-| `CLUSTER_ID` | `0` |
-| `SHARDS` | `0-9` |
+| Setting              | Value |
+| :------------------- | :---- |
+| `TOTAL_SHARDS`       | `10`  |
+| `SHARDS_PER_CLUSTER` | `25`  |
+| `CLUSTER_ID`         | `0`   |
+| `SHARDS`             | `0-9` |
 
 `TOTAL_SHARDS=10` with `SHARDS=0-9` in one process is valid; do not start a
 second process. Without `SHARDS`, cluster 0 would claim `0-9` anyway because
@@ -102,24 +102,24 @@ the slice is clipped to `TOTAL_SHARDS`.
 
 ### 50,000 guilds — 50 shards, 2 processes
 
-| Service | `CLUSTER_ID` | `SHARDS` | `TOTAL_SHARDS` |
-| :--- | ---: | :--- | ---: |
-| `cluster-1` | `0` | `0-24` | `50` |
-| `cluster-2` | `1` | `25-49` | `50` |
+| Service     | `CLUSTER_ID` | `SHARDS` | `TOTAL_SHARDS` |
+| :---------- | -----------: | :------- | -------------: |
+| `cluster-1` |          `0` | `0-24`   |           `50` |
+| `cluster-2` |          `1` | `25-49`  |           `50` |
 
 Do **not** start `cluster-3` or `cluster-4`. Their default slices (`50-74`,
 `75-99`) are entirely outside `TOTAL_SHARDS=50`; `parseShardList` drops
-out-of-range ids and falls back to `[0]` when the result is empty, which would
-open a second session for shard 0.
+out-of-range ids, and `main()` throws at boot when a cluster receives no shards
+instead of silently opening shard 0.
 
 ### 100,000 guilds — 100 shards, 4 processes
 
-| Service | `CLUSTER_ID` | `SHARDS` | `TOTAL_SHARDS` |
-| :--- | ---: | :--- | ---: |
-| `cluster-1` | `0` | `0-24` | `100` |
-| `cluster-2` | `1` | `25-49` | `100` |
-| `cluster-3` | `2` | `50-74` | `100` |
-| `cluster-4` | `3` | `75-99` | `100` |
+| Service     | `CLUSTER_ID` | `SHARDS` | `TOTAL_SHARDS` |
+| :---------- | -----------: | :------- | -------------: |
+| `cluster-1` |          `0` | `0-24`   |          `100` |
+| `cluster-2` |          `1` | `25-49`  |          `100` |
+| `cluster-3` |          `2` | `50-74`  |          `100` |
+| `cluster-4` |          `3` | `75-99`  |          `100` |
 
 The Compose scale profile reads these from `.env`:
 
@@ -147,13 +147,13 @@ Shard slices get distinct ports because each process runs its own RPC and
 metrics servers. The scale profile disables `CLUSTER_PORT_OFFSET` and assigns
 them explicitly:
 
-| Service | `RPC_HTTP_PORT` | `METRICS_PORT` |
-| :--- | ---: | ---: |
-| `bot` (single node) | 8091 | 9090 |
-| `cluster-1` | 8092 | 9091 |
-| `cluster-2` | 8093 | 9092 |
-| `cluster-3` | 8094 | 9093 |
-| `cluster-4` | 8095 | 9094 |
+| Service             | `RPC_HTTP_PORT` | `METRICS_PORT` |
+| :------------------ | --------------: | -------------: |
+| `bot` (single node) |            8091 |           9090 |
+| `cluster-1`         |            8092 |           9091 |
+| `cluster-2`         |            8093 |           9092 |
+| `cluster-3`         |            8094 |           9093 |
+| `cluster-4`         |            8095 |           9094 |
 
 When `CLUSTER_PORT_OFFSET=true` (the default in non-Compose runs), the process
 adds `CLUSTER_ID` to the base ports instead. Use one scheme or the other, not
@@ -163,13 +163,13 @@ both.
 
 ## 3. Resume, identify, and zombies
 
-| Event | Gateway behaviour | Budget impact |
-| :--- | :--- | :--- |
-| Network blip, gateway restart | Discord.js reconnects and sends `RESUME` (opcode 6) with the stored session id and sequence. | No identify, no budget. Events replay from the last sequence. |
-| Session expired or invalidated | Resume is rejected; the client sends `IDENTIFY` (opcode 2). | One identify per shard. |
-| Process restart within the resume window (approximately 5 minutes) | Usually resumes; guild cache is rebuilt from `GUILD_CREATE` replay. | No identify if the session is still alive. |
-| Process restart after the window | Full identify for the slice. | One identify per shard in the slice. |
-| Fatal close (`4004` bad token, `4010` invalid shard, `4011` sharding required because an unsharded session is over 2,500 guilds, `4013`/`4014` intents) | Reconnect cannot succeed. Fix configuration; restarting burns identify budget. | Do not loop. |
+| Event                                                                                                                                                   | Gateway behaviour                                                                            | Budget impact                                                 |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| Network blip, gateway restart                                                                                                                           | Discord.js reconnects and sends `RESUME` (opcode 6) with the stored session id and sequence. | No identify, no budget. Events replay from the last sequence. |
+| Session expired or invalidated                                                                                                                          | Resume is rejected; the client sends `IDENTIFY` (opcode 2).                                  | One identify per shard.                                       |
+| Process restart within the resume window (approximately 5 minutes)                                                                                      | Usually resumes; guild cache is rebuilt from `GUILD_CREATE` replay.                          | No identify if the session is still alive.                    |
+| Process restart after the window                                                                                                                        | Full identify for the slice.                                                                 | One identify per shard in the slice.                          |
+| Fatal close (`4004` bad token, `4010` invalid shard, `4011` sharding required because an unsharded session is over 2,500 guilds, `4013`/`4014` intents) | Reconnect cannot succeed. Fix configuration; restarting burns identify budget.               | Do not loop.                                                  |
 
 **Zombie connections** are sessions that stop receiving heartbeat ACKs without
 a clean close. Discord.js closes and reconnects them (often `1006` or `4009`).

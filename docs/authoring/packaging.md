@@ -1,10 +1,9 @@
 # Packaging and distributing an add-on
 
-This page describes exactly what the bot installs, how an install is applied to disk, and how to turn
-an add-on directory into something another operator can install.
-
-Read [addon.md](./addon.md) for the authoring surface. This page is about the artifact and the
-installer.
+An add-on ships as one directory with a validated manifest, an entry file, and optional supporting
+files. This page covers what the installer accepts, how an install, update, or pin is applied to disk,
+and how to hand the directory to another operator. Read [addon.md](./addon.md) for the authoring
+surface.
 
 ---
 
@@ -39,16 +38,16 @@ reviewers and operators do.
 
 ### Manifest fields that matter for distribution
 
-| Field | Why it matters when distributing |
-| :--- | :--- |
-| `name` | Identity. Renaming installs a second add-on instead of upgrading the first. |
-| `version` | Semver; the value `dependencies` ranges in other modules match against. |
-| `apiVersion` | Must be `3`. A future API change bumps this and old add-ons stop loading. |
-| `entry` | Must point at a real file after the archive is extracted. |
+| Field                             | Why it matters when distributing                                                                                                                                                    |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                            | Identity. Renaming installs a second add-on instead of upgrading the first.                                                                                                         |
+| `version`                         | Semver; the value `dependencies` ranges in other modules match against.                                                                                                             |
+| `apiVersion`                      | Must be `3`. A future API change bumps this and old add-ons stop loading.                                                                                                           |
+| `entry`                           | Must point at a real file after the archive is extracted.                                                                                                                           |
 | `minBotVersion` / `maxBotVersion` | Declares supported bot versions, enforced against the bot's own version at load time. A manifest outside the range is rejected with the required and running versions in the error. |
-| `requirements` | The only way to ship npm dependencies. |
-| `endUserDataStatement` | Reviewed with `dataLifecycle` before publishing. |
-| `configFields` | Rendered by the dashboard; keep keys stable across versions. |
+| `requirements`                    | The only way to ship npm dependencies.                                                                                                                                              |
+| `endUserDataStatement`            | Reviewed with `dataLifecycle` before publishing.                                                                                                                                    |
+| `configFields`                    | Rendered by the dashboard; keep keys stable across versions.                                                                                                                        |
 
 ### Repository layout
 
@@ -90,9 +89,10 @@ Installation runs, inside the staged add-on directory:
 bun add --production --ignore-scripts --no-save <requirements...>
 ```
 
-with a 120-second timeout and no lifecycle scripts. A generated `package.json`
-(`lumi-addon-<name>`, private) is written first; `node_modules/` ends up next to the add-on. That is
-why a distributed archive must not contain either: the installer creates them.
+with a 120-second timeout and no lifecycle scripts. When at least one requirement is present, a
+generated `package.json` (`lumi-addon-<name>`, private) is written first and `node_modules/` ends up
+next to the add-on. That is why a distributed archive must not contain either: the installer creates
+them when they are needed.
 
 ---
 
@@ -193,9 +193,9 @@ Also:
 
 ---
 
-## 6. `addon:validate` → `addon:package`
+## 6. Validating before you publish
 
-The first half exists today:
+`bun run addon:validate` is the gate in front of the `tar` command in section 4:
 
 ```sh
 bun run addon:validate <path>     # one directory
@@ -210,22 +210,6 @@ blocked finding:
 Validation complete: 1/1 passed.
 ```
 
-`bun run addon:package` does **not** exist. There is no `scripts/package-addon.ts` and no
-`package.json` entry for it. Defining it is a small, contained job with this exact contract:
-
-```sh
-bun run addon:package <path> [--out <dir>] [--force]
-```
-
-1. Resolve the directory and read `manifest.json` with `validateManifest()`.
-2. Run `validateAddon(dir, { expectedName: manifest.name })`. Print every finding; exit `1` if
-   `blocked` is non-empty.
-3. Require `README.md` and `LICENSE` to exist, unless `--allow-missing-docs` is passed.
-4. Refuse to write an archive that already exists, unless `--force`.
-5. Write `<out or dist/addons>/<name>-<version>.tar.gz` containing only the add-on directory,
-   excluding `node_modules`, `.git`, `package.json`, `.npmrc`, `bunfig.toml`, `.staging`, and any
-   symlink. Fail on a symlink rather than following it.
-6. Print the archive path, byte size, and SHA-256 so a release note can quote them.
-
-Until that script exists, the `tar` command in section 4 is the flow, and `addon:validate` is the
-gate in front of it.
+There is no packaging script. `bun run addon:package` is not defined in `package.json` and there is no
+`scripts/package-addon.ts`; the `tar` command in section 4 is the supported way to produce an
+archive.

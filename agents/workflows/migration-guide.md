@@ -1,6 +1,6 @@
 # Migration Guide: Lumi v1 → v2
 
-This guide covers breaking changes and migration steps for moving from Lumi v1 to v2.
+The migration guide covers breaking changes and migration steps for moving from Lumi v1 to v2.
 
 ## Overview of Major Changes
 
@@ -57,16 +57,13 @@ if (userTier >= Tier.Mod) { ... }
 
 // v2: evaluate a permit node
 const allowed = (
-  await services.permits.explainPermit(
-    {
-      guildId: interaction.guildId!,
-      userId: interaction.user.id,
-      channelId: interaction.channelId,
-      roleIds: member.roles.cache.map((r) => r.id),
-      permitNode: "mod.ban",
-    },
-    services.client,
-  )
+  await services.permits.explainPermit({
+    guildId: interaction.guildId!,
+    userId: interaction.user.id,
+    channelId: interaction.channelId,
+    roleIds: member.roles.cache.map((r) => r.id),
+    permitNode: "mod.ban",
+  })
 ).allowed;
 ```
 
@@ -147,14 +144,15 @@ await services.config.set(guildId, "my-module", settings);
 **v1:** Tier checks inside command
 
 **v2:** `requiredPermit` maps a command to a permit node for the catalog and
-Explain Check; dispatch does not enforce it. Runtime gating is `requiresAdmin`
-or an explicit permit check in `execute`.
+Explain Check; dispatch also enforces it before `execute`. Runtime gating for
+commands without `requiredPermit` is `requiresAdmin` or an explicit permit
+check in `execute`.
 
 ```ts
 // v2 command
 export const banCmd: CommandDefinition = {
   data: new SlashCommandBuilder().setName("ban")...,
-  requiredPermit: "mod.ban",  // Catalog metadata; evaluate permits yourself
+  requiredPermit: "mod.ban",  // Enforced by dispatch and listed in the catalog
   async execute(interaction, services) {
     // Module enablement still needed
     if (!services.modules.isEnabled(guildId, "mod")) return;
@@ -239,7 +237,7 @@ for (const u of v1Users) {
 
 For each v1 custom module:
 
-1. Create `modules/<name>/`
+1. Create `modules/<category>/<name>/`
 2. Write `manifest.json`
 3. Port commands to v2 format
 4. Port listeners to v2 format
@@ -304,7 +302,6 @@ config: z.object({
 | Trusted Admin | Built-in `Trusted Admin` permit (#2, `admin.*`) |
 | Admin Role    | `admin.*` permit assigned to role               |
 | Mod Role      | `mod.*` permit assigned to role                 |
-| DJ Role       | `music.*` permit assigned to role               |
 | Custom        | Custom permits with node patterns (number 3+)   |
 
 ### Migration Script
@@ -326,6 +323,7 @@ async function migratePermits(guildId: string) {
       position: 10,
     });
     await permitRepo.assignPermit(
+      guildId,
       adminPermit.id,
       "ROLE",
       adminRole,
@@ -343,7 +341,13 @@ async function migratePermits(guildId: string) {
       polarity: "Grant",
       position: 20,
     });
-    await permitRepo.assignPermit(modPermit.id, "ROLE", modRole, "migration");
+    await permitRepo.assignPermit(
+      guildId,
+      modPermit.id,
+      "ROLE",
+      modRole,
+      "migration",
+    );
   }
 }
 ```
@@ -422,6 +426,6 @@ Keep v1 running in parallel during migration if possible.
 ## Support
 
 - Check `AGENTS.md` for current architecture docs
-- Read `agents/architecture.md` for package map
-- Read `agents/modules.md` for module details
-- Read `agents/permissions.md` for permit system
+- Read [architecture.md](../architecture/architecture.md) for the package map
+- Read [modules.md](../architecture/modules.md) for module details
+- Read [permissions.md](../architecture/permissions.md) for the permit system

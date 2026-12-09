@@ -3,6 +3,35 @@
 Utility modules live under `modules/utility/`. Current modules: `afk`, `info`,
 `nick`, `reminders`, `snipe`, and `tempvc`.
 
+| Module      | Surface                                                                                |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `afk`       | `/afk [reason]`; nickname prefix and mention replies while AFK                         |
+| `info`      | `/avatar`, `/banner`, `/whois`, `/serverinfo`, and `/info user\|channel\|role\|emoji`  |
+| `nick`      | `/nick` with role-hierarchy checks; optional self-service                              |
+| `reminders` | `/remind` create/list/cancel/clear/snooze; see [reminders.md](../domains/reminders.md) |
+| `snipe`     | `/snipe` and `/editsnipe`; see below                                                   |
+| `tempvc`    | Join-to-create voice channels; see [tempvc.md](../domains/tempvc.md)                   |
+
+## AFK
+
+The `afk` module stores AFK state in `module_data` and marks the member AFK on
+`/afk`. With `nickPrefixEnabled`, it prefixes the nickname with `nickPrefix`
+(default `[AFK] `) and restores the previous nickname when the member speaks or
+runs `/afk` again. With `mentionReply` on, mentions reply with the reason and
+timestamp; `maxReasonLength` (default 200, max 500) bounds the reason.
+
+## Info commands
+
+The `info` module ships `/avatar`, `/banner`, `/whois`, `/serverinfo`, and a
+consolidated `/info` group with `user`, `channel`, `role`, and `emoji`
+subcommands. It has no config fields.
+
+## Nicknames
+
+`/nick` changes a member's nickname after role-hierarchy checks. With
+`allowSelfNick` on, a member holding the `mod.nick` permit may change their own
+nickname. `maxLength` (default 32) caps the result.
+
 ## Snipe
 
 Module: `snipe` (`modules/utility/snipe`). `/snipe` and `/editsnipe` reveal

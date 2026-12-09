@@ -5,21 +5,22 @@ them, or add compatibility re-exports.
 
 ## The two contracts
 
-| Contract         | Lives in                           | Audience                       | Shape                                              |
-| ---------------- | ---------------------------------- | ------------------------------ | -------------------------------------------------- |
-| `BotServices`    | `src/core/contracts.ts`            | built-in code under `src/`     | wide: every long-lived dependency the process owns |
-| `ModuleServices` | `packages/module-kit/src/types.ts` | first-party modules and addons | narrow: the public API modules are allowed to use  |
+| Contract         | Lives in                                                                    | Audience                       | Shape                                              |
+| ---------------- | --------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------------- |
+| `BotServices`    | `src/core/contracts.ts`                                                     | built-in code under `src/`     | wide: every long-lived dependency the process owns |
+| `ModuleServices` | `packages/module-contracts/src/types.ts` (`@lumi/module-kit` re-exports it) | first-party modules and addons | narrow: the public API modules are allowed to use  |
 
 `BotServices` intentionally has fields that modules must never see:
 `redis`, `prisma`, `moduleLoader`, `moduleManager`, `addons`, `configService`.
 
 `ModuleServices` is the boundary. Its authoritative shape is the interface in
-`packages/module-contracts/src/types.ts`; do not restate it from memory. Required members are
-`discord`, `permits`, `config` (a `ModuleConfigAccess`, not the internal `ConfigService`),
-`moduleConfig`, `ui`, `scheduler`, `observability` (`logger` plus optional `healthMonitor`), `client`,
-`modules`, `db` (first-party only), `locks`, and `data` (`ScopedDataStore`). Optional members are
-`cache` (`NamespacedCache` scoped to `mod:<name>`), `paths`, `capabilities`, `shop`, `modlog`, `rpc`,
-and `moduleName`.
+`packages/module-contracts/src/types.ts`; do not restate it from memory. Required
+members are `discord`, `permits`, `config` (a `ModuleConfigAccess`, implemented
+by the core `ConfigService`), `moduleConfig`, `ui`, `scheduler`, `observability`
+(`logger` plus optional `healthMonitor`), `client`, `modules`, `db` (first-party
+only), `locks`, and `data` (`ScopedDataStore`). Optional members are `cache`
+(`NamespacedCache` scoped to `mod:<name>`), `paths`, `capabilities`, `shop`,
+`modlog`, `rpc`, and `moduleName`.
 
 `services.db` is stripped to `{ cache }` for add-ons by `servicesForModule(..., "addon")`. Add-ons use
 `services.data`, `services.cache`, and `services.locks`.
@@ -89,8 +90,8 @@ pass the matching bag. Do not cast built-ins to `CommandDefinition<ModuleService
 ## Adding a service
 
 1. Construct it in `src/index.ts` (the composition root) or in
-   `createCoreServices()` if it is infrastructure that needs `prisma`/`redis`/
-   `client`.
+   `createCoreServices()` if it is infrastructure that needs `prisma` or
+   `redis`.
 2. Add it to `BotServices` if built-in code needs it.
 3. If modules need it, add it to `ModuleServices` and to `servicesForModule()`.
 4. Update this doc and the boot order in `architecture.md`.
@@ -103,9 +104,9 @@ only used for one operation (see `modules` / `ModuleRegistryAccess`).
 `src/index.ts` is the only place that builds the object graph. It:
 
 1. Opens Redis, the database, and the Discord client.
-2. Calls `createCoreServices({ client, redis })` for the infrastructure tree
-   (`prisma`, `helpers`, `configService`, `permits`, `scheduler`,
-   `healthMonitor`, `invalidation`, `cache`).
+2. Calls `createCoreServices({ redis, clusterId, cacheNamespace })` for the
+   infrastructure tree (`prisma`, `db`, `configService`, `permits`, `scheduler`,
+   `healthMonitor`, `invalidation`, `cacheRoot`, `configCache`).
 3. Builds the loader, RPC router, command sync, guild sync, addon manager, and
    module host.
 4. Assembles a single `BotServices` object and passes it down.

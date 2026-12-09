@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="permitTitle permitDesc">
+  <title id="permitTitle">How Lumi resolves a permit check</title>
+  <desc id="permitDesc">A command requires the mod.ban node. The permit chain checks the user, then the channel, then roles. A role permit granting mod.* allows the command at tier three.</desc>
+
+  <defs>
+    <clipPath id="permitClip">
+      <rect width="1200" height="360" rx="24" />
+    </clipPath>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#2f7bff" />
+    </marker>
+  </defs>
+
+  <g clip-path="url(#permitClip)">
+    <rect width="1200" height="360" fill="#070b14" />
+    <rect x="0.5" y="0.5" width="1199" height="359" rx="23.5" fill="none" stroke="#1b2942" />
+
+    <g transform="translate(64 45)">
+      <path d="M0 -9 C4 -2 7 2.5 7 6 A7 7 0 0 1 -7 6 C-7 2.5 -4 -2 0 -9 Z" fill="#2f7bff" />
+    </g>
+    <text x="84" y="56" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="15" letter-spacing="2.2" fill="#66e3ff">PERMISSION CHECK</text>
+    <text x="64" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="30" font-weight="600" fill="#f4f7ff">One node. The first verdict decides.</text>
+    <text x="64" y="130" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="18" fill="#93a6c4">Tiers run user, then channel, then roles. The first non-pass verdict wins.</text>
+
+    <!-- command -->
+    <g id="command-card">
+      <rect x="64" y="164" width="290" height="132" rx="14" fill="#0c1424" stroke="#1e2c46" />
+      <text x="88" y="193" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="14" letter-spacing="1.8" fill="#93a6c4">COMMAND</text>
+      <text x="88" y="228" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="22" fill="#f4f7ff">/ban @member</text>
+      <text x="88" y="253" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="15" fill="#93a6c4">requires</text>
+      <rect x="88" y="262" width="104" height="28" rx="14" fill="#10233d" stroke="#2f7bff" />
+      <text x="140" y="281" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="15" fill="#66e3ff">mod.ban</text>
+    </g>
+
+    <line x1="356" y1="230" x2="393" y2="230" stroke="#2f7bff" stroke-width="2" marker-end="url(#arrow)" />
+    <line x1="860" y1="230" x2="897" y2="230" stroke="#2f7bff" stroke-width="2" marker-end="url(#arrow)" />
+
+    <!-- permit chain -->
+    <g id="chain-card">
+      <rect x="402" y="164" width="456" height="132" rx="14" fill="#0c1424" stroke="#1e2c46" />
+      <text x="426" y="193" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="14" letter-spacing="1.8" fill="#93a6c4">PERMIT CHAIN</text>
+
+      <rect x="416" y="263" width="428" height="32" rx="8" fill="#10233d" />
+
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="19" fill="#d5e0f0">
+        <text x="426" y="224">User</text>
+        <text x="426" y="254">Channel</text>
+        <text x="426" y="285">Role @Moderator</text>
+      </g>
+      <g font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="16" fill="#7f93b4">
+        <text x="834" y="224" text-anchor="end">no permit</text>
+        <text x="834" y="254" text-anchor="end">no permit</text>
+      </g>
+
+      <text x="834" y="285" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="16" fill="#66e3ff">mod.*  grant</text>
+    </g>
+
+    <!-- verdict -->
+    <g id="verdict-card">
+      <rect x="906" y="164" width="230" height="132" rx="14" fill="#0c1424" stroke="#1e2c46" />
+      <text x="930" y="193" font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="14" letter-spacing="1.8" fill="#93a6c4">VERDICT</text>
+      <text x="930" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="32" font-weight="600" fill="#66e3ff">ALLOW</text>
+      <text x="930" y="270" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="16" fill="#93a6c4">matched on the role tier</text>
+    </g>
+
+    <text x="64" y="334" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif" font-size="17" fill="#93a6c4">Guild owner and bot owner always pass. Administrators and ManageGuild pass unless <tspan font-family="ui-monospace, SFMono-Regular, Menlo, 'DejaVu Sans Mono', monospace" font-size="16" fill="#c3d0e4">enforcePermits</tspan> is on.</text>
+  </g>
+</svg>

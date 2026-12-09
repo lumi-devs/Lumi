@@ -56,15 +56,15 @@ feed the list. No regular expression is built from user input.
 Commands declare the bot permissions they need so the dispatcher reports a
 missing permission card before Discord rejects the action:
 
-| Command | `botPermissions` |
-| --- | --- |
-| ban, unban, softban | `BanMembers` |
-| kick | `KickMembers` |
-| timeout | `ModerateMembers` |
-| quarantine, unquarantine | `ManageRoles` |
-| vcmute, unvcmute | `MuteMembers` |
-| purge | `ManageMessages` |
-| lock, unlock, lockdown | `ManageChannels` |
+| Command                  | `botPermissions`  |
+| ------------------------ | ----------------- |
+| ban, unban, softban      | `BanMembers`      |
+| kick                     | `KickMembers`     |
+| timeout                  | `ModerateMembers` |
+| quarantine, unquarantine | `ManageRoles`     |
+| vcmute, unvcmute         | `MuteMembers`     |
+| purge                    | `ManageMessages`  |
+| lock, unlock, lockdown   | `ManageChannels`  |
 
 Cooldowned commands reply with the remaining time as a Discord relative
 timestamp. When execution throws, slash dispatch clears the cooldown this
@@ -85,8 +85,9 @@ Reduce / Revoke buttons.
   `module_data` under the guild scope with a TTL.
 - `appealsEnabled` defaults to true; without `appealChannelId` the command
   reports that appeals are not configured.
-- Decisions require the `mod.case` permit and run under a per-case lock, so a
+- Decisions require the `mod.manage` permit and run under a per-case lock, so a
   repeated click returns the stored decision without reversing twice.
+
 - Revoke and reduce reverse the punishment where Discord allows it: unban,
   remove timeout, restore quarantine roles from `metadata.oldRoles`, or un-mute
   voice. Reduce additionally records a `warn` case; uphold leaves the case

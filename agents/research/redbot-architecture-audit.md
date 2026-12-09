@@ -1,5 +1,7 @@
 # Red-DiscordBot Architecture Audit
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 ## Deep Technical Analysis for Lumi v2 Overhaul
 
 **Repository**: `.lumi-agents/research/repos/redbot`

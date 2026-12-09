@@ -1,5 +1,7 @@
 # YAGPDB Deep Architectural Audit
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 **Repository**: `refs/yagpdb` (Go Discord bot)
 **Date**: 2026-11-14
 

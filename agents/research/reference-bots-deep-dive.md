@@ -1,5 +1,7 @@
 # Comprehensive Reference Bot Architecture Deep Dive
 
+> Historical point-in-time study. This file records the state at the time of writing, not current Lumi v2 behavior; verify claims against the code before relying on them.
+
 This document unifies the deep-dive architectural analyses of the three major reference bot codebases: **YAGPDB** (Go), **Skyra / Sapphire** (Node.js/TypeScript), and **Red-DiscordBot** (Python). It serves as the canonical comparative foundation for Lumi v2's modern architecture.
 
 ---
