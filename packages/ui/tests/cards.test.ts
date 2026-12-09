@@ -33,9 +33,21 @@ interface AnyComponent {
   label?: string;
   style?: number;
   custom_id?: string;
-  accessory?: { custom_id?: string };
+  accessory?: { custom_id?: string; components?: AnyComponent[] };
   components?: AnyComponent[];
 }
+
+const countAll = (components: AnyComponent[]): number =>
+  components.reduce(
+    (total, component) =>
+      total +
+      1 +
+      countAll(component.components ?? []) +
+      (component.accessory
+        ? 1 + countAll(component.accessory.components ?? [])
+        : 0),
+    0,
+  );
 
 const containerJson = (card: CardReply): { components: AnyComponent[] } =>
   card.components[0]!.toJSON() as unknown as { components: AnyComponent[] };
@@ -353,6 +365,25 @@ describe("action rows", () => {
       ],
     });
     expect(rowButtons(card)).toHaveLength(5);
+  });
+});
+
+describe("component budget", () => {
+  it("counts section accessories and trims to Discord's 40-component limit", () => {
+    const blocks = Array.from({ length: 14 }, (_, index) => {
+      const section = new SectionBuilder().setButtonAccessory(
+        new ButtonBuilder().setCustomId(`b${index}`).setLabel("Open"),
+      );
+      section.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`**Row ${index}**`),
+      );
+      return section;
+    });
+    const card = makeInfoCard("T", "body", { blocks });
+    expect(1 + countAll(containerJson(card).components)).toBeLessThanOrEqual(
+      40,
+    );
+    expect(componentTexts(card)).toContain("-# Message truncated.");
   });
 });
 

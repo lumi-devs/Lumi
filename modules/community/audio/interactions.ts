@@ -38,6 +38,7 @@ type AudioComponentInteraction =
 const MORE_ACTION_MAP: Record<string, string> = {
   loop: AudioCustomIds.Loop,
   shuffle: AudioCustomIds.Shuffle,
+  autoplay: AudioCustomIds.Autoplay,
   save: AudioCustomIds.Save,
   filters: AudioCustomIds.AudioFilters,
   artist: AudioCustomIds.Similar,

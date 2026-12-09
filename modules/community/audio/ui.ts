@@ -59,6 +59,8 @@ function createProgressBar(
 
 function buildNowPlayingControls(stats: AudioQueueStats, isAutoplay: boolean) {
   const isPaused = stats.state === "paused";
+  const canAdvance =
+    stats.queueLength > 0 || stats.loopMode !== "off" || isAutoplay;
 
   const primaryRow = row(
     createActionButton({
@@ -67,25 +69,20 @@ function buildNowPlayingControls(stats: AudioQueueStats, isAutoplay: boolean) {
       style: isPaused ? ButtonStyle.Success : ButtonStyle.Secondary,
     }),
     createActionButton({
-      customId: AudioCustomIds.Skip,
-      emoji: "⏭️",
-      style: ButtonStyle.Secondary,
-      disabled: stats.queueLength === 0 && stats.loopMode === "off",
-    }),
-    createActionButton({
       customId: AudioCustomIds.Previous,
       emoji: "⏮️",
       style: ButtonStyle.Secondary,
     }),
     createActionButton({
+      customId: AudioCustomIds.Skip,
+      emoji: "⏭️",
+      style: ButtonStyle.Secondary,
+      disabled: !canAdvance,
+    }),
+    createActionButton({
       customId: AudioCustomIds.Stop,
       emoji: "⏹️",
       style: ButtonStyle.Danger,
-    }),
-    createActionButton({
-      customId: AudioCustomIds.Autoplay,
-      emoji: "♾️",
-      style: isAutoplay ? ButtonStyle.Success : ButtonStyle.Secondary,
     }),
   );
 
@@ -134,6 +131,12 @@ function buildMoreActionsRow(author: string) {
           value: "shuffle",
           emoji: "🔀",
           description: "Randomize upcoming tracks",
+        },
+        {
+          label: "Toggle Autoplay",
+          value: "autoplay",
+          emoji: "♾️",
+          description: "Keep playing related tracks when the queue ends",
         },
         {
           label: "Recommended Mix",

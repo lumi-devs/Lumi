@@ -150,10 +150,7 @@ function enforceSections(
 }
 
 export type CardBody =
-  | string
-  | readonly string[]
-  | readonly CardRow[]
-  | readonly CardSection[];
+  string | readonly string[] | readonly CardRow[] | readonly CardSection[];
 
 const isSectionList = (body: CardBody): body is readonly CardSection[] =>
   Array.isArray(body) &&
@@ -207,7 +204,9 @@ function addSeparator(
 ): void {
   const last = c.components.at(-1) as { data?: { type?: number } } | undefined;
   if (last?.data?.type === 14) return;
-  c.addSeparatorComponents((sep) => sep.setSpacing(spacing).setDivider(divider));
+  c.addSeparatorComponents((sep) =>
+    sep.setSpacing(spacing).setDivider(divider),
+  );
 }
 
 function appendSections(
@@ -329,13 +328,16 @@ function appendFooter(c: ContainerBuilder, opts: CardOptions): void {
 
 interface ComponentNode {
   readonly components?: readonly ComponentNode[];
+  readonly accessory?: ComponentNode;
 }
 
 function countComponents(nodes: readonly ComponentNode[]): number {
   let total = 0;
   for (const node of nodes) {
-    total += 1;
-    if (node.components) total += countComponents(node.components);
+    total += 1 + countComponents(node.components ?? []);
+    if (node.accessory) {
+      total += 1 + countComponents(node.accessory.components ?? []);
+    }
   }
   return total;
 }
@@ -594,7 +596,10 @@ export function detailCard(
   fields: readonly DetailField[],
   options: DetailCardOptions = {},
 ): CardReply {
-  const totalPages = Math.max(1, Math.ceil(fields.length / DetailFieldsPerPage));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(fields.length / DetailFieldsPerPage),
+  );
   const page = Math.min(
     Math.max(0, Math.trunc(options.page ?? 0) || 0),
     totalPages - 1,

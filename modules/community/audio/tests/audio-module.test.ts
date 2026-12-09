@@ -287,7 +287,7 @@ describe("Audio Commands", () => {
       expect(recommended.uri).toBeDefined();
     }
   });
-  it("renders interactive Autoplay button reflecting enabled state", () => {
+  it("lays out eight transport buttons in two rows and keeps autoplay in the menu", () => {
     const stats: AudioQueueStats = {
       guildId: "g-auto",
       state: "playing",
@@ -310,14 +310,37 @@ describe("Audio Commands", () => {
 
     const cardOff = createNowPlayingCard(stats, false);
     const cardOn = createNowPlayingCard(stats, true);
-
     const jsonOff = JSON.stringify(cardOff);
     const jsonOn = JSON.stringify(cardOn);
 
-    expect(jsonOff).toContain('"custom_id":"audio:autoplay","style":2');
-    expect(jsonOn).toContain('"custom_id":"audio:autoplay","style":3');
+    expect(jsonOff).not.toContain('"custom_id":"audio:autoplay"');
+    expect(jsonOff).toContain('"value":"autoplay"');
+    expect(jsonOff).toContain("Autoplay: OFF");
     expect(jsonOn).toContain("Autoplay: ON");
-    expect(jsonOff).toContain("audio:autoplay");
+
+    const audioRows = (card: typeof cardOff) =>
+      (card.components[0]!.toJSON() as { components: Array<{ type: number; components?: Array<{ type?: number; custom_id?: string; disabled?: boolean }> }> })
+        .components.filter(
+          (component) =>
+            component.type === 1 &&
+            (component.components ?? []).length > 0 &&
+            (component.components ?? []).every(
+              (button) => button.type === 2,
+            ) &&
+            (component.components ?? []).some((button) =>
+              button.custom_id?.startsWith("audio:"),
+            ),
+        );
+
+    const rows = audioRows(cardOff);
+    expect(rows.map((rowEntry) => rowEntry.components?.length)).toEqual([4, 4]);
+    const skip = (card: typeof cardOff) =>
+      audioRows(card)
+        .flatMap((rowEntry) => rowEntry.components ?? [])
+        .find((button) => button.custom_id === "audio:skip");
+
+    expect(skip(cardOff)?.disabled).toBe(true);
+    expect(skip(cardOn)?.disabled).toBe(false);
   });
 
   it("builds source-prefixed searches without breaking colon queries", () => {

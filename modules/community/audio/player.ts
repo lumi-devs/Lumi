@@ -60,6 +60,7 @@ export class GuildVoicePlayer {
   readonly guildId: string;
   private readonly getQueueFn: () => AudioQueue | undefined;
   private lastTrack: AudioTrack | null = null;
+  private autoplaySeed: AudioTrack | null = null;
   private autoplayEnabled = false;
   private activeChannelId: string | null = null;
   private textChannelId: string | null = null;
@@ -318,6 +319,7 @@ export class GuildVoicePlayer {
 
   async playTrack(track: AudioTrack, announce = true): Promise<boolean> {
     this.lastTrack = track;
+    if (track.requesterId !== "autoplay") this.autoplaySeed = track;
     this.rememberTitle(track.title);
     this.cancelDisconnect();
     this.requireShoukaku();
@@ -579,7 +581,8 @@ export class GuildVoicePlayer {
   private async tryAutoplay(queue: AudioQueue): Promise<boolean> {
     if (!this.autoplayEnabled) return false;
     try {
-      const recommended = await getAutoplayTrack(this.lastTrack, [
+      const seed = this.autoplaySeed ?? this.lastTrack;
+      const recommended = await getAutoplayTrack(seed, [
         ...this.recentTitles,
         ...queue.tracks.map((track) => track.title),
       ]);

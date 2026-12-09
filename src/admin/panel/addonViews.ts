@@ -73,18 +73,14 @@ export function formatInterval(minutes: number): string {
   return pluralUnit(minutes, "minute");
 }
 
-export function healthGlyph(
-  findings: AddonFindingSummary | undefined,
-): string {
+export function healthGlyph(findings: AddonFindingSummary | undefined): string {
   if (!findings) return statusGlyph("enabled");
   if (findings.blocked > 0) return statusGlyph("failed");
   if (findings.advisory > 0) return statusGlyph("warning");
   return statusGlyph("enabled");
 }
 
-export function healthValue(
-  findings: AddonFindingSummary | undefined,
-): string {
+export function healthValue(findings: AddonFindingSummary | undefined): string {
   if (!findings) return "Not checked";
   if (findings.blocked > 0) {
     return `${pluralUnit(findings.blocked, "blocked finding")} · does not load`;
@@ -384,7 +380,11 @@ async function renderBrowse(
       "No add-ons found",
       `**${name}** has no folders with a valid manifest.`,
       "Update the repository and browse again.",
-      { ...chrome, actionRows: actions.slice(-1), separatorAboveActionRows: true },
+      {
+        ...chrome,
+        actionRows: actions.slice(-1),
+        separatorAboveActionRows: true,
+      },
     );
   }
 
@@ -545,11 +545,6 @@ async function renderManage(
     [
       row(
         createActionButton({
-          customId: `lumi:modopen:${addon.name}:0`,
-          label: "Settings",
-          style: ButtonStyle.Primary,
-        }),
-        createActionButton({
           customId: `lumi:addon:toggle:${addon.name}`,
           label: enabled ? "Disable" : "Enable",
           style: enabled ? ButtonStyle.Secondary : ButtonStyle.Success,
@@ -697,7 +692,9 @@ export async function renderAddonPanel(
             "Open Installed to pick another one.",
             {
               thumbnailUrl: guildIcon(interaction),
-              actionRows: [row(createBackButton("lumi:addon:installed", "Back"))],
+              actionRows: [
+                row(createBackButton("lumi:addon:installed", "Back")),
+              ],
               separatorAboveActionRows: true,
             },
           );

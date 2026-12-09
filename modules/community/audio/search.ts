@@ -150,9 +150,10 @@ function extractOutcome(result: unknown): RawResolveOutcome {
     data?: unknown;
   };
   if (loadType === "playlist") {
-    const playlist = data as
-      | { tracks?: Track[]; playlistInfo?: { name?: string } }
-      | null;
+    const playlist = data as {
+      tracks?: Track[];
+      playlistInfo?: { name?: string };
+    } | null;
     return {
       tracks: playlist?.tracks ?? [],
       isPlaylist: true,
@@ -263,7 +264,9 @@ export function parseOpenGraphMetadata(html: string): LinkMetadata | null {
 
 function parseArtistFromDescription(description: string | null): string | null {
   if (!description) return null;
-  const match = description.match(/^[^·]*·\s*(?:song|album|single)\s+by\s+(.+)$/i);
+  const match = description.match(
+    /^[^·]*·\s*(?:song|album|single)\s+by\s+(.+)$/i,
+  );
   return match?.[1]?.trim() || null;
 }
 
@@ -413,12 +416,7 @@ function toAudioTrack(
 }
 
 function cacheTrack(audioTrack: AudioTrack, track: Track): void {
-  setBoundedMap(
-    resolvedLavalinkTracks,
-    audioTrack.id,
-    track,
-    TrackCacheSize,
-  );
+  setBoundedMap(resolvedLavalinkTracks, audioTrack.id, track, TrackCacheSize);
   if (audioTrack.uri) {
     setBoundedMap(
       resolvedLavalinkTracks,
@@ -481,6 +479,21 @@ function recommendationQueries(
 
 function artistOf(track: Pick<AudioTrack, "author">): string {
   return track.author.replace(/ - Topic$/i, "").trim();
+}
+
+function normalizeArtist(value: string): string {
+  return value
+    .replace(/ - topic$/i, "")
+    .trim()
+    .toLowerCase();
+}
+
+function autoplayRelevance(track: Track, seedArtist: string): number {
+  const artist = normalizeArtist(track.info.author ?? "");
+  if (!artist || !seedArtist) return 0;
+  if (artist === seedArtist) return 3;
+  if (artist.includes(seedArtist) || seedArtist.includes(artist)) return 2;
+  return 0;
 }
 
 function recommendationCacheKey(
@@ -619,13 +632,16 @@ export async function getAutoplayTrack(
 
   const artist = artistOf(lastTrack);
   const rootTitle = normalizeTitle(lastTrack.title);
-  const excluded = new Set([
-    rootTitle,
-    ...excludeTitles.map(normalizeTitle),
-  ]);
+  const excluded = new Set([rootTitle, ...excludeTitles.map(normalizeTitle)]);
 
-  const pickCandidate = (pool: readonly Track[]): Track | undefined =>
-    pool.find((track) => isRecommendable(track, rootTitle, excluded));
+  const pickCandidate = (pool: readonly Track[]): Track | undefined => {
+    const artist = normalizeArtist(artistOf(lastTrack));
+    const ranked = [...pool].sort(
+      (left, right) =>
+        autoplayRelevance(right, artist) - autoplayRelevance(left, artist),
+    );
+    return ranked.find((track) => isRecommendable(track, rootTitle, excluded));
+  };
 
   let pool = await recommendationPool(lastTrack.title, artist, "mix");
   let candidate = pickCandidate(pool);

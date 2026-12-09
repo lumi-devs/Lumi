@@ -1,6 +1,6 @@
 import type { ModuleSummary } from "@lumi/module-runtime";
 
-export const ModulesPerPage = 4;
+export const ModulesPerPage = 3;
 
 interface ModuleListItem extends ModuleSummary {
   enabled: boolean;

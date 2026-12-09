@@ -14,7 +14,12 @@ import {
   type MessageActionRowComponentBuilder,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
-import { cut, guildIcon, type HubInteraction, navigationRow } from "./common.js";
+import {
+  cut,
+  guildIcon,
+  type HubInteraction,
+  navigationRow,
+} from "./common.js";
 import { isModuleFeatureEnabled } from "./moduleSettings.js";
 import { ModulesPerPage, moduleItems } from "./modules.js";
 import { paginate } from "./pages.js";
@@ -76,10 +81,11 @@ export async function renderModules(
       !previous || previous.category !== module.category
         ? [
             `**${module.category}**`,
-            `${module.emoji} **${module.displayName}** - ${status}`,
+            `${module.emoji} **${module.displayName}** - ${status}\n-# ${cut(module.description || "No description", 80)}`,
           ]
-        : [`${module.emoji} **${module.displayName}** - ${status}`];
-    lines.push(`-# ${cut(module.description || "No description", 80)}`);
+        : [
+            `${module.emoji} **${module.displayName}** - ${status}\n-# ${cut(module.description || "No description", 80)}`,
+          ];
     return settingRow(lines, {
       customId: `lumi:modopen:${module.name}:0`,
       label: "Open",
