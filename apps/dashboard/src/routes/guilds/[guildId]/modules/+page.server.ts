@@ -18,15 +18,7 @@ export const load: PageServerLoad = async (event) => {
     moduleCatalog(guildId),
     getPrisma().guildModule.findMany({ where: { guildId } }),
   ]);
-  const modules = (catalog ?? [])
-    .filter((module) => !module.isAddon)
-    .map((module) => {
-      const row = rows.find((r) => r.module === module.name);
-      return {
-        ...module,
-        enabled: row !== undefined ? row.enabled : module.enabled,
-      };
-    });
+  const modules = (catalog ?? []).filter((module) => !module.isAddon);
   const known = new Set((catalog ?? []).map((module) => module.name));
   const byCategory = new Map<string, typeof modules>();
   for (const module of modules) {

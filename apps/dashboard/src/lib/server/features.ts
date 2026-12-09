@@ -11,7 +11,6 @@ import {
   deleteRoleMenu as deleteRoleMenuViaRpc,
   deleteTicketCategory as deleteTicketCategoryViaRpc,
   deleteTicketPanel as deleteTicketPanelViaRpc,
-  fetchPermitNodes,
   postRoleMenu,
   refreshRoleMenu,
   removeRoleMenuOption,
@@ -120,8 +119,9 @@ export const TicketPanelSchema = z.object({
 });
 
 function failure(result: { error: string }): DomainResult {
-  const conflict =
-    /taken|already|exists|duplicate|conflict/i.test(result.error);
+  const conflict = /taken|already|exists|duplicate|conflict/i.test(
+    result.error,
+  );
   return {
     ok: false,
     status: conflict ? 409 : 502,
@@ -129,7 +129,6 @@ function failure(result: { error: string }): DomainResult {
   };
 }
 
-/** Parses ticket category questions from either a JSON array or a line/comma-separated list. */
 export function parseCategoryQuestions(
   rawQuestions: string,
 ): DomainResult<{ questions: unknown[] }> {
@@ -161,23 +160,27 @@ export function parseCategoryQuestions(
   };
 }
 
-/** Loads role menus, ticket categories/panels/tickets, and permit nodes for the features page. */
+const ListLimit = 100;
+
 export async function loadFeaturesPageData(guildId: string) {
   const prisma = getPrisma();
 
-  const [groups, categories, panels, tickets, nodes] = await Promise.all([
+  const [groupRows, categoryRows, panelRows, tickets] = await Promise.all([
     prisma.roleMenuGroup.findMany({
       where: { guildId },
       orderBy: { name: "asc" },
       include: { options: { orderBy: { position: "asc" } } },
+      take: ListLimit + 1,
     }),
     prisma.ticketCategory.findMany({
       where: { guildId },
       orderBy: { position: "asc" },
+      take: ListLimit + 1,
     }),
     prisma.ticketPanel.findMany({
       where: { guildId },
       orderBy: { createdAt: "desc" },
+      take: ListLimit + 1,
     }),
     prisma.ticket.findMany({
       where: { guildId },
@@ -185,11 +188,19 @@ export async function loadFeaturesPageData(guildId: string) {
       take: 50,
       include: { category: { select: { name: true } } },
     }),
-    fetchPermitNodes(guildId),
   ]);
+  const groups = groupRows.slice(0, ListLimit);
+  const categories = categoryRows.slice(0, ListLimit);
+  const panels = panelRows.slice(0, ListLimit);
+  const truncatedSections = [
+    groupRows.length > ListLimit ? "role menus" : null,
+    categoryRows.length > ListLimit ? "ticket categories" : null,
+    panelRows.length > ListLimit ? "ticket panels" : null,
+  ].filter((section): section is string => section !== null);
 
   return {
-    nodes,
+    listLimit: ListLimit,
+    truncatedSections,
     menus: groups.map((group) => ({
       ...group,
       createdAt: group.createdAt.toISOString(),
@@ -454,6 +465,13 @@ export async function postRoleMenuToChannel(
   userId: string,
   input: { menuId: string; channelId: string; style: "buttons" | "select" },
 ): Promise<DomainResult> {
+  const targets = await verifyGuildTargets(guildId, {
+    channels: [input.channelId],
+  });
+  if (!targets.ok) {
+    return { ok: false, status: targets.status, error: targets.message };
+  }
+
   const result = await postRoleMenu(
     guildId,
     userId,

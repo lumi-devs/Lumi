@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { fail } from "@sveltejs/kit";
 import {
   requireGuildForm,
@@ -25,7 +26,8 @@ function pageParam(url: URL): number {
 export const load: PageServerLoad = async (event) => {
   const guildId = await requireGuildId(event);
   const { userId } = requireSession(event);
-  return loadEconomyPage(guildId, userId, pageParam(event.url));
+  const data = await loadEconomyPage(guildId, userId, pageParam(event.url));
+  return { ...data, operationId: randomUUID() };
 };
 
 export const actions: Actions = {
@@ -42,6 +44,7 @@ export const actions: Actions = {
       action: formString(data, "action", "add"),
       amount: formString(data, "amount"),
       reason: formString(data, "reason"),
+      operationId: formString(data, "operationId"),
     });
     if (!parsed.ok) return fail(400, { error: parsed.message });
 

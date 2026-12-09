@@ -22,16 +22,17 @@ const FailureMessages: Record<string, string> = {
 
 export const load: PageServerLoad = async ({ params, getClientAddress }) => {
   const token = params.token ?? "";
-  if (
-    !(await consumeRateLimit("verify-load", getClientAddress(), 20, 600))
-  ) {
-    return { token, renderer: null, rpcError: "Too many requests. Wait a few minutes and reload." };
+  if (!(await consumeRateLimit("verify-load", getClientAddress(), 20, 600))) {
+    return {
+      renderer: null,
+      rpcError: "Too many requests. Wait a few minutes and reload.",
+    };
   }
   const result = await fetchVerificationRenderer(token);
   if (!result.ok) {
-    return { token, renderer: null, rpcError: result.error };
+    return { renderer: null, rpcError: result.error };
   }
-  return { token, renderer: result.data, rpcError: null };
+  return { renderer: result.data, rpcError: null };
 };
 
 export const actions: Actions = {

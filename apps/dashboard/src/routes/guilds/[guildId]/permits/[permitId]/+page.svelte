@@ -91,7 +91,11 @@
             value={data.permit.position}
           />
         </Field>
-        <Field label="Expires at" for="p-expires" hint="Optional.">
+        <Field
+          label="Expires at"
+          for="p-expires"
+          hint="Optional. Interpreted in the selected timezone (UTC unless set)."
+        >
           <input
             id="p-expires"
             name="expiresAt"
@@ -121,7 +125,7 @@
         <Field
           label="Whitelist scopes"
           for="p-scopes"
-          hint="Optional. One target per line, for example role:123456789012345678."
+          hint="Optional. One security scope per line, for example security.antinuke."
           full
         >
           <textarea id="p-scopes" name="whitelistScopes"
@@ -240,7 +244,11 @@
           required
         />
       </Field>
-      <Field label="Expires at" for="a-expires" hint="Optional.">
+      <Field
+        label="Expires at"
+        for="a-expires"
+        hint="Optional. Interpreted in this permit's timezone."
+      >
         <input id="a-expires" name="expiresAt" type="datetime-local" />
       </Field>
     </div>

@@ -1,7 +1,11 @@
 import type { ConfigField } from "@lumi/module-contracts";
 import { logger } from "@lumi/observability";
 import { getDashboardCache } from "./dashboardCache.js";
-import { fetchModules, type RpcConfigField, setModuleStateViaRpc } from "./rpc.js";
+import {
+  fetchModules,
+  type RpcConfigField,
+  setModuleStateViaRpc,
+} from "./rpc.js";
 
 export type { ConfigField };
 
@@ -60,9 +64,7 @@ export async function moduleCatalog(
           description: module.description,
           version: module.version,
           configKey: module.configKey ?? module.name,
-          configFields: module.configFields
-            .map(toConfigField)
-            .filter((field): field is ConfigField => field !== null),
+          configFields: module.configFields.map(toConfigField),
           isAddon: module.origin === "addon",
           category: module.category,
           enabled: module.enabled,

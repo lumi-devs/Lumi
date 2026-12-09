@@ -9,6 +9,7 @@ import {
   type AppealDecision,
   decideModerationAppealForGuild,
   loadModerationAppeals,
+  parseCaseNumber,
 } from "#lib/server/moderation.js";
 import {
   actionResult,
@@ -43,15 +44,16 @@ export const load: PageServerLoad = async (event) => {
 };
 
 export const actions: Actions = {
-  decide: async (event) => {    const { guildId, userId, data } = await requireGuildForm(event);
+  decide: async (event) => {
+    const { guildId, userId, data } = await requireGuildForm(event);
     if (!checkbox(data, "confirm")) {
       return fail(400, {
         error: "Tick the confirmation box to record the decision.",
       });
     }
 
-    const caseNumber = Number.parseInt(formString(data, "caseNumber"), 10);
-    if (!Number.isInteger(caseNumber) || caseNumber < 1) {
+    const caseNumber = parseCaseNumber(formString(data, "caseNumber"));
+    if (caseNumber === null) {
       return fail(400, { error: "Expected a case number." });
     }
     const decision = formString(data, "decision");

@@ -5,36 +5,40 @@ import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import { getPrisma } from "#lib/server/prisma.js";
 import { createPermit, fetchPermitNodes } from "#lib/server/rpc.js";
 import {
-  DateInputSchema,
   formString,
+  parseDateTimeInZone,
   parseInput,
   splitList,
 } from "#lib/server/validation.js";
 import type { Actions, PageServerLoad } from "./$types";
+
+const PermitPageSize = 100;
 
 const PermitCreateSchema = z.object({
   name: z.string().trim().min(1).max(64),
   nodes: z.array(z.string().min(1).max(200)).min(1).max(100),
   polarity: z.enum(["Grant", "Deny"]),
   position: z.coerce.number().int().min(0).max(100_000),
-  expiresAt: DateInputSchema,
+  expiresAt: z.string().trim().max(64),
   timezone: z.string().trim().max(64).nullable(),
   whitelistScopes: z.array(z.string().min(1).max(200)).max(100),
 });
 
 export const load: PageServerLoad = async (event) => {
   const guildId = await requireGuildId(event);
-  const [permits, nodes] = await Promise.all([
+  const [permitRows, nodes] = await Promise.all([
     getPrisma().permit.findMany({
       where: { guildId },
       orderBy: { position: "asc" },
       include: { _count: { select: { assignments: true } } },
+      take: PermitPageSize + 1,
     }),
     fetchPermitNodes(guildId),
   ]);
+  const hasMorePermits = permitRows.length > PermitPageSize;
 
   return {
-    permits: permits.map((permit) => ({
+    permits: permitRows.slice(0, PermitPageSize).map((permit) => ({
       id: permit.id,
       name: permit.name,
       number: permit.number,
@@ -46,6 +50,8 @@ export const load: PageServerLoad = async (event) => {
       assignments: permit._count.assignments,
     })),
     nodes,
+    permitLimit: PermitPageSize,
+    hasMorePermits,
   };
 };
 
@@ -64,12 +70,22 @@ export const actions: Actions = {
     });
     if (!parsed.ok) return fail(400, { error: parsed.message });
 
+    const expiresAt = parseDateTimeInZone(
+      parsed.data.expiresAt,
+      parsed.data.timezone,
+    );
+    if (expiresAt === undefined) {
+      return fail(400, {
+        error: "Enter a valid expiry time in the selected timezone.",
+      });
+    }
+
     const result = await createPermit(guildId, userId, {
       name: parsed.data.name,
       nodes: parsed.data.nodes,
       polarity: parsed.data.polarity,
       position: parsed.data.position,
-      expiresAt: parsed.data.expiresAt?.toISOString() ?? null,
+      expiresAt: expiresAt?.toISOString() ?? null,
       timezone: parsed.data.timezone,
       whitelistScopes: parsed.data.whitelistScopes,
     });

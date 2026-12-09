@@ -1,8 +1,7 @@
-import { logger } from "@lumi/observability";
 import { requireGuildId } from "#lib/server/auth.js";
 import { moduleCatalog } from "#lib/server/modules.js";
 import { getPrisma } from "#lib/server/prisma.js";
-import { fetchMemberDisplayName, guildExists } from "#lib/server/rpc.js";
+import { fetchMemberDisplayName } from "#lib/server/rpc.js";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async (event) => {
@@ -36,20 +35,11 @@ export const load: PageServerLoad = async (event) => {
     moduleCatalog(guildId),
   ]);
 
-  let botPresent = false;
-  try {
-    botPresent = await guildExists(guildId);
-  } catch (error) {
-    logger.warn("[dashboard] bot guild lookup failed", error);
-  }
-
   const userIds = Array.from(new Set(recentAudit.map((entry) => entry.userId)));
   const userNames = new Map(
     await Promise.all(
       userIds.map(async (id) => {
-        const name = await fetchMemberDisplayName(guildId, id).catch(
-          () => null,
-        );
+        const name = await fetchMemberDisplayName(guildId, id);
         return [id, name] as const;
       }),
     ),
@@ -59,7 +49,6 @@ export const load: PageServerLoad = async (event) => {
   const enabledModules = bundled.filter((module) => module.enabled).length;
 
   return {
-    botPresent,
     modules: catalog
       ? { enabled: enabledModules, available: bundled.length }
       : null,

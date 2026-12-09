@@ -60,6 +60,16 @@
       {/each}
     </Table>
   {/if}
+  {#if data.hasMorePermits}
+    <Notice
+      tone="warn"
+      live="off"
+      title="Showing the first {data.permitLimit} permits"
+    >
+      More permits exist for this server. The list is ordered by position, so
+      the permits that are not shown have higher positions.
+    </Notice>
+  {/if}
 </Panel>
 
 <Panel>
@@ -101,7 +111,11 @@
           value="0"
         />
       </Field>
-      <Field label="Expires at" for="permit-expires" hint="Optional.">
+      <Field
+        label="Expires at"
+        for="permit-expires"
+        hint="Optional. Interpreted in the selected timezone (UTC unless set)."
+      >
         <input id="permit-expires" name="expiresAt" type="datetime-local" />
       </Field>
       <Field
@@ -122,13 +136,13 @@
       <Field
         label="Whitelist scopes"
         for="permit-scopes"
-        hint="Optional. One target per line, for example role:123456789012345678."
+        hint="Optional. One security scope per line, for example security.antinuke."
         full
       >
         <textarea
           id="permit-scopes"
           name="whitelistScopes"
-          placeholder="role:123456789012345678"></textarea>
+          placeholder="security.antinuke"></textarea>
       </Field>
     </div>
     <div class="actions actions-spaced">

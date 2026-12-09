@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatDate } from "#lib/format.js";
+  import { SnowflakePatternSource } from "#lib/snowflake.js";
   import Badge from "#lib/components/ui/Badge.svelte";
   import Button from "#lib/components/ui/Button.svelte";
   import EmptyState from "#lib/components/ui/EmptyState.svelte";
@@ -70,8 +71,8 @@
   <h3>Leaderboard</h3>
   {#if data.leaderboardError}
     <Notice tone="error" live="status" title="Leaderboard unavailable">
-      The bot did not return the leaderboard: {data.leaderboardError}. Check that
-      the Economy module is enabled.
+      The bot did not return the leaderboard: {data.leaderboardError}. Check
+      that the Economy module is enabled.
     </Notice>
   {:else if leaderboard && leaderboard.rows.length > 0}
     <Table
@@ -186,7 +187,10 @@
         <tr>
           <td>{row.type}</td>
           <td>
-            <Badge tone={ledgerDirection(row) === "in" ? "ok" : "neutral"} text={ledgerDirection(row)} />
+            <Badge
+              tone={ledgerDirection(row) === "in" ? "ok" : "neutral"}
+              text={ledgerDirection(row)}
+            />
           </td>
           <td>{money(row.amount)}</td>
           <td>
@@ -219,6 +223,7 @@
   </p>
   <form method="POST" action="?/adjust">
     <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
+    <input type="hidden" name="operationId" value={data.operationId} />
     <div class="form-grid">
       <Field
         label="Member ID"
@@ -231,7 +236,7 @@
           name="targetId"
           type="text"
           inputmode="numeric"
-          pattern={"[0-9]{16,22}"}
+          pattern={SnowflakePatternSource}
           required
         />
       </Field>

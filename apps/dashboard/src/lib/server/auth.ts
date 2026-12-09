@@ -1,5 +1,6 @@
 import { logger } from "@lumi/observability";
 import { error, type RequestEvent, redirect } from "@sveltejs/kit";
+import { SnowflakePattern } from "#lib/snowflake.js";
 import {
   canManageGuild,
   DiscordError,
@@ -35,7 +36,6 @@ export function guildAccessFromSummary(guild: GuildSummary): GuildAccess {
     name: guild.name,
     icon: guild.icon ?? null,
     owner: Boolean(guild.owner),
-    permissions: guild.permissions ?? "0",
   };
 }
 
@@ -130,7 +130,7 @@ export async function requireGuildAccess(
   event: RequestEvent,
   guildId: string,
 ): Promise<GuildAccess> {
-  if (!/^\d{16,22}$/.test(guildId)) {
+  if (!SnowflakePattern.test(guildId)) {
     throw error(404, "Server not found.");
   }
 

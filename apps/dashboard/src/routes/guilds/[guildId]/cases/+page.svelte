@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatDate } from "#lib/format.js";
+  import { SnowflakePatternSource } from "#lib/snowflake.js";
   import Badge from "#lib/components/ui/Badge.svelte";
   import Button from "#lib/components/ui/Button.svelte";
   import EmptyState from "#lib/components/ui/EmptyState.svelte";
@@ -52,7 +53,7 @@
         name="targetId"
         type="text"
         inputmode="numeric"
-        pattern={"[0-9]{16,22}"}
+        pattern={SnowflakePatternSource}
         value={filters.targetId}
         placeholder="123456789012345678"
       />
@@ -63,7 +64,7 @@
         name="moderatorId"
         type="text"
         inputmode="numeric"
-        pattern={"[0-9]{16,22}"}
+        pattern={SnowflakePatternSource}
         value={filters.moderatorId}
         placeholder="123456789012345678"
       />
@@ -110,7 +111,9 @@
     </Field>
     <div class="actions">
       <Button type="submit" variant="secondary">Apply filters</Button>
-      <Button href="/guilds/{data.guild.id}/cases" variant="ghost">Reset</Button>
+      <Button href="/guilds/{data.guild.id}/cases" variant="ghost">
+        Reset
+      </Button>
     </div>
   </form>
 </Panel>

@@ -1,14 +1,14 @@
 import { requireGuildId, requireSession } from "#lib/server/auth.js";
 import { loadModerationRestrictions } from "#lib/server/moderation.js";
+import { IdSchema } from "#lib/server/validation.js";
 import type { PageServerLoad } from "./$types";
-
-const SnowflakePattern = /^\d{16,22}$/;
 
 export const load: PageServerLoad = async (event) => {
   const guildId = await requireGuildId(event);
   const { userId } = requireSession(event);
   const rawUserId = (event.url.searchParams.get("userId") ?? "").trim();
-  const filterUserId = SnowflakePattern.test(rawUserId) ? rawUserId : "";
+  const parsedUserId = IdSchema.safeParse(rawUserId);
+  const filterUserId = parsedUserId.success ? parsedUserId.data : "";
   const after = event.url.searchParams.get("after");
   const list = await loadModerationRestrictions(
     guildId,

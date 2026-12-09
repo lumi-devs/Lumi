@@ -1,3 +1,4 @@
+import { SnowflakePattern } from "#lib/snowflake.js";
 import { AppealDecisions } from "../moderation.js";
 import { recordAudit } from "./audit.js";
 import {
@@ -18,8 +19,16 @@ import {
 } from "./rpc.js";
 import type { DomainResult } from "./validation.js";
 
-const SnowflakePattern = /^\d{16,22}$/;
+const CaseNumberPattern = /^\d+$/;
 const MaxTypeLength = 50;
+
+export function parseCaseNumber(
+  value: string | null | undefined,
+): number | null {
+  if (!value || !CaseNumberPattern.test(value)) return null;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+}
 
 export const CaseActiveFilters = ["active", "closed", "all"] as const;
 export type CaseActiveFilter = (typeof CaseActiveFilters)[number];
@@ -46,7 +55,6 @@ function validDateInput(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isNaN(Date.parse(value));
 }
 
-/** Reads bounded moderation case filters from the page query string. */
 export function parseModerationCaseFilters(url: URL): ModerationCaseFilters {
   const params = url.searchParams;
   const targetId = (params.get("targetId") ?? "").trim();
@@ -65,17 +73,19 @@ export function parseModerationCaseFilters(url: URL): ModerationCaseFilters {
     active: (CaseActiveFilters as readonly string[]).includes(active ?? "")
       ? (active as CaseActiveFilter)
       : "all",
-    archived: (CaseArchivedFilters as readonly string[]).includes(archived ?? "")
+    archived: (CaseArchivedFilters as readonly string[]).includes(
+      archived ?? "",
+    )
       ? (archived as CaseArchivedFilter)
       : "exclude",
     from: validDateInput(from) ? from : "",
     to: validDateInput(to) ? to : "",
-    cursor: Number.isInteger(cursorParam) && cursorParam >= 1 ? cursorParam : null,
+    cursor:
+      Number.isInteger(cursorParam) && cursorParam >= 1 ? cursorParam : null,
     direction: params.get("dir") === "newer" ? "newer" : "older",
   };
 }
 
-/** Builds the RPC query for one filtered case page. */
 export function moderationCaseQuery(
   filters: ModerationCaseFilters,
   cursor: number | null,
@@ -93,7 +103,6 @@ export function moderationCaseQuery(
   };
 }
 
-/** Builds a filtered case-list link, preserving every active filter. */
 export function caseListHref(
   filters: ModerationCaseFilters,
   cursor: number | null,
@@ -117,7 +126,8 @@ export function caseListHref(
 
 const ErrorMessages: Record<string, string> = {
   invalid_actor: "Reload the page and sign in again.",
-  guild_not_found: "Lumi is not in this server, so moderation data is unavailable.",
+  guild_not_found:
+    "Lumi is not in this server, so moderation data is unavailable.",
   not_a_member: "You are not a member of this server.",
   forbidden:
     "You need the moderation staff permit (mod.case or mod.manage) or an admin permit.",
@@ -135,7 +145,6 @@ const ErrorMessages: Record<string, string> = {
   internal_error: "The bot could not complete that action. Try again.",
 };
 
-/** Maps a bot rejection to an operator-facing message. */
 export function moderationErrorMessage(error: string): string {
   return ErrorMessages[error] ?? `The bot rejected it: ${error}`;
 }
@@ -290,7 +299,11 @@ export async function decideModerationAppealForGuild(
   reason: string,
 ): Promise<DomainResult> {
   if (!(AppealDecisions as readonly string[]).includes(decision)) {
-    return { ok: false, status: 400, error: "Choose uphold, reduce, or revoke." };
+    return {
+      ok: false,
+      status: 400,
+      error: "Choose uphold, reduce, or revoke.",
+    };
   }
   const result = await decideModerationAppeal(
     guildId,

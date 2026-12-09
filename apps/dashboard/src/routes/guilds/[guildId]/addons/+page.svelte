@@ -24,7 +24,7 @@
 {#if !data.catalog}
   <Notice tone="error" live="status" title="Add-on state unavailable">
     The dashboard cannot reach the bot, so repositories and installed modules
-    cannot be read. Reload this page after the bot reconnects.
+    cannot be read: {data.rpcError}. Reload this page after the bot reconnects.
   </Notice>
 {:else}
   {@const catalog = data.catalog}

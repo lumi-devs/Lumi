@@ -6,6 +6,7 @@ import {
   type RequestEvent,
 } from "@sveltejs/kit";
 import { type ZodType, z } from "zod";
+import { SnowflakePattern } from "#lib/snowflake.js";
 
 export function safeEqual(left: string, right: string): boolean {
   const a = Buffer.from(left);
@@ -57,23 +58,84 @@ export function parseInput<T>(
 export const IdSchema = z
   .string()
   .trim()
-  .regex(/^\d{16,22}$/, "Expected a Discord snowflake ID.");
+  .refine((value) => SnowflakePattern.test(value), {
+    message: "Expected a Discord snowflake ID.",
+  });
 
 export const OptionalIdSchema = z
   .string()
   .trim()
-  .refine((value) => value === "" || /^\d{16,22}$/.test(value), {
+  .refine((value) => value === "" || SnowflakePattern.test(value), {
     message: "Expected a Discord snowflake ID or an empty value.",
   })
   .transform((value) => (value === "" ? null : value));
 
-export const DateInputSchema = z
-  .string()
-  .trim()
-  .refine((value) => value === "" || !Number.isNaN(Date.parse(value)), {
-    message: "Expected a valid date/time.",
-  })
-  .transform((value) => (value === "" ? null : new Date(value)));
+const NaiveDateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/;
+
+export function parseDateTimeInZone(
+  value: string,
+  timeZone: string | null | undefined,
+): Date | null | undefined {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+
+  if (!NaiveDateTimePattern.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    return Number.isNaN(parsed) ? undefined : new Date(parsed);
+  }
+
+  const zone = timeZone?.trim() || "UTC";
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return undefined;
+  }
+
+  const [datePart, timePart] = trimmed.split("T");
+  const [year, month, day] = datePart!.split("-").map(Number);
+  const [hour, minute, second = 0] = timePart!.split(":").map(Number);
+  const wallMs = Date.UTC(year!, month! - 1, day!, hour!, minute!, second);
+  const wall = new Date(wallMs);
+  if (
+    wall.getUTCFullYear() !== year ||
+    wall.getUTCMonth() !== month! - 1 ||
+    wall.getUTCDate() !== day ||
+    wall.getUTCHours() !== hour ||
+    wall.getUTCMinutes() !== minute
+  ) {
+    return undefined;
+  }
+
+  const offsetAt = (instant: number): number => {
+    const parts = formatter.formatToParts(new Date(instant));
+    const read = (type: string): number =>
+      Number(parts.find((part) => part.type === type)?.value);
+    return (
+      Date.UTC(
+        read("year"),
+        read("month") - 1,
+        read("day"),
+        read("hour"),
+        read("minute"),
+        read("second"),
+      ) - instant
+    );
+  };
+
+  let instant = wallMs;
+  for (let pass = 0; pass < 2; pass++) instant = wallMs - offsetAt(instant);
+  return new Date(instant);
+}
 
 export function splitList(value: string): string[] {
   return Array.from(
@@ -105,7 +167,6 @@ export type DomainResult<
   | ({ ok: true } & T)
   | { ok: false; status: DomainFailureStatus; error: string };
 
-/** Converts a server domain result into a SvelteKit action response or `fail(...)`. */
 export function actionResult<T extends Record<string, unknown>>(
   result: DomainResult<T>,
 ): ActionFailure<{ error: string }> | Omit<T, "ok"> {

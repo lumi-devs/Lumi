@@ -39,11 +39,6 @@ export const actions: Actions = {
     );
   },
 
-  cancelRestore: async (event) => {
-    await requireGuildForm(event);
-    return { success: "Restore rejected. Nothing was changed." };
-  },
-
   startPanic: async (event) => {
     const { guildId, userId, data } = await requireGuildForm(event);
     const parsed = parseInput(PanicActionSchema, {
@@ -61,8 +56,10 @@ export const actions: Actions = {
 
   deleteBackup: async (event) => {
     const { guildId, userId, data } = await requireGuildForm(event);
+    const parsed = parseInput(BackupIdSchema, formString(data, "id"));
+    if (!parsed.ok) return fail(400, { error: parsed.message });
     return actionResult(
-      await deleteSecurityBackup(guildId, userId, formString(data, "id")),
+      await deleteSecurityBackup(guildId, userId, parsed.data),
     );
   },
 };

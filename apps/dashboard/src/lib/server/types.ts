@@ -3,5 +3,4 @@ export interface GuildAccess {
   name: string;
   icon: string | null;
   owner: boolean;
-  permissions: string;
 }

@@ -132,11 +132,6 @@ export async function fetchModules(
   return result.ok ? result.data.modules : null;
 }
 
-export async function guildExists(guildId: string): Promise<boolean> {
-  const result = await rpcRequest(`/api/v1/guilds/${encodeURIComponent(guildId)}`);
-  return result.ok;
-}
-
 export async function fetchMemberDisplayName(
   guildId: string,
   userId: string,
@@ -388,22 +383,6 @@ export async function deleteModuleStateViaRpc(
   );
 }
 
-export async function invalidateGuildConfig(  guildId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const result = await rpcRequest(
-    `/api/v1/guilds/${encodeURIComponent(guildId)}/config/invalidate`,
-    { method: "POST" },
-  );
-  if (!result.ok) {
-    logger.warn("[dashboard] guild config invalidation failed", {
-      guildId,
-      error: result.error,
-    });
-    return { ok: false, error: result.error };
-  }
-  return { ok: true };
-}
-
 export async function restoreBackupViaRpc(
   guildId: string,
   backupId: string,
@@ -432,28 +411,26 @@ export interface AudioControlRequest {
     | "loop"
     | "shuffle"
     | "clear"
-    | "move"
     | "remove";
   volume?: number;
   loopMode?: "off" | "track" | "queue";
   query?: string;
   position?: number;
-  fromIndex?: number;
-  toIndex?: number;
-  removeIndices?: number[];
 }
 
 export async function getGuildAudioStats(
   guildId: string,
+  actorId: string,
 ): Promise<RpcResult<{ stats: AudioQueueStats | null }>> {
   return rpcRequest<{ stats: AudioQueueStats | null }>(
-    `/api/v1/guilds/${encodeURIComponent(guildId)}/audio`,
+    readPath(guildId, "audio", actorId),
     { method: "GET" },
   );
 }
 
 export async function sendGuildAudioControl(
   guildId: string,
+  actorId: string,
   control: AudioControlRequest,
 ): Promise<RpcResult<{ stats: AudioQueueStats }>> {
   return rpcRequest<{ stats: AudioQueueStats }>(
@@ -461,7 +438,7 @@ export async function sendGuildAudioControl(
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(control),
+      body: JSON.stringify({ actorId, ...control }),
     },
   );
 }
@@ -673,10 +650,7 @@ export async function updateTicketCategory(
   input: Partial<TicketCategoryInput>,
 ): Promise<RpcResult<{ category: { id: string } }>> {
   return write(
-    guildPath(
-      guildId,
-      `ticket-categories/${encodeURIComponent(categoryId)}`,
-    ),
+    guildPath(guildId, `ticket-categories/${encodeURIComponent(categoryId)}`),
     "PATCH",
     { actorId, ...input },
   );
@@ -688,10 +662,7 @@ export async function deleteTicketCategory(
   categoryId: string,
 ): Promise<RpcResult<{ ok: true }>> {
   return write(
-    guildPath(
-      guildId,
-      `ticket-categories/${encodeURIComponent(categoryId)}`,
-    ),
+    guildPath(guildId, `ticket-categories/${encodeURIComponent(categoryId)}`),
     "DELETE",
     { actorId },
   );
@@ -768,7 +739,9 @@ export async function createPermit(
   guildId: string,
   actorId: string,
   input: PermitInput,
-): Promise<RpcResult<{ permit: { id: number; name: string; number: number } }>> {
+): Promise<
+  RpcResult<{ permit: { id: number; name: string; number: number } }>
+> {
   return write(guildPath(guildId, "permits"), "POST", { actorId, ...input });
 }
 
@@ -781,11 +754,10 @@ export async function updatePermit(
     conditions?: unknown;
   },
 ): Promise<RpcResult<{ permit: { id: number; name: string } }>> {
-  return write(
-    guildPath(guildId, `permits/${permitId}`),
-    "PATCH",
-    { actorId, ...input },
-  );
+  return write(guildPath(guildId, `permits/${permitId}`), "PATCH", {
+    actorId,
+    ...input,
+  });
 }
 
 export async function deletePermit(
@@ -806,11 +778,12 @@ export async function assignPermit(
   targetId: string,
   expiresAt: string | null,
 ): Promise<RpcResult<{ assignment: { id: number } }>> {
-  return write(
-    guildPath(guildId, `permits/${permitId}/assignments`),
-    "POST",
-    { actorId, targetType, targetId, expiresAt },
-  );
+  return write(guildPath(guildId, `permits/${permitId}/assignments`), "POST", {
+    actorId,
+    targetType,
+    targetId,
+    expiresAt,
+  });
 }
 
 export async function unassignPermit(
@@ -875,7 +848,8 @@ export async function endPanicViaRpc(
 }
 
 export interface VerificationRenderer {
-  state: "ready" | "used" | "expired" | "invalid" | "misconfigured" | "disabled";
+  state:
+    "ready" | "used" | "expired" | "invalid" | "misconfigured" | "disabled";
   guild: { id: string; name: string; icon: string | null } | null;
   user: { id: string; username: string; avatar: string | null } | null;
   roles: {
@@ -958,9 +932,7 @@ export async function fetchEconomyState(
   guildId: string,
   actorId: string,
 ): Promise<RpcResult<EconomyState>> {
-  return rpcRequest<EconomyState>(
-    readPath(guildId, "economy/state", actorId),
-  );
+  return rpcRequest<EconomyState>(readPath(guildId, "economy/state", actorId));
 }
 
 export interface EconomyLeaderboardRow {
@@ -1158,7 +1130,11 @@ export interface ModerationAppealState {
 
 export interface ModerationCaseDetail {
   case: ModerationCaseSummary & { metadata: unknown };
-  link: { channelId: string; messageId: string | null; url: string | null } | null;
+  link: {
+    channelId: string;
+    messageId: string | null;
+    url: string | null;
+  } | null;
   appeal: ModerationAppealState | null;
   appealsConfigured: boolean;
 }
@@ -1311,4 +1287,3 @@ export async function fetchModerationRestrictions(
     readPath(guildId, "moderation/restrictions", actorId, query),
   );
 }
-

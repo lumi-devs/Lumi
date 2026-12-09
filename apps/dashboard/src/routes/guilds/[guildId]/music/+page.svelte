@@ -310,9 +310,7 @@
       {/if}
     </div>
 
-    {#if pending.clear}
-      <Skeleton rows={4} label="Clearing the queue" />
-    {:else if !stats || stats.tracks.length === 0}
+    {#if !stats || stats.tracks.length === 0}
       <EmptyState
         title="Queue is empty"
         description="Add a track above, or use /play in Discord."

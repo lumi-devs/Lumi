@@ -6,6 +6,7 @@
   import EmptyState from "#lib/components/ui/EmptyState.svelte";
   import Field from "#lib/components/ui/Field.svelte";
   import FormFeedback from "#lib/components/ui/FormFeedback.svelte";
+  import Notice from "#lib/components/ui/Notice.svelte";
   import Panel from "#lib/components/ui/Panel.svelte";
   import Table from "#lib/components/ui/Table.svelte";
 
@@ -312,6 +313,13 @@
 </p>
 
 <FormFeedback {form} />
+
+{#if data.truncatedSections.length > 0}
+  <Notice tone="warn" live="status" title="Showing partial lists">
+    These lists are capped at {data.listLimit} items:
+    {data.truncatedSections.join(", ")}. Items beyond the cap are hidden here.
+  </Notice>
+{/if}
 
 <Panel>
   <h3>Role menus</h3>

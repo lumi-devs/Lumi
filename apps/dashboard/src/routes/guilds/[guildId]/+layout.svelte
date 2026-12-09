@@ -8,7 +8,8 @@
   interface SectionLink {
     href: string;
     label: string;
-    module?: "economy" | "tickets" | "logs" | "mod";
+    module?: "audio" | "economy" | "tickets" | "logs" | "mod";
+    ownerOnly?: boolean;
   }
 
   const links: SectionLink[] = [
@@ -18,7 +19,7 @@
     { href: "/tickets", label: "Tickets", module: "tickets" },
     { href: "/economy", label: "Economy", module: "economy" },
     { href: "/logs", label: "Logging", module: "logs" },
-    { href: "/music", label: "Music" },
+    { href: "/music", label: "Music", module: "audio" },
     { href: "/permits", label: "Permits" },
     { href: "/cases", label: "Cases", module: "mod" },
     { href: "/appeals", label: "Appeals", module: "mod" },
@@ -27,11 +28,15 @@
     { href: "/settings", label: "Server settings" },
     { href: "/security", label: "Security" },
     { href: "/stats", label: "Stats" },
-    { href: "/addons", label: "Add-ons" },
+    { href: "/addons", label: "Add-ons", ownerOnly: true },
   ];
 
   const visibleLinks = $derived(
-    links.filter((link) => !link.module || data.sections[link.module]),
+    links.filter(
+      (link) =>
+        (!link.module || data.sections[link.module]) &&
+        (!link.ownerOnly || data.botOwner),
+    ),
   );
 
   const base = $derived(`/guilds/${data.guild.id}`);

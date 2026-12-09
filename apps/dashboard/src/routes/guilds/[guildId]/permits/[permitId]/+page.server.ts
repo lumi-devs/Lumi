@@ -12,9 +12,9 @@ import {
   updatePermit,
 } from "#lib/server/rpc.js";
 import {
-  DateInputSchema,
   formString,
   IdSchema,
+  parseDateTimeInZone,
   parseInput,
   splitList,
 } from "#lib/server/validation.js";
@@ -41,7 +41,7 @@ const PermitUpdateSchema = z.object({
   nodes: z.array(z.string().min(1).max(200)).min(1).max(100),
   polarity: z.enum(["Grant", "Deny"]),
   position: z.coerce.number().int().min(0).max(100_000),
-  expiresAt: DateInputSchema,
+  expiresAt: z.string().trim().max(64),
   timezone: z.string().trim().max(64).nullable(),
   whitelistScopes: z.array(z.string().min(1).max(200)).max(100),
   schedule: JsonField,
@@ -51,7 +51,7 @@ const PermitUpdateSchema = z.object({
 const AssignSchema = z.object({
   targetType: z.enum(["USER", "ROLE", "CHANNEL"]),
   targetId: IdSchema,
-  expiresAt: DateInputSchema,
+  expiresAt: z.string().trim().max(64),
 });
 
 async function loadPermit(guildId: string, permitId: number) {
@@ -78,7 +78,6 @@ export const load: PageServerLoad = async (event) => {
     nodes,
     permit: {
       id: permit.id,
-      guildId: permit.guildId,
       name: permit.name,
       number: permit.number,
       nodes: permit.nodes,
@@ -90,7 +89,6 @@ export const load: PageServerLoad = async (event) => {
       whitelistScopes: permit.whitelistScopes,
       schedule: permit.schedule,
       conditions: permit.conditions,
-      createdAt: permit.createdAt.toISOString(),
       updatedAt: permit.updatedAt.toISOString(),
       assignments: permit.assignments.map((assignment) => ({
         id: assignment.id,
@@ -136,13 +134,22 @@ export const actions: Actions = {
         error: "Schedule must be a cron string or empty.",
       });
     }
+    const expiresAt = parseDateTimeInZone(
+      parsed.data.expiresAt,
+      parsed.data.timezone,
+    );
+    if (expiresAt === undefined) {
+      return fail(400, {
+        error: "Enter a valid expiry time in the selected timezone.",
+      });
+    }
 
     const result = await updatePermit(guildId, userId, permit.id, {
       name: parsed.data.name,
       nodes: parsed.data.nodes,
       polarity: parsed.data.polarity,
       position: parsed.data.position,
-      expiresAt: parsed.data.expiresAt?.toISOString() ?? null,
+      expiresAt: expiresAt?.toISOString() ?? null,
       timezone: parsed.data.timezone,
       whitelistScopes: parsed.data.whitelistScopes,
       schedule: parsed.data.schedule,
@@ -181,7 +188,9 @@ export const actions: Actions = {
 
     const result = await deletePermit(guildId, userId, permit.id);
     if (!result.ok) {
-      return fail(502, { error: `The bot rejected the change: ${result.error}` });
+      return fail(502, {
+        error: `The bot rejected the change: ${result.error}`,
+      });
     }
     await recordAudit({
       guildId,
@@ -208,6 +217,15 @@ export const actions: Actions = {
       expiresAt: formString(data, "expiresAt"),
     });
     if (!parsed.ok) return fail(400, { error: parsed.message });
+    const expiresAt = parseDateTimeInZone(
+      parsed.data.expiresAt,
+      permit.timezone,
+    );
+    if (expiresAt === undefined) {
+      return fail(400, {
+        error: "Enter a valid expiry time in this permit's timezone.",
+      });
+    }
     if (permit.builtin && parsed.data.targetType !== "USER") {
       return fail(400, {
         error: "Built-in permits can only be assigned to users.",
@@ -229,7 +247,7 @@ export const actions: Actions = {
       permit.id,
       parsed.data.targetType,
       parsed.data.targetId,
-      parsed.data.expiresAt?.toISOString() ?? null,
+      expiresAt?.toISOString() ?? null,
     );
     if (!result.ok) {
       const duplicate = /unique|already|exists/i.test(result.error);
@@ -275,7 +293,9 @@ export const actions: Actions = {
       assignmentId.data,
     );
     if (!result.ok) {
-      return fail(502, { error: `The bot rejected the change: ${result.error}` });
+      return fail(502, {
+        error: `The bot rejected the change: ${result.error}`,
+      });
     }
 
     await recordAudit({

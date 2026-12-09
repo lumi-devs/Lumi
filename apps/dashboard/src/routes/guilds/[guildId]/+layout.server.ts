@@ -1,10 +1,11 @@
 import { requireGuildAccess } from "#lib/server/auth.js";
 import { guildIconUrl } from "#lib/server/discord.js";
+import { serverConfig } from "#lib/server/env.js";
+import { isBotOwner } from "#lib/server/permissions.js";
 import { getPrisma } from "#lib/server/prisma.js";
 import type { LayoutServerLoad } from "./$types";
 
-/** Modules that own a dedicated dashboard section. */
-const SectionModules = ["economy", "tickets", "logs", "mod"] as const;
+const SectionModules = ["audio", "economy", "tickets", "logs", "mod"] as const;
 type SectionModule = (typeof SectionModules)[number];
 
 export const load: LayoutServerLoad = async (event) => {
@@ -18,8 +19,6 @@ export const load: LayoutServerLoad = async (event) => {
         id: true,
         name: true,
         icon: true,
-        ownerId: true,
-        joinedAt: true,
         leftAt: true,
       },
     }),
@@ -41,10 +40,10 @@ export const load: LayoutServerLoad = async (event) => {
       name: record?.name || access.name,
       iconUrl: guildIconUrl(guildId, record?.icon ?? access.icon),
       owner: access.owner,
-      joinedAt: record?.joinedAt?.toISOString() ?? null,
       leftAt: record?.leftAt?.toISOString() ?? null,
       known: Boolean(record),
     },
     sections,
+    botOwner: isBotOwner(event.locals.session?.userId, serverConfig().ownerIds),
   };
 };

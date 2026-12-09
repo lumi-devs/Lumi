@@ -93,7 +93,7 @@
     </Table>
   {/if}
   <p>
-    <a href="/guilds/{data.guild.id}/cases">View all cases and audit logs</a>
+    <a href="/guilds/{data.guild.id}/cases">View all cases</a>
   </p>
 </Panel>
 

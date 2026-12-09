@@ -6,6 +6,7 @@ const ValidAdjust = {
   action: "add",
   amount: "250",
   reason: "Event prize",
+  operationId: "3f1c2a34-5678-4abc-9def-0123456789ab",
 };
 
 describe("economy adjust input", () => {
@@ -32,13 +33,26 @@ describe("economy adjust input", () => {
       }).success,
     ).toBe(false);
     expect(
-      EconomyAdjustSchema.safeParse({ ...ValidAdjust, action: "grant" }).success,
+      EconomyAdjustSchema.safeParse({ ...ValidAdjust, action: "grant" })
+        .success,
     ).toBe(false);
   });
 
   it("rejects a target id that is not a snowflake", () => {
     expect(
-      EconomyAdjustSchema.safeParse({ ...ValidAdjust, targetId: "abc" }).success,
+      EconomyAdjustSchema.safeParse({ ...ValidAdjust, targetId: "abc" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("requires the idempotency key submitted with the form", () => {
+    expect(
+      EconomyAdjustSchema.safeParse({ ...ValidAdjust, operationId: "" })
+        .success,
+    ).toBe(false);
+    expect(
+      EconomyAdjustSchema.safeParse({ ...ValidAdjust, operationId: "retry" })
+        .success,
     ).toBe(false);
   });
 });

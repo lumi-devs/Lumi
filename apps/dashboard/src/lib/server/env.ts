@@ -23,7 +23,6 @@ export interface ServerConfig {
   sessionTtlSeconds: number;
   sessionMaxAgeSeconds: number;
   databaseUrl: string;
-  webBaseUrl: string;
   cookieSecure: boolean;
   redisUrl: string | null;
   redisHost: string;
@@ -62,7 +61,6 @@ export function serverConfig(): ServerConfig {
     sessionMaxAgeSeconds:
       Number.isFinite(maxAge) && maxAge > 60 ? maxAge : 2_592_000,
     databaseUrl: required("DATABASE_URL"),
-    webBaseUrl: webBaseUrl.replace(/\/$/, ""),
     cookieSecure:
       process.env.NODE_ENV === "production" &&
       process.env.DASHBOARD_INSECURE_COOKIES !== "1",

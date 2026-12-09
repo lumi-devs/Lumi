@@ -31,7 +31,6 @@ export interface TicketFilters {
   page: number;
 }
 
-/** Reads and bounds the list filters from the page query string. */
 export function parseTicketFilters(url: URL): TicketFilters {
   const params = url.searchParams;
   const status = params.get("status");
@@ -55,7 +54,6 @@ export function parseTicketFilters(url: URL): TicketFilters {
   };
 }
 
-/** Builds the query string for one filtered list page. */
 export function ticketListHref(filters: TicketFilters, page: number): string {
   const params = new URLSearchParams();
   if (filters.status !== "open") params.set("status", filters.status);
@@ -70,7 +68,8 @@ export function ticketListHref(filters: TicketFilters, page: number): string {
 function ticketWhere(
   guildId: string,
   filters: TicketFilters,
-): Prisma.TicketWhereInput {  return {
+): Prisma.TicketWhereInput {
+  return {
     guildId,
     ...(filters.status === "all" ? {} : { status: filters.status }),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
@@ -101,7 +100,6 @@ export interface TicketListData {
   categories: Array<{ id: string; name: string }>;
 }
 
-/** One bounded page of tickets for the guild, filtered as requested. */
 export async function loadTicketList(
   guildId: string,
   filters: TicketFilters,
@@ -155,10 +153,6 @@ const EntityMap: Record<string, string> = {
   "&#x27;": "'",
 };
 
-/**
- * Archived ticket text is stored HTML-escaped by the bot. Decoding it here lets
- * the template render it as plain text, where Svelte escapes it again.
- */
 function decodeArchivedText(value: string): string {
   return value.replace(
     /&(?:amp|lt|gt|quot|#39|apos|#x27);/g,
@@ -213,10 +207,6 @@ function attachmentCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
-/**
- * Loads one ticket with bounded message and note pages. Guild scoping is part
- * of the query so a ticket id from another server returns `null`.
- */
 export async function loadTicketDetail(
   guildId: string,
   actorId: string,
@@ -240,14 +230,24 @@ export async function loadTicketDetail(
       orderBy: { createdAt: "desc" },
       take: TicketNoteLimit,
     }),
-    fetchTicketSla(guildId, actorId, ticket.id).catch(() => null),
+    fetchTicketSla(guildId, actorId, ticket.id),
   ]);
 
-  const names = new Map<string, string | null>();
-  for (const userId of [ticket.userId, ticket.claimedBy, ticket.closedBy]) {
-    if (!userId || names.has(userId)) continue;
-    names.set(userId, await fetchMemberDisplayName(guildId, userId).catch(() => null));
-  }
+  const userIds = Array.from(
+    new Set(
+      [ticket.userId, ticket.claimedBy, ticket.closedBy].filter(
+        (userId): userId is string => Boolean(userId),
+      ),
+    ),
+  );
+  const names = new Map(
+    await Promise.all(
+      userIds.map(async (userId) => {
+        const name = await fetchMemberDisplayName(guildId, userId);
+        return [userId, name] as const;
+      }),
+    ),
+  );
 
   return {
     id: ticket.id,
@@ -260,7 +260,9 @@ export async function loadTicketDetail(
     categoryId: ticket.category?.id ?? null,
     categoryName: ticket.category?.name ?? null,
     claimedBy: ticket.claimedBy,
-    assigneeName: ticket.claimedBy ? (names.get(ticket.claimedBy) ?? null) : null,
+    assigneeName: ticket.claimedBy
+      ? (names.get(ticket.claimedBy) ?? null)
+      : null,
     claimedAt: ticket.claimedAt?.toISOString() ?? null,
     firstResponseAt: ticket.firstResponseAt?.toISOString() ?? null,
     closedBy: ticket.closedBy,
@@ -300,7 +302,8 @@ const TicketErrorMessages: Record<string, string> = {
   already_claimed: "Another staff member already claimed this ticket.",
   claim_changed: "The assignment changed while you were looking at it. Retry.",
   claiming_disabled: "Claiming is disabled for this ticket's category.",
-  assignee_not_staff: "Choose a member with a ticket staff role for this category.",
+  assignee_not_staff:
+    "Choose a member with a ticket staff role for this category.",
   invalid_user: "Choose a member of this server who did not open the ticket.",
   member_not_found: "That member is not in this server.",
   forbidden: "You need ticket staff access to do that.",

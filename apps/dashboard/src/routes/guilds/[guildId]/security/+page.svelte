@@ -9,28 +9,9 @@
   import Notice from "#lib/components/ui/Notice.svelte";
   import Panel from "#lib/components/ui/Panel.svelte";
   import Table from "#lib/components/ui/Table.svelte";
+  import type { BackupChange, BackupStats } from "#lib/server/rpc.js";
 
   let { data, form } = $props();
-
-  interface BackupStats {
-    roles: number;
-    channels: number;
-    categories: number;
-    text: number;
-    voice?: number;
-    stages?: number;
-    forums?: number;
-    media?: number;
-    announcements?: number;
-    overwrites: number;
-  }
-
-  interface BackupChange {
-    id: string;
-    name: string;
-    action: "create" | "update";
-    fields: string[];
-  }
 
   function statsSummary(stats?: BackupStats | null): string {
     if (!stats) return "—";
@@ -61,8 +42,8 @@
 
 <h2>Security</h2>
 <p class="muted">
-  Panic controls, backups and recent verification links. Module settings live
-  on each module's page, and panic state ends on its own when the timer runs out.
+  Panic controls, backups and recent verification links. Module settings live on
+  each module's page, and panic state ends on its own when the timer runs out.
 </p>
 
 <FormFeedback {form} />
@@ -294,11 +275,9 @@
           <input type="hidden" name="id" value={preview.backup.id} />
           <Button variant="danger" type="submit">Confirm restore</Button>
         </form>
-        <form method="POST" action="?/cancelRestore">
-          <input type="hidden" name="_csrf" value={data.csrfToken ?? ""} />
-          <input type="hidden" name="id" value={preview.backup.id} />
-          <Button variant="secondary" type="submit">Reject restore</Button>
-        </form>
+        <Button variant="secondary" href="/guilds/{data.guild.id}/security">
+          Reject restore
+        </Button>
       </div>
     </div>
   {/if}

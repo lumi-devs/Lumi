@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatDate } from "#lib/format.js";
+  import { SnowflakePatternSource } from "#lib/snowflake.js";
   import Badge from "#lib/components/ui/Badge.svelte";
   import Button from "#lib/components/ui/Button.svelte";
   import EmptyState from "#lib/components/ui/EmptyState.svelte";
@@ -58,10 +59,7 @@
 
 <Panel>
   <h3>Details</h3>
-  <Table
-    caption="Ticket metadata"
-    headers={["Field", "Value"]}
-  >
+  <Table caption="Ticket metadata" headers={["Field", "Value"]}>
     <tr>
       <th scope="row">Ticket</th>
       <td><code>{ticket.id}</code></td>
@@ -101,7 +99,11 @@
     </tr>
     <tr>
       <th scope="row">First response</th>
-      <td>{ticket.firstResponseAt ? formatDate(ticket.firstResponseAt) : "None yet"}</td>
+      <td>
+        {ticket.firstResponseAt
+          ? formatDate(ticket.firstResponseAt)
+          : "None yet"}
+      </td>
     </tr>
     {#if ticket.closedAt}
       <tr>
@@ -159,10 +161,7 @@
       />
       <span class="muted">Priority {sla.record.priority}</span>
     </p>
-    <Table
-      caption="Ticket SLA targets"
-      headers={["Target", "Due", "Breached"]}
-    >
+    <Table caption="Ticket SLA targets" headers={["Target", "Due", "Breached"]}>
       <tr>
         <th scope="row">First response</th>
         <td>{formatDate(sla.record.firstResponseDueAt)}</td>
@@ -237,7 +236,7 @@
             name="assigneeId"
             type="text"
             inputmode="numeric"
-            pattern={"[0-9]{16,22}"}
+            pattern={SnowflakePatternSource}
             required
           />
         </Field>

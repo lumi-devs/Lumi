@@ -10,7 +10,6 @@ import {
 } from "./rpc.js";
 import type { DomainResult } from "./validation.js";
 
-/** Text and announcement channels are valid audit-log destinations. */
 const LogDestinationTypes = [0, 5] as const;
 
 export interface LoggingChannelField {
@@ -22,7 +21,11 @@ export interface LoggingChannelField {
 export const LoggingChannelFields: readonly LoggingChannelField[] = [
   { key: "membersLogChannel", label: "Members" },
   { key: "messageLogChannel", label: "Messages", hint: "Creates." },
-  { key: "editLogChannel", label: "Message edits", hint: "Falls back to messages." },
+  {
+    key: "editLogChannel",
+    label: "Message edits",
+    hint: "Falls back to messages.",
+  },
   {
     key: "deleteLogChannel",
     label: "Message deletes",
@@ -47,14 +50,26 @@ export const LoggingToggleFields: readonly LoggingToggleField[] = [
   { key: "logMemberNicknames", label: "Nickname changes", group: "Members" },
   { key: "logMemberRoles", label: "Member role changes", group: "Members" },
   { key: "logMemberTimeouts", label: "Timeouts", group: "Members" },
-  { key: "logMemberProfiles", label: "Username and avatar changes", group: "Members" },
+  {
+    key: "logMemberProfiles",
+    label: "Username and avatar changes",
+    group: "Members",
+  },
   { key: "logMessageCreates", label: "New messages", group: "Messages" },
   { key: "logMessageEdits", label: "Edited messages", group: "Messages" },
   { key: "logMessageDeletes", label: "Deleted messages", group: "Messages" },
   { key: "logMessageBulkDeletes", label: "Bulk deletes", group: "Messages" },
   { key: "logRoleChanges", label: "Role changes", group: "Roles and channels" },
-  { key: "logChannelChanges", label: "Channel changes", group: "Roles and channels" },
-  { key: "logThreadChanges", label: "Thread changes", group: "Roles and channels" },
+  {
+    key: "logChannelChanges",
+    label: "Channel changes",
+    group: "Roles and channels",
+  },
+  {
+    key: "logThreadChanges",
+    label: "Thread changes",
+    group: "Roles and channels",
+  },
   { key: "logVoiceJoins", label: "Voice joins", group: "Voice" },
   { key: "logVoiceLeaves", label: "Voice leaves", group: "Voice" },
   { key: "logVoiceMoves", label: "Voice moves", group: "Voice" },
@@ -72,7 +87,6 @@ export interface LoggingDestination {
   name: string;
 }
 
-/** Log destinations limited to channels the bot can post in. */
 export function logDestinations(
   channels: readonly DiscordChannel[],
 ): LoggingDestination[] {
@@ -96,7 +110,6 @@ export interface LoggingPageData {
   }>;
 }
 
-/** Groups the toggle metadata in the order the schema lists them. */
 function toggleGroups(): Array<{
   name: string;
   toggles: LoggingToggleField[];
@@ -116,10 +129,7 @@ export async function loadLoggingPage(
 ): Promise<LoggingPageData> {
   const [config, channels] = await Promise.all([
     fetchLoggingConfig(guildId, actorId),
-    fetchGuildChannels(guildId).then(
-      (rows) => rows,
-      () => null,
-    ),
+    fetchGuildChannels(guildId).catch(() => null),
   ]);
 
   return {
@@ -132,7 +142,6 @@ export async function loadLoggingPage(
   };
 }
 
-/** Reads the logging form into the config shape the bot validates. */
 export function parseLoggingForm(form: FormData): Partial<LoggingConfigView> {
   const patch: Record<string, unknown> = {};
   for (const field of LoggingChannelFields) {
@@ -161,7 +170,6 @@ const LoggingErrorMessages: Record<string, string> = {
     "Pick channels that belong to this server. Nothing was saved.",
 };
 
-/** Maps a bot rejection to a form error the operator can act on. */
 function loggingFailure(error: string): DomainResult {
   const known = LoggingErrorMessages[error];
   if (known) return { ok: false, status: 400, error: known };
@@ -190,14 +198,16 @@ function loggingFailure(error: string): DomainResult {
     return {
       ok: false,
       status: 400,
-      error: "The form contained a field this build does not know. Reload and retry.",
+      error:
+        "The form contained a field this build does not know. Reload and retry.",
     };
   }
   if (error === "invalid_ignored_channels") {
     return {
       ok: false,
       status: 400,
-      error: "Ignored channels must be at most 100 channel IDs from this server.",
+      error:
+        "Ignored channels must be at most 100 channel IDs from this server.",
     };
   }
   if (error.includes(":")) {

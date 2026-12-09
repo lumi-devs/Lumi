@@ -1,14 +1,18 @@
 import { fail } from "@sveltejs/kit";
-import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
+import {
+  requireGuildForm,
+  requireGuildId,
+  requireSession,
+} from "#lib/server/auth.js";
 import { getGuildAudioStats, sendGuildAudioControl } from "#lib/server/rpc.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async (event) => {
   const guildId = await requireGuildId(event);
-  const result = await getGuildAudioStats(guildId);
+  const { userId } = requireSession(event);
+  const result = await getGuildAudioStats(guildId, userId);
 
   return {
-    guildId,
     stats: result.ok ? result.data.stats : null,
     rpcError: !result.ok ? result.error : null,
   };
@@ -16,13 +20,13 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
   play: async (event) => {
-    const { guildId, data } = await requireGuildForm(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const query = data.get("query")?.toString().trim();
     if (!query) {
       return fail(400, { error: "Track query or URL is required" });
     }
 
-    const res = await sendGuildAudioControl(guildId, {
+    const res = await sendGuildAudioControl(guildId, userId, {
       action: "play",
       query,
     });
@@ -33,33 +37,42 @@ export const actions: Actions = {
   },
 
   pause: async (event) => {
-    const { guildId } = await requireGuildForm(event);
-    const res = await sendGuildAudioControl(guildId, { action: "pause" });
+    const { guildId, userId } = await requireGuildForm(event);
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "pause",
+    });
     if (!res.ok) return fail(500, { error: res.error });
     return { success: true };
   },
 
   resume: async (event) => {
-    const { guildId } = await requireGuildForm(event);
-    const res = await sendGuildAudioControl(guildId, { action: "resume" });
+    const { guildId, userId } = await requireGuildForm(event);
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "resume",
+    });
     if (!res.ok) return fail(500, { error: res.error });
     return { success: true };
   },
 
   skip: async (event) => {
-    const { guildId } = await requireGuildForm(event);
-    const res = await sendGuildAudioControl(guildId, { action: "skip" });
+    const { guildId, userId } = await requireGuildForm(event);
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "skip",
+    });
     if (!res.ok) return fail(500, { error: res.error });
     return { success: true };
   },
 
   skipto: async (event) => {
-    const { guildId, data } = await requireGuildForm(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const position = Number.parseInt(
-      data.get("position")?.toString() ?? "1",
+      data.get("position")?.toString() ?? "",
       10,
     );
-    const res = await sendGuildAudioControl(guildId, {
+    if (!Number.isInteger(position) || position < 1) {
+      return fail(400, { error: "Choose a queue position to play." });
+    }
+    const res = await sendGuildAudioControl(guildId, userId, {
       action: "skipto",
       position,
     });
@@ -68,21 +81,23 @@ export const actions: Actions = {
   },
 
   stop: async (event) => {
-    const { guildId } = await requireGuildForm(event);
-    const res = await sendGuildAudioControl(guildId, { action: "stop" });
+    const { guildId, userId } = await requireGuildForm(event);
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "stop",
+    });
     if (!res.ok) return fail(500, { error: res.error });
     return { success: true };
   },
 
   volume: async (event) => {
-    const { guildId, data } = await requireGuildForm(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const rawVolume = data.get("volume")?.toString() ?? "100";
     const volume = Math.max(
       0,
       Math.min(100, Number.parseInt(rawVolume, 10) || 100),
     );
 
-    const res = await sendGuildAudioControl(guildId, {
+    const res = await sendGuildAudioControl(guildId, userId, {
       action: "volume",
       volume,
     });
@@ -91,14 +106,14 @@ export const actions: Actions = {
   },
 
   loop: async (event) => {
-    const { guildId, data } = await requireGuildForm(event);
+    const { guildId, userId, data } = await requireGuildForm(event);
     const rawMode = data.get("loopMode")?.toString();
     const loopMode =
       rawMode === "track" || rawMode === "queue" || rawMode === "off"
         ? rawMode
         : "off";
 
-    const res = await sendGuildAudioControl(guildId, {
+    const res = await sendGuildAudioControl(guildId, userId, {
       action: "loop",
       loopMode,
     });
@@ -107,46 +122,36 @@ export const actions: Actions = {
   },
 
   shuffle: async (event) => {
-    const { guildId } = await requireGuildForm(event);
-    const res = await sendGuildAudioControl(guildId, { action: "shuffle" });
-    if (!res.ok) return fail(500, { error: res.error });
-    return { success: true };
-  },
-
-  clear: async (event) => {
-    const { guildId } = await requireGuildForm(event);
-    const res = await sendGuildAudioControl(guildId, { action: "clear" });
-    if (!res.ok) return fail(500, { error: res.error });
-    return { success: true };
-  },
-
-  remove: async (event) => {
-    const { guildId, data } = await requireGuildForm(event);
-    const position = Number.parseInt(
-      data.get("position")?.toString() ?? "0",
-      10,
-    );
-
-    const res = await sendGuildAudioControl(guildId, {
-      action: "remove",
-      position,
+    const { guildId, userId } = await requireGuildForm(event);
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "shuffle",
     });
     if (!res.ok) return fail(500, { error: res.error });
     return { success: true };
   },
 
-  move: async (event) => {
-    const { guildId, data } = await requireGuildForm(event);
-    const fromIndex = Number.parseInt(
-      data.get("fromIndex")?.toString() ?? "0",
+  clear: async (event) => {
+    const { guildId, userId } = await requireGuildForm(event);
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "clear",
+    });
+    if (!res.ok) return fail(500, { error: res.error });
+    return { success: true };
+  },
+
+  remove: async (event) => {
+    const { guildId, userId, data } = await requireGuildForm(event);
+    const position = Number.parseInt(
+      data.get("position")?.toString() ?? "",
       10,
     );
-    const toIndex = Number.parseInt(data.get("toIndex")?.toString() ?? "0", 10);
+    if (!Number.isInteger(position) || position < 0) {
+      return fail(400, { error: "Choose a track to remove from the queue." });
+    }
 
-    const res = await sendGuildAudioControl(guildId, {
-      action: "move",
-      fromIndex,
-      toIndex,
+    const res = await sendGuildAudioControl(guildId, userId, {
+      action: "remove",
+      position,
     });
     if (!res.ok) return fail(500, { error: res.error });
     return { success: true };

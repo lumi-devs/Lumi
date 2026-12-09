@@ -182,12 +182,8 @@ export const actions: Actions = {
       guildId,
       targetIds(fields, parsed.values, previous),
     );
-    let targetWarning: string | undefined;
     if (!targets.ok) {
-      if (targets.status !== 502) {
-        return fail(targets.status, { error: targets.message });
-      }
-      targetWarning = `${targets.message} Saved without verifying Discord targets.`;
+      return fail(targets.status, { error: targets.message });
     }
 
     const saved = await saveModuleConfig(
@@ -210,10 +206,7 @@ export const actions: Actions = {
       targetType: "module",
       changes: { configKey: module.configKey },
     });
-    return {
-      success: `Saved ${module.displayName} configuration.`,
-      ...(targetWarning ? { warning: targetWarning } : {}),
-    };
+    return { success: `Saved ${module.displayName} configuration.` };
   },
 
   reset: async (event) => {
@@ -222,7 +215,9 @@ export const actions: Actions = {
 
     const result = await resetModuleConfig(guildId, userId, module.name);
     if (!result.ok) {
-      return fail(502, { error: `The bot rejected the reset: ${result.error}` });
+      return fail(502, {
+        error: `The bot rejected the reset: ${result.error}`,
+      });
     }
     await invalidateModuleCatalog(guildId);
     await recordAudit({

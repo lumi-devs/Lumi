@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatDate } from "#lib/format.js";
+  import { SnowflakePatternSource } from "#lib/snowflake.js";
   import Button from "#lib/components/ui/Button.svelte";
   import EmptyState from "#lib/components/ui/EmptyState.svelte";
   import Field from "#lib/components/ui/Field.svelte";
@@ -18,8 +19,8 @@
 
 <h2>Restrictions</h2>
 <p class="muted">
-  Active deny-by-default restriction roles. The bot removes roles and closes
-  the matching case when a restriction expires.
+  Active deny-by-default restriction roles. The bot removes roles and closes the
+  matching case when a restriction expires.
 </p>
 
 {#if data.error}
@@ -41,7 +42,7 @@
         name="userId"
         type="text"
         inputmode="numeric"
-        pattern={"[0-9]{16,22}"}
+        pattern={SnowflakePatternSource}
         value={data.filterUserId}
         placeholder="123456789012345678"
       />
@@ -67,7 +68,16 @@
   {:else}
     <Table
       caption="Active restriction roles in this server"
-      headers={["Member", "Type", "Case", "Expires", "Applied", "Moderator", "Roles", "Reason"]}
+      headers={[
+        "Member",
+        "Type",
+        "Case",
+        "Expires",
+        "Applied",
+        "Moderator",
+        "Roles",
+        "Reason",
+      ]}
     >
       {#each data.rows as row (`${row.userId}-${row.type}`)}
         <tr>
