@@ -1,4 +1,5 @@
 import { whitelistScopeForNode } from "./constants.js";
+import { isBotOwner } from "./evaluator.js";
 import type { PermitRepository } from "./repository.js";
 import type { PermitPermissionSet } from "./types.js";
 
@@ -89,6 +90,8 @@ export async function hasPermitAccess(
 ): Promise<boolean> {
   const guildId = actor.guildId;
   if (!guildId) return false;
+  if (isBotOwner(actor.userId)) return true;
+  if (actor.guildOwnerId && actor.guildOwnerId === actor.userId) return true;
 
   const roleIds = normalizeRoleIds(actor.roleIds, guildId);
   const memberPermissions = options.memberPermissions ?? null;

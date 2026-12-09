@@ -85,17 +85,28 @@ const asPng = async (
   return await source.toBuffer();
 };
 
-const encodeJpeg = (
+const tryQualities = (
   image: Image,
   width: number,
   height: number,
-  quality: number,
-): Buffer => {
+  qualities: readonly number[],
+  maxBytes: number,
+  stem: string,
+  smallest: number,
+): { result?: RenderedImage; smallest: number } => {
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
   ctx.drawImage(image, 0, 0, width, height);
-  const ratio = Math.min(1, Math.max(0, quality / 100));
-  return canvas.toBuffer("image/jpeg", { quality: ratio });
+  let best = smallest;
+  for (const quality of qualities) {
+    const ratio = Math.min(1, Math.max(0, quality / 100));
+    const jpeg = canvas.toBuffer("image/jpeg", { quality: ratio });
+    if (jpeg.length <= maxBytes) {
+      return { result: complete(jpeg, stem, "jpeg"), smallest: best };
+    }
+    best = Math.min(best, jpeg.length);
+  }
+  return { smallest: best };
 };
 
 const complete = (
@@ -125,24 +136,32 @@ export async function renderImage(
   const image = await loadImage(png);
   const qualities = options.qualities ?? DefaultQualities;
   const factor = Math.min(1, Math.max(0.1, options.downscale ?? DefaultDownscale));
-  let smallest = png.length;
 
-  for (const quality of qualities) {
-    const jpeg = encodeJpeg(image, image.width, image.height, quality);
-    if (jpeg.length <= maxBytes) return complete(jpeg, stem, "jpeg");
-    smallest = Math.min(smallest, jpeg.length);
-  }
+  const fullPass = tryQualities(
+    image,
+    image.width,
+    image.height,
+    qualities,
+    maxBytes,
+    stem,
+    png.length,
+  );
+  if (fullPass.result) return fullPass.result;
 
   const width = Math.max(1, Math.floor(image.width * factor));
   const height = Math.max(1, Math.floor(image.height * factor));
+  const scaledPass = tryQualities(
+    image,
+    width,
+    height,
+    qualities,
+    maxBytes,
+    stem,
+    fullPass.smallest,
+  );
+  if (scaledPass.result) return scaledPass.result;
 
-  for (const quality of qualities) {
-    const jpeg = encodeJpeg(image, width, height, quality);
-    if (jpeg.length <= maxBytes) return complete(jpeg, stem, "jpeg");
-    smallest = Math.min(smallest, jpeg.length);
-  }
-
-  throw new ImageTooLargeError(`${stem}.jpg`, smallest, maxBytes);
+  throw new ImageTooLargeError(`${stem}.jpg`, scaledPass.smallest, maxBytes);
 }
 
 export function renderAttachment(image: RenderedImage): AttachmentBuilder {

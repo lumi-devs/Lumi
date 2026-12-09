@@ -33,13 +33,13 @@ function applySelectMenuOptions(
 
   const limit = optionCount ?? SelectOptionLimit;
   const min =
-    opts.minValues === undefined
-      ? undefined
-      : Math.max(0, Math.min(limit, Math.trunc(opts.minValues)));
+    opts.minValues !== undefined && Number.isFinite(opts.minValues)
+      ? Math.max(0, Math.min(limit, Math.trunc(opts.minValues)))
+      : undefined;
   const max =
-    opts.maxValues === undefined
-      ? undefined
-      : Math.max(0, Math.min(limit, Math.trunc(opts.maxValues)));
+    opts.maxValues !== undefined && Number.isFinite(opts.maxValues)
+      ? Math.max(0, Math.min(limit, Math.trunc(opts.maxValues)))
+      : undefined;
   if (min !== undefined) menu.setMinValues(min);
   if (max !== undefined) menu.setMaxValues(max);
   if (min !== undefined && max !== undefined && min > max) {

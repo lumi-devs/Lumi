@@ -183,9 +183,7 @@ export function createErrorStore(
       if (input.guildId) fields.guildId = input.guildId;
       if (input.userId) fields.userId = input.userId;
       if (input.command) fields.command = input.command;
-      for (const [field, value] of Object.entries(fields)) {
-        multi.hset(recordKey, field, value);
-      }
+      multi.hset(recordKey, fields);
       multi.expire(recordKey, RecordTtlSeconds);
       multi.zadd(IndexKey, Date.now(), fingerprint);
       multi.zremrangebyrank(IndexKey, 0, -(maxRecords + 1));
@@ -206,11 +204,14 @@ export function createErrorStore(
         : 10;
       const ids = await redis.zrevrange(IndexKey, 0, count - 1);
       if (ids.length === 0) return [];
-      const rows = await Promise.all(
-        ids.map((id) => redis.hgetall(`${RecordKeyPrefix}${id}`)),
-      );
-      return rows.flatMap((row) => {
-        const record = toRecord(row);
+      const pipe = redis.pipeline();
+      for (const id of ids) {
+        pipe.hgetall(`${RecordKeyPrefix}${id}`);
+      }
+      const results = await pipe.exec();
+      return (results ?? []).flatMap(([err, row]) => {
+        if (err || !row || typeof row !== "object") return [];
+        const record = toRecord(row as Record<string, string>);
         return record ? [record] : [];
       });
     },

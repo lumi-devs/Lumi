@@ -69,7 +69,7 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
         select: { id: true },
       }),
       prisma.guildModule.findMany({
-        select: { guildId: true, module: true },
+        select: { guildId: true, module: true, enabled: true },
       }),
     ]);
 
@@ -92,10 +92,10 @@ export function createGuildSync(options: GuildSyncOptions): GuildSync {
       });
     }
 
-    const disabledRows = await prisma.guildModule.findMany({
-      where: { enabled: false },
-      select: { guildId: true, module: true },
-    });
+    const disabledRows = [
+      ...existing.filter((row) => !row.enabled),
+      ...missing.filter((row) => !row.enabled),
+    ];
     moduleLoader.seedEnablement({
       moduleNames,
       guildIds: guilds.map((guild) => guild.id),

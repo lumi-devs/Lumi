@@ -9,6 +9,7 @@ import { createPermit } from "./permit/create.js";
 import { explainPermit } from "./permit/explain.js";
 
 export const permitCommand = {
+  guildOnly: true,
   requiresAdmin: true,
   data: new SlashCommandBuilder()
     .setName("permit")

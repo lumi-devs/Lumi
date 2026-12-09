@@ -44,7 +44,8 @@ export function createVerificationHelpers(ctx: DbContext) {
       });
       return count;
     },
-    async listTokensForUser(guildId: string, userId: string) {      return model.findMany({
+    async listTokensForUser(guildId: string, userId: string) {
+      return model.findMany({
         where: { guildId, userId },
         select: {
           id: true,

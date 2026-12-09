@@ -225,6 +225,7 @@ async function main(): Promise<void> {
   const capabilities = new CapabilityRegistry();
   const rpcRegistry = new RpcRouteRegistry();
   const shop = new ShopPerkRegistry();
+  const modlogCaseTypes = new Map();
   const commandSync = createCommandSync({
     client,
     registry,
@@ -281,6 +282,7 @@ async function main(): Promise<void> {
     capabilities,
     rpcRegistry,
     shop,
+    modlogCaseTypes,
   };
 
   host = new ModuleHost({

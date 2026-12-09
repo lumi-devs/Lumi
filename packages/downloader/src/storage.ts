@@ -140,6 +140,7 @@ export class AddonStorage {
       timedOut = true;
       proc.kill();
     }, timeoutMs);
+    timer.unref?.();
     let stderr: string;
     let exitCode: number;
     try {

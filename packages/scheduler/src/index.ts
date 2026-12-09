@@ -377,7 +377,7 @@ export class DistributedScheduler {
       try {
         const lock = new DistributedLock(this.redis, this.lockKey(job.name), {
           ttlMs: job.lockTtlMs ?? 60_000,
-          maxRetries: 1,
+          maxRetries: 0,
         });
         const acquired = await lock.acquire();
         if (!acquired) return;

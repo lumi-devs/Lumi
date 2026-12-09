@@ -1,7 +1,7 @@
 import { TTL } from "@lumi/redis";
-import type { AudioSavedTrack, PrismaClient } from "@prisma/client";
-import type { Redis } from "ioredis";
-import { createCacheFacade, createTieredRecordCache } from "../cache.js";
+import type { AudioSavedTrack } from "@prisma/client";
+import { createTieredRecordCache } from "../cache.js";
+import type { DbContext } from "../context.js";
 
 export interface AudioTrackRecord {
   title: string;
@@ -11,8 +11,7 @@ export interface AudioTrackRecord {
   artworkUrl?: string | null;
 }
 
-export function createAudioHelpers(prisma: PrismaClient, redis?: Redis) {
-  const cache = createCacheFacade(redis);
+export function createAudioHelpers({ prisma, cache }: DbContext) {
 
   const savedCache = createTieredRecordCache<AudioSavedTrack[]>(cache, {
     prefix: "audio:saved:",

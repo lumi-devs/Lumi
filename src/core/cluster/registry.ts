@@ -81,7 +81,21 @@ export class ClusterRegistry {
   }
 
   async getAllClusters(): Promise<ClusterStatus[]> {
-    const keys = await this.redis.keys(`${this.keyPrefix}*`);
+    const keySet = new Set<string>();
+    let cursor = "0";
+    do {
+      const [nextCursor, batch] = await this.redis.scan(
+        cursor,
+        "MATCH",
+        `${this.keyPrefix}*`,
+        "COUNT",
+        100,
+      );
+      cursor = nextCursor;
+      for (const key of batch) keySet.add(key);
+    } while (cursor !== "0");
+
+    const keys = Array.from(keySet);
     if (keys.length === 0) return [];
 
     const values = await this.redis.mget(...keys);

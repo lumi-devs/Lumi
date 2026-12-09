@@ -26,14 +26,14 @@ export class DistributedLock {
     this.key = keys.lock(key);
     this.ttlMs = options.ttlMs ?? TTL.lock * 1_000;
     this.retryMs = options.retryMs ?? 100;
-    this.maxRetries = options.maxRetries ?? 50;
+    this.maxRetries = Math.max(0, options.maxRetries ?? 50);
   }
 
   async acquire(): Promise<boolean> {
     if (this.acquired) return true;
 
     const token = crypto.randomUUID();
-    for (let i = 0; i < this.maxRetries; i++) {
+    for (let i = 0; i <= this.maxRetries; i++) {
       const result = await this.redis.set(
         this.key,
         token,
@@ -46,7 +46,7 @@ export class DistributedLock {
         this.token = token;
         return true;
       }
-      if (i < this.maxRetries - 1) {
+      if (i < this.maxRetries) {
         await new Promise((resolve) => setTimeout(resolve, this.retryMs));
       }
     }

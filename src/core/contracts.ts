@@ -2,6 +2,7 @@ import type { NamespacedCache } from "@lumi/cache";
 import type { DatabaseServices } from "@lumi/db";
 import type { AddonManager } from "@lumi/downloader";
 import type {
+  ModlogCaseTypeDefinition,
   ModuleConfigService,
   ModuleRegistryAccess,
 } from "@lumi/module-kit";
@@ -46,4 +47,8 @@ export interface BotServices {
   readonly capabilities?: CapabilityRegistry;
   readonly rpcRegistry?: RpcRouteRegistry;
   readonly shop: ShopPerkRegistry;
+  readonly modlogCaseTypes?: Map<
+    string,
+    { definition: ModlogCaseTypeDefinition; owner?: string }
+  >;
 }

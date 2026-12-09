@@ -170,7 +170,7 @@ class CacheCore<T> {
       this.bumpEpoch(prefix);
     }
     this.l1.clear();
-    for (const fullKey of this.flights.keys()) this.markDiscarded(fullKey);
+    for (const fullKey of [...this.flights.keys()]) this.markDiscarded(fullKey);
   }
 
   private epoch(prefix: string): number {
@@ -214,7 +214,7 @@ class CacheCore<T> {
   private getL1(fullKey: string): L1Entry<T> | undefined {
     const entry = this.l1.get(fullKey);
     if (!entry) return undefined;
-    if (entry.expiresAt < Date.now()) {
+    if (entry.expiresAt <= Date.now()) {
       this.l1.delete(fullKey);
       return undefined;
     }
@@ -404,24 +404,24 @@ class CacheCore<T> {
     label: string,
     ...keys: string[]
   ): Promise<void> {
+    if (keys.length === 0) return;
+
     const fullKeys = keys.map((key) => `${prefix}${key}`);
     for (const fullKey of fullKeys) this.discardKey(fullKey);
 
-    if (fullKeys.length > 0) {
-      await this.circuitBreaker.execute(
-        "del",
-        () => this.redis.del(...fullKeys),
-        undefined,
-      );
-      await this.invalidation
-        .invalidate(fullKeys)
-        .catch((error: unknown) => {
-          logger.warn("cache invalidation publish failed", {
-            keys: fullKeys,
-            error,
-          });
+    await this.circuitBreaker.execute(
+      "del",
+      () => this.redis.del(...fullKeys),
+      undefined,
+    );
+    await this.invalidation
+      .invalidate(fullKeys)
+      .catch((error: unknown) => {
+        logger.warn("cache invalidation publish failed", {
+          keys: fullKeys,
+          error,
         });
-    }
+      });
 
     this.metrics?.recordInvalidation(label);
   }
@@ -429,7 +429,7 @@ class CacheCore<T> {
 
 class NamespacedCacheView<T> implements NamespacedCache<T> {
   constructor(
-    private readonly core: CacheCore<T>,
+    protected readonly core: CacheCore<T>,
     private readonly namespacePrefix: string,
     private readonly label: string,
   ) {}
@@ -473,14 +473,16 @@ class NamespacedCacheView<T> implements NamespacedCache<T> {
     return this.core.delete(this.namespacePrefix, this.label, ...keys);
   }
 
-  close(): void {
-    this.core.close();
-  }
+  close(): void {}
 }
 
 export class Cache<T = unknown> extends NamespacedCacheView<T> {
   constructor(options: CacheOptions) {
     super(new CacheCore<T>(options), "", "default");
+  }
+
+  override close(): void {
+    this.core.close();
   }
 }
 

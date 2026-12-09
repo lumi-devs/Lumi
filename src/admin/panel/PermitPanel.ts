@@ -178,8 +178,4 @@ export class PermitPanel implements PermitHost {
       await handleEditSubmit(this, permitId);
     }
   }
-
-  async handleConfirmDelete(permitId: number): Promise<void> {
-    await handleListAction(this, `permit_confirm_delete:${permitId}`);
-  }
 }

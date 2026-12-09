@@ -4,19 +4,18 @@ import { MinCustomPermitNumber } from "./constants.js";
 export type PermitDelegateSource = Pick<PrismaClient, "permit">;
 
 export function isUniqueConstraintError(error: unknown): boolean {
-  return hasPrismaCode(error, "P2002");
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "P2002"
+  );
 }
 
 export function isPermitNumberConflict(error: unknown): boolean {
-  if (!hasPrismaCode(error, "P2002")) return false;
+  if (!isUniqueConstraintError(error)) return false;
   const target = (error as { meta?: { target?: unknown } }).meta?.target;
   if (Array.isArray(target)) return target.includes("number");
   return typeof target === "string" && target.includes("number");
-}
-
-function hasPrismaCode(error: unknown, code: string): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  return (error as { code?: unknown }).code === code;
 }
 
 export async function nextPermitNumber(

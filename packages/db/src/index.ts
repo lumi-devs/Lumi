@@ -102,7 +102,7 @@ export function createDatabaseServices(redis?: Redis) {
     verification: createVerificationHelpers(ctx),
     utility: createUtilityHelpers(ctx),
     moderation: createModerationHelpers(ctx),
-    audio: createAudioHelpers(prisma, redis),
+    audio: createAudioHelpers(ctx),
     moduleData: createModuleDataHelpers(ctx),
   };
 }

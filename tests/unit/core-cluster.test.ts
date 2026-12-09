@@ -76,6 +76,21 @@ describe("ClusterRegistry", () => {
         const prefix = pattern.replace("*", "");
         return Array.from(storage.keys()).filter((k) => k.startsWith(prefix));
       }),
+      scan: vi.fn(
+        async (
+          _cursor: string,
+          _matchFlag: string,
+          pattern: string,
+          _countFlag: string,
+          _count: number,
+        ) => {
+          const prefix = pattern.replace("*", "");
+          return [
+            "0",
+            Array.from(storage.keys()).filter((k) => k.startsWith(prefix)),
+          ] as [string, string[]];
+        },
+      ),
       mget: vi.fn(async (...keys: string[]) =>
         keys.map((k) => storage.get(k) ?? null),
       ),

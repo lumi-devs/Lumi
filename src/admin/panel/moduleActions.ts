@@ -37,6 +37,7 @@ import {
   renderFieldEditor,
   renderModuleDetail,
   renderModuleResetConfirm,
+  updateModuleConfig,
   writeModuleConfig,
 } from "./moduleSettings.js";
 
@@ -86,13 +87,13 @@ export async function handleModuleAction(
     }
     case "modtoggle": {
       await showPanel(interaction, async () => {
-        const enabled = await toggleModule(services, guildId, target);
+        const wasEnabled = await toggleModule(services, guildId, target);
         return renderModuleDetail(
           interaction,
           services,
           target,
           pageNumber(extra),
-          `Module ${enabled ? "disabled" : "enabled"}.`,
+          `Module ${wasEnabled ? "disabled" : "enabled"}.`,
         );
       });
       return true;
@@ -143,10 +144,10 @@ export async function handleModuleAction(
       const field = findField(services, target, extra);
       if (!field) return true;
       await showPanel(interaction, async () => {
-        const config = await readModuleConfig(services, guildId, target);
-        const next = !fieldValue(field, config);
-        config[field.key] = next;
-        await writeModuleConfig(services, guildId, target, config);
+        await updateModuleConfig(services, guildId, target, (config) => {
+          config[field.key] = !fieldValue(field, config);
+          return config;
+        });
         return renderModuleDetail(
           interaction,
           services,
@@ -197,16 +198,17 @@ export async function handleModuleAction(
       const chosen = interaction.values;
       const selectedValue = isMulti(field) ? chosen : chosen[0];
       await showPanel(interaction, async () => {
-        const config = await readModuleConfig(services, guildId, target);
-        if (
-          selectedValue === undefined ||
-          (Array.isArray(selectedValue) && selectedValue.length === 0)
-        ) {
-          delete config[field.key];
-        } else {
-          config[field.key] = selectedValue;
-        }
-        await writeModuleConfig(services, guildId, target, config);
+        await updateModuleConfig(services, guildId, target, (config) => {
+          if (
+            selectedValue === undefined ||
+            (Array.isArray(selectedValue) && selectedValue.length === 0)
+          ) {
+            delete config[field.key];
+          } else {
+            config[field.key] = selectedValue;
+          }
+          return config;
+        });
         return renderFieldEditor(
           interaction,
           services,
@@ -219,9 +221,10 @@ export async function handleModuleAction(
     }
     case "modclear": {
       await showPanel(interaction, async () => {
-        const config = await readModuleConfig(services, guildId, target);
-        delete config[extra];
-        await writeModuleConfig(services, guildId, target, config);
+        await updateModuleConfig(services, guildId, target, (config) => {
+          delete config[extra];
+          return config;
+        });
         return renderFieldEditor(
           interaction,
           services,
@@ -305,23 +308,29 @@ export async function handleModuleModal(
   }
 
   const raw = interaction.fields.getTextInputValue("value");
-  const config = await readModuleConfig(services, guildId, moduleName);
-  try {
-    if (raw.trim().length === 0) delete config[field.key];
-    else config[field.key] = parseFieldInput(field, raw);
-  } catch (error) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Invalid Value",
-          error instanceof Error ? error.message : "Enter a valid value.",
+  let parsedValue: unknown;
+  const clearField = raw.trim().length === 0;
+  if (!clearField) {
+    try {
+      parsedValue = parseFieldInput(field, raw);
+    } catch (error) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Invalid Value",
+            error instanceof Error ? error.message : "Enter a valid value.",
+          ),
         ),
-      ),
-    );
-    return;
+      );
+      return;
+    }
   }
 
-  await writeModuleConfig(services, guildId, moduleName, config);
+  await updateModuleConfig(services, guildId, moduleName, (config) => {
+    if (clearField) delete config[field.key];
+    else config[field.key] = parsedValue;
+    return config;
+  });
   const card = await renderModuleDetail(
     interaction,
     services,
@@ -403,26 +412,32 @@ export async function handleEscalationSave(
     return;
   }
 
-  const config = await readModuleConfig(services, guildId, moduleName);
-  const entries = escalationEntries(fieldValue(field, config), actions);
   const previous = originalCount === "new" ? null : Number(originalCount);
-  const base =
-    previous !== null && Number.isInteger(previous)
-      ? entries.filter((entry) => entry.count !== previous)
-      : entries;
-  const next = upsertEscalation(base, draft);
-  config[fieldKey] = serializeEscalation(next, actions);
-  await writeModuleConfig(services, guildId, moduleName, config);
+  const updatedConfig = await updateModuleConfig(
+    services,
+    guildId,
+    moduleName,
+    (config) => {
+      const entries = escalationEntries(fieldValue(field, config), actions);
+      const base =
+        previous !== null && Number.isInteger(previous)
+          ? entries.filter((entry) => entry.count !== previous)
+          : entries;
+      const next = upsertEscalation(base, draft);
+      config[fieldKey] = serializeEscalation(next, actions);
+      return config;
+    },
+  );
   const quarantineMissing =
     draft.action === "quarantine" &&
-    (typeof config.quarantineRoleId !== "string" ||
-      config.quarantineRoleId.length === 0);
+    (typeof updatedConfig.quarantineRoleId !== "string" ||
+      updatedConfig.quarantineRoleId.length === 0);
   await renderEscalationAfterChange(
     interaction,
     field,
     moduleName,
     pageIndex,
-    config[fieldKey],
+    updatedConfig[fieldKey],
     quarantineMissing
       ? `Saved the ${draft.count}-warning rule. Quarantine role has no value yet: pick one in Moderation settings before this rule runs.`
       : `Saved the ${draft.count}-warning rule.`,
@@ -458,25 +473,35 @@ export async function handleEscalationRemove(
   }
 
   const actions = escalationActions(field);
-  const config = await readModuleConfig(services, guildId, moduleName);
-  const entries = escalationEntries(fieldValue(field, config), actions);
-  if (!entries.some((entry) => entry.count === count)) {
+  let found = true;
+  const updatedConfig = await updateModuleConfig(
+    services,
+    guildId,
+    moduleName,
+    (config) => {
+      const entries = escalationEntries(fieldValue(field, config), actions);
+      if (!entries.some((entry) => entry.count === count)) {
+        found = false;
+        return config;
+      }
+      const next = entries.filter((entry) => entry.count !== count);
+      config[fieldKey] = serializeEscalation(next, actions);
+      return config;
+    },
+  );
+  if (!found) {
     await replyEscalationError(
       interaction,
       `No escalation rule exists for ${count} warnings.`,
     );
     return;
   }
-
-  const next = entries.filter((entry) => entry.count !== count);
-  config[fieldKey] = serializeEscalation(next, actions);
-  await writeModuleConfig(services, guildId, moduleName, config);
   await renderEscalationAfterChange(
     interaction,
     field,
     moduleName,
     pageIndex,
-    config[fieldKey],
+    updatedConfig[fieldKey],
     `Removed the ${count}-warning rule.`,
   );
 }

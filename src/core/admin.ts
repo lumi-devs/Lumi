@@ -63,25 +63,49 @@ async function collectEntries(
     groups.set(summary.name, summary.displayName);
   }
 
-  const entries: AdminEntry[] = [];
-  for (const command of registry.all()) {
+  const candidates = registry.all().filter((command) => {
     const gated =
       command.ownerOnly || command.requiresAdmin || command.requiredPermit;
-    if (!gated) continue;
+    if (!gated) return false;
     if (command.module && (!guildId || !loader.isEnabled(guildId, command.module))) {
-      continue;
+      return false;
     }
-    if (command.ownerOnly && !isBotOwner(interaction.user.id)) continue;
-    if (
-      command.requiresAdmin &&
-      !(guildId && (await hasAdminAccess(deps, actor, access)))
-    ) {
-      continue;
-    }
+    if (command.ownerOnly && !isBotOwner(interaction.user.id)) return false;
+    return true;
+  });
+
+  const adminAllowed =
+    guildId && candidates.some((command) => command.requiresAdmin)
+      ? await hasAdminAccess(deps, actor, access)
+      : false;
+
+  const permitNodes = guildId
+    ? Array.from(
+        new Set(
+          candidates
+            .map((command) => command.requiredPermit)
+            .filter((node): node is string => Boolean(node)),
+        ),
+      )
+    : [];
+  const permitAccess = new Map<string, boolean>();
+  if (guildId && permitNodes.length > 0) {
+    await Promise.all(
+      permitNodes.map(async (node) => {
+        permitAccess.set(
+          node,
+          await hasPermitAccess(deps, actor, node, access),
+        );
+      }),
+    );
+  }
+
+  const entries: AdminEntry[] = [];
+  for (const command of candidates) {
+    if (command.requiresAdmin && !adminAllowed) continue;
     if (
       command.requiredPermit &&
-      !(guildId &&
-        (await hasPermitAccess(deps, actor, command.requiredPermit, access)))
+      !(guildId && permitAccess.get(command.requiredPermit))
     ) {
       continue;
     }

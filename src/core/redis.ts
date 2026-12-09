@@ -23,6 +23,7 @@ export function redisOptionsFromEnv(
       ...(parsed.password
         ? { password: decodeURIComponent(parsed.password) }
         : {}),
+      ...(parsed.protocol === "rediss:" ? { tls: {} } : {}),
       ...(db === undefined ? {} : { db }),
     };
   }

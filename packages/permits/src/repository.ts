@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   BuiltinPermits,
   isWhitelistScope,
+  MinCustomPermitNumber,
   matchesWhitelistScope,
   requiresBotOwner,
 } from "./constants.js";
@@ -227,6 +228,9 @@ export class PermitRepository {
     let nextNodes = existing.nodes;
     if (data.nodes !== undefined) {
       nextNodes = uniqueValues(data.nodes);
+      if (nextNodes.length === 0) {
+        throw new Error("A permit needs at least one node.");
+      }
       update.nodes = nextNodes;
     }
     let nextScopes = existing.whitelistScopes;
@@ -548,10 +552,25 @@ export class PermitRepository {
       BuiltinPermits.map((permit) => [permit.name, permit]),
     );
 
+    const reservedNumbers = new Set(BuiltinPermits.map((b) => b.number));
+    let nextFreeNumber =
+      Math.max(
+        MinCustomPermitNumber - 1,
+        ...permits.map((permit) => permit.number),
+      ) + 1;
+
     const moves = permits.flatMap((permit) => {
       const desired = desiredByName.get(permit.name);
-      if (!desired || desired.number === permit.number) return [];
-      return [{ id: permit.id, number: desired.number }];
+      if (desired) {
+        return desired.number === permit.number
+          ? []
+          : [{ id: permit.id, number: desired.number }];
+      }
+      if (reservedNumbers.has(permit.number)) {
+        const number = nextFreeNumber++;
+        return [{ id: permit.id, number }];
+      }
+      return [];
     });
 
     try {
@@ -597,10 +616,7 @@ export class PermitRepository {
             privileged: true,
           });
         } catch (error) {
-          if (
-            !isUniqueConstraintError(error) &&
-            !isPermitNumberConflict(error)
-          ) {
+          if (!isUniqueConstraintError(error)) {
             throw error;
           }
         }

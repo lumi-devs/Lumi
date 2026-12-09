@@ -18,9 +18,11 @@ export function createAddonNotifier(client: Client): AddonNotifier {
       report.failures.length > 0
         ? makeWarningCard("Add-on auto-update", lines)
         : makeInfoCard("Add-on auto-update", lines);
-    for (const ownerId of owners) {
-      const user = await client.users.fetch(ownerId).catch(() => null);
-      await user?.send(card).catch(() => undefined);
-    }
+    await Promise.allSettled(
+      owners.map(async (ownerId) => {
+        const user = await client.users.fetch(ownerId);
+        await user.send(card);
+      }),
+    );
   };
 }

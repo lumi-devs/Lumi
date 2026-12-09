@@ -19,6 +19,7 @@ export interface BotEnvironment {
   readonly leanMemory: boolean;
   readonly clusterPortOffset: boolean;
   readonly shutdownTimeoutMs: number;
+  readonly errorWebhookUrl: string | null;
   readonly shard: {
     readonly totalShards: number;
     readonly shardsPerCluster: number;
@@ -197,7 +198,7 @@ export function parseEnv(
     const invalid = values.filter((value) => !SnowflakePattern.test(value));
     if (invalid.length > 0) {
       issues.push(
-        `${name} must be a comma-separated list of 16-22 digit user IDs (invalid: ${invalid.join(", ")}).`,
+        `${name} must be a comma-separated list of 16-20 digit user IDs (invalid: ${invalid.join(", ")}).`,
       );
     }
     return Object.freeze(
@@ -254,12 +255,10 @@ export function parseEnv(
     );
   }
 
-  const totalShards = integer(
-    "TOTAL_SHARDS",
-    integer("SHARD_COUNT", 1, 1, 65_535),
-    1,
-    65_535,
-  );
+  const totalShards =
+    read("TOTAL_SHARDS") !== undefined
+      ? integer("TOTAL_SHARDS", 1, 1, 65_535)
+      : integer("SHARD_COUNT", 1, 1, 65_535);
   const shardsPerCluster = integer("SHARDS_PER_CLUSTER", 25, 1, 1_000);
   const cacheNamespace = optional("CACHE_NAMESPACE", "lumi");
   const ownerIds = snowflakes("OWNER_IDS");
@@ -271,6 +270,12 @@ export function parseEnv(
     1_000,
     25_000,
   );
+  const errorWebhookUrl =
+    read("ERROR_WEBHOOK_URL") !== undefined
+      ? url("ERROR_WEBHOOK_URL", "", ["https:", "http:"], false) || null
+      : read("LUMI_ERROR_WEBHOOK_URL") !== undefined
+        ? url("LUMI_ERROR_WEBHOOK_URL", "", ["https:", "http:"], false) || null
+        : null;
   const metricsEnabled = boolean("METRICS_ENABLED", true);
   const metricsPort = integer("METRICS_PORT", 9_090, 1, 65_535);
   const rpcPort = integer("RPC_HTTP_PORT", 8_091, 1, 65_535);
@@ -298,6 +303,7 @@ export function parseEnv(
     leanMemory,
     clusterPortOffset,
     shutdownTimeoutMs,
+    errorWebhookUrl,
     shard: Object.freeze({
       totalShards,
       shardsPerCluster,

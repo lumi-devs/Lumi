@@ -156,25 +156,49 @@ async function visibleCommands(
   const access = { memberPermissions: interaction.memberPermissions ?? null };
   const grouped = new Map<string, HelpCommand[]>();
 
-  for (const command of registry.all()) {
-    if (command.prefixOnly) continue;
+  const candidates = registry.all().filter((command) => {
+    if (command.prefixOnly) return false;
     if (
       command.module &&
       (!guildId || !loader.isEnabled(guildId, command.module))
     ) {
-      continue;
+      return false;
     }
-    if (command.ownerOnly && !isBotOwner(interaction.user.id)) continue;
-    if (
-      command.requiresAdmin &&
-      !(guildId && (await hasAdminAccess(deps, actor, access)))
-    ) {
-      continue;
-    }
+    if (command.ownerOnly && !isBotOwner(interaction.user.id)) return false;
+    return true;
+  });
+
+  const adminAllowed =
+    guildId && candidates.some((command) => command.requiresAdmin)
+      ? await hasAdminAccess(deps, actor, access)
+      : false;
+
+  const permitNodes = guildId
+    ? Array.from(
+        new Set(
+          candidates
+            .map((command) => command.requiredPermit)
+            .filter((node): node is string => Boolean(node)),
+        ),
+      )
+    : [];
+  const permitAccess = new Map<string, boolean>();
+  if (guildId && permitNodes.length > 0) {
+    await Promise.all(
+      permitNodes.map(async (node) => {
+        permitAccess.set(
+          node,
+          await hasPermitAccess(deps, actor, node, access),
+        );
+      }),
+    );
+  }
+
+  for (const command of candidates) {
+    if (command.requiresAdmin && !adminAllowed) continue;
     if (
       command.requiredPermit &&
-      !(guildId &&
-        (await hasPermitAccess(deps, actor, command.requiredPermit, access)))
+      !(guildId && permitAccess.get(command.requiredPermit))
     ) {
       continue;
     }

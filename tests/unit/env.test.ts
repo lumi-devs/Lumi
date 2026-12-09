@@ -145,7 +145,7 @@ describe("parseEnv", () => {
       expect.arrayContaining([
         'DATABASE_URL must use one of the protocols postgresql:, postgres: (received "mysql:").',
         "REDIS_URL must be a valid URL.",
-        "OWNER_IDS must be a comma-separated list of 16-22 digit user IDs (invalid: abc, 123).",
+        "OWNER_IDS must be a comma-separated list of 16-20 digit user IDs (invalid: abc, 123).",
         'NODE_ENV must be one of development, test, production (received "prod").',
       ]),
     );

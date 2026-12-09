@@ -115,8 +115,8 @@ describe("ping panel", () => {
 
     const buttons = buttonsOf(cards[0]);
     expect(buttons.map((button: any) => button.custom_id)).toEqual([
-      expect.stringMatching(/^ping:p:-1:\d+$/),
-      expect.stringMatching(/^ping:p:1:\d+$/),
+      expect.stringMatching(/^ping:p:u1:-1:\d+$/),
+      expect.stringMatching(/^ping:p:u1:1:\d+$/),
     ]);
     expect(buttons[0]).toMatchObject({
       style: 2,
@@ -144,7 +144,7 @@ describe("ping panel", () => {
     expect(buttonsOf(cards[0]!)[1]!.disabled).toBe(false);
 
     const forward = await handlePingButton(
-      { ...interaction, customId: "ping:p:1:7" } as any,
+      { ...interaction, customId: "ping:p:u2:1:7" } as any,
       services as any,
     );
     expect(forward).toBe(true);
@@ -155,7 +155,7 @@ describe("ping panel", () => {
     expect(buttonsOf(cards[1]!)[1]!.disabled).toBe(true);
 
     const back = await handlePingButton(
-      { ...interaction, customId: "ping:p:0:7" } as any,
+      { ...interaction, customId: "ping:p:u2:0:7" } as any,
       services as any,
     );
     expect(back).toBe(true);
@@ -173,7 +173,7 @@ describe("ping panel", () => {
     await createPingCommand(services as any).execute(interaction as any);
 
     await handlePingButton(
-      { ...interaction, customId: "ping:p:1:12" } as any,
+      { ...interaction, customId: "ping:p:u3:1:12" } as any,
       paginating as any,
     );
 

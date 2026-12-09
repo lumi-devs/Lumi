@@ -29,8 +29,10 @@ export async function withKeyLock<T>(
   while (!release && Date.now() < deadline) {
     release = await services.locks.takeLock(key, lockTtlMs);
     if (!release) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, pollMs);
+      setTimeout(resolve, Math.min(pollMs, remaining));
       await promise;
     }
   }

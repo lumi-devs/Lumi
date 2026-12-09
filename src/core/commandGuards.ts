@@ -351,11 +351,13 @@ export async function runCommandGuards(
   if (command.cooldownSeconds && command.cooldownSeconds > 0 && cache) {
     const cooldownTtlMs = command.cooldownSeconds * 1000;
     const cooldownKey = `command-cooldown:${scope}`;
-    const startedKey = `command-cooldown-started:${scope}`;
-    await cache.setNx(startedKey, String(Date.now()), cooldownTtlMs);
-    const hits = await cache.incr(cooldownKey, cooldownTtlMs);
-    if (hits > 1) {
-      const started = Number(await cache.getString(startedKey));
+    const acquired = await cache.setNx(
+      cooldownKey,
+      String(Date.now()),
+      cooldownTtlMs,
+    );
+    if (!acquired) {
+      const started = Number(await cache.getString(cooldownKey));
       const retryAfterMs =
         Number.isFinite(started) && started > 0
           ? Math.max(0, started + cooldownTtlMs - Date.now())
@@ -368,12 +370,9 @@ export async function runCommandGuards(
       );
       return { allowed: false, retryAfterMs };
     }
-    if (hits === 1) {
-      rollbackCooldown = async () => {
-        await cache.del(cooldownKey);
-        await cache.del(startedKey);
-      };
-    }
+    rollbackCooldown = async () => {
+      await cache.del(cooldownKey);
+    };
   }
 
   return {

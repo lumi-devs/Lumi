@@ -71,6 +71,19 @@ export async function handleHubInteraction(
     return true;
   }
 
+  const ownerId = interaction.message?.interactionMetadata?.user.id;
+  if (ownerId !== undefined && ownerId !== interaction.user.id) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Panel in use",
+          "This panel belongs to another user. Run `/lumi` to open your own.",
+        ),
+      ),
+    );
+    return true;
+  }
+
   if (interaction.isModalSubmit()) {
     await handleHubModal(interaction, services, guildId);
     return true;
@@ -83,19 +96,6 @@ export async function handleHubInteraction(
         makeErrorCard(
           "Panel expired",
           "Run `/lumi` again to open a new panel.",
-        ),
-      ),
-    );
-    return true;
-  }
-
-  const ownerId = message.interactionMetadata?.user.id;
-  if (ownerId !== undefined && ownerId !== interaction.user.id) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Panel in use",
-          "This panel belongs to another user. Run `/lumi` to open your own.",
         ),
       ),
     );
@@ -139,14 +139,10 @@ export async function handleHubInteraction(
     }
     case "toggleenforce": {
       await showPanel(interaction, async () => {
-        const current = await services.configService.get(
+        await services.configService.update(
           guildId,
           "enforcePermits",
-        );
-        await services.configService.set(
-          guildId,
-          "enforcePermits",
-          current !== true,
+          (current) => current !== true,
         );
         return renderSettings(interaction, services);
       });

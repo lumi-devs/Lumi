@@ -22,8 +22,12 @@ class FakeRedis {
         ops.push(() => this.hincrby(key, field, delta));
         return chain;
       },
-      hset: (key: string, field: string, value: string) => {
-        ops.push(() => this.hset(key, field, value));
+      hset: (
+        key: string,
+        fieldOrMap: string | Record<string, string>,
+        value?: string,
+      ) => {
+        ops.push(() => this.hset(key, fieldOrMap, value));
         return chain;
       },
       expire: (key: string, seconds: number) => {
@@ -57,9 +61,34 @@ class FakeRedis {
     return next;
   }
 
-  async hset(key: string, field: string, value: string) {
-    this.hash(key).set(field, value);
-    return 1;
+  pipeline() {
+    const ops: Fn[] = [];
+    const chain = {
+      hgetall: (key: string) => {
+        ops.push(() => this.hgetall(key));
+        return chain;
+      },
+      exec: async () => Promise.all(ops.map(async (op) => [null, await op()])),
+    };
+    return chain;
+  }
+
+  async hset(
+    key: string,
+    fieldOrMap: string | Record<string, string>,
+    value?: string,
+  ) {
+    const hash = this.hash(key);
+    if (typeof fieldOrMap === "string") {
+      hash.set(fieldOrMap, value ?? "");
+      return 1;
+    }
+    let added = 0;
+    for (const [k, v] of Object.entries(fieldOrMap)) {
+      if (!hash.has(k)) added += 1;
+      hash.set(k, v);
+    }
+    return added;
   }
 
   async expire(_key: string, _seconds: number) {

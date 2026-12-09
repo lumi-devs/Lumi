@@ -323,16 +323,18 @@ async function deleteInteractionResponses(
     return;
   }
   const botId = interaction.client.user?.id;
-  let removed = 0;
-  for (const message of fetched.values()) {
-    if (!botId || message.author?.id !== botId) continue;
-    if (message.interactionMetadata?.id !== interaction.id) continue;
-    const deleted = await message
-      .delete()
-      .then(() => true)
-      .catch(() => false);
-    if (deleted) removed += 1;
-  }
+  const targets = Array.from(fetched.values()).filter(
+    (message) =>
+      Boolean(botId) &&
+      message.author?.id === botId &&
+      message.interactionMetadata?.id === interaction.id,
+  );
+  const results = await Promise.allSettled(
+    targets.map((message) => message.delete()),
+  );
+  const removed = results.filter(
+    (result) => result.status === "fulfilled",
+  ).length;
   if (removed === 0) await deleteReply();
 }
 
@@ -377,11 +379,12 @@ async function deletePrefixResponses(
   if (!fetched) return;
   const botId = message.client.user?.id;
   if (!botId) return;
-  for (const response of fetched.values()) {
-    if (response.author?.id !== botId) continue;
-    if (response.reference?.messageId !== message.id) continue;
-    await response.delete().catch(() => undefined);
-  }
+  const targets = Array.from(fetched.values()).filter(
+    (response) =>
+      response.author?.id === botId &&
+      response.reference?.messageId === message.id,
+  );
+  await Promise.allSettled(targets.map((response) => response.delete()));
 }
 
 export async function schedulePrefixAutoDelete(
@@ -544,8 +547,16 @@ function listCard(
     );
   }
 
+  const ignoredChannels =
+    channelPolicy.ignored.length === 0
+      ? "None"
+      : ui.fitLines(
+          channelPolicy.ignored.map((id) => `<#${id}>`),
+          900,
+        );
+
   const channelRows: string[] = [
-    `**Ignored channels:** ${formatEntries(channelPolicy.ignored)}`,
+    `**Ignored channels:** ${ignoredChannels}`,
     `**Ignored categories:** ${formatEntries(channelPolicy.ignoredCategories)}`,
     `**Auto-delete responses:** ${
       channelPolicy.autoDeleteResponses > 0

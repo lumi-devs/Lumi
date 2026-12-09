@@ -1,5 +1,5 @@
 import type { DatabaseServices } from "@lumi/db";
-import { errorMessage } from "@lumi/module-kit";
+import { errorMessage, isSnowflake } from "@lumi/module-kit";
 import { isBotOwner } from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
@@ -31,21 +31,43 @@ export interface OwnerCommandOptions {
   listModules?: () => string[];
 }
 
+function formatErrorTimestamp(iso: string, style: "R" | "F" = "R"): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return `<t:${Math.floor(ms / 1000)}:${style}>`;
+}
+
+function readGuildIdOption(
+  interaction: ChatInputCommandInteraction,
+): string | null {
+  const guildId = interaction.options.getString("guild_id", true).trim();
+  return isSnowflake(guildId) ? guildId : null;
+}
+
 async function replyJson(
   interaction: ChatInputCommandInteraction,
   filename: string,
   data: unknown,
 ): Promise<void> {
-  await interaction.reply({
-    ...ui.ephemeralCard(
-      ui.makeInfoCard("Export ready", `Attached \`${filename}\`.`),
-    ),
+  const payload = {
     files: [
       {
         attachment: Buffer.from(JSON.stringify(data, null, 2)),
         name: filename,
       },
     ],
+  };
+  const card = ui.makeInfoCard("Export ready", `Attached \`${filename}\`.`);
+  if (interaction.deferred) {
+    await interaction.editReply({
+      ...ui.cardMessage(card),
+      ...payload,
+    });
+    return;
+  }
+  await interaction.reply({
+    ...ui.ephemeralCard(card),
+    ...payload,
   });
 }
 
@@ -302,16 +324,29 @@ export function createOwnerCommands(
       async execute(interaction): Promise<void> {
         const subcommand = interaction.options.getSubcommand();
         const reply = (title: string, body: string) =>
-          interaction.reply(ui.ephemeralCard(ui.makeInfoCard(title, body)));
+          interaction.deferred
+            ? interaction.editReply(ui.cardMessage(ui.makeInfoCard(title, body)))
+            : interaction.reply(ui.ephemeralCard(ui.makeInfoCard(title, body)));
         const fail = (body: string) =>
-          interaction.reply(
-            ui.ephemeralCard(ui.makeErrorCard("Owner action failed", body)),
-          );
+          interaction.deferred
+            ? interaction.editReply(
+                ui.cardMessage(ui.makeErrorCard("Owner action failed", body)),
+              )
+            : interaction.reply(
+                ui.ephemeralCard(ui.makeErrorCard("Owner action failed", body)),
+              );
+        const invalidGuildId = () =>
+          fail("Enter a valid Discord server ID (17-20 digits).");
 
         switch (subcommand) {
           case "privacy_export": {
             const user = interaction.options.getUser("user", true);
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             await replyJson(
               interaction,
               `user-data-${user.id}-${guildId}.json`,
@@ -321,7 +356,11 @@ export function createOwnerCommands(
           }
           case "privacy_delete": {
             const user = interaction.options.getUser("user", true);
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
             if (interaction.options.getBoolean("confirm") !== true) {
               await interaction.reply(
                 ui.ephemeralCard(
@@ -343,9 +382,10 @@ export function createOwnerCommands(
               );
               return;
             }
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             const result = await dataLifecycle.deleteUserData(guildId, user.id);
-            await interaction.reply(
-              ui.ephemeralCard(userDataCard(user.id, result)),
+            await interaction.editReply(
+              ui.cardMessage(userDataCard(user.id, result)),
             );
             return;
           }
@@ -364,7 +404,12 @@ export function createOwnerCommands(
             return;
           }
           case "servers_leave": {
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             const guild =
               client.guilds.cache.get(guildId) ??
               (await client.guilds.fetch(guildId).catch(() => null));
@@ -375,8 +420,8 @@ export function createOwnerCommands(
               return;
             }
             if (interaction.options.getBoolean("confirm") !== true) {
-              await interaction.reply(
-                ui.ephemeralCard(
+              await interaction.editReply(
+                ui.cardMessage(
                   ui.confirmCard(
                     "Leave server",
                     [
@@ -400,7 +445,11 @@ export function createOwnerCommands(
             return;
           }
           case "blacklist_guild_add": {
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
             const reason = interaction.options.getString("reason");
             await setGuildBlacklisted(prisma, cache, guildId, reason);
             await reply(
@@ -410,7 +459,11 @@ export function createOwnerCommands(
             return;
           }
           case "blacklist_guild_remove": {
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
             await clearGuildBlacklisted(prisma, cache, guildId);
             await reply(
               "Guild unblocked",
@@ -467,7 +520,12 @@ export function createOwnerCommands(
             return;
           }
           case "config_export": {
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             await replyJson(
               interaction,
               `guild-config-${guildId}.json`,
@@ -476,7 +534,11 @@ export function createOwnerCommands(
             return;
           }
           case "config_import": {
-            const guildId = interaction.options.getString("guild_id", true);
+            const guildId = readGuildIdOption(interaction);
+            if (!guildId) {
+              await invalidGuildId();
+              return;
+            }
             if (!interaction.options.getBoolean("confirm", true)) {
               await fail(
                 "Nothing was imported. Importing replaces every setting in that server; run the command again with confirm set to true.",
@@ -490,6 +552,7 @@ export function createOwnerCommands(
               );
               return;
             }
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             try {
               const response = await fetch(attachment.url, {
                 signal: AbortSignal.timeout(10_000),
@@ -532,7 +595,7 @@ export function createOwnerCommands(
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `**${row.source}** — ${row.message}\n-# ${row.at} · trace ${row.id}`,
+                    `**${row.source}** — ${row.message}\n-# ${formatErrorTimestamp(row.at, "R")} · trace ${row.id}`,
                 ),
               ) || "No recorded errors.",
             );
@@ -552,7 +615,7 @@ export function createOwnerCommands(
               "Error trace",
               ui.fitLines([
                 `**Source** — ${row.source}`,
-                `**At** — ${row.at}`,
+                `**At** — ${formatErrorTimestamp(row.at, "F")}`,
                 `**Guild** — ${row.guildId ?? "Direct message"}`,
                 `**User** — ${row.userId ?? "Unknown"}`,
                 `**Command** — ${row.command ?? "Unknown"}`,
@@ -645,19 +708,23 @@ export async function handleOwnerComponent(
   if (action !== "confirm") return false;
 
   if (subcommand === "privacy_delete") {
-    if (!first || !second) return false;
+    if (!first || !second || !isSnowflake(first) || !isSnowflake(second)) {
+      return false;
+    }
+    await interaction.deferUpdate();
     const result = await options.dataLifecycle.deleteUserData(first, second);
-    await interaction.update(userDataCard(second, result));
+    await interaction.editReply(userDataCard(second, result));
     return true;
   }
 
   if (subcommand === "servers_leave") {
-    if (!first) return false;
+    if (!first || !isSnowflake(first)) return false;
+    await interaction.deferUpdate();
     const guild =
       options.client.guilds.cache.get(first) ??
       (await options.client.guilds.fetch(first).catch(() => null));
     if (!guild) {
-      await interaction.update(
+      await interaction.editReply(
         ui.makeErrorCard(
           "Server not found",
           "The bot is no longer in that server. Nothing was changed.",
@@ -666,7 +733,7 @@ export async function handleOwnerComponent(
       return true;
     }
     await guild.leave();
-    await interaction.update(
+    await interaction.editReply(
       ui.makeInfoCard("Server left", `Left **${guild.name}**.`),
     );
     return true;

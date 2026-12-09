@@ -11,6 +11,7 @@ import { permitCommand } from "./permit.js";
 
 export const moduleCommands = [
   {
+    guildOnly: true,
     requiresAdmin: true,
     data: new SlashCommandBuilder()
       .setName("lumi")
@@ -19,20 +20,13 @@ export const moduleCommands = [
       interaction: ChatInputCommandInteraction,
       services: BotServices,
     ): Promise<void> {
-      if (!interaction.guildId) {
-        await interaction.reply(
-          ephemeralCard(
-            makeErrorCard("Lumi", "This command can only be used in a server."),
-          ),
-        );
-        return;
-      }
       await interaction.reply(
         ephemeralCard(await renderHubPanel("home", interaction, services)),
       );
     },
   },
   {
+    guildOnly: true,
     requiresAdmin: true,
     data: new SlashCommandBuilder()
       .setName("config")
@@ -70,17 +64,6 @@ export const moduleCommands = [
       interaction: ChatInputCommandInteraction,
       services: BotServices,
     ): Promise<void> {
-      if (!interaction.guildId) {
-        await interaction.reply(
-          ephemeralCard(
-            makeErrorCard(
-              "Config",
-              "This command can only be used in a server.",
-            ),
-          ),
-        );
-        return;
-      }
       const moduleName = interaction.options.getString("module", true);
       const loaded = services.moduleLoader.getModule(moduleName);
       if (!loaded) {

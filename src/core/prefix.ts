@@ -19,11 +19,23 @@ export interface PrefixLogger {
 export interface PrefixContext {
   client: Client;
   registry: CommandRegistry;
-  moduleLoader: Pick<ModuleLoader, "isEnabled">;
+  moduleLoader: Pick<ModuleLoader, "isEnabled"> &
+    Partial<Pick<ModuleLoader, "getModule">>;
   services: BotServices;
   logger: PrefixLogger;
   errorStore: ErrorStore;
   resolvedPrefix?: string;
+}
+
+let cachedMentionUserId: string | undefined;
+let cachedMentionRegex: RegExp | undefined;
+
+function getMentionRegex(userId: string): RegExp {
+  if (cachedMentionUserId !== userId || !cachedMentionRegex) {
+    cachedMentionUserId = userId;
+    cachedMentionRegex = new RegExp(`^<@!?${userId}>\\s*`);
+  }
+  return cachedMentionRegex;
 }
 
 export async function resolvePrefix(
@@ -31,10 +43,10 @@ export async function resolvePrefix(
   services: BotServices,
   message: Message,
 ): Promise<string | null> {
-  const mention = new RegExp(`^<@!?${client.user?.id}>\\s*`).exec(
-    message.content,
-  );
-  if (mention) return mention[0];
+  if (client.user?.id) {
+    const mention = getMentionRegex(client.user.id).exec(message.content);
+    if (mention) return mention[0];
+  }
   if (!message.guild) return null;
   const stored = await services.configService.get(message.guild.id, "prefix");
   const prefix =
@@ -108,9 +120,11 @@ export async function handlePrefixMessage(
       if (command.module === null) {
         await command.execute(syntheticInteraction, context.services);
       } else {
+        const origin =
+          context.moduleLoader.getModule?.(command.module)?.origin ?? "bundled";
         await command.execute(
           syntheticInteraction,
-          servicesForModule(context.services, command.module),
+          servicesForModule(context.services, command.module, origin),
         );
       }
       commandsExecuted.inc({
@@ -120,13 +134,20 @@ export async function handlePrefixMessage(
       });
     } catch (error) {
       await guard.rollbackCooldown?.().catch(() => undefined);
-      const record = await context.errorStore.record({
-        error,
-        source: "command",
-        guildId: message.guild.id,
-        userId: message.author.id,
-        command: command.data.name,
-      });
+      const record = await context.errorStore
+        .record({
+          error,
+          source: "command",
+          guildId: message.guild.id,
+          userId: message.author.id,
+          command: command.data.name,
+        })
+        .catch((recordError) => {
+          context.logger.error("Failed to record prefix error", {
+            error: recordError,
+          });
+          return null;
+        });
       context.logger.error("Prefix command failed", {
         command: name,
         guildId: message.guild.id,

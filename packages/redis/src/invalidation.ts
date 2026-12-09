@@ -4,15 +4,21 @@ import type Redis from "ioredis";
 export interface InvalidationMessage {
   readonly keys: string[];
   readonly timestamp: number;
+  readonly senderId?: string;
 }
 
 function isInvalidationMessage(value: unknown): value is InvalidationMessage {
   if (typeof value !== "object" || value === null) return false;
-  const candidate = value as { keys?: unknown; timestamp?: unknown };
+  const candidate = value as {
+    keys?: unknown;
+    timestamp?: unknown;
+    senderId?: unknown;
+  };
   return (
     Array.isArray(candidate.keys) &&
     candidate.keys.every((key) => typeof key === "string") &&
-    typeof candidate.timestamp === "number"
+    typeof candidate.timestamp === "number" &&
+    (candidate.senderId === undefined || typeof candidate.senderId === "string")
   );
 }
 
@@ -22,6 +28,7 @@ export class InvalidationBus {
   private readonly listeners = new Set<(keys: string[]) => void>();
   private readonly channel = "lumi:invalidation";
   private readonly resyncListeners: Set<() => void> = new Set();
+  private readonly senderId = crypto.randomUUID();
   private hasConnected = false;
 
   constructor(redis: Redis) {
@@ -49,7 +56,12 @@ export class InvalidationBus {
       if (channel !== this.channel) return;
       try {
         const parsed: unknown = JSON.parse(message);
-        if (isInvalidationMessage(parsed)) this.handleInvalidation(parsed);
+        if (
+          isInvalidationMessage(parsed) &&
+          parsed.senderId !== this.senderId
+        ) {
+          this.handleInvalidation(parsed);
+        }
       } catch (error) {
         logger.error("invalidation message parse failed", { error });
       }
@@ -88,6 +100,7 @@ export class InvalidationBus {
     const message: InvalidationMessage = {
       keys,
       timestamp: Date.now(),
+      senderId: this.senderId,
     };
 
     this.handleInvalidation(message);
@@ -103,8 +116,12 @@ export class InvalidationBus {
   }
 
   async close(): Promise<void> {
-    await this.subscriber.unsubscribe(this.channel);
-
-    await this.subscriber.quit();
+    try {
+      await this.subscriber.unsubscribe(this.channel);
+    } finally {
+      this.listeners.clear();
+      this.resyncListeners.clear();
+      await this.subscriber.quit();
+    }
   }
 }

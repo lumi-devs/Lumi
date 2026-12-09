@@ -143,6 +143,14 @@ export class RpcRouteRegistry {
     return this.routes.length;
   }
 
+  allowsUnauthenticated(pathname: string): boolean {
+    return this.routes.some(
+      (entry) =>
+        entry.route.auth === false &&
+        matchPathPattern(entry.route.path, pathname) !== null,
+    );
+  }
+
   async dispatch(
     req: IncomingMessage,
     res: ServerResponse,
@@ -346,13 +354,17 @@ export function createRpcRouter(
       return;
     }
 
-    // Every route except the unauthenticated liveness/readiness probes is gated
-    // here; handlers only handle their payload.
+    // Every route except the unauthenticated liveness/readiness probes and
+    // module routes with auth: false is gated here; handlers only handle their payload.
     const isProbe =
       url.pathname === "/healthz" ||
       url.pathname === "/ready" ||
       url.pathname === "/readyz";
-    if (!isProbe && !authorized) {
+    const isPublicModuleRoute =
+      !isProbe &&
+      !authorized &&
+      Boolean(rpcRegistry?.allowsUnauthenticated(url.pathname));
+    if (!isProbe && !authorized && !isPublicModuleRoute) {
       finish(401, { error: "unauthorized" });
       return;
     }

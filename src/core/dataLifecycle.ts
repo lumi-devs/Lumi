@@ -91,7 +91,11 @@ export function createDataLifecycleService(
         const hook = module.definition.dataLifecycle!.exportUserData!;
         try {
           modules[name] = await withTimeout(
-            hook(servicesForModule(services, name), guildId, userId),
+            hook(
+              servicesForModule(services, name, module.origin),
+              guildId,
+              userId,
+            ),
             timeoutMs,
             `exportUserData(${name})`,
           );
@@ -128,7 +132,11 @@ export function createDataLifecycleService(
         const hook = module.definition.dataLifecycle!.deleteUserData!;
         try {
           const result = await withTimeout(
-            hook(servicesForModule(services, name), guildId, userId),
+            hook(
+              servicesForModule(services, name, module.origin),
+              guildId,
+              userId,
+            ),
             timeoutMs,
             `deleteUserData(${name})`,
           );

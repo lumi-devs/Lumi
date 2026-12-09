@@ -806,20 +806,10 @@ export function createModuleDataHelpers(ctx: DbContext) {
       targetId: string,
     ): Promise<number> {
       mutationEpoch += 1;
-      const keys = await prisma.moduleData.findMany({
-        where: { guildId, moduleName, targetId },
-        select: { key: true },
-      });
       const result = await prisma.moduleData.deleteMany({
         where: { guildId, moduleName, targetId },
       });
       invalidateL1Target(guildId, moduleName, targetId);
-      await dropCache(
-        guildId,
-        moduleName,
-        targetId,
-        keys.map((entry) => entry.key),
-      );
       await bumpVersion(guildId, moduleName, targetId);
       return result.count;
     },
@@ -849,18 +839,26 @@ export function createModuleDataHelpers(ctx: DbContext) {
 
     async deleteForUser(moduleName: string, userId: string): Promise<number> {
       mutationEpoch += 1;
-      const rows = await prisma.$queryRaw<Array<{ guildId: string | null }>>(
+      const rows = await prisma.$queryRaw<
+        Array<{ guildId: string | null; targetId: string }>
+      >(
         Prisma.sql`
           DELETE FROM "module_data"
           WHERE "module_name" = ${moduleName}
             AND ("target_id" = ${userId} OR "target_id" = ${`user:${userId}`})
-          RETURNING "guild_id" AS "guildId"
+          RETURNING "guild_id" AS "guildId", "target_id" AS "targetId"
         `,
       );
       invalidateL1User(moduleName, userId);
-      const owners = new Set(rows.map((row) => row.guildId));
+      const seen = new Map<string, { guildId: string | null; targetId: string }>();
+      for (const row of rows) {
+        const key = `${row.guildId ?? "__null__"}:${row.targetId}`;
+        if (!seen.has(key)) seen.set(key, row);
+      }
       await Promise.all(
-        [...owners].map((owner) => bumpVersion(owner, moduleName, userId)),
+        [...seen.values()].map((row) =>
+          bumpVersion(row.guildId, moduleName, row.targetId),
+        ),
       );
       return rows.length;
     },
@@ -871,20 +869,10 @@ export function createModuleDataHelpers(ctx: DbContext) {
       userId: string,
     ): Promise<number> {
       mutationEpoch += 1;
-      const keys = await prisma.moduleData.findMany({
-        where: { guildId, moduleName, targetId: userId },
-        select: { key: true },
-      });
       const result = await prisma.moduleData.deleteMany({
         where: { guildId, moduleName, targetId: userId },
       });
       invalidateL1Target(guildId, moduleName, userId);
-      await dropCache(
-        guildId,
-        moduleName,
-        userId,
-        keys.map((entry) => entry.key),
-      );
       await bumpVersion(guildId, moduleName, userId);
       return result.count;
     },

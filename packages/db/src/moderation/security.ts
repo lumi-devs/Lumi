@@ -42,10 +42,12 @@ export function createSecurityHelpers(ctx: DbContext) {
       });
       return count;
     },
-    async pruneBackups(guildId: string, keepCount: number) {      const keep = await model.findMany({
+    async pruneBackups(guildId: string, keepCount: number) {
+      const limit = Math.max(0, Math.floor(keepCount));
+      const keep = await model.findMany({
         where: { guildId },
         orderBy: { createdAt: "desc" },
-        take: keepCount,
+        take: limit,
         select: { id: true },
       });
       const result = await model.deleteMany({

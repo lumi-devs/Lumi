@@ -3,6 +3,7 @@ import { cp, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { errorMessage } from "@lumi/module-kit";
 import type { ModuleManifest } from "@lumi/module-runtime";
+import { RELEASE_LOCK_SCRIPT } from "@lumi/redis";
 import type { PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import { z } from "zod";
@@ -35,8 +36,6 @@ import {
 const AutoUpdateStateKey = "lumi:addons:autoupdate:state";
 const AutoUpdateLockKey = "lumi:addons:autoupdate:lock";
 const AutoUpdateLockTtlMs = 15 * 60_000;
-const ReleaseLockScript =
-  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 const BranchRe = /^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_.-]+)*$/;
 
 const AutoUpdatePatchSchema = z
@@ -189,6 +188,13 @@ export class AddonManager {
           throw new Error(
             `Existing repository at "${dir}" has origin "${existingOrigin ?? "none"}" which does not match "${url}".`,
           );
+        }
+        if (ref) {
+          const fetched = await fetch(url, dir, ref);
+          if (!fetched) {
+            throw new Error(`Could not resolve ref "${ref}" in "${url}".`);
+          }
+          await checkout(dir, fetched);
         }
         const commit = await head(dir);
         const repo = await this.prisma.downloaderRepo.create({
@@ -438,16 +444,18 @@ export class AddonManager {
         );
       },
     );
-    for (const appliedModule of applied) {
-      await rm(this.storage.backupDir(appliedModule.name), {
-        recursive: true,
-        force: true,
-      }).catch((error: unknown) => {
-        this.logger.warn(
-          `Could not clean up backup for ${appliedModule.name}: ${errorMessage(error)}`,
-        );
-      });
-    }
+    await Promise.all(
+      applied.map((appliedModule) =>
+        rm(this.storage.backupDir(appliedModule.name), {
+          recursive: true,
+          force: true,
+        }).catch((error: unknown) => {
+          this.logger.warn(
+            `Could not clean up backup for ${appliedModule.name}: ${errorMessage(error)}`,
+          );
+        }),
+      ),
+    );
   }
 
   private async assertNoConflicts(manifest: ModuleManifest): Promise<void> {
@@ -568,10 +576,12 @@ export class AddonManager {
       if (!newCommit) throw new Error(`Repository "${name}" has no commits.`);
 
       if (newCommit === oldCommit) {
-        await this.prisma.downloaderRepo.update({
-          where: { id: repo.id },
-          data: { commit: newCommit },
-        });
+        if (repo.commit !== newCommit) {
+          await this.prisma.downloaderRepo.update({
+            where: { id: repo.id },
+            data: { commit: newCommit },
+          });
+        }
         return {
           repo: name,
           oldCommit,
@@ -651,11 +661,6 @@ export class AddonManager {
           break;
         }
 
-        applied.push({
-          name: trackedModule.name,
-          version: trackedModule.version,
-          commit: trackedModule.commit,
-        });
         try {
           const source = join(dir, trackedModule.name);
           const { staging, manifest } = await this.stageAndValidate(
@@ -673,6 +678,11 @@ export class AddonManager {
             await rm(staging, { recursive: true, force: true });
             throw error;
           }
+          applied.push({
+            name: trackedModule.name,
+            version: trackedModule.version,
+            commit: trackedModule.commit,
+          });
           await this.prisma.downloaderModule.update({
             where: { name: trackedModule.name },
             data: { version: manifest.version, commit: newCommit },
@@ -711,12 +721,14 @@ export class AddonManager {
         where: { id: repo.id },
         data: { commit: newCommit },
       });
-      for (const appliedModule of applied) {
-        await rm(this.storage.backupDir(appliedModule.name), {
-          recursive: true,
-          force: true,
-        });
-      }
+      await Promise.all(
+        applied.map((appliedModule) =>
+          rm(this.storage.backupDir(appliedModule.name), {
+            recursive: true,
+            force: true,
+          }),
+        ),
+      );
 
       return {
         repo: name,
@@ -786,7 +798,7 @@ export class AddonManager {
     if (acquired !== "OK") return null;
     return async () => {
       try {
-        await this.redis.eval(ReleaseLockScript, 1, AutoUpdateLockKey, token);
+        await this.redis.eval(RELEASE_LOCK_SCRIPT, 1, AutoUpdateLockKey, token);
       } catch (error) {
         this.logger.warn(
           `Could not release the auto-update lock: ${errorMessage(error)}`,

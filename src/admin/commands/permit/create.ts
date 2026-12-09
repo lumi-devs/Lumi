@@ -21,15 +21,7 @@ export async function createPermit(
   interaction: ChatInputCommandInteraction,
   services: BotServices,
 ): Promise<void> {
-  const guildId = interaction.guildId;
-  if (guildId === null) {
-    await replyPermitError(
-      interaction,
-      "Permit",
-      "This command can only be used in a server.",
-    );
-    return;
-  }
+  const guildId = interaction.guildId!;
 
   const nodes = parseNodeList(interaction.options.getString("nodes", true));
   const invalidNode = nodes.find((node) => !isValidNode(node));

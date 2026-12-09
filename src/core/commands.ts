@@ -3,7 +3,9 @@ import { cacheL1Hits, cacheL2Hits, cacheMisses } from "@lumi/observability";
 import {
   type CardReply,
   createActionButton,
+  ephemeralCard,
   makeCard,
+  makeErrorCard,
   row,
 } from "@lumi/ui";
 import type { PrismaClient } from "@prisma/client";
@@ -48,12 +50,14 @@ async function getCacheHitRatio(): Promise<number> {
   return total > 0 ? (hitCount / total) * 100 : 0;
 }
 
-async function getDbLatency(prisma: PrismaClient): Promise<number> {
+async function getDbLatency(prisma: PrismaClient): Promise<number | null> {
   const startedAt = Date.now();
   try {
     await prisma.$queryRaw`SELECT 1`;
-  } catch {}
-  return Date.now() - startedAt;
+    return Date.now() - startedAt;
+  } catch {
+    return null;
+  }
 }
 
 interface ShardBlockInput {
@@ -82,8 +86,9 @@ function totalPagesFor(shardCount: number): number {
 
 async function buildPingComponents(
   client: Client,
-  dbLatency: number,
+  dbLatency: number | null,
   page: number,
+  userId: string,
 ): Promise<CardReply> {
   const shardIds = Array.from(client.ws.shards.keys());
   const totalPages = totalPagesFor(shardIds.length);
@@ -128,22 +133,24 @@ async function buildPingComponents(
   });
 
   const botName = client.user?.username ?? "Lumi";
+  const dbText = dbLatency === null ? "Unavailable" : `\`${dbLatency}ms\``;
   const externalServices = [
     "### External Services:",
     `⠀🧠 **Cache:** ${cacheHitRatio.toFixed(1)}% hit ratio `,
-    `⠀ 🐘 **Database:** \`${dbLatency}ms\``,
+    `⠀ 🐘 **Database:** ${dbText}`,
   ].join("\n");
 
+  const latencyToken = dbLatency === null ? "err" : String(dbLatency);
   const actionRows = [
     row(
       createActionButton({
-        customId: `ping:p:${safePage - 1}:${dbLatency}`,
+        customId: `ping:p:${userId}:${safePage - 1}:${latencyToken}`,
         emoji: "◀️",
         style: ButtonStyle.Secondary,
         disabled: safePage === 0,
       }),
       createActionButton({
-        customId: `ping:p:${safePage + 1}:${dbLatency}`,
+        customId: `ping:p:${userId}:${safePage + 1}:${latencyToken}`,
         emoji: "▶️",
         style: ButtonStyle.Secondary,
         disabled: safePage === totalPages - 1,
@@ -175,7 +182,12 @@ export function createPingCommand(services: {
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
       const dbLatency = await getDbLatency(services.prisma);
       await interaction.reply(
-        await buildPingComponents(services.client, dbLatency, 0),
+        await buildPingComponents(
+          services.client,
+          dbLatency,
+          0,
+          interaction.user.id,
+        ),
       );
     },
   };
@@ -185,19 +197,32 @@ export async function handlePingButton(
   interaction: ButtonInteraction,
   services: { client: Client },
 ): Promise<boolean> {
-  const [prefix, action, pageText, latencyText] = interaction.customId.split(":");
-  if (prefix !== "ping" || action !== "p" || !pageText) return false;
+  const [prefix, action, userId, pageText, latencyText] =
+    interaction.customId.split(":");
+  if (prefix !== "ping" || action !== "p" || !userId || !pageText) return false;
+
+  if (interaction.user.id !== userId) {
+    await interaction
+      .reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Not Your Menu",
+            "Run `/ping` yourself to page through shards.",
+          ),
+        ),
+      )
+      .catch(() => undefined);
+    return true;
+  }
 
   const page = Number.parseInt(pageText, 10);
   if (!Number.isInteger(page)) return false;
-  const dbLatency = Number.parseInt(latencyText ?? "", 10);
+  const parsedLatency =
+    latencyText === "err" ? Number.NaN : Number.parseInt(latencyText ?? "", 10);
+  const dbLatency = Number.isFinite(parsedLatency) ? parsedLatency : null;
 
   await interaction.update(
-    await buildPingComponents(
-      services.client,
-      Number.isFinite(dbLatency) ? dbLatency : 0,
-      page,
-    ),
+    await buildPingComponents(services.client, dbLatency, page, userId),
   );
   return true;
 }

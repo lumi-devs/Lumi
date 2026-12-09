@@ -10,6 +10,7 @@ const gitHttp = {
   async request(request: Parameters<typeof http.request>[0]) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GitTimeoutMs);
+    timer.unref?.();
     try {
       return await http.request({
         ...request,

@@ -93,10 +93,10 @@ describe("avatar command", () => {
   });
 
   it("reveals the avatar from the view button", async () => {
-    const target = makeUser("2", "Alice");
+    const target = makeUser("222222222222222222", "Alice");
     const replies: any[] = [];
     const interaction = {
-      customId: "utility:avatar:view:2",
+      customId: "utility:avatar:view:222222222222222222",
       isButton: () => true,
       client: {
         users: {
@@ -108,7 +108,7 @@ describe("avatar command", () => {
       },
     };
 
-    const handler = utilityModule.listeners[0]!.handler as (
+    const handler = utilityModule.components![0]!.handler as (
       ...args: unknown[]
     ) => Promise<void>;
     await handler(interaction, {});

@@ -138,7 +138,7 @@ function createInMemoryModuleData(): MockModuleDataHelper {
       return { ok: true, value: next };
     },
 
-    async take<T>(g: string, m: string, t: string, k: string) {
+    async take<T>(g: string | null, m: string, t: string, k: string) {
       const full = keyOf(g, m, t, k);
       const entry = getEntry(full);
       if (!entry) return null;
@@ -202,9 +202,10 @@ function createInMemoryModuleData(): MockModuleDataHelper {
 
     async deleteTarget(g: string | null, m: string, t: string) {
       let count = 0;
+      const targetGuild = g ?? "";
       for (const rawKey of [...store.keys()]) {
         const [rg, rm, rt] = rawKey.split("\0");
-        if (rg === g && rm === m && rt === t) {
+        if (rg === targetGuild && rm === m && rt === t) {
           store.delete(rawKey);
           count += 1;
         }
@@ -214,9 +215,10 @@ function createInMemoryModuleData(): MockModuleDataHelper {
 
     async deleteModule(g: string | null, m: string) {
       let count = 0;
+      const targetGuild = g ?? "";
       for (const rawKey of [...store.keys()]) {
         const [rg, rm] = rawKey.split("\0");
-        if (rg === g && rm === m) {
+        if (rg === targetGuild && rm === m) {
           store.delete(rawKey);
           count += 1;
         }
@@ -238,10 +240,11 @@ function createInMemoryModuleData(): MockModuleDataHelper {
 
     async deleteForGuildUser(g: string | null, m: string, userId: string) {
       let count = 0;
+      const targetGuild = g ?? "";
       for (const rawKey of [...store.keys()]) {
         const [rg, rm, rt] = rawKey.split("\0");
         if (
-          rg === g &&
+          rg === targetGuild &&
           rm === m &&
           (rt === userId || rt === `user:${userId}`)
         ) {
@@ -569,7 +572,7 @@ export function createMockModuleServices(
     permits:
       overrides.permits ??
       ({
-        explainPermit: async () => ({ allowed: true }),
+        explainPermit: async () => ({ allowed: true, rows: [] }),
       } as unknown as PermitRepository),
     config,
     moduleConfig,

@@ -14,15 +14,7 @@ export async function explainPermit(
   interaction: ChatInputCommandInteraction,
   services: BotServices,
 ): Promise<void> {
-  const guild = interaction.guild;
-  if (guild === null) {
-    await replyPermitError(
-      interaction,
-      "Permit",
-      "This command can only be used in a server.",
-    );
-    return;
-  }
+  const guild = interaction.guild!;
 
   const user = interaction.options.getUser("user", true);
   const node = interaction.options.getString("node")?.trim();

@@ -609,8 +609,8 @@ export class ModuleLoader {
       .map(([name]) => name);
 
     const ordered: LoadedModule[] = [];
-    while (queue.length > 0) {
-      const name = queue.shift()!;
+    for (let head = 0; head < queue.length; head++) {
+      const name = queue[head]!;
       const module = moduleMap.get(name);
       if (module) ordered.push(module);
 
@@ -733,7 +733,6 @@ export class ModuleLoader {
 
     const previousManifest = module.manifest;
     const previousDefinition = module.definition;
-    const previousDisposers = this.moduleDisposers.get(moduleName) ?? [];
 
     try {
       await module.definition.onUnload?.(services);
@@ -747,7 +746,11 @@ export class ModuleLoader {
     }
 
     try {
-      const disposers = await definition.onLoad?.(services);
+      const disposers = await withInitTimeout(
+        moduleName,
+        this.moduleInitTimeoutMs,
+        Promise.resolve(definition.onLoad?.(services)),
+      );
       module.manifest = freshManifest;
       module.definition = definition;
       this.moduleServices.set(moduleName, services);
@@ -772,12 +775,14 @@ export class ModuleLoader {
       this.moduleServices.set(moduleName, services);
       this.modules.set(moduleName, module);
       try {
-        const restoredDisposers = await previousDefinition.onLoad?.(services);
+        const restoredDisposers = await withInitTimeout(
+          moduleName,
+          this.moduleInitTimeoutMs,
+          Promise.resolve(previousDefinition.onLoad?.(services)),
+        );
         this.moduleDisposers.set(
           moduleName,
-          Array.isArray(restoredDisposers)
-            ? restoredDisposers
-            : previousDisposers,
+          Array.isArray(restoredDisposers) ? restoredDisposers : [],
         );
       } catch (rollbackError) {
         logger.error(

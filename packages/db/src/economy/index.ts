@@ -499,11 +499,17 @@ export function createEconomyHelpers(ctx: DbContext) {
     ) {
       if (amount <= 0n) return;
       await prisma.$transaction(async (tx) => {
+        const existing = await tx.economyUser.findUniqueOrThrow({
+          where: { guildId_userId: { guildId, userId } },
+          select: { totalSpent: true },
+        });
+        const nextTotalSpent =
+          existing.totalSpent > amount ? existing.totalSpent - amount : 0n;
         await tx.economyUser.update({
           where: { guildId_userId: { guildId, userId } },
           data: {
             balance: { increment: amount },
-            totalSpent: { decrement: amount },
+            totalSpent: nextTotalSpent,
           },
         });
         if (ledger) {

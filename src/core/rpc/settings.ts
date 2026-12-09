@@ -27,6 +27,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isZodSchema(value: unknown): value is {
+  safeParse(input: unknown): {
+    success: boolean;
+    data?: unknown;
+    error?: { issues: Array<{ path: PropertyKey[]; message: string }> };
+  };
+} {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { safeParse?: unknown }).safeParse === "function" &&
+    typeof (value as { parse?: unknown }).parse === "function"
+  );
+}
+
 function configKeyFor(
   moduleLoader: ModuleLoader,
   moduleName: string,
@@ -126,13 +141,15 @@ export function createSettingsHandler(
         finish(400, { error: path ? `${path}: ${message}` : message });
         return true;
       }
-      await configService.set(guildId, "prefix", parsed.data.prefix);
-      await configService.set(
-        guildId,
-        "enforcePermits",
-        parsed.data.enforcePermits,
-      );
-      await configService.set(guildId, "logChannels", parsed.data.logChannels);
+      await Promise.all([
+        configService.set(guildId, "prefix", parsed.data.prefix),
+        configService.set(
+          guildId,
+          "enforcePermits",
+          parsed.data.enforcePermits,
+        ),
+        configService.set(guildId, "logChannels", parsed.data.logChannels),
+      ]);
       finish(200, { ok: true });
       return true;
     }
@@ -154,7 +171,7 @@ export function createSettingsHandler(
         finish(404, { error: "module_not_found" });
         return true;
       }
-      if (!(module.definition.config instanceof z.ZodType)) {
+      if (!isZodSchema(module.definition.config)) {
         finish(500, { error: "module_config_schema_missing" });
         return true;
       }
@@ -167,7 +184,7 @@ export function createSettingsHandler(
       };
       const parsed = module.definition.config.safeParse(merged);
       if (!parsed.success) {
-        const [issue] = parsed.error.issues;
+        const [issue] = parsed.error?.issues ?? [];
         const path = issue?.path.map(String).join(".") ?? "";
         const message = issue?.message ?? "Invalid configuration.";
         finish(400, {

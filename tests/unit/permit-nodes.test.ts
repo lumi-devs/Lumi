@@ -69,7 +69,6 @@ const RuntimeCheckedNodes = [
   "roles.bulkrole",
   "roles.voiceroles",
   "security.antinuke.bypass",
-  "security.automod.bypass",
   "stats.view",
   "tempvc.admin",
   "tickets.admin",

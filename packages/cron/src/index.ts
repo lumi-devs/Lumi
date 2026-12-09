@@ -92,10 +92,14 @@ function parseCronField(
       start = min;
       end = max;
     } else if (rangePart.includes("-")) {
-      const [rawStart, rawEnd] = rangePart.split("-");
-      start = Number(rawStart);
-      end = Number(rawEnd);
+      const bounds = rangePart.split("-");
+      if (bounds.length !== 2 || bounds[0] === "" || bounds[1] === "") {
+        return [];
+      }
+      start = Number(bounds[0]);
+      end = Number(bounds[1]);
     } else {
+      if (rangePart === "") return [];
       start = Number(rangePart);
       end = stepPart === undefined ? start : max;
     }
@@ -113,11 +117,10 @@ function parseCronField(
 }
 
 function parseWeekdays(field: string): number[] {
-  const normalized = replaceNames(field, Weekdays).replace(
-    /(^|[^-\d])7(?=$|[^-\d])/g,
-    "$10",
+  const normalized = replaceNames(field, Weekdays);
+  const parsed = parseCronField(normalized, 0, 7).map((day) =>
+    day === 7 ? 0 : day,
   );
-  const parsed = parseCronField(normalized, 0, 6);
   return [...new Set(parsed)].sort((a, b) => a - b);
 }
 
@@ -208,32 +211,39 @@ export function zonedTimeParts(date: Date, timezone?: string): ZonedTimeParts {
   };
 }
 
+function matchesParsedCron(
+  parsed: ParsedCron,
+  date: Date,
+  timezone?: string,
+): boolean {
+  const parts = zonedTimeParts(date, timezone);
+
+  if (
+    !parsed.minute.includes(parts.minute) ||
+    !parsed.hour.includes(parts.hour) ||
+    !parsed.month.includes(parts.month)
+  ) {
+    return false;
+  }
+
+  const dayOfMonthMatches = parsed.dayOfMonth.includes(parts.dayOfMonth);
+  const dayOfWeekMatches = parsed.dayOfWeek.includes(parts.dayOfWeek);
+
+  // Vixie cron semantics: when both day fields are restricted the schedule
+  // fires on either match; otherwise both fields must match.
+  if (parsed.dayOfMonthWildcard || parsed.dayOfWeekWildcard) {
+    return dayOfMonthMatches && dayOfWeekMatches;
+  }
+  return dayOfMonthMatches || dayOfWeekMatches;
+}
+
 export function matchesCron(
   cron: string,
   date: Date,
   timezone?: string,
 ): boolean {
   try {
-    const parsed = parseCron(cron);
-    const parts = zonedTimeParts(date, timezone);
-
-    if (
-      !parsed.minute.includes(parts.minute) ||
-      !parsed.hour.includes(parts.hour) ||
-      !parsed.month.includes(parts.month)
-    ) {
-      return false;
-    }
-
-    const dayOfMonthMatches = parsed.dayOfMonth.includes(parts.dayOfMonth);
-    const dayOfWeekMatches = parsed.dayOfWeek.includes(parts.dayOfWeek);
-
-    // Vixie cron semantics: when both day fields are restricted the schedule
-    // fires on either match; otherwise both fields must match.
-    if (parsed.dayOfMonthWildcard || parsed.dayOfWeekWildcard) {
-      return dayOfMonthMatches && dayOfWeekMatches;
-    }
-    return dayOfMonthMatches || dayOfWeekMatches;
+    return matchesParsedCron(parseCron(cron), date, timezone);
   } catch {
     return false;
   }
@@ -241,14 +251,8 @@ export function matchesCron(
 
 export function isValidCron(cron: string): boolean {
   try {
-    const parsed = parseCron(cron);
-    return (
-      parsed.minute.length > 0 &&
-      parsed.hour.length > 0 &&
-      parsed.dayOfMonth.length > 0 &&
-      parsed.month.length > 0 &&
-      parsed.dayOfWeek.length > 0
-    );
+    parseCron(cron);
+    return true;
   } catch {
     return false;
   }
@@ -262,8 +266,9 @@ export function nextCronOccurrence(
   timezoneOrLookahead?: string | number,
   maxLookaheadDays = DefaultMaxLookaheadDays,
 ): Date | null {
+  let parsed: ParsedCron;
   try {
-    parseCron(cron);
+    parsed = parseCron(cron);
   } catch {
     return null;
   }
@@ -281,7 +286,7 @@ export function nextCronOccurrence(
   const limit = from.getTime() + limitDays * 86_400_000;
 
   while (candidate.getTime() <= limit) {
-    if (matchesCron(cron, candidate, timezone)) return candidate;
+    if (matchesParsedCron(parsed, candidate, timezone)) return candidate;
     candidate.setUTCMinutes(candidate.getUTCMinutes() + 1);
   }
   return null;

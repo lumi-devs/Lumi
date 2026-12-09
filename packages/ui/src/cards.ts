@@ -1,6 +1,7 @@
 import {
   type APIMessageComponentEmoji,
   ButtonStyle,
+  ComponentType,
   ContainerBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
@@ -203,7 +204,7 @@ function addSeparator(
   spacing: 1 | 2 = 1,
 ): void {
   const last = c.components.at(-1) as { data?: { type?: number } } | undefined;
-  if (last?.data?.type === 14) return;
+  if (last?.data?.type === ComponentType.Separator) return;
   c.addSeparatorComponents((sep) =>
     sep.setSpacing(spacing).setDivider(divider),
   );
@@ -290,7 +291,7 @@ function appendHeader(
 }
 
 function appendMedia(c: ContainerBuilder, opts: CardOptions): void {
-  const urls = (opts.headerImages ?? []).filter(isNonEmpty).slice(0, 1);
+  const urls = (opts.headerImages ?? []).filter(isNonEmpty).slice(0, 10);
   if (urls.length > 0) {
     c.addMediaGalleryComponents(
       new MediaGalleryBuilder().addItems(
@@ -363,9 +364,11 @@ function enforceComponentBudget(c: ContainerBuilder): void {
   ) {
     c.spliceComponents(c.components.length - 1, 1);
   }
-  c.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(TruncationNotice),
-  );
+  if (containerComponentCount(c) < ComponentBudget) {
+    c.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(TruncationNotice),
+    );
+  }
 }
 
 function buildContainer(

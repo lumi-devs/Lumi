@@ -64,11 +64,6 @@ const BuiltinModerationKinds = new Set([
   "unvoice",
 ]);
 
-const sharedModlogCaseTypes = new Map<
-  string,
-  { definition: ModlogCaseTypeDefinition; owner?: string }
->();
-
 export class CapabilityRegistry {
   private readonly entries = new Map<
     string,
@@ -519,7 +514,7 @@ export function servicesForModule(
   const shop = services.shop?.forModule(moduleName);
   const modlog = createModuleModlog(
     services,
-    sharedModlogCaseTypes,
+    services.modlogCaseTypes ?? new Map(),
     moduleName ?? undefined,
   );
 
@@ -680,6 +675,10 @@ export class ModuleHost implements AddonRuntime {
   private readonly components: ComponentRegistry;
   private readonly capabilities: CapabilityRegistry;
   private readonly rpcRegistry?: RpcRouteRegistry;
+  private readonly modlogCaseTypes: Map<
+    string,
+    { definition: ModlogCaseTypeDefinition; owner?: string }
+  >;
   private unsubscribeInvalidation?: () => void;
 
   constructor(options: ModuleHostOptions) {
@@ -690,6 +689,7 @@ export class ModuleHost implements AddonRuntime {
       options.services.capabilities ??
       new CapabilityRegistry();
     this.rpcRegistry = options.rpcRegistry ?? options.services.rpcRegistry;
+    this.modlogCaseTypes = options.services.modlogCaseTypes ?? new Map();
 
     options.loader.setAddonValidator(validateAddon);
 
@@ -723,6 +723,7 @@ export class ModuleHost implements AddonRuntime {
       ...this.options.services,
       capabilities: this.capabilities,
       rpcRegistry: this.rpcRegistry,
+      modlogCaseTypes: this.modlogCaseTypes,
     };
     return servicesForModule(baseServices, moduleName, origin);
   }
@@ -770,7 +771,7 @@ export class ModuleHost implements AddonRuntime {
     if (!onReady) return;
     this.readyNotified.add(name);
     const execution = Promise.resolve()
-      .then(() => onReady(this.servicesFor(name)))
+      .then(() => onReady(this.servicesFor(name, module.origin)))
       .catch((error) => {
         this.options.logger.error(`[${name}] onReady hook failed:`, error);
       });
@@ -941,7 +942,7 @@ export class ModuleHost implements AddonRuntime {
     await this.detach(module.manifest.name);
 
     const moduleName = module.manifest.name;
-    const moduleServices = this.servicesFor(moduleName);
+    const moduleServices = this.servicesFor(moduleName, module.origin);
     const disposers: Disposer[] = [];
     for (const listener of module.definition.listeners ?? []) {
       const handler = listener.handler as RuntimeListener;
@@ -1074,9 +1075,9 @@ export class ModuleHost implements AddonRuntime {
     this.capabilities.removeModule(name);
     this.options.services.shop?.removeModule(name);
     this.rpcRegistry?.removeModule(name);
-    for (const [caseType, entry] of sharedModlogCaseTypes) {
+    for (const [caseType, entry] of this.modlogCaseTypes) {
       if (entry.owner === name) {
-        sharedModlogCaseTypes.delete(caseType);
+        this.modlogCaseTypes.delete(caseType);
       }
     }
   }

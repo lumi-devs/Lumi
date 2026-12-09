@@ -135,6 +135,28 @@ export async function writeModuleConfig(
   );
 }
 
+export async function updateModuleConfig(
+  services: BotServices,
+  guildId: string,
+  moduleName: string,
+  updater: (config: Record<string, unknown>) => Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const result = await services.configService.update(
+    guildId,
+    configKeyFor(services, moduleName),
+    (current) => {
+      const record =
+        current && typeof current === "object" && !Array.isArray(current)
+          ? { ...(current as Record<string, unknown>) }
+          : {};
+      return updater(record);
+    },
+  );
+  return result && typeof result === "object" && !Array.isArray(result)
+    ? (result as Record<string, unknown>)
+    : {};
+}
+
 function moduleByName(services: BotServices, name: string) {
   return services.moduleLoader
     .listAll()

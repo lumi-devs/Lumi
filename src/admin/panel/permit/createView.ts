@@ -27,38 +27,49 @@ export async function createCard(
   flow: CreateFlow,
 ): Promise<CardReply> {
   const nodes = await context.creatableNodeCatalog();
-  const namespaces = permitNamespaces(nodes);
-  const available = nodesInNamespace(nodes, flow.namespace);
+  const namespaces = permitNamespaces(nodes).slice(0, SelectOptionLimit);
+  const available = nodesInNamespace(nodes, flow.namespace).slice(
+    0,
+    SelectOptionLimit,
+  );
   const selectedNodes = flow.nodes.slice(0, SelectOptionLimit);
   const suggestedName = suggestPermitName(flow.nodes, flow.polarity);
 
   const actionRows = buildSafeActionRows([
-    row(
-      createStringSelectMenu({
-        customId: "permit_create_namespace",
-        placeholder: "Permission namespace",
-        options: namespaces.map((namespace) => ({
-          label: namespaceLabel(namespace),
-          value: namespace,
-          description: `${nodesInNamespace(nodes, namespace).length} node(s)`,
-          default: namespace === flow.namespace,
-        })),
-      }),
-    ),
-    row(
-      createStringSelectMenu({
-        customId: "permit_create_node",
-        placeholder: "Permission nodes (select one or more)",
-        minValues: 1,
-        maxValues: Math.max(1, available.slice(0, SelectOptionLimit).length),
-        options: available.slice(0, SelectOptionLimit).map((node) => ({
-          label: node,
-          value: node,
-          description: nodeDescription(node),
-          default: flow.nodes.includes(node),
-        })),
-      }),
-    ),
+    ...(namespaces.length > 0
+      ? [
+          row(
+            createStringSelectMenu({
+              customId: "permit_create_namespace",
+              placeholder: "Permission namespace",
+              options: namespaces.map((namespace) => ({
+                label: namespaceLabel(namespace),
+                value: namespace,
+                description: `${nodesInNamespace(nodes, namespace).length} node(s)`,
+                default: namespace === flow.namespace,
+              })),
+            }),
+          ),
+        ]
+      : []),
+    ...(available.length > 0
+      ? [
+          row(
+            createStringSelectMenu({
+              customId: "permit_create_node",
+              placeholder: "Permission nodes (select one or more)",
+              minValues: 1,
+              maxValues: available.length,
+              options: available.map((node) => ({
+                label: node,
+                value: node,
+                description: nodeDescription(node),
+                default: flow.nodes.includes(node),
+              })),
+            }),
+          ),
+        ]
+      : []),
     ...(selectedNodes.length > 0
       ? [
           row(

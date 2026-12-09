@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import type { Logger } from "@lumi/observability";
 import { isBotOwner, setApplicationOwnerIds } from "@lumi/permits";
@@ -155,7 +156,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       logger.warn("Failed to fetch Discord application owner", { error });
     }
     const guilds = Array.from(client.guilds.cache.values());
-    for (const guild of guilds) {
+    await mapWithConcurrency(guilds, 8, async (guild) => {
       try {
         await guildSync.syncRecord(guild);
       } catch (error) {
@@ -164,7 +165,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
           error,
         });
       }
-    }
+    });
     try {
       await guildSync.seedModuleEnablement(
         moduleLoader.listAll().map((module) => module.manifest),

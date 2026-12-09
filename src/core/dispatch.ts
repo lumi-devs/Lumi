@@ -104,9 +104,11 @@ async function handleAutocomplete(
     if (command.module === null) {
       await command.autocomplete(interaction, context.services);
     } else {
+      const origin =
+        context.moduleLoader.getModule?.(command.module)?.origin ?? "bundled";
       await command.autocomplete(
         interaction,
-        servicesForModule(context.services, command.module),
+        servicesForModule(context.services, command.module, origin),
       );
     }
     return;
@@ -171,14 +173,24 @@ async function handleChatInput(
   const release = guard.release;
   const rollbackCooldown = guard.rollbackCooldown;
 
+  const loadedModule =
+    command.module !== null
+      ? context.moduleLoader.getModule?.(command.module)
+      : undefined;
+  const moduleServices =
+    command.module !== null
+      ? servicesForModule(
+          context.services,
+          command.module,
+          loadedModule?.origin ?? "bundled",
+        )
+      : undefined;
+
   try {
     if (command.module === null) {
       await command.execute(interaction, context.services);
     } else {
-      await command.execute(
-        interaction,
-        servicesForModule(context.services, command.module),
-      );
+      await command.execute(interaction, moduleServices!);
     }
     commandsExecuted.inc({
       command: interaction.commandName,
@@ -187,45 +199,49 @@ async function handleChatInput(
     });
   } catch (error) {
     await rollbackCooldown?.().catch(() => undefined);
-    if (command.module !== null) {
-      const loadedModule = context.moduleLoader.getModule?.(command.module);
-      if (loadedModule?.definition.onCommandError) {
-        let handled = false;
-        try {
-          handled = await loadedModule.definition.onCommandError(
-            error,
-            interaction,
-            servicesForModule(context.services, command.module),
-          );
-        } catch (hookError) {
-          context.logger.error("Module onCommandError hook failed", {
-            module: command.module,
-            command: interaction.commandName,
-            error: hookError,
-          });
-        }
-        if (handled) {
-          commandsExecuted.inc({
-            command: interaction.commandName,
-            module: command.module,
-            status: "error",
-          });
-          return;
-        }
+    if (command.module !== null && loadedModule?.definition.onCommandError) {
+      let handled = false;
+      try {
+        handled = await loadedModule.definition.onCommandError(
+          error,
+          interaction,
+          moduleServices!,
+        );
+      } catch (hookError) {
+        context.logger.error("Module onCommandError hook failed", {
+          module: command.module,
+          command: interaction.commandName,
+          error: hookError,
+        });
+      }
+      if (handled) {
+        commandsExecuted.inc({
+          command: interaction.commandName,
+          module: command.module,
+          status: "error",
+        });
+        return;
       }
     }
 
-    const record = await context.errorStore.record({
-      error,
-      source: "command",
-      guildId: interaction.guildId ?? undefined,
-      userId: interaction.user.id,
-      command: interaction.commandName,
-    });
+    const record = await context.errorStore
+      .record({
+        error,
+        source: "command",
+        guildId: interaction.guildId ?? undefined,
+        userId: interaction.user.id,
+        command: interaction.commandName,
+      })
+      .catch((recordError) => {
+        context.logger.error("Failed to record command error", {
+          error: recordError,
+        });
+        return null;
+      });
     context.logger.error("Command failed", {
       command: interaction.commandName,
       guildId: interaction.guildId,
-      traceId: record.id,
+      traceId: record?.id,
       error,
     });
     commandsExecuted.inc({
@@ -233,7 +249,7 @@ async function handleChatInput(
       module: command.module ?? "builtin",
       status: "error",
     });
-    await deliverErrorCard(interaction, error, record.id, context.logger);
+    await deliverErrorCard(interaction, error, record?.id, context.logger);
   } finally {
     await release?.();
     await scheduleInteractionAutoDelete(interaction, {
@@ -256,7 +272,7 @@ async function deliverErrorCard(
     reply: (options: ReturnType<typeof commandErrorCard>) => Promise<unknown>;
   },
   error: unknown,
-  traceId: string,
+  traceId: string | undefined,
   logger: DispatchContext["logger"],
 ): Promise<void> {
   const card = commandErrorCard(error, traceId);
@@ -385,26 +401,40 @@ async function handleComponent(
 
     const execution = (async () => {
       try {
+        const origin =
+          context.moduleLoader.getModule?.(registeredComponent.module)
+            ?.origin ?? "bundled";
         await registeredComponent.handler(
           interaction,
-          servicesForModule(context.services, registeredComponent.module),
+          servicesForModule(
+            context.services,
+            registeredComponent.module,
+            origin,
+          ),
         );
       } catch (error) {
-        const record = await context.errorStore.record({
-          error,
-          source: "component",
-          guildId: interaction.guildId ?? undefined,
-          userId: interaction.user.id,
-          command: interaction.customId,
-        });
+        const record = await context.errorStore
+          .record({
+            error,
+            source: "component",
+            guildId: interaction.guildId ?? undefined,
+            userId: interaction.user.id,
+            command: interaction.customId,
+          })
+          .catch((recordError) => {
+            context.logger.error("Failed to record component error", {
+              error: recordError,
+            });
+            return null;
+          });
         context.logger.error("Component handler failed", {
           module: registeredComponent.module,
           customId: interaction.customId,
           guildId: interaction.guildId,
-          traceId: record.id,
+          traceId: record?.id,
           error,
         });
-        await deliverErrorCard(interaction, error, record.id, context.logger);
+        await deliverErrorCard(interaction, error, record?.id, context.logger);
       } finally {
         await guard.release?.();
       }

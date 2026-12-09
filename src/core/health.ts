@@ -47,10 +47,20 @@ export function registerCoreHealthChecks(options: CoreHealthOptions): void {
 
   healthMonitor.register({
     name: "redis",
-    check: async () => ({
-      healthy: redis.status === "ready",
-      details: redis.status,
-    }),
+    check: async () => {
+      try {
+        return {
+          healthy: redis.status === "ready",
+          details: redis.status,
+        };
+      } catch (error) {
+        return {
+          healthy: false,
+          details:
+            error instanceof Error ? error.message : "redis check failed",
+        };
+      }
+    },
   });
 
   healthMonitor.register({

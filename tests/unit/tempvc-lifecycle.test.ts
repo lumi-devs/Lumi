@@ -516,7 +516,7 @@ describe("transferOwnership", () => {
 
     expect(channel.overwrites.get(winner)?.ManageChannels).toBe(true);
     expect(channel.overwrites.get(loser)?.ManageChannels).not.toBe(true);
-    expect(channel.overwrites.get("owner-old")?.ManageChannels).toBe(false);
+    expect(channel.overwrites.get("owner-old")?.ManageChannels).toBeNull();
   });
 
   it("rejects a stale expected owner instead of granting a second owner", async () => {

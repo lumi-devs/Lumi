@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "@lumi/observability";
+import { RELEASE_LOCK_SCRIPT } from "@lumi/redis";
 import type { Redis } from "ioredis";
 
 export interface CacheFacade {
@@ -24,9 +25,6 @@ export interface CacheFacade {
   sCard(key: string): Promise<number>;
   takeLock(key: string, ttlMs: number): Promise<(() => Promise<void>) | null>;
 }
-
-const ReleaseLockScript =
-  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 const IncrTtlScript =
   "local val = redis.call('INCRBY', KEYS[1], ARGV[1]); if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end; return val";
@@ -72,6 +70,22 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
     });
   }
 
+  async function withBreaker<R>(
+    operation: string,
+    fn: (client: Redis) => Promise<R>,
+    fallback: R,
+  ): Promise<R> {
+    if (!redis || !canUseRedis()) return fallback;
+    try {
+      const result = await fn(redis);
+      recordRedisSuccess();
+      return result;
+    } catch (error) {
+      recordRedisFailure(operation, error);
+      return fallback;
+    }
+  }
+
   function invalidateFlight(key: string): void {
     if (flights.has(key)) {
       flights.delete(key);
@@ -82,8 +96,7 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
   }
 
   async function getRaw(key: string): Promise<string | null> {
-    if (!redis) return null;
-    return redis.get(key);
+    return withBreaker("get", (client) => client.get(key), null);
   }
 
   async function incrementBy(
@@ -91,16 +104,21 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
     amount: number,
     ttlMs?: number,
   ): Promise<number> {
-    if (!redis) return 0;
-    if (!ttlMs) return redis.incrby(key, amount);
-    const result = await redis.eval(
-      IncrTtlScript,
-      1,
-      key,
-      amount,
-      Math.max(1, ttlMs),
+    return withBreaker(
+      "incrBy",
+      async (client) => {
+        if (!ttlMs) return client.incrby(key, amount);
+        const result = await client.eval(
+          IncrTtlScript,
+          1,
+          key,
+          amount,
+          Math.max(1, ttlMs),
+        );
+        return Number(result);
+      },
+      0,
     );
-    return Number(result);
   }
 
   async function updateSet(
@@ -108,12 +126,16 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
     key: string,
     members: string | readonly string[],
   ): Promise<number> {
-    if (!redis) return 0;
     const values = typeof members === "string" ? [members] : [...members];
     if (values.length === 0) return 0;
-    return op === "sadd"
-      ? redis.sadd(key, ...values)
-      : redis.srem(key, ...values);
+    return withBreaker(
+      op,
+      (client) =>
+        op === "sadd"
+          ? client.sadd(key, ...values)
+          : client.srem(key, ...values),
+      0,
+    );
   }
 
   const facade: CacheFacade = {
@@ -131,11 +153,15 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       const result = new Map<string, T | null>();
       if (keys.length === 0) return result;
       const uniqueKeys = [...new Set(keys)];
-      if (!redis) {
+      const rawValues = await withBreaker(
+        "mget",
+        (client) => client.mget(...uniqueKeys),
+        null,
+      );
+      if (!rawValues) {
         for (const key of uniqueKeys) result.set(key, null);
         return result;
       }
-      const rawValues = await redis.mget(...uniqueKeys);
       for (let i = 0; i < uniqueKeys.length; i++) {
         const key = uniqueKeys[i]!;
         const raw = rawValues[i];
@@ -156,27 +182,30 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
     },
     async set(key, value, ttlMs) {
       invalidateFlight(key);
-      if (!redis) return;
       const payload = JSON.stringify(value);
-      if (ttlMs === undefined) {
-        await redis.set(key, payload);
-        return;
-      }
-      await redis.set(key, payload, "PX", Math.max(1, ttlMs));
+      await withBreaker(
+        "set",
+        (client) =>
+          ttlMs === undefined
+            ? client.set(key, payload)
+            : client.set(key, payload, "PX", Math.max(1, ttlMs)),
+        undefined,
+      );
     },
     async setString(key, value, ttlMs) {
       invalidateFlight(key);
-      if (!redis) return;
-      if (ttlMs === undefined) {
-        await redis.set(key, value);
-        return;
-      }
-      await redis.set(key, value, "PX", Math.max(1, ttlMs));
+      await withBreaker(
+        "setString",
+        (client) =>
+          ttlMs === undefined
+            ? client.set(key, value)
+            : client.set(key, value, "PX", Math.max(1, ttlMs)),
+        undefined,
+      );
     },
     async del(key) {
       invalidateFlight(key);
-      if (!redis) return;
-      await redis.del(key);
+      await withBreaker("del", (client) => client.del(key), 0);
     },
     async getOrLoad<T>(
       key: string,
@@ -190,29 +219,20 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       generations.set(key, generation);
 
       const run = (async (): Promise<T | null> => {
-        if (canUseRedis()) {
-          try {
-            const cached = await facade.get<T>(key);
-            recordRedisSuccess();
-            if (cached !== null) return cached;
-          } catch (error) {
-            recordRedisFailure("getOrLoad.get", error);
-          }
-        }
+        const cached = await facade.get<T>(key);
+        if (cached !== null) return cached;
 
         const loaded = await loader();
         if (loaded === null || loaded === undefined) return null;
 
-        if (generations.get(key) === generation && canUseRedis()) {
-          try {
-            if (redis) {
-              const payload = JSON.stringify(loaded);
-              await redis.set(key, payload, "PX", Math.max(1, ttlMs));
-              recordRedisSuccess();
-            }
-          } catch (error) {
-            recordRedisFailure("getOrLoad.set", error);
-          }
+        if (generations.get(key) === generation) {
+          const payload = JSON.stringify(loaded);
+          await withBreaker(
+            "getOrLoad.set",
+            (client) =>
+              client.set(key, payload, "PX", Math.max(1, ttlMs)),
+            undefined,
+          );
         }
         return loaded;
       })();
@@ -226,15 +246,13 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       }
     },
     async setNx(key, value, ttlMs) {
-      if (!redis) return false;
-      const result = await redis.set(
-        key,
-        value,
-        "PX",
-        Math.max(1, ttlMs),
-        "NX",
+      return withBreaker(
+        "setNx",
+        async (client) =>
+          (await client.set(key, value, "PX", Math.max(1, ttlMs), "NX")) ===
+          "OK",
+        false,
       );
-      return result === "OK";
     },
     async incr(key, ttlMs) {
       return incrementBy(key, 1, ttlMs);
@@ -249,34 +267,27 @@ export function createCacheFacade(redis: Redis | undefined): CacheFacade {
       return updateSet("srem", key, members);
     },
     async sMembers(key) {
-      if (!redis) return [];
-      return redis.smembers(key);
+      return withBreaker("smembers", (client) => client.smembers(key), []);
     },
     async sCard(key) {
-      if (!redis) return 0;
-      return redis.scard(key);
+      return withBreaker("scard", (client) => client.scard(key), 0);
     },
     async takeLock(key, ttlMs) {
-      if (!redis) return null;
       const token = randomUUID();
       const lockKey = `lock:${key}`;
-      const acquired = await redis.set(
-        lockKey,
-        token,
-        "PX",
-        Math.max(1, ttlMs),
-        "NX",
+      const acquired = await withBreaker(
+        "takeLock",
+        (client) =>
+          client.set(lockKey, token, "PX", Math.max(1, ttlMs), "NX"),
+        null,
       );
       if (acquired !== "OK") return null;
       return async () => {
-        try {
-          await redis.eval(ReleaseLockScript, 1, lockKey, token);
-        } catch (error) {
-          logger.error("cache facade lock release failed", {
-            key: lockKey,
-            error,
-          });
-        }
+        await withBreaker(
+          "releaseLock",
+          (client) => client.eval(RELEASE_LOCK_SCRIPT, 1, lockKey, token),
+          0,
+        );
       };
     },
   };
@@ -316,6 +327,12 @@ export function createTieredRecordCache<T>(
   const maxEntries = Math.max(1, options.maxEntries ?? 5_000);
   const l1 = new Map<string, TieredL1Entry<T>>();
   const inflight = new Map<string, Promise<T | null>>();
+  let clearEpoch = 0;
+  const keyEpochs = new Map<string, number>();
+
+  const bumpKeyEpoch = (key: string): void => {
+    keyEpochs.set(key, (keyEpochs.get(key) ?? 0) + 1);
+  };
 
   const redisKey = (key: string): string => `${options.prefix}${key}`;
 
@@ -361,17 +378,23 @@ export function createTieredRecordCache<T>(
       const existingFlight = inflight.get(key);
       if (existingFlight) return existingFlight;
 
+      const startClearEpoch = clearEpoch;
+      const startKeyEpoch = keyEpochs.get(key) ?? 0;
+      const isFresh = (): boolean =>
+        clearEpoch === startClearEpoch &&
+        (keyEpochs.get(key) ?? 0) === startKeyEpoch;
+
       const flight = (async (): Promise<T | null> => {
         if (cache.distributed) {
           try {
             const raw = await cache.getString(redisKey(key));
             if (raw === TieredNullSentinel) {
-              setL1(key, null, options.negativeTtlMs);
+              if (isFresh()) setL1(key, null, options.negativeTtlMs);
               return null;
             }
             if (raw !== null) {
               const parsed = JSON.parse(raw) as T;
-              setL1(key, parsed, options.positiveTtlMs);
+              if (isFresh()) setL1(key, parsed, options.positiveTtlMs);
               return parsed;
             }
           } catch {
@@ -380,7 +403,9 @@ export function createTieredRecordCache<T>(
         }
 
         const loaded = (await loader()) ?? null;
-        await writeThrough(key, loaded);
+        if (isFresh()) {
+          await writeThrough(key, loaded);
+        }
         return loaded;
       })();
 
@@ -388,18 +413,26 @@ export function createTieredRecordCache<T>(
       try {
         return await flight;
       } finally {
-        inflight.delete(key);
+        if (inflight.get(key) === flight) inflight.delete(key);
       }
     },
-    set: writeThrough,
+    async set(key, value) {
+      bumpKeyEpoch(key);
+      inflight.delete(key);
+      await writeThrough(key, value);
+    },
     async invalidate(key) {
+      bumpKeyEpoch(key);
+      inflight.delete(key);
       l1.delete(key);
       if (cache.distributed) {
         await cache.del(redisKey(key)).catch(() => undefined);
       }
     },
     clearLocal() {
+      clearEpoch += 1;
       l1.clear();
+      inflight.clear();
     },
   };
 }

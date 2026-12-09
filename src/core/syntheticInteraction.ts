@@ -4,6 +4,7 @@ import {
   ApplicationCommandOptionType,
   type ChatInputCommandInteraction,
   type Message,
+  MessageFlags,
 } from "discord.js";
 import type { RegisteredCommand } from "./modules.js";
 
@@ -144,7 +145,11 @@ export function createSyntheticInteraction(
       "components" in payload
     ) {
       const card = payload as unknown as CardReply;
-      return cardMessage({ ...card, flags: (card.flags ?? 32768) & ~64 });
+      return cardMessage({
+        ...card,
+        flags:
+          (card.flags ?? MessageFlags.IsComponentsV2) & ~MessageFlags.Ephemeral,
+      });
     }
     return payload as never;
   };
@@ -212,9 +217,23 @@ export function createSyntheticInteraction(
         const rawValue = raw(name);
         if (rawValue === null) return null;
         const value = rawValue.toLowerCase();
-        return (
-          value === "true" || value === "yes" || value === "on" || value === "1"
-        );
+        if (
+          value === "true" ||
+          value === "yes" ||
+          value === "on" ||
+          value === "1"
+        ) {
+          return true;
+        }
+        if (
+          value === "false" ||
+          value === "no" ||
+          value === "off" ||
+          value === "0"
+        ) {
+          return false;
+        }
+        return null;
       },
       getUser: (name: string) => resolveUser(raw(name)),
       getMember: (name: string) => resolveMember(raw(name)),
