@@ -15,7 +15,7 @@ vi.mock("../render/fonts.js", () => ({
   ensureQuoteFonts: vi.fn(async () => undefined),
 }));
 
-import { segmentQuoteText } from "../render/segments.js";
+import { segmentQuoteText, useEmojiFallbacks } from "../render/segments.js";
 import type { QuoteInput } from "../render.js";
 import { defaultQuoteRenderer, stripMarkdown } from "../render.js";
 
@@ -131,6 +131,13 @@ describe("quote text preparation", () => {
         url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/1f600.png",
         fallback: "😀",
       },
+    ]);
+  });
+
+  it("draws a missing custom emoji as its literal source", () => {
+    const segments = segmentQuoteText("hi <:wave:123456789012345678>");
+    expect(useEmojiFallbacks(segments, new Map())).toEqual([
+      { kind: "text", value: "hi <:wave:123456789012345678>" },
     ]);
   });
 });
