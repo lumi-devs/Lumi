@@ -37,6 +37,9 @@ Role hierarchy and immunity are checked before a member-targeted punishment, so 
 member above it and cannot touch a role listed in `immuneRoleIds`. `maxTargets` caps how many members
 one `/ban` or `/kick` call handles.
 
+`/timeout` accepts durations such as `30s`, `10m`, `2h`, `7d`, or `1h30m`; a bare number means
+minutes. Prefix users can run the same command as `.mute`.
+
 ## Moderation cases
 
 Cases are created through the shared case helper, which retries once, remembers the reason for
