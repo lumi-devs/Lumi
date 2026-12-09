@@ -12,6 +12,11 @@ Package: `@lumi/db` (`packages/db`). Postgres + Prisma 7 + `@prisma/adapter-pg`.
   `@lumi/db/economy`, `@lumi/db/moderation` (`moderation`, `security`,
   `verification`), `@lumi/db/roles` (`roles`, `roleMenus`), `@lumi/db/community`
   (`audio`, `leveling`, `utility`, `moduleData`), `@lumi/db/analytics` (`stats`).
+- `packages/db/src/scheduler/` — `createSchedulerStore(prisma)`, the durable
+  one-off job store used by `@lumi/scheduler` (`scheduled_jobs` table). It owns
+  the atomic `FOR UPDATE SKIP LOCKED` claim, lease tokens, retry/backoff writes,
+  and cancellation; it is exported from the `@lumi/db` root and wired in
+  `src/core/services.ts`.
 - `packages/db/prisma/schema.prisma` — models.
 - `packages/db/prisma/migrations/` — versioned SQL migrations.
 - `prisma.config.ts` (repo root) — points the Prisma CLI at the schema and
@@ -88,4 +93,18 @@ Rules:
 `Guild`, `Permit`, `PermitAssignment`, `GuildModule`, `LevelingConfig`/
 `LevelingUser`, `EconomyConfig`/`EconomyUser`/`EconomyTransaction`,
 `TempVcConfig`/`TempVcChannel`, `AfkEntry`, `DownloaderRepo`/`DownloaderModule`,
-and `AuditLog`.
+`ScheduledJob`, and `AuditLog`.
+
+## Indexes
+
+Indexes follow measured query shapes, not columns that merely look important:
+
+- `scheduled_jobs (status, run_at)` drives the claim scan and `(guild_id)` drives
+  per-guild cancellation/listing.
+- `moderation_cases (guild_id, target_id, type, active)` serves `findActive` and
+  `countActive`; the older `(guild_id, target_id)` and `(guild_id, type)` stay for
+  the other read paths.
+- `module_data` reads by full key are covered by the partial unique indexes
+  `module_data_guild_scope_key` / `module_data_global_scope_key`; `guild_modules`
+  is covered by `(guild_id)` and its `(guild_id, module)` unique index. No
+  duplicate indexes are added for those tables.

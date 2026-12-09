@@ -60,7 +60,7 @@ function createProgressBar(
 function buildNowPlayingControls(stats: AudioQueueStats, isAutoplay: boolean) {
   const isPaused = stats.state === "paused";
 
-  return row(
+  const primaryRow = row(
     createActionButton({
       customId: AudioCustomIds.PlayPause,
       emoji: "⏯️",
@@ -73,16 +73,48 @@ function buildNowPlayingControls(stats: AudioQueueStats, isAutoplay: boolean) {
       disabled: stats.queueLength === 0 && stats.loopMode === "off",
     }),
     createActionButton({
-      customId: AudioCustomIds.Autoplay,
-      emoji: "♾️",
-      style: isAutoplay ? ButtonStyle.Success : ButtonStyle.Secondary,
+      customId: AudioCustomIds.Previous,
+      emoji: "⏮️",
+      style: ButtonStyle.Secondary,
     }),
     createActionButton({
       customId: AudioCustomIds.Stop,
       emoji: "⏹️",
       style: ButtonStyle.Danger,
     }),
+    createActionButton({
+      customId: AudioCustomIds.Autoplay,
+      emoji: "♾️",
+      style: isAutoplay ? ButtonStyle.Success : ButtonStyle.Secondary,
+    }),
   );
+
+  const transportRow = row(
+    createActionButton({
+      customId: AudioCustomIds.VolumeDown,
+      emoji: "🔉",
+      style: ButtonStyle.Secondary,
+      disabled: stats.volume <= 0,
+    }),
+    createActionButton({
+      customId: AudioCustomIds.VolumeUp,
+      emoji: "🔊",
+      style: ButtonStyle.Secondary,
+      disabled: stats.volume >= 100,
+    }),
+    createActionButton({
+      customId: AudioCustomIds.SeekBack,
+      emoji: "⏪",
+      style: ButtonStyle.Secondary,
+    }),
+    createActionButton({
+      customId: AudioCustomIds.SeekForward,
+      emoji: "⏩",
+      style: ButtonStyle.Secondary,
+    }),
+  );
+
+  return [primaryRow, transportRow];
 }
 
 function buildMoreActionsRow(author: string) {
@@ -190,13 +222,20 @@ export function createNowPlayingCard(
       `${statusLine}\n-# 🔊 ${stats.volume}%  ·  ${LOOP_LABELS[stats.loopMode]}  ·  ${stats.queueLength} up next  ·  Requested by ${formatRequester(current)}`,
     ),
   );
+  if (current.source) {
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`-# Matched from ${current.source}`),
+    );
+  }
   container.addSeparatorComponents(
     new SeparatorBuilder()
       .setDivider(true)
       .setSpacing(SeparatorSpacingSize.Small),
   );
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(false));
-  container.addActionRowComponents(buildNowPlayingControls(stats, isAutoplay));
+  for (const actionRow of buildNowPlayingControls(stats, isAutoplay)) {
+    container.addActionRowComponents(actionRow);
+  }
   container.addActionRowComponents(buildMoreActionsRow(current.author));
 
   return wrapContainer(container);
@@ -221,6 +260,7 @@ export function createTrackEnqueuedCard(
             `by \`${track.author}\``,
             "",
             `**Position** \`#${position || 1}\` (Total \`${queueLength}\`) · **Duration** \`${formatDuration(track.durationMs)}\``,
+            ...(track.source ? [`**Source** \`${track.source}\``] : []),
             `**Requested by** ${formatRequester(track)}`,
           ].join("\n"),
         ),
@@ -249,7 +289,8 @@ export function createTrackEnqueuedCard(
 
 export function createPlaylistEnqueuedCard(
   tracks: AudioTrack[],
-  queueLength: number,
+  startPosition: number,
+  playlistName?: string,
 ): AudioCardPayload {
   const container = new ContainerBuilder();
   const firstTrack = tracks[0];
@@ -257,10 +298,13 @@ export function createPlaylistEnqueuedCard(
   const text = new TextDisplayBuilder().setContent(
     [
       "## 📑 Enqueued Playlist",
+      playlistName ? `**${playlistName}**` : null,
       `Added **${tracks.length}** tracks to the queue`,
       "",
-      `**Total Duration** \`${formatDuration(totalDuration)}\` · **Starting at** \`#${queueLength - tracks.length + 1}\``,
-    ].join("\n"),
+      `**Total Duration** \`${formatDuration(totalDuration)}\` · **Starting at** \`#${startPosition}\``,
+    ]
+      .filter((line): line is string => line !== null)
+      .join("\n"),
   );
 
   if (firstTrack?.artworkUrl) {

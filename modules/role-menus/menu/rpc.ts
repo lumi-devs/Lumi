@@ -8,6 +8,7 @@ import {
   refreshRoleMenuMessage,
   type SendableChannel,
 } from "./posting.js";
+import { pruneReactionBindingForRole } from "./reaction-menu.js";
 import { invalidateGroupCache } from "./service.js";
 import { groupMode } from "./ui.js";
 
@@ -277,6 +278,12 @@ async function handleDeleteOption(
   await services.db.roleMenus
     .deleteTempRolesForRole(guildId, option.roleId)
     .catch(() => undefined);
+  await pruneReactionBindingForRole(
+    services,
+    guildId,
+    group.id,
+    option.roleId,
+  ).catch(() => undefined);
   await invalidateGroupCache(services, guildId, group.id);
   ctx.finish(200, { ok: true });
 }

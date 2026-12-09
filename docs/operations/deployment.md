@@ -9,7 +9,9 @@ covers that.
   enabled.
 - PostgreSQL 18 or newer and Redis 8 or newer. A single Redis endpoint is enough.
 - Docker with Compose v2, or Bun 1.4.4 or newer if you run from source.
-- About 1 GB of memory for the bot, database, cache, and dashboard together.
+- About 1 GB of memory for the single-node bot, database, cache, and dashboard
+  together. The 100k/100-shard profile runs four bot processes with their own
+  2 GB ceilings; size the host for the sum, not the single-node figure.
 
 ## Docker Compose
 
@@ -85,18 +87,48 @@ connections. The bot's dashboard API answers on port `8091`.
 
 ## Replicas and sharding
 
-There is no separate orchestrator. Run more bot containers, each with its own shard slice:
+The full capacity model, exact layouts, identify budget, rolling deploy, and
+failover procedure live in
+[sharding.md](../../agents/workflows/sharding.md). The short version:
 
 | Variable | Meaning |
 | :--- | :--- |
-| `TOTAL_SHARDS` | Total shards reported to Discord. `SHARD_COUNT` is accepted too. |
-| `SHARDS` | Shards this replica handles, for example `0-4,10-14`. |
-| `CLUSTER_ID` | Unique number for this replica. It scopes job names, locks, ports, and the heartbeat row. |
+| `TOTAL_SHARDS` | Total shards reported to Discord. `SHARD_COUNT` is accepted too. Must be identical on every process. |
+| `SHARDS_PER_CLUSTER` | Slice size used when `SHARDS` is unset. Default `25`. |
+| `SHARDS` | Explicit shard slice for this replica, for example `25-49`. Wins over `SHARDS_PER_CLUSTER`. |
+| `CLUSTER_ID` | Unique number for this replica. It scopes job names, locks, and the heartbeat row. |
+| `CLUSTER_PORT_OFFSET` | Adds `CLUSTER_ID` to the RPC and metrics ports. Default `true`; the Compose scale profile sets `false` and assigns ports explicitly. |
 
-Without `SHARDS`, a replica works out its slice from `CLUSTER_ID` and `SHARDS_PER_CLUSTER`. Give each
-replica a different `CLUSTER_ID`; two replicas with the same number will fight over the same locks.
+Every slice must be disjoint and the union must be exactly `0..TOTAL_SHARDS-1`.
+Never start a replica whose slice is outside `TOTAL_SHARDS`; an explicit
+out-of-range `SHARDS` value falls back to shard `0`.
 
-Every replica runs every due scheduled task, but each task only touches the guilds its shards can see.
+For 100,000 guilds the scale profile runs four 25-shard clusters:
+
+```sh
+# .env
+TOTAL_SHARDS=100
+CLUSTER_1_SHARDS=0-24
+CLUSTER_2_SHARDS=25-49
+CLUSTER_3_SHARDS=50-74
+CLUSTER_4_SHARDS=75-99
+
+docker compose --profile scale up -d cluster-1 cluster-2 cluster-3 cluster-4
+```
+
+The profile is opt-in and does not change `docker compose up -d`, which still
+runs the single-node `bot`. Do not run both: they would identify shard 0 twice.
+Per-cluster metrics ports are `9091-9094`; RPC ports are `8092-8095`.
+
+Point every cluster at the same external audio node(s) via `AUDIO_NODES` and
+leave `AUTO_START_LOCAL_AUDIO_SERVER=false`; four managed audio servers would
+fight over the same port. Add-on updates are safe across clusters: the
+downloader takes a global `NX` lock in Redis. The `/app/data` volume is shared,
+so an add-on install is visible to every cluster.
+
+Every replica runs every due scheduled task, but each task only touches the
+guilds its shards can see. A replica that is down leaves its slice without
+scheduled work; there is no automatic shard takeover.
 
 ## The dashboard
 
@@ -120,10 +152,50 @@ every request that changes data.
 bun run typecheck
 bun run dashboard:typecheck
 bun run lint
-bun run test
+bun run test:coverage
 bun run build
 bun run dashboard:build
 ```
 
 `bun run build` writes the bot bundle to `dist/`. `bun run dashboard:build` writes the dashboard
 server to `apps/dashboard/build/`.
+
+## Deploy and rollback
+
+Use the drill in [deploy-rollback.md](./deploy-rollback.md): pre-flight evidence,
+build/tag, migrate, per-slice smoke, and a timed rollback to the previous image.
+The short version is pin `LUMI_TAG`, run `docker compose run --rm migrate`, roll
+one cluster at a time, and verify `/healthz`, `/readyz`, the RPC health checks,
+the audio check, the scheduler lease, and the shard heartbeat before moving on.
+
+## Load testing
+
+Two harnesses live in `tests/load/`:
+
+- `load.ts` sends HTTP traffic to a running bot (`bun run load:test`).
+- `synthetic.ts` seeds guilds, module rows, cases, and reminders into a
+  disposable test database and measures the config, module, case, and reminder
+  queue paths with a worker pool.
+
+See [load-testing.md](./load-testing.md) for the safety guard, flags, measured
+1k/10k numbers, and the 100k extrapolation. The synthetic harness does not
+exercise the Discord gateway; use
+[sharding.md](../../agents/workflows/sharding.md) for gateway validation.
+
+## Publishing a release
+
+Releases are tag-driven. Pushing a tag that starts with `v` (for example `v2.0.0`) runs the
+`Release` workflow, which:
+
+1. Runs the typecheck and the test suite against the tagged commit.
+2. Builds and pushes `ghcr.io/lumi-devs/lumi-bot` and `ghcr.io/lumi-devs/lumi-dashboard` for
+   `linux/amd64` and `linux/arm64`, tagged with the version, the major/minor pair, and `latest`
+   for stable tags.
+3. Creates a GitHub release with generated notes. Tags containing a hyphen, such as
+   `v2.0.0-rc.1`, are published as prereleases and do not move `latest`.
+
+Pull requests never push images. Pushes to `main`, `v2/develop`, `develop`, and `release/*`
+publish branch, `build-<run>`, and `sha-<commit>` tags only.
+
+If a run fails before the images are pushed, no release is created. Delete the tag, fix the
+commit, and tag again.

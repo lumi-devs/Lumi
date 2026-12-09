@@ -162,6 +162,7 @@ export const lockDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.lock",
+  botPermissions: [PermissionFlagsBits.ManageChannels],
   async execute(interaction, services) {
     const channel =
       interaction.options.getChannel("channel") ?? interaction.channel!;
@@ -212,6 +213,7 @@ export const unlockDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.lock",
+  botPermissions: [PermissionFlagsBits.ManageChannels],
   async execute(interaction, services) {
     const channel =
       interaction.options.getChannel("channel") ?? interaction.channel!;
@@ -285,6 +287,7 @@ export const lockdownDef: CommandDefinition = {
         ),
     ),
   requiredPermit: "mod.lockdown",
+  botPermissions: [PermissionFlagsBits.ManageChannels],
   async execute(interaction, services) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {

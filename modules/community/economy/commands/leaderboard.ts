@@ -10,14 +10,13 @@ import {
 import { type Guild, SlashCommandBuilder } from "discord.js";
 import {
   buildLeaderboardCard,
-  leaderboardPage,
   parseLeaderboardButton,
   resolveLeaderboardNames,
 } from "../../../shared/leaderboard.js";
 import { getEconomyConfig } from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
+import { loadLeaderboardPage } from "../leaderboard.js";
 
-const PerPage = 10;
 export const BaltopPrefix = "economy:baltop";
 
 export async function renderBaltop(
@@ -25,23 +24,15 @@ export async function renderBaltop(
   guild: Guild,
   requestedPage: number,
 ): Promise<CardReply> {
-  const guildId = guild.id;
-  const config = await getEconomyConfig(services, guildId);
+  const config = await getEconomyConfig(services, guild.id);
   const symbol = config.currencySymbol;
 
-  const total = await services.db.economy.count(guildId);
-  const { page, totalPages, offset } = leaderboardPage(
+  const { page, totalPages, total, offset, rows } = await loadLeaderboardPage(
+    services,
+    guild,
     requestedPage,
-    total,
-    PerPage,
   );
-
-  const users = await services.db.economy.leaderboard(
-    guildId,
-    PerPage,
-    offset,
-  );
-  if (users.length === 0) {
+  if (rows.length === 0) {
     return makeEmptyCard(
       "Leaderboard is empty",
       "Nobody has earned currency in this server yet.",
@@ -51,13 +42,13 @@ export async function renderBaltop(
 
   const names = await resolveLeaderboardNames(
     guild,
-    users.map((user: { userId: string }) => user.userId),
+    rows.map((row) => row.userId),
   );
-  const lines = users.map(
-    (user: { userId: string; balance: bigint }, index: number) =>
+  const lines = rows.map(
+    (row, index) =>
       `**#${offset + index + 1}** ${
-        names.get(user.userId) ?? "Former member"
-      } — ${formatMoney(symbol, user.balance)}`,
+        names.get(row.userId) ?? "Former member"
+      } — ${formatMoney(symbol, row.balance)}`,
   );
 
   return buildLeaderboardCard({

@@ -46,7 +46,7 @@ const parts = zonedTimeParts(new Date(), "Europe/London");
 
 ## Consumers
 
-- `@lumi/scheduler` — Cron scheduler that runs every due job on every replica, with job names and Redis locks scoped to `CLUSTER_ID`.
+- `@lumi/scheduler` — Cron scheduler that runs every due job on every replica, with job names and Redis locks scoped to `CLUSTER_ID`, plus the durable one-off job manager (`scheduled_jobs`) leased across replicas.
 - `modules/utility/reminders` — Recurring reminder schedules with timezone offsets.
 
 ## Rules

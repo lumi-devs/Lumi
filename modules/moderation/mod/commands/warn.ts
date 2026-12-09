@@ -12,7 +12,13 @@ import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import { applyWarnEscalation, escalationFailure } from "../escalation.js";
-import { getCaseLink, getReason, resolveModerationTarget } from "../helpers.js";
+import {
+  getCaseLink,
+  getReason,
+  recordCase,
+  resolveModerationTarget,
+} from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
 
 type ModerationCaseRow = Awaited<
   ReturnType<ModuleServices["db"]["moderation"]["findByNumber"]>
@@ -33,7 +39,19 @@ async function closeWarning(
     return;
   }
 
-  await services.db.moderation.close(modCase.id);
+  const closed = await services.modlog?.closeCase({
+    guildId,
+    caseId: modCase.id,
+    reason: `Warning #${modCase.caseNumber} removed`,
+  });
+  if (!closed) {
+    await replyError(
+      interaction,
+      "Close failed",
+      `Case #${modCase.caseNumber} could not be closed. Try again.`,
+    );
+    return;
+  }
   const remaining = await services.db.moderation.countActive(
     guildId,
     "warn",
@@ -154,6 +172,7 @@ export const warnDef: CommandDefinition = {
         ),
     ),
   requiredPermit: "mod.warn",
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const guild = interaction.guild!;
     const sub = interaction.options.getSubcommand();
@@ -198,14 +217,17 @@ export const warnDef: CommandDefinition = {
         lockKey,
         async () => {
           acquired = true;
-          await services.db.moderation.create({
+          const recorded = await recordCase(services, {
             guildId: guild.id,
-            kind: "warn",
+            action: "warn",
             targetId: target.id,
             moderatorId: interaction.user.id,
             reason,
             ...getCaseLink(interaction),
           });
+          if (!recorded.ok) {
+            throw new Error(`Could not record the warning: ${recorded.error}`);
+          }
 
           const warnCount = await services.db.moderation.countActive(
             guild.id,

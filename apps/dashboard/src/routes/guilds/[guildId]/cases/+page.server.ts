@@ -1,67 +1,29 @@
-import { requireGuildId } from "#lib/server/auth.js";
-import { getPrisma } from "#lib/server/prisma.js";
+import { requireGuildId, requireSession } from "#lib/server/auth.js";
+import {
+  caseListHref,
+  loadModerationCaseList,
+  parseModerationCaseFilters,
+} from "#lib/server/moderation.js";
 import type { PageServerLoad } from "./$types";
-
-const PageSize = 50;
 
 export const load: PageServerLoad = async (event) => {
   const guildId = await requireGuildId(event);
-
-  const action = (event.url.searchParams.get("action") ?? "")
-    .trim()
-    .slice(0, 100);
-  const actionQuery = (event.url.searchParams.get("q") ?? "")
-    .trim()
-    .slice(0, 100);
-  const userId = (event.url.searchParams.get("userId") ?? "").trim();
-  const targetId = (event.url.searchParams.get("targetId") ?? "").trim();
-  const pageParam = Number(event.url.searchParams.get("page") ?? "1");
-  const page =
-    Number.isFinite(pageParam) && pageParam > 0 ? Math.floor(pageParam) : 1;
-
-  const where = {
-    guildId,
-    ...(actionQuery
-      ? { action: { contains: actionQuery, mode: "insensitive" as const } }
-      : action
-        ? { action }
-        : {}),
-    ...(/^\d{16,22}$/.test(userId) ? { userId } : {}),
-    ...(/^\d{16,22}$/.test(targetId) ? { targetId } : {}),
-  };
-
-  const prisma = getPrisma();
-  const [total, entries, actionRows] = await Promise.all([
-    prisma.auditLog.count({ where }),
-    prisma.auditLog.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * PageSize,
-      take: PageSize,
-    }),
-    prisma.auditLog.findMany({
-      where: { guildId },
-      distinct: ["action"],
-      select: { action: true },
-      orderBy: { action: "asc" },
-      take: 500,
-    }),
-  ]);
+  const { userId } = requireSession(event);
+  const filters = parseModerationCaseFilters(event.url);
+  const list = await loadModerationCaseList(guildId, userId, filters);
+  const first = list.rows[0];
+  const last = list.rows.at(-1);
 
   return {
-    filters: { action, q: actionQuery, userId, targetId },
-    actions: actionRows.map((row) => row.action),
-    page,
-    totalPages: Math.max(1, Math.ceil(total / PageSize)),
-    total,
-    entries: entries.map((entry) => ({
-      id: entry.id,
-      action: entry.action,
-      userId: entry.userId,
-      targetId: entry.targetId,
-      targetType: entry.targetType,
-      changes: entry.changes,
-      createdAt: entry.createdAt.toISOString(),
-    })),
+    filters,
+    ...list,
+    newerHref:
+      list.hasNewer && first
+        ? caseListHref(filters, first.caseNumber, "newer")
+        : null,
+    olderHref:
+      list.hasOlder && last
+        ? caseListHref(filters, last.caseNumber, "older")
+        : null,
   };
 };

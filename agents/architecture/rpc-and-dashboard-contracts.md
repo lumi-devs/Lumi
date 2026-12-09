@@ -6,7 +6,7 @@ This document comprehensively specifies all HTTP RPC endpoints, the cache invali
 
 ## 1. HTTP RPC Endpoints
 
-All endpoints are mounted under `/api/v1/` on the bot's HTTP server (typically port 3001). Authentication uses a shared `RPC_INTERNAL_TOKEN` via `Authorization: Bearer <token>` header. The bot also accepts requests from loopback addresses (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) without a token.
+All endpoints are mounted under `/api/v1/` on the bot's HTTP server (typically port 8091). Authentication uses a shared `RPC_INTERNAL_TOKEN` via `Authorization: Bearer <token>` header. The router enforces the token once for every route except the `/healthz`, `/ready` and `/readyz` probes; it also accepts loopback callers (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) when no token is configured. Each caller is rate limited by a Redis fixed window shared across replicas (`RPC_RATE_LIMIT_MAX` per `RPC_RATE_LIMIT_WINDOW`); over-limit requests return `429` with `Retry-After` and every response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (epoch seconds).
 
 ### 1.1 Status & Health Endpoints
 
@@ -21,6 +21,9 @@ All endpoints are mounted under `/api/v1/` on the bot's HTTP server (typically p
 | Method | Path                      | Auth     | Input                       | Response                                  | Errors                       | Side Effects             |
 | ------ | ------------------------- | -------- | --------------------------- | ----------------------------------------- | ---------------------------- | ------------------------ |
 | GET    | `/api/v1/guilds/:guildId` | Required | `guildId` (path, snowflake) | `{ id: string, name: string, icon: string | null, memberCount: number }` | 401, 404 guild_not_found | None |
+| GET    | `/api/v1/guilds/:guildId/roles` | Required | `guildId` (path) | `{ roles: Array<{ id, name, color, position }> }` | 401, 404 guild_not_found | Fetches roles through the bot client |
+| GET    | `/api/v1/guilds/:guildId/channels` | Required | `guildId` (path) | `{ channels: Array<{ id, name, type, position, parentId }> }` | 401, 404 guild_not_found | Fetches channels through the bot client |
+| GET    | `/api/v1/guilds/:guildId/members/:userId` | Required | `guildId`, `userId` (path) | `{ id, username, globalName, avatar }` | 401, 404 guild_not_found/member_not_found | Fetches one member through the bot client |
 
 ### 1.3 Module Endpoints
 
@@ -107,6 +110,65 @@ interface ConfigField {
 | ------ | --------------------------------------------------- | -------- | ---------------------------- | -------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | GET    | `/api/v1/guilds/:guildId/backups/:backupId/preview` | Required | `guildId`, `backupId` (path) | `{ backup: BackupSummary, diff: BackupDiff }`            | 401, 404 guild_not_found/backup_not_found, 405, 500 | Builds diff of backup vs current guild state                                                |
 | POST   | `/api/v1/guilds/:guildId/backups/:backupId/restore` | Required | `guildId`, `backupId` (path) | `{ backup: BackupSummary, result: BackupRestoreResult }` | 401, 404, 405, 500                                  | Restores guild from backup via `restoreBackup()` — writes to Prisma, creates roles/channels |
+
+### 1.8 Module Economy, Tickets, and Logging Endpoints
+
+These routes are declared with `ModuleDefinition.rpcRoutes`, so they exist only
+while the owning module (`economy`, `tickets`, `logs`) is enabled and loaded for
+the process. Reads take `actorId` in the query string; writes take it in the
+JSON body. The actor must be a member of `:guildId`; `authorizeDashboardActor`
+additionally requires Manage Server, Administrator, or the `admin.*` permit.
+
+| Method | Path                                                      | Auth                        | Input                                                            | Response                                                                                              | Errors                                                                                                 |
+| ------ | --------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/guilds/:guildId/economy/state`                   | Bearer + guild actor        | `actorId` (query)                                                | `{ currency: { name, symbol }, lottery: { enabled, ticketPrice, maxTickets, maxTicketsPerUser, houseEdge, pool, lastDraw } }` | 400 invalid_actor, 403 forbidden/not_a_member, 404 guild_not_found, 405                                |
+| GET    | `/api/v1/guilds/:guildId/economy/leaderboard`             | Bearer + guild actor        | `actorId`, `page` (query)                                        | `{ page, totalPages, total, perPage, rows: Array<{ userId, name, balance }> }` (10 rows per page)     | 400, 403, 404, 405                                                                                     |
+| POST   | `/api/v1/guilds/:guildId/economy/adjust`                  | Bearer + guild actor        | `{ actorId, targetId, action: add\|remove\|set, amount, reason, operationId? }` | `{ adjustment: { targetId, action, amount, balanceBefore, balanceAfter, replayed } }`     | 400 invalid_action/invalid_target/invalid_amount/invalid_reason/invalid_operation_id/bot_target, 404 member_not_found, 409 overflow/insufficient_funds/operation_conflict, 500 |
+| POST   | `/api/v1/guilds/:guildId/tickets/:ticketId/close`         | Bearer + ticket staff       | `{ actorId, reason? }`                                           | `{ closed, channelId }`                                                                               | 403 forbidden, 404 ticket_not_found, 409 ticket_already_closed                                          |
+| POST   | `/api/v1/guilds/:guildId/tickets/:ticketId/reopen`        | Bearer + ticket staff       | `{ actorId }`                                                    | `{ ticket: { id, status } }`                                                                          | 403, 404, 409 ticket_not_closed                                                                        |
+| POST   | `/api/v1/guilds/:guildId/tickets/:ticketId/claim`         | Bearer + ticket staff       | `{ actorId }`                                                    | `{ claimedBy }`                                                                                       | 400 claiming_disabled, 403, 404, 409 ticket_closed/already_claimed                                      |
+| DELETE | `/api/v1/guilds/:guildId/tickets/:ticketId/claim`         | Bearer + ticket staff       | `{ actorId }`                                                    | `{ claimedBy: null }`                                                                                 | 403, 404, 409 ticket_closed/ticket_not_claimed/claim_changed                                          |
+| POST   | `/api/v1/guilds/:guildId/tickets/:ticketId/assign`        | Bearer + ticket staff       | `{ actorId, userId: string \| null }`                            | `{ claimedBy: string \| null }`                                                                       | 400 invalid_user, 403 assignee_not_staff, 404 member_not_found/ticket_not_found, 409 ticket_closed/assign_failed |
+| GET    | `/api/v1/guilds/:guildId/tickets/:ticketId/sla`           | Bearer + ticket staff       | `actorId` (query)                                                | `{ enabled, record: { priority, startedAt, firstResponseDueAt, resolutionDueAt, firstResponseBreachedAt, resolutionBreachedAt, firstResponseNotified, resolutionNotified } \| null }` | 400, 403, 404                                                          |
+| GET    | `/api/v1/guilds/:guildId/logs/config`                     | Bearer + guild actor        | `actorId` (query)                                                | `{ config: LoggingConfig }` (schema defaults applied)                                                 | 400, 403, 404, 405                                                                                     |
+| POST   | `/api/v1/guilds/:guildId/logs/config`                     | Bearer + guild actor        | `{ actorId, config: Partial<LoggingConfig> }`                    | `{ config: LoggingConfig }`                                                                           | 400 invalid_channel/channel_not_found/invalid_toggle/unknown_field/invalid_ignored_channels, 403, 404  |
+
+Ticket staff access is `tickets.admin`, `tickets.manage`, a guild staff role, or
+a staff role of the ticket's category (`modules/community/tickets/access.ts`).
+Only ticket admins may assign a ticket to a member without ticket staff access.
+Log channels in the logging route are checked against the guild's channels, so a
+snowflake from another server is rejected before it is stored.
+
+### 1.9 Moderation Endpoints
+
+Declared on `modules/moderation/mod/index.ts` through
+`ModuleDefinition.rpcRoutes`, so they exist only while `mod` is loaded. Reads take
+`actorId` in the query string; writes take it in the JSON body. The actor must be
+a guild member. Reads require the `mod.case` or `mod.manage` permit (or an admin
+permit/bot owner); appeal decisions require `mod.manage` or admin. Cases are
+always looked up by `(guildId, caseNumber)`, so a case number from another guild
+returns `404`.
+
+| Method | Path                                                             | Input                                                                 | Response                                                                                          | Errors |
+| ------ | ---------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------ |
+| GET    | `/api/v1/guilds/:guildId/moderation/cases`                       | `actorId`, `targetId?`, `moderatorId?`, `type?`, `active?`, `archived?`, `from?`, `to?`, `cursor?`, `dir=older|newer`, `limit?` | `{ rows: CaseSummary[], total, limit, direction, hasOlder, hasNewer }`                            | 400 invalid_actor/invalid_date/invalid_range/invalid_target/invalid_moderator/invalid_type, 403 forbidden/not_a_member, 404 guild_not_found |
+| GET    | `/api/v1/guilds/:guildId/moderation/cases/:caseNumber`           | `actorId`                                                             | `{ case: CaseSummary & { metadata }, link, appeal, appealsConfigured }`                           | 400, 403, 404 case_not_found |
+| POST   | `/api/v1/guilds/:guildId/moderation/cases/:caseNumber/archive`   | `{ actorId }`                                                         | `{ archived: true, changed }` (idempotent)                                                        | 400, 403, 404 |
+| POST   | `/api/v1/guilds/:guildId/moderation/cases/:caseNumber/unarchive` | `{ actorId }`                                                         | `{ archived: false, changed }` (idempotent)                                                       | 400, 403, 404 |
+| GET    | `/api/v1/guilds/:guildId/moderation/appeals`                     | `actorId`, `status=open|decided`, `after?`, `limit?`                   | `{ rows: AppealSummary[], hasMore, nextCursor, status, limit }`                                   | 400, 403, 404 |
+| POST   | `/api/v1/guilds/:guildId/moderation/appeals/:caseNumber/decision` | `{ actorId, decision: uphold|reduce|revoke, reason? }`                 | `{ record, detail, alreadyDecided }`                                                              | 400 invalid_decision/invalid_reason, 403, 404 |
+| GET    | `/api/v1/guilds/:guildId/moderation/reconciliation/latest`       | `actorId`                                                             | `{ report: ReconcileReport \| null }`                                                             | 400, 403, 404 |
+| GET    | `/api/v1/guilds/:guildId/moderation/restrictions`                | `actorId`, `userId?`, `after?`, `limit?`                              | `{ rows: RestrictionSummary[], hasMore, nextCursor, configured: RestrictionType[] }`              | 400 invalid_user, 403, 404 |
+
+`CaseSummary` carries the case number, type, target, moderator, reason, active
+and `metadata.archived` state, case link ids, expiry, and timestamps. Case pages
+are keyset pages over `caseNumber` using `moderation.listForGuild`; `dir=newer`
+returns rows above the cursor so the dashboard can page backwards without
+offsets. Appeal listing is a bounded scan of `module_data` keys prefixed
+`appeal:`; the decision handler reuses the module's `decideAppeal` lock and
+returns the stored outcome for a repeated click. `ReconcileReport` is the bounded
+report persisted by the audit-reconcile task (latest 20 items plus a truncated
+flag).
 
 ---
 

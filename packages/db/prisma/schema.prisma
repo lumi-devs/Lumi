@@ -306,6 +306,25 @@ model ModuleData {
   @@map("module_data")
 }
 
+model ScheduledJob {
+  id          String    @id @default(cuid())
+  name        String    @db.VarChar(128)
+  guildId     String?   @map("guild_id")
+  runAt       DateTime  @map("run_at")
+  payload     Json      @default("{}")
+  status      String    @default("pending")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  lockedBy    String?   @map("locked_by")
+  lockedUntil DateTime? @map("locked_until")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, runAt])
+  @@index([guildId])
+  @@map("scheduled_jobs")
+}
+
 // Tickets
 model TicketCategory {
   id              String   @id @default(cuid())
@@ -726,6 +745,7 @@ model ModerationCase {
 
   @@unique([guildId, caseNumber])
   @@index([guildId, targetId])
+  @@index([guildId, targetId, type, active])
   @@index([guildId, createdAt])
   @@index([guildId, type])
   @@index([guildId, channelId])
@@ -756,7 +776,6 @@ model AudioConfig {
   guild                  Guild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
   defaultVolume          Int      @default(100) @map("default_volume")
   maxQueueLength         Int      @default(250) @map("max_queue_length")
-  djRoleId               String?  @map("dj_role_id")
   autoDisconnectDelaySec Int      @default(60) @map("auto_disconnect_delay_sec")
   defaultLoopMode        String   @default("off") @map("default_loop_mode")
   autoplay               Boolean  @default(false)

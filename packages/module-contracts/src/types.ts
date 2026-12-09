@@ -66,7 +66,25 @@ export interface ModlogCreateCaseInput {
   moderatorId: string;
   reason?: string;
   durationMs?: number;
+  expiresAt?: Date;
+  channelId?: string;
+  messageId?: string;
   metadata?: Record<string, unknown>;
+}
+
+export interface ModlogCloseCaseInput {
+  guildId: string;
+  caseId: string;
+  reason?: string;
+  /** Refuse to close when the case no longer expires at or before this instant. */
+  expiresBefore?: Date;
+}
+
+export interface ModlogExpiredCasesInput {
+  action: string;
+  before: Date;
+  limit?: number;
+  afterId?: string;
 }
 
 export interface ModlogCaseRecord {
@@ -83,6 +101,10 @@ export interface ModlogCaseRecord {
 export interface ModuleModlogService {
   registerCaseType(definition: ModlogCaseTypeDefinition): void | Promise<void>;
   createCase(input: ModlogCreateCaseInput): Promise<ModlogCaseRecord | null>;
+  closeCase(input: ModlogCloseCaseInput): Promise<ModlogCaseRecord | null>;
+  listExpiredCases(
+    input: ModlogExpiredCasesInput,
+  ): Promise<ModlogCaseRecord[]>;
 }
 
 export interface ModuleRpcContext {

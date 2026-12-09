@@ -42,6 +42,7 @@ export const purgeDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.purge",
+  botPermissions: [PermissionFlagsBits.ManageMessages],
   async execute(interaction) {
     const amount = interaction.options.getInteger("amount", true);
     const channel = interaction.channel!;

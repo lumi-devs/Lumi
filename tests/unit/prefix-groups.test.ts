@@ -66,7 +66,7 @@ describe("prefix dispatch", () => {
       registry,
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       } as never,
       logger: { error: vi.fn() },

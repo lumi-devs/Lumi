@@ -11,12 +11,29 @@ export interface TrackRequester {
   readonly tag: string;
 }
 
+export interface ResolvedQuery {
+  readonly tracks: AudioTrack[];
+  readonly isPlaylist: boolean;
+  readonly playlistName?: string;
+  readonly source?: string;
+}
+
+export type LinkProvider = "spotify" | "apple-music" | "deezer" | "tidal";
+
+export interface LinkMetadata {
+  readonly title: string;
+  readonly artist?: string;
+  readonly artworkUrl?: string;
+}
+
 const RecCacheTtlMs = 15 * 60 * 1000;
 const TrackCacheTtlMs = 10 * 60 * 1000;
 const RecCacheSize = 200;
 const TrackCacheSize = 1000;
 const RecommendationPoolSize = 10;
 const RecommendationLimit = 5;
+const MaxResolveTracks = 100;
+const MetadataTimeoutMs = 5_000;
 const MinTrackMs = 45_000;
 const MaxTrackMs = 12 * 60_000;
 const DuplicateScore = 0.7;
@@ -31,6 +48,15 @@ const SearchPrefixes = [
   "scsearch:",
 ] as const;
 
+const FallbackSearchPrefixes = ["ytmsearch:", "ytsearch:"] as const;
+
+const LinkProviderLabels: Record<LinkProvider, string> = {
+  spotify: "Spotify",
+  "apple-music": "Apple Music",
+  deezer: "Deezer",
+  tidal: "Tidal",
+};
+
 const UrlSourceAuthors: ReadonlyArray<readonly [string, string]> = [
   ["spotify.com", "Spotify"],
   ["soundcloud.com", "SoundCloud"],
@@ -43,6 +69,13 @@ const UrlSourceAuthors: ReadonlyArray<readonly [string, string]> = [
 interface CacheEntry<T> {
   readonly value: T;
   readonly expiresAt: number;
+}
+
+interface RawResolveOutcome {
+  readonly tracks: Track[];
+  readonly isPlaylist: boolean;
+  readonly playlistName?: string;
+  readonly source?: string;
 }
 
 type CachedTrack = Omit<AudioTrack, "requesterId" | "requesterTag">;
@@ -108,26 +141,256 @@ function extractTracks(result: unknown): Track[] {
   return [];
 }
 
-async function resolveTracks(query: string): Promise<Track[]> {
-  if (!isLavalinkAvailable()) return [];
+function extractOutcome(result: unknown): RawResolveOutcome {
+  if (!result || typeof result !== "object") {
+    return { tracks: [], isPlaylist: false };
+  }
+  const { loadType, data } = result as {
+    loadType?: string;
+    data?: unknown;
+  };
+  if (loadType === "playlist") {
+    const playlist = data as
+      | { tracks?: Track[]; playlistInfo?: { name?: string } }
+      | null;
+    return {
+      tracks: playlist?.tracks ?? [],
+      isPlaylist: true,
+      ...(playlist?.playlistInfo?.name
+        ? { playlistName: playlist.playlistInfo.name }
+        : {}),
+    };
+  }
+  return { tracks: extractTracks(result), isPlaylist: false };
+}
+
+async function resolveDirect(query: string): Promise<RawResolveOutcome> {
+  if (!isLavalinkAvailable()) return { tracks: [], isPlaylist: false };
   const node = getShoukakuNode();
-  if (!node) return [];
+  if (!node) return { tracks: [], isPlaylist: false };
 
   for (const search of buildSearchQueries(query)) {
     try {
-      const tracks = extractTracks(await node.rest.resolve(search));
-      if (tracks.length > 0) return tracks;
+      const outcome = extractOutcome(await node.rest.resolve(search));
+      if (outcome.tracks.length > 0) return outcome;
     } catch {
       // Try the next source prefix.
     }
   }
-  return [];
+  return { tracks: [], isPlaylist: false };
+}
+
+/** Identifies streaming links that need a metadata search without LavaSrc. */
+export function classifyAudioUrl(url: string): LinkProvider | null {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (host === "spotify.com" || host.endsWith(".spotify.com")) {
+    return "spotify";
+  }
+  if (host === "music.apple.com") return "apple-music";
+  if (host === "deezer.com" || host.endsWith(".deezer.com")) return "deezer";
+  if (host === "tidal.com" || host.endsWith(".tidal.com")) return "tidal";
+  return null;
+}
+
+function decodeHtml(value: string): string {
+  return value
+    .replaceAll("&amp;", "&")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">");
+}
+
+function metaContent(html: string, property: string): string | null {
+  const name = `(?:property|name)=["']${property}["']`;
+  const patterns = [
+    new RegExp(`<meta[^>]+${name}[^>]*content="([^"]*)"`, "i"),
+    new RegExp(`<meta[^>]+${name}[^>]*content='([^']*)'`, "i"),
+    new RegExp(`<meta[^>]+content="([^"]*)"[^>]*${name}`, "i"),
+    new RegExp(`<meta[^>]+content='([^']*)'[^>]*${name}`, "i"),
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(html);
+    if (match?.[1]) return decodeHtml(match[1]).trim();
+  }
+  return null;
+}
+
+/** Splits "Song - song by Artist | Spotify" style headings into title/artist. */
+export function splitTitleArtist(raw: string): {
+  title: string;
+  artist?: string;
+} {
+  const cleaned = raw.replace(/\s*\|\s*[^|]+$/, "").trim();
+  const songBy = cleaned.match(/^(.*?)\s+(?:-\s+)?song by\s+(.+)$/i);
+  if (songBy?.[1] && songBy[2]) {
+    return { title: songBy[1].trim(), artist: songBy[2].trim() };
+  }
+  const by = cleaned.match(/^(.*?)\s+by\s+(.+)$/i);
+  if (by?.[1] && by[2]) return { title: by[1].trim(), artist: by[2].trim() };
+  const dash = cleaned.match(/^(.+?)\s+-\s+(.+)$/);
+  if (dash?.[1] && dash[2]) {
+    return { title: dash[2].trim(), artist: dash[1].trim() };
+  }
+  return { title: cleaned };
+}
+
+/** Reads public OpenGraph metadata from a provider page HTML document. */
+export function parseOpenGraphMetadata(html: string): LinkMetadata | null {
+  const title = metaContent(html, "og:title");
+  if (!title) return null;
+  const description = metaContent(html, "og:description");
+  const split = splitTitleArtist(title);
+  const artworkUrl = metaContent(html, "og:image") ?? undefined;
+  const artist = split.artist ?? parseArtistFromDescription(description);
+  return {
+    title: split.title,
+    ...(artist ? { artist } : {}),
+    ...(artworkUrl ? { artworkUrl } : {}),
+  };
+}
+
+function parseArtistFromDescription(description: string | null): string | null {
+  if (!description) return null;
+  const match = description.match(/^[^·]*·\s*(?:song|album|single)\s+by\s+(.+)$/i);
+  return match?.[1]?.trim() || null;
+}
+
+/** Builds the YouTube search query used to match a streaming-provider link. */
+export function buildFallbackSearchQuery(
+  metadata: Pick<LinkMetadata, "title" | "artist">,
+): string {
+  const title = metadata.title.trim();
+  const artist = metadata.artist?.trim();
+  return artist ? `${artist} ${title}` : title;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  accept: string,
+): Promise<Response | null> {
+  try {
+    const response = await fetch(url, {
+      headers: {
+        accept,
+        "user-agent": "Mozilla/5.0 (compatible; LumiMusic/2.0)",
+      },
+      signal: AbortSignal.timeout(MetadataTimeoutMs),
+    });
+    return response.ok ? response : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOEmbed(
+  endpoint: string,
+  url: string,
+): Promise<LinkMetadata | null> {
+  const response = await fetchWithTimeout(
+    `${endpoint}?url=${encodeURIComponent(url)}&format=json`,
+    "application/json",
+  );
+  if (!response) return null;
+  try {
+    const data = (await response.json()) as {
+      title?: unknown;
+      author_name?: unknown;
+      thumbnail_url?: unknown;
+    };
+    if (typeof data.title !== "string" || !data.title.trim()) return null;
+    const split = splitTitleArtist(data.title);
+    const artist =
+      typeof data.author_name === "string" && data.author_name.trim()
+        ? data.author_name.trim()
+        : split.artist;
+    return {
+      title: split.title,
+      ...(artist ? { artist } : {}),
+      ...(typeof data.thumbnail_url === "string"
+        ? { artworkUrl: data.thumbnail_url }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOpenGraphPage(url: string): Promise<LinkMetadata | null> {
+  const response = await fetchWithTimeout(url, "text/html");
+  if (!response) return null;
+  try {
+    return parseOpenGraphMetadata((await response.text()).slice(0, 500_000));
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLinkMetadata(
+  url: string,
+  provider: LinkProvider,
+): Promise<LinkMetadata | null> {
+  const oEmbedEndpoint =
+    provider === "spotify"
+      ? "https://open.spotify.com/oembed"
+      : provider === "deezer"
+        ? "https://api.deezer.com/oembed"
+        : null;
+  if (oEmbedEndpoint) {
+    const oEmbed = await fetchOEmbed(oEmbedEndpoint, url);
+    if (oEmbed) {
+      if (oEmbed.artist) return oEmbed;
+      const page = await fetchOpenGraphPage(url);
+      if (page?.artist) return { ...oEmbed, artist: page.artist };
+      return page ?? oEmbed;
+    }
+  }
+  return fetchOpenGraphPage(url);
+}
+
+async function resolveLinkFallback(
+  url: string,
+  provider: LinkProvider,
+): Promise<RawResolveOutcome> {
+  const source = LinkProviderLabels[provider];
+  const metadata = await fetchLinkMetadata(url, provider);
+  if (!metadata) return { tracks: [], isPlaylist: false, source };
+
+  const query = buildFallbackSearchQuery(metadata);
+  if (!query) return { tracks: [], isPlaylist: false, source };
+
+  for (const prefix of FallbackSearchPrefixes) {
+    const outcome = await resolveDirect(`${prefix}${query}`);
+    if (outcome.tracks.length > 0) {
+      return { ...outcome, isPlaylist: false, source };
+    }
+  }
+  return { tracks: [], isPlaylist: false, source };
+}
+
+async function resolveOutcome(query: string): Promise<RawResolveOutcome> {
+  const direct = await resolveDirect(query);
+  if (direct.tracks.length > 0) return direct;
+  if (!isUrl(query)) return direct;
+
+  const provider = classifyAudioUrl(query);
+  if (!provider) return direct;
+  return resolveLinkFallback(query, provider);
+}
+
+async function resolveTracks(query: string): Promise<Track[]> {
+  return (await resolveOutcome(query)).tracks;
 }
 
 function toAudioTrack(
   track: Track,
   requester: TrackRequester,
-  fallback?: { author?: string; uri?: string },
+  fallback?: { author?: string; uri?: string; source?: string },
 ): AudioTrack {
   const { info } = track;
   return {
@@ -137,6 +400,7 @@ function toAudioTrack(
     durationMs: info.length || 180_000,
     uri: info.uri || fallback?.uri || "",
     artworkUrl: info.artworkUrl ?? DefaultAlbumArtwork,
+    ...(fallback?.source ? { source: fallback.source } : {}),
     requesterId: requester.id,
     requesterTag: requester.tag,
   };
@@ -157,6 +421,18 @@ function cacheTrack(audioTrack: AudioTrack, track: Track): void {
       TrackCacheSize,
     );
   }
+}
+
+function toCachedTrack(track: AudioTrack): CachedTrack {
+  return {
+    id: track.id,
+    title: track.title,
+    author: track.author,
+    durationMs: track.durationMs,
+    uri: track.uri,
+    artworkUrl: track.artworkUrl,
+    source: track.source,
+  };
 }
 
 function isRecommendable(
@@ -197,14 +473,26 @@ function recommendationQueries(
   ];
 }
 
+function artistOf(track: Pick<AudioTrack, "author">): string {
+  return track.author.replace(/ - Topic$/i, "").trim();
+}
+
+function recommendationCacheKey(
+  title: string,
+  artist: string,
+  mode: RecommendationMode,
+): string {
+  return `${mode}:${normalizeTitle(title)}:${artist.toLowerCase()}`;
+}
+
 async function recommendationPool(
   title: string,
   author: string,
   mode: RecommendationMode,
 ): Promise<readonly Track[]> {
-  const artist = author.replace(/ - Topic$/i, "").trim();
+  const artist = artistOf({ author });
   const rootTitle = normalizeTitle(title);
-  const cacheKey = `${mode}:${rootTitle}:${artist.toLowerCase()}`;
+  const cacheKey = recommendationCacheKey(title, artist, mode);
 
   const cached = readCache(recCache, cacheKey);
   if (cached) return cached;
@@ -257,84 +545,107 @@ export async function getRecommendedTracks(
     });
 }
 
-/** Resolves a query through Lavalink, returning null when nothing matches. */
-export async function resolveTrackOnline(
+/**
+ * Resolves a query through Lavalink, returning every track of a playlist (or
+ * a single search result) bounded to `limit` entries.
+ */
+export async function resolveQueryOnline(
   query: string,
   requester: TrackRequester,
-): Promise<AudioTrack | null> {
+  limit = MaxResolveTracks,
+): Promise<ResolvedQuery> {
   const trimmed = query.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return { tracks: [], isPlaylist: false };
 
   const cacheKey = trimmed.toLowerCase();
   const cached = readCache(trackCache, cacheKey);
   if (cached) {
     return {
-      ...cached,
-      requesterId: requester.id,
-      requesterTag: requester.tag,
+      tracks: [
+        {
+          ...cached,
+          requesterId: requester.id,
+          requesterTag: requester.tag,
+        },
+      ],
+      isPlaylist: false,
     };
   }
 
-  const [resolvedTrack] = await resolveTracks(trimmed);
-  if (!resolvedTrack) return null;
-
-  const audioTrack = toAudioTrack(resolvedTrack, requester, {
-    uri: isUrl(trimmed) ? trimmed : undefined,
+  const outcome = await resolveOutcome(trimmed);
+  const maxTracks = outcome.isPlaylist ? Math.max(1, limit) : 1;
+  const tracks = outcome.tracks.slice(0, maxTracks).map((resolvedTrack) => {
+    const audioTrack = toAudioTrack(resolvedTrack, requester, {
+      uri: isUrl(trimmed) ? trimmed : undefined,
+      source: outcome.source,
+    });
+    cacheTrack(audioTrack, resolvedTrack);
+    return audioTrack;
   });
-  cacheTrack(audioTrack, resolvedTrack);
-  setBoundedMap(
-    trackCache,
-    cacheKey,
-    {
-      value: {
-        id: audioTrack.id,
-        title: audioTrack.title,
-        author: audioTrack.author,
-        durationMs: audioTrack.durationMs,
-        uri: audioTrack.uri,
-        artworkUrl: audioTrack.artworkUrl,
-      },
-      expiresAt: Date.now() + TrackCacheTtlMs,
-    },
-    TrackCacheSize,
-  );
-  return audioTrack;
+
+  const first = tracks[0];
+  if (first && !outcome.isPlaylist) {
+    setBoundedMap(
+      trackCache,
+      cacheKey,
+      { value: toCachedTrack(first), expiresAt: Date.now() + TrackCacheTtlMs },
+      TrackCacheSize,
+    );
+  }
+
+  return {
+    tracks,
+    isPlaylist: outcome.isPlaylist,
+    ...(outcome.playlistName ? { playlistName: outcome.playlistName } : {}),
+    ...(outcome.source ? { source: outcome.source } : {}),
+  };
 }
 
-/** Picks one new track that continues the current song's vibe. */
+/**
+ * Picks one new track that continues the current song's vibe. Reuses the
+ * bounded recommendation pool so track-end autoplay does not re-run searches.
+ */
 export async function getAutoplayTrack(
   lastTrack?: AudioTrack | null,
   excludeTitles: readonly string[] = [],
 ): Promise<AudioTrack | null> {
   if (!lastTrack) return null;
 
-  const artist = lastTrack.author.replace(/ - Topic$/i, "").trim();
+  const artist = artistOf(lastTrack);
   const rootTitle = normalizeTitle(lastTrack.title);
   const excluded = new Set([
     rootTitle,
     ...excludeTitles.map(normalizeTitle),
   ]);
 
-  for (const query of recommendationQueries(
-    lastTrack.title,
-    artist,
-    "mix",
-  )) {
-    const tracks = await resolveTracks(query);
-    const candidate = tracks.find((track) =>
-      isRecommendable(track, rootTitle, excluded),
-    );
-    if (!candidate) continue;
+  const pickCandidate = (pool: readonly Track[]): Track | undefined =>
+    pool.find((track) => isRecommendable(track, rootTitle, excluded));
 
-    const audioTrack = toAudioTrack(
-      candidate,
-      { id: "autoplay", tag: "AutoPlay 🤖" },
-      { author: artist || "Recommended Artist" },
-    );
-    cacheTrack(audioTrack, candidate);
-    return audioTrack;
+  let pool = await recommendationPool(lastTrack.title, artist, "mix");
+  let candidate = pickCandidate(pool);
+  if (!candidate) {
+    // The cached pool is exhausted; refresh it once with fresh searches.
+    recCache.delete(recommendationCacheKey(lastTrack.title, artist, "mix"));
+    pool = await recommendationPool(lastTrack.title, artist, "mix");
+    candidate = pickCandidate(pool);
   }
-  return null;
+  if (!candidate) return null;
+
+  const audioTrack = toAudioTrack(
+    candidate,
+    { id: "autoplay", tag: "AutoPlay 🤖" },
+    { author: artist || "Recommended Artist" },
+  );
+  cacheTrack(audioTrack, candidate);
+  return audioTrack;
+}
+
+/** Warms the autoplay candidate pool while the current track is still playing. */
+export async function prefetchAutoplayPool(
+  lastTrack?: AudioTrack | null,
+): Promise<void> {
+  if (!lastTrack) return;
+  await recommendationPool(lastTrack.title, artistOf(lastTrack), "mix");
 }
 
 /** Builds a best-effort track for callers that cannot await a Lavalink lookup. */

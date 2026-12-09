@@ -5,7 +5,6 @@ import {
   type TicketMenuQuestion,
 } from "../config.ts";
 import { escapeHtml, renderTranscript, transcriptChunks } from "../html.ts";
-import { selectInactiveTickets } from "../inactivity.ts";
 import {
   renderNamingTemplate,
   sanitizeThreadName,
@@ -229,63 +228,5 @@ describe("ticket close and feedback validation", () => {
     expect(validateFeedback(closedTicket, "opener", 0, true).ok).toBe(false);
     expect(validateFeedback(closedTicket, "opener", 1.5, true).ok).toBe(false);
     expect(validateFeedback(closedTicket, "opener", 5, false).ok).toBe(false);
-  });
-});
-
-describe("ticket inactivity selection", () => {
-  const now = new Date("2026-10-30T12:00:00Z");
-
-  it("selects open tickets at or beyond the inactivity threshold", () => {
-    const tickets = [
-      {
-        id: "old",
-        guildId: "g",
-        status: "open",
-        lastActivityAt: new Date("2026-10-30T10:00:00Z"),
-      },
-      {
-        id: "edge",
-        guildId: "g",
-        status: "open",
-        lastActivityAt: new Date("2026-10-30T11:00:00Z"),
-      },
-      {
-        id: "new",
-        guildId: "g",
-        status: "open",
-        lastActivityAt: new Date("2026-10-30T11:59:00Z"),
-      },
-      {
-        id: "closed",
-        guildId: "g",
-        status: "closed",
-        lastActivityAt: new Date("2026-10-01T10:00:00Z"),
-      },
-      {
-        id: "bad-date",
-        guildId: "g",
-        status: "open",
-        lastActivityAt: "not-a-date",
-      },
-    ];
-
-    expect(
-      selectInactiveTickets(tickets, now, 60 * 60_000).map(
-        (ticket) => ticket.id,
-      ),
-    ).toEqual(["old", "edge"]);
-  });
-
-  it("returns nothing for a non-positive threshold", () => {
-    const tickets = [
-      {
-        id: "old",
-        guildId: "g",
-        status: "open",
-        lastActivityAt: new Date("2020-01-01T00:00:00Z"),
-      },
-    ];
-    expect(selectInactiveTickets(tickets, now, 0)).toEqual([]);
-    expect(selectInactiveTickets(tickets, now, Number.NaN)).toEqual([]);
   });
 });

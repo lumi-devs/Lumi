@@ -4,20 +4,18 @@ import { errorMessage } from "@lumi/module-kit";
 import {
   createResponseFinisher,
   decodePathPart,
-  isAuthorized,
   parseUrl,
   readJsonBody,
 } from "./shared.js";
 
 export interface AddonRouteOptions {
   addons: AddonManager;
-  token: string | undefined;
 }
 
 export function createAddonHandler(
   options: AddonRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { addons, token } = options;
+  const { addons } = options;
 
   return async function handleAddonRequest(
     req: IncomingMessage,
@@ -28,11 +26,6 @@ export function createAddonHandler(
     const route = url.pathname;
     const method = req.method ?? "GET";
     const finish = createResponseFinisher(req, res, route, startedAt);
-
-    if (!isAuthorized(req, token)) {
-      finish(401, { error: "unauthorized" });
-      return;
-    }
 
     try {
       if (route === "/api/v1/addons") {

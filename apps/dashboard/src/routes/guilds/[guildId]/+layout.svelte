@@ -5,18 +5,34 @@
 
   let { data, children } = $props();
 
-  const links = [
+  interface SectionLink {
+    href: string;
+    label: string;
+    module?: "economy" | "tickets" | "logs" | "mod";
+  }
+
+  const links: SectionLink[] = [
     { href: "", label: "Overview" },
     { href: "/modules", label: "Modules" },
+    { href: "/features", label: "Features" },
+    { href: "/tickets", label: "Tickets", module: "tickets" },
+    { href: "/economy", label: "Economy", module: "economy" },
+    { href: "/logs", label: "Logging", module: "logs" },
     { href: "/music", label: "Music" },
     { href: "/permits", label: "Permits" },
+    { href: "/cases", label: "Cases", module: "mod" },
+    { href: "/appeals", label: "Appeals", module: "mod" },
+    { href: "/restrictions", label: "Restrictions", module: "mod" },
+    { href: "/audit", label: "Reconciliation", module: "mod" },
     { href: "/settings", label: "Server settings" },
-    { href: "/cases", label: "Cases & audit" },
     { href: "/security", label: "Security" },
-    { href: "/features", label: "Features" },
     { href: "/stats", label: "Stats" },
     { href: "/addons", label: "Add-ons" },
   ];
+
+  const visibleLinks = $derived(
+    links.filter((link) => !link.module || data.sections[link.module]),
+  );
 
   const base = $derived(`/guilds/${data.guild.id}`);
   const currentPath = $derived(page.url.pathname);
@@ -70,7 +86,7 @@
   <details class="sidebar" open>
     <summary>Server sections</summary>
     <nav aria-label="Server sections">
-      {#each links as link (link.href)}
+      {#each visibleLinks as link (link.href)}
         <a
           href="{base}{link.href}"
           aria-current={isActive(link.href) ? "page" : undefined}

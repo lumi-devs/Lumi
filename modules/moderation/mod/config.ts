@@ -1,6 +1,11 @@
 import { asIdList, isSnowflake } from "@lumi/module-kit";
 import { z } from "zod";
-import { ModerationConfigKey } from "./constants.js";
+import {
+  ModerationConfigKey,
+  RestrictionRoleLimit,
+  type RestrictionType,
+  RestrictionTypes,
+} from "./constants.js";
 
 export type WarnAction = "timeout" | "kick" | "ban" | "quarantine";
 
@@ -9,21 +14,50 @@ export interface WarnThreshold {
   duration: number | null;
 }
 
+export type RestrictionRoles = Record<RestrictionType, string[]>;
+
 export interface ModerationConfig {
   quarantineRoleId: string | null;
   maxTargets: number;
   immuneRoleIds: string[];
   warnThresholds: Record<string, WarnThreshold>;
+  appealsEnabled: boolean;
+  appealChannelId: string | null;
+  appealCooldownHours: number;
+  reconcileEnabled: boolean;
+  reconcileWindowMinutes: number;
+  restrictionRoles: RestrictionRoles;
+  restrictionDefaultMinutes: number;
 }
 
-const ModerationDefaults: ModerationConfig = {
+function emptyRestrictionRoles(): RestrictionRoles {
+  return {
+    attachments: [],
+    embeds: [],
+    emoji: [],
+    voice: [],
+    threads: [],
+  };
+}
+
+const ModerationDefaults: Omit<ModerationConfig, "restrictionRoles"> = {
   quarantineRoleId: null,
   maxTargets: 10,
   immuneRoleIds: [],
   warnThresholds: {},
+  appealsEnabled: true,
+  appealChannelId: null,
+  appealCooldownHours: 24,
+  reconcileEnabled: false,
+  reconcileWindowMinutes: 60,
+  restrictionDefaultMinutes: 1440,
 };
 
 const SnowflakeSchema = z.string().regex(/^\d{16,22}$/);
+
+const RestrictionRolesSchema = z
+  .record(z.string(), z.array(SnowflakeSchema).max(RestrictionRoleLimit))
+  .default({});
 
 export const ModerationConfigSchema = z.object({
   quarantineRoleId: SnowflakeSchema.nullable().default(null),
@@ -44,6 +78,13 @@ export const ModerationConfigSchema = z.object({
       }),
     )
     .default({}),
+  appealsEnabled: z.boolean().default(true),
+  appealChannelId: SnowflakeSchema.nullable().default(null),
+  appealCooldownHours: z.number().int().min(0).max(720).default(24),
+  reconcileEnabled: z.boolean().default(false),
+  reconcileWindowMinutes: z.number().int().min(5).max(1440).default(60),
+  restrictionRoles: RestrictionRolesSchema,
+  restrictionDefaultMinutes: z.number().int().min(1).max(40320).default(1440),
 });
 
 function asThresholds(value: unknown): Record<string, WarnThreshold> {
@@ -89,6 +130,21 @@ interface ConfigServices {
   moduleName?: string;
 }
 
+function asRestrictionRoles(value: unknown): RestrictionRoles {
+  const roles = emptyRestrictionRoles();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return roles;
+  }
+  for (const type of RestrictionTypes) {
+    const entries = (value as Record<string, unknown>)[type];
+    if (!Array.isArray(entries)) continue;
+    roles[type] = Array.from(
+      new Set(entries.filter((entry): entry is string => isSnowflake(entry))),
+    ).slice(0, RestrictionRoleLimit);
+  }
+  return roles;
+}
+
 export async function getModerationConfig(
   services: ConfigServices,
   guildId: string,
@@ -97,16 +153,58 @@ export async function getModerationConfig(
     guildId,
     ModerationConfigKey,
   )) ?? {}) as Record<string, unknown>;
-  const quarantineRoleId = stored.quarantineRoleId;
-  const maxTargets = stored.maxTargets;
 
   return {
-    quarantineRoleId: isSnowflake(quarantineRoleId) ? quarantineRoleId : null,
-    maxTargets:
-      typeof maxTargets === "number" && Number.isFinite(maxTargets)
-        ? Math.min(100, Math.max(1, Math.floor(maxTargets)))
-        : ModerationDefaults.maxTargets,
+    quarantineRoleId: isSnowflake(stored.quarantineRoleId)
+      ? stored.quarantineRoleId
+      : null,
+    maxTargets: clampInteger(
+      stored.maxTargets,
+      1,
+      100,
+      ModerationDefaults.maxTargets,
+    ),
     immuneRoleIds: asIdList(stored.immuneRoleIds, { unique: true }),
     warnThresholds: asThresholds(stored.warnThresholds),
+    appealsEnabled:
+      typeof stored.appealsEnabled === "boolean"
+        ? stored.appealsEnabled
+        : ModerationDefaults.appealsEnabled,
+    appealChannelId: isSnowflake(stored.appealChannelId)
+      ? stored.appealChannelId
+      : null,
+    appealCooldownHours: clampInteger(
+      stored.appealCooldownHours,
+      0,
+      720,
+      ModerationDefaults.appealCooldownHours,
+    ),
+    reconcileEnabled:
+      typeof stored.reconcileEnabled === "boolean"
+        ? stored.reconcileEnabled
+        : ModerationDefaults.reconcileEnabled,
+    reconcileWindowMinutes: clampInteger(
+      stored.reconcileWindowMinutes,
+      5,
+      1440,
+      ModerationDefaults.reconcileWindowMinutes,
+    ),
+    restrictionRoles: asRestrictionRoles(stored.restrictionRoles),
+    restrictionDefaultMinutes: clampInteger(
+      stored.restrictionDefaultMinutes,
+      1,
+      40320,
+      ModerationDefaults.restrictionDefaultMinutes,
+    ),
   };
+}
+
+function clampInteger(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(value)));
 }

@@ -19,6 +19,7 @@ const Samples: Record<TicketIdName, string[]> = {
   closeConfirm: ["ticket-1"],
   closeCancel: ["ticket-1"],
   feedback: ["ticket-1", "5"],
+  prioritySet: ["ticket-1"],
 };
 
 const Builders: Record<TicketIdName, () => string> = {
@@ -31,6 +32,7 @@ const Builders: Record<TicketIdName, () => string> = {
   closeConfirm: () => TicketIds.closeConfirm("ticket-1"),
   closeCancel: () => TicketIds.closeCancel("ticket-1"),
   feedback: () => TicketIds.feedback("ticket-1", 5),
+  prioritySet: () => TicketIds.prioritySet("ticket-1"),
 };
 
 const names = Object.keys(TicketIdSpecs) as TicketIdName[];

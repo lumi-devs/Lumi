@@ -11,6 +11,33 @@ import { logger } from "@lumi/observability";
 import { type ModuleManifest, validateManifest } from "./manifest.js";
 import { satisfiesRange } from "./semver.js";
 
+const DEFAULT_MODULE_INIT_TIMEOUT_MS = 30_000;
+
+async function withInitTimeout<T>(
+  name: string,
+  timeoutMs: number,
+  task: Promise<T>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error(
+              `Module "${name}" onLoad timed out after ${timeoutMs / 1000}s`,
+            ),
+          );
+        }, timeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export type ModuleSummary = Pick<
   ModuleManifest,
   | "name"
@@ -27,6 +54,8 @@ export type ModuleSummary = Pick<
 
 export interface ModuleLoaderOptions {
   botVersion: string;
+  /** Hard limit for a module's `onLoad`, in milliseconds. Defaults to 30s. */
+  moduleInitTimeoutMs?: number;
 }
 
 export interface AddonFinding {
@@ -183,6 +212,7 @@ export class ModuleLoader {
   private services: ModuleServices | null = null;
   private dependents = new Map<string, Set<string>>();
   private readonly botVersion: string;
+  private readonly moduleInitTimeoutMs: number;
   private servicesResolver?: (
     moduleName: string,
     origin: "bundled" | "addon",
@@ -199,6 +229,8 @@ export class ModuleLoader {
       );
     }
     this.botVersion = options.botVersion;
+    this.moduleInitTimeoutMs =
+      options.moduleInitTimeoutMs ?? DEFAULT_MODULE_INIT_TIMEOUT_MS;
   }
 
   setServicesResolver(
@@ -514,9 +546,14 @@ export class ModuleLoader {
     );
     let disposers: Disposer[] = [];
     try {
-      disposers = (await module.definition.onLoad?.(moduleServices)) ?? [];
+      const init = Promise.resolve(
+        module.definition.onLoad?.(moduleServices),
+      );
+      disposers =
+        (await withInitTimeout(name, this.moduleInitTimeoutMs, init)) ?? [];
     } catch (error) {
-      throw new Error(`Module "${name}" failed to initialize`, {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Module "${name}" failed to initialize: ${detail}`, {
         cause: error,
       });
     }

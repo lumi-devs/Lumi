@@ -4,7 +4,7 @@ import { ephemeralCard, makeSuccessCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
-import { getCaseLink, resolveModerationTarget } from "../helpers.js";
+import { getCaseLink, recordCase, resolveModerationTarget } from "../helpers.js";
 
 export const noteDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -44,15 +44,23 @@ export const noteDef: CommandDefinition = {
       });
       if (!resolved.ok) return;
 
-      await services.db.moderation.create({
+      const recorded = await recordCase(services, {
         guildId: guild.id,
-        kind: "note",
+        action: "note",
         targetId: target.id,
         moderatorId: interaction.user.id,
         reason: note,
         ...getCaseLink(interaction),
         metadata: { type: "note" },
       });
+      if (!recorded.ok) {
+        await replyError(
+          interaction,
+          "Note failed",
+          `The note could not be recorded: ${recorded.error}`,
+        );
+        return;
+      }
 
       await interaction.reply(
         ephemeralCard(

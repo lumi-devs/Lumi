@@ -35,6 +35,11 @@ export const TicketIdSpecs = {
   closeConfirm: { kind: "close", action: "confirm", params: ["ticketId"] },
   closeCancel: { kind: "close", action: "cancel", params: ["ticketId"] },
   feedback: { kind: "feedback", action: "rate", params: ["ticketId", "rating"] },
+  prioritySet: {
+    kind: "priority",
+    action: "set",
+    params: ["ticketId"],
+  },
 } as const satisfies Record<string, TicketIdSpec>;
 
 export type TicketIdName = keyof typeof TicketIdSpecs;
@@ -112,4 +117,6 @@ export const TicketIds = {
   closeCancel: (ticketId: string) => buildTicketId("closeCancel", [ticketId]),
   feedback: (ticketId: string, rating: number) =>
     buildTicketId("feedback", [ticketId, rating]),
+  prioritySet: (ticketId: string) =>
+    buildTicketId("prioritySet", [ticketId]),
 } as const;

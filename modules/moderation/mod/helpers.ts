@@ -1,4 +1,8 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import type {
+  ModlogCaseRecord,
+  ModlogCreateCaseInput,
+  ModuleServices,
+} from "@lumi/module-kit";
 import { errorMessage, isSnowflake } from "@lumi/module-kit";
 import {
   type CardReply,
@@ -20,7 +24,12 @@ import type {
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
 import { botMember } from "../../shared/roles.js";
-import type { ModerationConfig } from "./config.js";
+import { getModerationConfig, type ModerationConfig } from "./config.js";
+import { rememberReason } from "./reasons.js";
+import {
+  reconcileActionForCaseType,
+  rememberReconcilableCase,
+} from "./reconciliation.js";
 
 export type ModerationTextChannel = GuildTextBasedChannel & {
   permissionOverwrites: GuildChannel["permissionOverwrites"];
@@ -169,24 +178,56 @@ export function actionCard(
   return makeWarningCard(title, body);
 }
 
-export type ModerationCaseRecordInput = Parameters<
-  ModuleServices["db"]["moderation"]["create"]
->[0];
+export type ModerationCaseRecordInput = ModlogCreateCaseInput;
 
-export interface CaseRecordResult {
-  readonly ok: boolean;
-  readonly error?: string;
-}
+export type CaseRecordResult =
+  | { readonly ok: true; readonly record: ModlogCaseRecord }
+  | { readonly ok: false; readonly error: string };
 
 export async function recordCase(
   services: ModuleServices,
   input: ModerationCaseRecordInput,
 ): Promise<CaseRecordResult> {
+  const modlog = services.modlog;
+  if (!modlog) {
+    const error = "modlog service unavailable";
+    services.observability.logger.error("[mod] case insert failed", {
+      guildId: input.guildId,
+      action: input.action,
+      targetId: input.targetId,
+      error,
+    });
+    return { ok: false, error };
+  }
+
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await services.db.moderation.create(input);
-      return { ok: true };
+      const record = await modlog.createCase(input);
+      if (record) {
+        if (input.action.toLowerCase() !== "note" && input.reason) {
+          await rememberReason(services, input.guildId, input.reason);
+        }
+        const reconcileAction = reconcileActionForCaseType(record.action);
+        if (reconcileAction) {
+          const config = await getModerationConfig(
+            services,
+            input.guildId,
+          ).catch(() => null);
+          if (config?.reconcileEnabled) {
+            await rememberReconcilableCase(services, input.guildId, {
+              caseId: record.id,
+              caseNumber: record.caseNumber,
+              action: reconcileAction,
+              targetId: record.targetId,
+              moderatorId: record.moderatorId,
+              createdAt: new Date(record.createdAt),
+            });
+          }
+        }
+        return { ok: true, record };
+      }
+      lastError = new Error("modlog returned no case");
     } catch (error) {
       lastError = error;
     }
@@ -194,7 +235,7 @@ export async function recordCase(
   const message = errorMessage(lastError);
   services.observability.logger.error("[mod] case insert failed", {
     guildId: input.guildId,
-    kind: input.kind,
+    action: input.action,
     targetId: input.targetId,
     error: message,
   });
@@ -351,6 +392,51 @@ export function quarantineCacheKey(guildId: string, userId: string): string {
   return `lumi:mod:${guildId}:quarantine:${userId}`;
 }
 
+export interface RestoreQuarantineRolesOptions {
+  guild: Guild;
+  member: GuildMember;
+  oldRoleIds: readonly string[];
+  /** Highest role position the acting moderator may grant. */
+  actorPosition: number;
+  reason: string;
+}
+
+/**
+ * Restores the roles captured on a quarantine case, skipping roles above the
+ * bot or the acting moderator. Managed and booster roles the member still has
+ * are preserved. Returns the ids that were actually restored.
+ */
+export async function restoreRolesAfterQuarantine(
+  options: RestoreQuarantineRolesOptions,
+): Promise<string[]> {
+  const { guild, member, oldRoleIds, actorPosition, reason } = options;
+  const botTop = (await botMember(guild))?.roles.highest.position ?? 0;
+  const validRoles = oldRoleIds
+    .map((id) => guild.roles.cache.get(id))
+    .filter((role): role is Role =>
+      Boolean(
+        role &&
+          !role.managed &&
+          role.position < botTop &&
+          role.position < actorPosition,
+      ),
+    )
+    .map((role) => role.id);
+
+  const preservedRoles = member.roles.cache
+    .filter(
+      (role) =>
+        role.id !== guild.id &&
+        (role.managed ||
+          Boolean(role.tags?.premiumSubscriberRole) ||
+          role.position >= botTop),
+    )
+    .map((role) => role.id);
+
+  await member.roles.set([...new Set([...validRoles, ...preservedRoles])], reason);
+  return validRoles;
+}
+
 export interface ApplyQuarantineOptions {
   services: ModuleServices;
   guild: Guild;
@@ -413,7 +499,7 @@ export async function applyQuarantine(
 
   const recorded = await recordCase(services, {
     guildId: guild.id,
-    kind: "quarantine",
+    action: "quarantine",
     targetId: member.id,
     moderatorId,
     reason,

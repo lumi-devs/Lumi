@@ -254,7 +254,7 @@ The dashboard in development:
 
 ```sh
 cp apps/dashboard/.env.example apps/dashboard/.env
-# set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET, BOT_TOKEN,
+# set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET,
 # DATABASE_URL, REDIS_URL, RPC_URL=http://127.0.0.1:8091, RPC_INTERNAL_TOKEN
 bun run dashboard:dev
 ```
@@ -348,7 +348,6 @@ These live in `apps/dashboard/.env` for a source install. Compose passes them fr
 | `DISCORD_CLIENT_SECRET` | yes | none | OAuth2 client secret. |
 | `SESSION_SECRET` | yes, at least 16 characters | none | Signs session cookies. |
 | `DATABASE_URL` | yes | none | PostgreSQL connection string. |
-| `BOT_TOKEN` | yes | none | Used to read Discord data for the dashboard. |
 | `WEB_BASE_URL` | yes in production | `http://localhost:4173` | Public URL; used for CSRF checks and HSTS. |
 | `DISCORD_OAUTH_REDIRECT_URI` | no | `${WEB_BASE_URL}/auth/callback` | OAuth2 redirect URL. |
 | `RPC_URL` | yes | none | Bot API address, for example `http://127.0.0.1:8091`. |

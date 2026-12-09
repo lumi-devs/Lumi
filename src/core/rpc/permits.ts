@@ -5,7 +5,6 @@ import type { Client } from "discord.js";
 import { authorizeGuildActor, isSnowflake } from "./authz.js";
 import {
   createResponseFinisher,
-  isAuthorized,
   parseUrl,
   readJsonBody,
 } from "./shared.js";
@@ -15,7 +14,6 @@ export interface PermitsRouteOptions {
   readonly prisma: PrismaClient;
   readonly permits: PermitRepository;
   readonly config: { get(guildId: string, key: string): Promise<unknown> };
-  readonly token: string | undefined;
 }
 
 const Polarities = new Set<Polarity>(["Grant", "Deny"]);
@@ -56,7 +54,7 @@ function dateOrNull(value: unknown): Date | null | undefined {
 export function createPermitsHandler(
   options: PermitsRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
-  const { client, prisma, permits, config, token } = options;
+  const { client, prisma, permits, config } = options;
 
   return async function handlePermitsRequest(
     req: IncomingMessage,
@@ -82,11 +80,6 @@ export function createPermitsHandler(
 
     const startedAt = performance.now();
     const finish = createResponseFinisher(req, res, route, startedAt);
-
-    if (!isAuthorized(req, token)) {
-      finish(401, { error: "unauthorized" });
-      return true;
-    }
 
     let payload: unknown;
     try {

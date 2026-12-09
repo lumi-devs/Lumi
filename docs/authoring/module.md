@@ -325,7 +325,7 @@ and no raw logger. `prisma` and `redis` are never projected.
 | `config` | `ModuleConfigAccess` | Guild settings: `get`, `getAll`, `set`, `update`, `reset`. |
 | `moduleConfig` | `ModuleConfigService` | `read` / `save` JSON under the manifest `configKey`. |
 | `ui` | `typeof @lumi/ui` | Card builders. |
-| `scheduler` | `DistributedScheduler` | For dynamic jobs; declarative `tasks` are usually enough. |
+| `scheduler` | `DistributedScheduler` | Cron `tasks` plus durable one-off jobs (`registerHandler`, `scheduleIn`, `scheduleAt`, `cancel`, `reschedule`). |
 | `observability` | `{ logger, healthMonitor? }` | Structured logging. |
 | `modules` | `{ isEnabled(guildId, name) }` | Read-only enablement view. |
 | `db` | `DatabaseServices` | Typed repositories per domain (`db.economy`, `db.tickets`, `db.roles`, `db.moderation`, `db.community`, `db.analytics`) plus the Redis `cache` facade. |
@@ -339,6 +339,26 @@ and no raw logger. `prisma` and `redis` are never projected.
 | `rpc` | `ModuleRpcService` (optional) | `registerRoute` for imperative routes. |
 | `moduleName` | `string` (optional) | Set when the host acts on behalf of a module. |
 | `discord` | `{ PermissionFlagsBits }` | Permission flag constants without importing discord.js internals. |
+
+### Durable one-off jobs
+
+Declarative `tasks` cover cron work. For reminders, temporary punishments, or expiries, register a
+typed handler once and enqueue rows that survive restarts:
+
+```ts
+services.scheduler.registerHandler<{ guildId: string; userId: string }>(
+  "reminder:deliver",
+  async ({ payload }) => {
+    // deliver, then return nothing (finished) or { delay, update } to rerun
+  },
+);
+
+const job = await services.scheduler.scheduleIn("reminder:deliver", 60_000, payload);
+await services.scheduler.cancel(job.id);
+```
+
+Handlers may return `{ finished: true }`, `{ delay, update }`, `{ update }`, or `{ ignore: true }`.
+Crashes release the lease after expiry and another replica retries with exponential backoff.
 
 ### Persistence
 

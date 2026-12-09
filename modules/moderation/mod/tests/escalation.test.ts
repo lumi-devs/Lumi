@@ -9,6 +9,19 @@ const config: ModerationConfig = {
   maxTargets: 10,
   immuneRoleIds: [],
   warnThresholds: {},
+  appealsEnabled: true,
+  appealChannelId: null,
+  appealCooldownHours: 24,
+  reconcileEnabled: false,
+  reconcileWindowMinutes: 60,
+  restrictionRoles: {
+    attachments: [],
+    embeds: [],
+    emoji: [],
+    voice: [],
+    threads: [],
+  },
+  restrictionDefaultMinutes: 1440,
 };
 
 interface MemberStub {
@@ -44,12 +57,38 @@ function unknownThreshold(action: string): WarnThreshold {
   return { action, duration: null } as unknown as WarnThreshold;
 }
 
+function caseRecord(caseNumber = 1) {
+  return {
+    id: `case-${caseNumber}`,
+    caseNumber,
+    guildId: "guild-1",
+    action: "BAN",
+    targetId: "target",
+    moderatorId: "bot-1",
+    createdAt: new Date(),
+  };
+}
+
+function servicesWithCases(createCase: ReturnType<typeof vi.fn>) {
+  return createMockModuleServices({
+    modlog: {
+      registerCaseType: vi.fn(),
+      createCase,
+      closeCase: vi.fn(async () => null),
+      listExpiredCases: vi.fn(async () => []),
+    } as never,
+    db: {
+      moderation: {
+        findActive: vi.fn(async () => null),
+      } as never,
+    },
+  });
+}
+
 describe("warn escalation", () => {
   it("performs no action when no branch matches", async () => {
-    const create = vi.fn(async () => ({}));
-    const services = createMockModuleServices({
-      db: { moderation: { create } as never },
-    });
+    const createCase = vi.fn(async () => caseRecord());
+    const services = servicesWithCases(createCase);
     const ban = vi.fn(async () => undefined);
     const target = member();
 
@@ -68,14 +107,12 @@ describe("warn escalation", () => {
     expect(ban).not.toHaveBeenCalled();
     expect(target.timeout).not.toHaveBeenCalled();
     expect(target.kick).not.toHaveBeenCalled();
-    expect(create).not.toHaveBeenCalled();
+    expect(createCase).not.toHaveBeenCalled();
   });
 
-  it("bans and records a case for a ban threshold", async () => {
-    const create = vi.fn(async () => ({}));
-    const services = createMockModuleServices({
-      db: { moderation: { create } as never },
-    });
+  it("bans and records an automatic case for a ban threshold", async () => {
+    const createCase = vi.fn(async () => caseRecord());
+    const services = servicesWithCases(createCase);
     const ban = vi.fn(async () => undefined);
 
     const result = await applyWarnEscalation({
@@ -91,14 +128,18 @@ describe("warn escalation", () => {
 
     expect(result).toBe("ban");
     expect(ban).toHaveBeenCalledTimes(1);
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(createCase).toHaveBeenCalledTimes(1);
+    expect(createCase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "ban",
+        metadata: { automatic: true, warnCount: 4 },
+      }),
+    );
   });
 
   it("reports a failed ban without recording a case", async () => {
-    const create = vi.fn(async () => ({}));
-    const services = createMockModuleServices({
-      db: { moderation: { create } as never },
-    });
+    const createCase = vi.fn(async () => caseRecord());
+    const services = servicesWithCases(createCase);
     const ban = vi.fn(async () => undefined);
 
     const result = await applyWarnEscalation({
@@ -114,18 +155,16 @@ describe("warn escalation", () => {
 
     expect(result).toBe("ban failed - my role is too low");
     expect(ban).not.toHaveBeenCalled();
-    expect(create).not.toHaveBeenCalled();
+    expect(createCase).not.toHaveBeenCalled();
   });
 
   it("records the case even when the discord action happened first", async () => {
     const order: string[] = [];
-    const create = vi.fn(async () => {
+    const createCase = vi.fn(async () => {
       order.push("case");
-      return {};
+      return caseRecord();
     });
-    const services = createMockModuleServices({
-      db: { moderation: { create } as never },
-    });
+    const services = servicesWithCases(createCase);
     const target = member({
       kick: vi.fn(async () => {
         order.push("kick");
@@ -146,5 +185,42 @@ describe("warn escalation", () => {
 
     expect(result).toBe("kick");
     expect(order).toEqual(["kick", "case"]);
+  });
+
+  it("records a timeout case with an expiry so the sweep can close it", async () => {
+    const createCase = vi.fn(async () => caseRecord());
+    const services = servicesWithCases(createCase);
+    const target = member();
+
+    const before = Date.now();
+    const result = await applyWarnEscalation({
+      services,
+      guild: guild(vi.fn()),
+      member: target,
+      threshold: { action: "timeout", duration: 30 },
+      warnCount: 3,
+      config,
+      botId: "bot-1",
+      caseLink: {},
+    });
+    const after = Date.now();
+
+    expect(result).toBe("timeout");
+    expect(target.timeout).toHaveBeenCalledWith(
+      30 * 60 * 1000,
+      "Automatic action after 3 warnings",
+    );
+
+    const [[input]] = createCase.mock.calls as unknown as Array<
+      [{ action: string; durationMs: number; expiresAt: Date }]
+    >;
+    expect(input.action).toBe("timeout");
+    expect(input.durationMs).toBe(30 * 60 * 1000);
+    expect(input.expiresAt.getTime()).toBeGreaterThanOrEqual(
+      before + 30 * 60 * 1000,
+    );
+    expect(input.expiresAt.getTime()).toBeLessThanOrEqual(
+      after + 30 * 60 * 1000,
+    );
   });
 });

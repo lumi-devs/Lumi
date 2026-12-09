@@ -2,8 +2,6 @@ import { fail } from "@sveltejs/kit";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
 import {
   addRoleMenuOption,
-  claimTicket,
-  closeTicket,
   createTicketPanel,
   deleteRoleMenu,
   deleteRoleMenuOption,
@@ -20,6 +18,7 @@ import {
   TicketCategorySchema,
   TicketPanelSchema,
 } from "#lib/server/features.js";
+import { claimTicket, closeTicket } from "#lib/server/tickets.js";
 import {
   actionResult,
   checkbox,

@@ -17,5 +17,6 @@ export default defineConfig({
   },
   datasource: {
     url: datasourceUrl,
+    shadowDatabaseUrl: process.env.SHADOW_DATABASE_URL,
   },
 });

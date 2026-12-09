@@ -63,7 +63,6 @@ function handlerFor(config: unknown, configFields: { key: string }[] = [{ key: "
       set,
       reset: vi.fn(async () => {}),
     },
-    token: "secret",
   });
   return { handler, set };
 }

@@ -20,6 +20,7 @@ import {
   resolveActor,
   validateModerationMember,
 } from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
 
 export const banAdd: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -52,6 +53,8 @@ export const banAdd: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.ban",
+  botPermissions: [PermissionFlagsBits.BanMembers],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
@@ -123,7 +126,7 @@ async function executeBan(
 
     const recorded = await recordCase(services, {
       guildId: guild.id,
-      kind: "ban",
+      action: "ban",
       targetId: target.id,
       moderatorId: moderator.id,
       reason,
@@ -135,7 +138,7 @@ async function executeBan(
   }
 
   await interaction.editReply(
-  cardMessage(actionCard("Ban results", lines, failures, targets.length)),
+    cardMessage(actionCard("Ban results", lines, failures, targets.length)),
   );
 }
 
@@ -156,6 +159,8 @@ export const banRemove: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.unban",
+  botPermissions: [PermissionFlagsBits.BanMembers],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const userId = interaction.options.getString("user_id", true);
     const reason = getReason(interaction);
@@ -179,7 +184,7 @@ export const banRemove: CommandDefinition = {
 
     const recorded = await recordCase(services, {
       guildId: guild.id,
-      kind: "unban",
+      action: "unban",
       targetId: userId,
       moderatorId: interaction.user.id,
       reason,

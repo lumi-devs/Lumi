@@ -3,6 +3,10 @@ import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import { ephemeralCard } from "@lumi/ui";
 import { ChannelType, SlashCommandBuilder } from "discord.js";
 import { getRoleMenusConfig, MaxTempDurationSeconds } from "../config.js";
+import {
+  clearReactionMenus,
+  createReactionMenu,
+} from "../reaction-menu.js";
 import { createGroup, deleteGroup, editGroup } from "./groups.js";
 import { addOption, removeOption } from "./options.js";
 import { listGroups, postGroup, refreshGroup } from "./posting.js";
@@ -238,6 +242,45 @@ export const rolemenuCommand: CommandDefinition = {
             .setRequired(true)
             .setAutocomplete(true),
         ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("reactions")
+        .setDescription("Bind a group to emoji reactions on a message")
+        .addStringOption((option) =>
+          option
+            .setName("group")
+            .setDescription("Role menu group")
+            .setRequired(true)
+            .setAutocomplete(true),
+        )
+        .addStringOption((option) =>
+          option
+            .setName("message")
+            .setDescription("Existing message ID or link; omit to post a new one")
+            .setMaxLength(200),
+        )
+        .addChannelOption((option) =>
+          option
+            .setName("channel")
+            .setDescription("Channel holding the message, or where to post a new one")
+            .addChannelTypes(
+              ChannelType.GuildText,
+              ChannelType.GuildAnnouncement,
+            ),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("reaction-clear")
+        .setDescription("Remove a group's reaction bindings")
+        .addStringOption((option) =>
+          option
+            .setName("group")
+            .setDescription("Role menu group")
+            .setRequired(true)
+            .setAutocomplete(true),
+        ),
     ),
   aliases: ["rolemenu"],
   prefixOnly: true,
@@ -318,6 +361,12 @@ export const rolemenuCommand: CommandDefinition = {
         return;
       case "refresh":
         await refreshGroup(interaction, services, group);
+        return;
+      case "reactions":
+        await createReactionMenu(interaction, services, group);
+        return;
+      case "reaction-clear":
+        await clearReactionMenus(interaction, services, group);
         return;
       default:
         return;

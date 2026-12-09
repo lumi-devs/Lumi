@@ -59,7 +59,7 @@ describe("prefix synthetic interaction", () => {
       },
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       },
       logger: { error: vi.fn() },
@@ -106,7 +106,7 @@ describe("prefix synthetic interaction", () => {
       },
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       },
       logger: { error: vi.fn() },
@@ -148,7 +148,7 @@ describe("prefix synthetic interaction", () => {
       },
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       },
       logger: { error: vi.fn() },
@@ -181,7 +181,7 @@ describe("prefix synthetic interaction", () => {
       },
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       },
       logger: { error: vi.fn() },

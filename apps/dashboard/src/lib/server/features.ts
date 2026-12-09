@@ -5,8 +5,6 @@ import { verifyGuildTargets } from "./guildTargets.js";
 import { getPrisma } from "./prisma.js";
 import {
   addRoleMenuOption as addRoleMenuOptionViaRpc,
-  claimTicketViaRpc,
-  closeTicketViaRpc,
   createRoleMenu,
   createTicketCategory,
   createTicketPanel as createTicketPanelViaRpc,
@@ -494,53 +492,5 @@ export async function refreshRoleMenuCopies(
   return {
     ok: true,
     success: `Refreshed ${result.data.refreshed} posted menu${result.data.refreshed === 1 ? "" : "s"}; ${result.data.deleted} removed.`,
-  };
-}
-
-export async function closeTicket(
-  guildId: string,
-  userId: string,
-  ticketId: string,
-  reason: string | null,
-): Promise<DomainResult> {
-  const result = await closeTicketViaRpc(guildId, userId, ticketId, reason);
-  if (!result.ok) return failure(result);
-
-  await recordAudit({
-    guildId,
-    userId,
-    action: "dashboard.feature.ticket.close",
-    targetId: ticketId,
-    targetType: "ticket",
-  });
-  return {
-    ok: true,
-    success: result.data.closed
-      ? "Ticket closed."
-      : "Ticket was already closed.",
-  };
-}
-
-export async function claimTicket(
-  guildId: string,
-  userId: string,
-  ticketId: string,
-  unclaim: boolean,
-): Promise<DomainResult> {
-  const result = await claimTicketViaRpc(guildId, userId, ticketId, unclaim);
-  if (!result.ok) return failure(result);
-
-  await recordAudit({
-    guildId,
-    userId,
-    action: unclaim
-      ? "dashboard.feature.ticket.unclaim"
-      : "dashboard.feature.ticket.claim",
-    targetId: ticketId,
-    targetType: "ticket",
-  });
-  return {
-    ok: true,
-    success: unclaim ? "Ticket released." : "Ticket claimed.",
   };
 }

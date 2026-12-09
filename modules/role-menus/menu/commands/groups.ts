@@ -11,6 +11,7 @@ import { ButtonStyle, type ChatInputCommandInteraction } from "discord.js";
 import type { RoleMenusConfig } from "../config.js";
 import { RoleMenuIds } from "../ids.js";
 import { deleteRoleMenuMessage } from "../posting.js";
+import { deleteReactionMenusForDeletedGroup } from "../reaction-menu.js";
 import { formatTempDuration, type RoleMenuMode } from "../selection.js";
 import { type GroupRecord, invalidateGroupCache } from "../service.js";
 import { menuSummaryCard } from "../ui.js";
@@ -275,6 +276,11 @@ export async function performGroupDelete(
       .deleteTempRolesForRoleIds(group.guildId, roleIds)
       .catch(() => undefined);
   }
+  await deleteReactionMenusForDeletedGroup(
+    services,
+    group.guildId,
+    group.id,
+  ).catch(() => 0);
   await services.db.roleMenus.deleteGroup(group.id);
   await invalidateGroupCache(services, group.guildId, group.id);
   return { messages: messages.length, tempRoles: tempRoles.length };

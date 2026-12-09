@@ -1,15 +1,35 @@
 import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
+import {
+  appealDecisionComponent,
+  appealOpenComponent,
+  appealReasonComponent,
+  deleteAppealData,
+} from "./appeals.js";
+import { appealDef } from "./commands/appeal.js";
 import { banAdd, banRemove } from "./commands/ban.js";
-import { caseDef, casesDef, casesPaginationListener } from "./commands/case.js";
+import {
+  caseDef,
+  caseSearchPaginationComponent,
+  casesDef,
+  casesPaginationListener,
+} from "./commands/case.js";
 import {
   lockDef,
   lockdownDef,
   unlockDef,
 } from "./commands/channel.js";
 import { kickDef } from "./commands/kick.js";
+import { myWarningsDef } from "./commands/mywarnings.js";
 import { noteDef } from "./commands/note.js";
 import { purgeDef } from "./commands/purge.js";
 import { quarantineDef, unquarantineDef } from "./commands/quarantine.js";
+import {
+  restrictDef,
+  restrictionExpiryTask,
+  restrictionRolesDef,
+  restrictionsDef,
+  unrestrictDef,
+} from "./commands/restrictions.js";
 import { softbanDef } from "./commands/softban.js";
 import { timeoutDef, timeoutExpiryTask } from "./commands/timeout.js";
 import {
@@ -21,6 +41,9 @@ import {
 import { warnDef } from "./commands/warn.js";
 import { ModerationConfigSchema } from "./config.js";
 import { ModerationModuleName } from "./constants.js";
+import { auditReconcileTask } from "./reconciliation.js";
+import { registerRestrictionCaseTypes } from "./restrictions.js";
+import { moderationRpcRoutes } from "./rpc.js";
 import { registerQuietMode } from "./shopPerks.js";
 
 const modModule: ModuleDefinition = defineModule({
@@ -28,8 +51,8 @@ const modModule: ModuleDefinition = defineModule({
   displayName: "Moderation",
   emoji: "🛡️",
   description:
-    "Case-backed moderation with bans, kicks, timeouts, warns, purge, notes, lockdown, softban, quarantine, voice mute",
-  version: "2.0.0",
+    "Case-backed moderation with bans, kicks, timeouts, warns, appeals, case search, purge, notes, lockdown, softban, quarantine, voice mute, and restriction roles",
+  version: "2.2.0",
   config: ModerationConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
@@ -40,10 +63,16 @@ const modModule: ModuleDefinition = defineModule({
         guildId,
         userId,
       );
+      const removedAppeals = await deleteAppealData(services, guildId, userId);
+      const removedRestrictions = await services.db.moduleData
+        .deleteForGuildUser(guildId, ModerationModuleName, userId)
+        .catch(() => 0);
       return {
         anonymised,
         notes: [
           `Anonymised ${anonymised} moderation case record(s) for ${userId}`,
+          `Removed ${removedAppeals} appeal record(s) for ${userId}`,
+          `Removed ${removedRestrictions} stored restriction record(s) for ${userId}`,
         ],
       };
     },
@@ -59,17 +88,36 @@ const modModule: ModuleDefinition = defineModule({
     lockDef,
     unlockDef,
     lockdownDef,
-      softbanDef,
+    softbanDef,
     quarantineDef,
     unquarantineDef,
+    restrictDef,
+    unrestrictDef,
+    restrictionsDef,
+    restrictionRolesDef,
     vcmuteDef,
     vcmuteRemoveDef,
     caseDef,
     casesDef,
+    appealDef,
+    myWarningsDef,
+  ],
+  components: [
+    appealOpenComponent,
+    appealReasonComponent,
+    appealDecisionComponent,
+    caseSearchPaginationComponent,
   ],
   listeners: [casesPaginationListener],
-  tasks: [vcmuteExpiryTask, timeoutExpiryTask],
+  tasks: [
+    vcmuteExpiryTask,
+    timeoutExpiryTask,
+    auditReconcileTask,
+    restrictionExpiryTask,
+  ],
+  rpcRoutes: moderationRpcRoutes,
   async onLoad(services) {
+    registerRestrictionCaseTypes(services);
     return registerQuietMode(services);
   },
   async onUnload(services) {

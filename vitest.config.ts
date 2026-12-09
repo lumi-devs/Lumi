@@ -23,7 +23,13 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "cobertura"],
       include: ["src/**", "packages/*/src/**", "modules/**/*.ts"],
-      exclude: ["data/repos/**"],
+      exclude: ["data/repos/**", "**/*.d.ts", "**/generated/**"],
+      thresholds: {
+        statements: 40,
+        branches: 31,
+        functions: 46,
+        lines: 41,
+      },
     },
   },
   resolve: {

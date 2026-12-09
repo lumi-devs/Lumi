@@ -64,7 +64,6 @@ describe("permits RPC", () => {
       prisma: {} as never,
       permits: { createPermit } as never,
       config: { get: async () => false },
-      token: "secret",
     });
 
     const res = response();
@@ -107,7 +106,6 @@ describe("permits RPC", () => {
       prisma: {} as never,
       permits: { createPermit } as never,
       config: { get: async () => true },
-      token: "secret",
     });
 
     const res = response();

@@ -25,6 +25,7 @@ features. It runs on Bun with PostgreSQL and Redis, and ships with an optional w
 - [Security and moderation](./developers/security-and-moderation.md): regex limits, lock TTLs, and
   role hierarchy checks.
 - [Deployment](./operations/deployment.md): production Compose, health checks, metrics, and sharding.
+- [Continuous integration](./operations/ci.md): CI jobs, coverage gate, supply-chain checks, and releases.
 
 ## For contributors
 

@@ -1,17 +1,30 @@
-import type { ModuleRpcContext, ModuleServices } from "@lumi/module-kit";
-import { authorizeDashboardActor, isSnowflakeId } from "../../shared/dashboard-auth.js";
+import type {
+  ModuleRpcContext,
+  ModuleRpcRoute,
+  ModuleServices,
+} from "@lumi/module-kit";
+import { roleIdsFrom } from "@lumi/permits";
+import {
+  authorizeDashboardActor,
+  type DashboardActor,
+  isSnowflakeId,
+} from "../../shared/dashboard-auth.js";
+import { type TicketAccess, ticketAccess } from "./access.js";
+import { getTicketsConfig, type TicketsConfig } from "./config.js";
 import { claimingEnabledFor } from "./policy.js";
 import {
   findTicketById,
   invalidateTicketChannelCache,
   listCategories,
+  type TicketRecord,
 } from "./repository.js";
-import { closeTicket } from "./ticket-service.js";
+import { ensureTicketSla, type SlaRecord, slaKey } from "./sla.js";
+import { closeTicket, resolveThread } from "./ticket-service.js";
+import { isPriority } from "./validation.js";
 
 const PathPrefix = "/api/v1/guilds/:guildId";
 const QuestionLimit = 5;
 const QuestionLabelLimit = 45;
-const Priorities = new Set(["low", "normal", "high", "urgent"]);
 
 interface Body {
   readonly [key: string]: unknown;
@@ -57,6 +70,10 @@ function booleanValue(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+function iso(timestamp: number | null): string | null {
+  return timestamp === null ? null : new Date(timestamp).toISOString();
+}
+
 function questionsValue(value: unknown): unknown[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length > QuestionLimit) return undefined;
@@ -99,6 +116,80 @@ async function authorize(
   return { body, actor: result.actor };
 }
 
+async function authorizeBody(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+) {
+  return authorize(ctx, services, await readBody(ctx));
+}
+
+async function authorizeQuery(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+): Promise<DashboardActor | null> {
+  const result = await authorizeDashboardActor(
+    services,
+    ctx.params.guildId ?? "",
+    ctx.url.searchParams.get("actorId"),
+  );
+  if (!result.ok) {
+    ctx.finish(result.status, { error: result.error });
+    return null;
+  }
+  return result.actor;
+}
+
+/**
+ * Loads the ticket named by the route and rejects tickets from another guild.
+ */
+async function loadTicket(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+  actor: DashboardActor,
+): Promise<TicketRecord | null> {
+  const ticket = await findTicketById(services, ctx.params.ticketId ?? "");
+  if (!ticket || ticket.guildId !== actor.guild.id) {
+    ctx.finish(404, { error: "ticket_not_found" });
+    return null;
+  }
+  return ticket;
+}
+
+/**
+ * Resolves the actor's ticket staff access for one ticket. Bot owners bypass
+ * the permit chain; everyone else needs `tickets.admin`, `tickets.manage`, or a
+ * staff role of the guild or the ticket's category.
+ */
+async function staffAccess(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+  actor: DashboardActor,
+  ticket: TicketRecord,
+): Promise<{ config: TicketsConfig; access: TicketAccess } | null> {
+  const guildId = actor.guild.id;
+  const config = await getTicketsConfig(services, guildId);
+  const access: TicketAccess = actor.privileged
+    ? { isStaff: true, isAdmin: true }
+    : await ticketAccess(
+        services,
+        {
+          guildId,
+          guildOwnerId: actor.guild.ownerId,
+          userId: actor.userId,
+          roleIds: roleIdsFrom(actor.member, guildId),
+          channelId: ticket.channelId,
+          memberPermissions: actor.member.permissions,
+        },
+        config,
+        ticket.category?.staffRoleIds ?? [],
+      );
+  if (!access.isStaff) {
+    ctx.finish(403, { error: "forbidden" });
+    return null;
+  }
+  return { config, access };
+}
+
 async function handleCreateCategory(
   ctx: ModuleRpcContext,
   services: ModuleServices,
@@ -135,7 +226,7 @@ async function handleCreateCategory(
     !questions ||
     !namingTemplate ||
     typeof priority !== "string" ||
-    !Priorities.has(priority) ||
+    !isPriority(priority) ||
     openingMessage === undefined ||
     cooldownSeconds === undefined ||
     memberLimit === undefined ||
@@ -241,7 +332,7 @@ async function handleUpdateCategory(
   if (body.defaultPriority !== undefined) {
     if (
       typeof body.defaultPriority !== "string" ||
-      !Priorities.has(body.defaultPriority)
+      !isPriority(body.defaultPriority)
     ) {
       ctx.finish(400, { error: "invalid_priority" });
       return;
@@ -369,16 +460,13 @@ async function handleCloseTicket(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorizeBody(ctx, services);
   if (!input) return;
   const { body, actor } = input;
 
-  const ticketId = ctx.params.ticketId ?? "";
-  const ticket = await findTicketById(services, ticketId);
-  if (!ticket || ticket.guildId !== actor.guild.id) {
-    ctx.finish(404, { error: "ticket_not_found" });
-    return;
-  }
+  const ticket = await loadTicket(ctx, services, actor);
+  if (!ticket) return;
+  if (!(await staffAccess(ctx, services, actor, ticket))) return;
   if (ticket.status !== "open") {
     ctx.finish(409, { error: "ticket_already_closed" });
     return;
@@ -398,21 +486,69 @@ async function handleCloseTicket(
   });
 }
 
+async function handleReopenTicket(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+): Promise<void> {
+  const input = await authorizeBody(ctx, services);
+  if (!input) return;
+  const { actor } = input;
+
+  const ticket = await loadTicket(ctx, services, actor);
+  if (!ticket) return;
+  const staff = await staffAccess(ctx, services, actor, ticket);
+  if (!staff) return;
+  if (ticket.status !== "closed") {
+    ctx.finish(409, { error: "ticket_not_closed" });
+    return;
+  }
+
+  const now = new Date();
+  const reopened: TicketRecord = {
+    ...ticket,
+    status: "open",
+    closedBy: null,
+    closedAt: null,
+    closeReason: null,
+    lastActivityAt: now,
+  };
+  await services.db.tickets.updateTicket(ticket.id, {
+    status: "open",
+    closedBy: null,
+    closedAt: null,
+    closeReason: null,
+    lastActivityAt: now,
+  });
+  await invalidateTicketChannelCache(services, ticket.channelId);
+  await ensureTicketSla(services, reopened, staff.config, {
+    startedAt: now,
+    resetNotifications: true,
+  }).catch(() => null);
+
+  const thread = await resolveThread(services, actor.guild, ticket.channelId);
+  if (thread) {
+    await thread.setLocked(false).catch(() => undefined);
+    await thread
+      .setArchived(false, "Reopened from the dashboard")
+      .catch(() => undefined);
+  }
+
+  ctx.finish(200, { ticket: { id: ticket.id, status: "open" } });
+}
+
 async function handleClaimTicket(
   ctx: ModuleRpcContext,
   services: ModuleServices,
   unclaim: boolean,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorizeBody(ctx, services);
   if (!input) return;
   const { actor } = input;
 
-  const ticketId = ctx.params.ticketId ?? "";
-  const ticket = await findTicketById(services, ticketId);
-  if (!ticket || ticket.guildId !== actor.guild.id) {
-    ctx.finish(404, { error: "ticket_not_found" });
-    return;
-  }
+  const ticket = await loadTicket(ctx, services, actor);
+  if (!ticket) return;
+  const staff = await staffAccess(ctx, services, actor, ticket);
+  if (!staff) return;
   if (ticket.status !== "open") {
     ctx.finish(409, { error: "ticket_closed" });
     return;
@@ -424,12 +560,12 @@ async function handleClaimTicket(
       return;
     }
     const released =
-      ticket.claimedBy === actor.userId
-        ? await services.db.tickets.releaseTicketIfClaimedBy(
+      ticket.claimedBy === actor.userId || staff.access.isAdmin
+        ? await services.db.tickets.releaseTicketIfClaimed(ticket.id)
+        : await services.db.tickets.releaseTicketIfClaimedBy(
             ticket.id,
             actor.userId,
-          )
-        : await services.db.tickets.releaseTicketIfClaimed(ticket.id);
+          );
     if (released.count === 0) {
       ctx.finish(409, { error: "claim_changed" });
       return;
@@ -441,6 +577,10 @@ async function handleClaimTicket(
     }
     if (ticket.claimedBy === actor.userId) {
       ctx.finish(200, { claimedBy: actor.userId });
+      return;
+    }
+    if (ticket.claimedBy && !staff.access.isAdmin) {
+      ctx.finish(409, { error: "already_claimed" });
       return;
     }
     const claimed = await services.db.tickets.claimTicketAsAdmin(
@@ -458,49 +598,186 @@ async function handleClaimTicket(
   ctx.finish(200, { claimedBy: unclaim ? null : actor.userId });
 }
 
-export function registerTicketRoutes(services: ModuleServices): Array<() => void> {
-  const register = services.rpc?.registerRoute.bind(services.rpc);
-  if (!register) return [];
-  return [
-    register({
-      path: `${PathPrefix}/ticket-categories`,
-      method: "POST",
-      handler: handleCreateCategory,
-    }),
-    register({
-      path: `${PathPrefix}/ticket-categories/:categoryId`,
-      method: "PATCH",
-      handler: handleUpdateCategory,
-    }),
-    register({
-      path: `${PathPrefix}/ticket-categories/:categoryId`,
-      method: "DELETE",
-      handler: handleDeleteCategory,
-    }),
-    register({
-      path: `${PathPrefix}/ticket-panels`,
-      method: "POST",
-      handler: handleCreatePanel,
-    }),
-    register({
-      path: `${PathPrefix}/ticket-panels/:panelId`,
-      method: "DELETE",
-      handler: handleDeletePanel,
-    }),
-    register({
-      path: `${PathPrefix}/tickets/:ticketId/close`,
-      method: "POST",
-      handler: handleCloseTicket,
-    }),
-    register({
-      path: `${PathPrefix}/tickets/:ticketId/claim`,
-      method: "POST",
-      handler: (ctx, svc) => handleClaimTicket(ctx, svc, false),
-    }),
-    register({
-      path: `${PathPrefix}/tickets/:ticketId/claim`,
-      method: "DELETE",
-      handler: (ctx, svc) => handleClaimTicket(ctx, svc, true),
-    }),
-  ];
+/**
+ * Assigns the ticket to another member (or releases it). Only ticket admins may
+ * assign to a member without ticket staff access; staff may assign to staff.
+ */
+async function handleAssignTicket(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+): Promise<void> {
+  const input = await authorizeBody(ctx, services);
+  if (!input) return;
+  const { body, actor } = input;
+
+  const ticket = await loadTicket(ctx, services, actor);
+  if (!ticket) return;
+  const staff = await staffAccess(ctx, services, actor, ticket);
+  if (!staff) return;
+  if (ticket.status !== "open") {
+    ctx.finish(409, { error: "ticket_closed" });
+    return;
+  }
+
+  const assigneeId = body.userId;
+  if (assigneeId === null) {
+    const released = await services.db.tickets.releaseTicketIfClaimed(
+      ticket.id,
+    );
+    if (released.count === 0) {
+      ctx.finish(409, { error: "ticket_not_claimed" });
+      return;
+    }
+    await invalidateTicketChannelCache(services, ticket.channelId);
+    ctx.finish(200, { claimedBy: null });
+    return;
+  }
+  if (!isSnowflakeId(assigneeId)) {
+    ctx.finish(400, { error: "invalid_user" });
+    return;
+  }
+  if (assigneeId === ticket.userId) {
+    ctx.finish(400, { error: "invalid_user" });
+    return;
+  }
+
+  const guildId = actor.guild.id;
+  const assignee = await actor.guild.members
+    .fetch(assigneeId)
+    .catch(() => null);
+  if (!assignee) {
+    ctx.finish(404, { error: "member_not_found" });
+    return;
+  }
+  if (assignee.user.bot) {
+    ctx.finish(400, { error: "invalid_user" });
+    return;
+  }
+  if (!staff.access.isAdmin) {
+    const assigneeIsStaff = await ticketAccess(
+      services,
+      {
+        guildId,
+        guildOwnerId: actor.guild.ownerId,
+        userId: assignee.id,
+        roleIds: roleIdsFrom(assignee, guildId),
+        channelId: ticket.channelId,
+        memberPermissions: assignee.permissions,
+      },
+      staff.config,
+      ticket.category?.staffRoleIds ?? [],
+    );
+    if (!assigneeIsStaff.isStaff) {
+      ctx.finish(403, { error: "assignee_not_staff" });
+      return;
+    }
+  }
+
+  const claimed = await services.db.tickets.claimTicketAsAdmin(
+    ticket.id,
+    assignee.id,
+    new Date(),
+  );
+  if (claimed.count === 0) {
+    ctx.finish(409, { error: "assign_failed" });
+    return;
+  }
+
+  await invalidateTicketChannelCache(services, ticket.channelId);
+  const thread = await resolveThread(services, actor.guild, ticket.channelId);
+  if (thread) {
+    await thread.members.add(assignee.id).catch(() => undefined);
+  }
+
+  ctx.finish(200, { claimedBy: assignee.id });
 }
+
+async function handleTicketSla(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+): Promise<void> {
+  const actor = await authorizeQuery(ctx, services);
+  if (!actor) return;
+
+  const ticket = await loadTicket(ctx, services, actor);
+  if (!ticket) return;
+  const staff = await staffAccess(ctx, services, actor, ticket);
+  if (!staff) return;
+
+  const record = await services.data
+    .guild(actor.guild.id)
+    .get<SlaRecord>(slaKey(ticket.id));
+  ctx.finish(200, {
+    enabled: staff.config.slaEnabled,
+    record: record
+      ? {
+          priority: record.priority,
+          startedAt: iso(record.startedAt),
+          firstResponseDueAt: iso(record.firstResponseDueAt),
+          resolutionDueAt: iso(record.resolutionDueAt),
+          firstResponseBreachedAt: iso(record.firstResponseBreachedAt),
+          resolutionBreachedAt: iso(record.resolutionBreachedAt),
+          firstResponseNotified: record.firstResponseNotified,
+          resolutionNotified: record.resolutionNotified,
+        }
+      : null,
+  });
+}
+
+export const ticketRpcRoutes: readonly ModuleRpcRoute[] = [
+  {
+    path: `${PathPrefix}/ticket-categories`,
+    method: "POST",
+    handler: handleCreateCategory,
+  },
+  {
+    path: `${PathPrefix}/ticket-categories/:categoryId`,
+    method: "PATCH",
+    handler: handleUpdateCategory,
+  },
+  {
+    path: `${PathPrefix}/ticket-categories/:categoryId`,
+    method: "DELETE",
+    handler: handleDeleteCategory,
+  },
+  {
+    path: `${PathPrefix}/ticket-panels`,
+    method: "POST",
+    handler: handleCreatePanel,
+  },
+  {
+    path: `${PathPrefix}/ticket-panels/:panelId`,
+    method: "DELETE",
+    handler: handleDeletePanel,
+  },
+  {
+    path: `${PathPrefix}/tickets/:ticketId/close`,
+    method: "POST",
+    handler: handleCloseTicket,
+  },
+  {
+    path: `${PathPrefix}/tickets/:ticketId/reopen`,
+    method: "POST",
+    handler: handleReopenTicket,
+  },
+  {
+    path: `${PathPrefix}/tickets/:ticketId/claim`,
+    method: "POST",
+    handler: (ctx, services) => handleClaimTicket(ctx, services, false),
+  },
+  {
+    path: `${PathPrefix}/tickets/:ticketId/claim`,
+    method: "DELETE",
+    handler: (ctx, services) => handleClaimTicket(ctx, services, true),
+  },
+  {
+    path: `${PathPrefix}/tickets/:ticketId/assign`,
+    method: "POST",
+    handler: handleAssignTicket,
+  },
+  {
+    path: `${PathPrefix}/tickets/:ticketId/sla`,
+    method: "GET",
+    handler: handleTicketSla,
+  },
+];

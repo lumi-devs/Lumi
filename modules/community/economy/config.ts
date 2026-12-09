@@ -60,6 +60,10 @@ export const EconomyConfigSchema = z.object({
   currencySymbol: z.string().default("💰"),
   startingBalance: z.coerce.number().int().min(0).default(0),
   dailyAmount: z.coerce.number().int().min(0).default(100),
+  dailyRoleBonuses: z
+    .record(z.string(), z.coerce.number().int().min(0))
+    .default({}),
+  dailyBonusCap: z.coerce.number().int().min(0).default(0),
   weeklyAmount: z.coerce.number().int().min(0).default(500),
   taxRate: z.coerce.number().min(0).max(1).default(0),
   bankMin: z.coerce.number().int().min(1).default(1),
@@ -71,6 +75,12 @@ export const EconomyConfigSchema = z.object({
   workCooldown: z.coerce.number().int().min(60).default(3600),
   workMinPay: z.coerce.number().int().min(1).default(50),
   workMaxPay: z.coerce.number().int().min(1).default(200),
+  lotteryEnabled: z.boolean().default(false),
+  lotteryTicketPrice: z.coerce.number().int().min(1).default(100),
+  lotteryMaxTickets: z.coerce.number().int().min(1).default(1000),
+  lotteryMaxTicketsPerUser: z.coerce.number().int().min(0).default(10),
+  lotteryHouseEdge: z.coerce.number().min(0).max(0.9).default(0.1),
+  lotteryDrawHours: z.coerce.number().int().min(1).max(720).default(24),
   shopItems: z.array(ShopItemSchema).default([]),
 });
 
@@ -97,6 +107,20 @@ export function transferGuard(
       config.transferDailyCap > 0 ? BigInt(config.transferDailyCap) : undefined,
     fee,
   };
+}
+
+/**
+ * Percentage transfer tax in basis points, rounded half-up to the nearest
+ * whole unit. The tax is burned by the transfer helper (debited from the
+ * sender, never credited to the recipient). A rate of 1 (100%) can consume the
+ * whole transfer, so the fee is clamped to the amount.
+ */
+export function transferFee(amount: bigint, taxRate: number): bigint {
+  if (amount <= 0n || !Number.isFinite(taxRate) || taxRate <= 0) return 0n;
+  const basisPoints = BigInt(Math.round(Math.min(1, taxRate) * 10_000));
+  if (basisPoints <= 0n) return 0n;
+  const fee = (amount * basisPoints + 5_000n) / 10_000n;
+  return fee > amount ? amount : fee;
 }
 
 interface ConfigServices {

@@ -105,6 +105,17 @@ tasks:
     cmds:
       - "{{.BUN}} run test:coverage"
 
+  migration:verify:
+    desc: "Apply migrations to the local database and fail on schema drift"
+    cmds:
+      - "{{.COMPOSE}} run --rm migrate"
+      - "{{.BUN}} run db:migrate:verify"
+
+  load:test:
+    desc: "Run the HTTP load test (set LOAD_TEST_BASE_URL)"
+    cmds:
+      - "{{.BUN}} run load:test"
+
   # CI Simulation
   ci:
     desc: "Run full CI pipeline locally"
@@ -112,7 +123,7 @@ tasks:
       - "{{.BUN}} run lint:fix"
       - "{{.BUN}} run format:check"
       - "{{.BUN}} run typecheck"
-      - "{{.BUN}} run test"
+      - "{{.BUN}} run test:coverage"
       - "{{.BUN}} run dashboard:build"
 
   audit:

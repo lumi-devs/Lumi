@@ -1,16 +1,18 @@
 # Role Automation
 
-The `Roles` category contains three independently toggleable modules:
+The `Roles` category contains four independently toggleable modules:
 
-| Module       | Directory                  | Permit node        |
-| ------------ | -------------------------- | ------------------ |
-| `autorole`   | `modules/roles/autorole`   | `roles.autorole`   |
-| `voiceroles` | `modules/roles/voiceroles` | `roles.voiceroles` |
-| `bulkrole`   | `modules/roles/bulkrole`   | `roles.bulkrole`   |
+| Module        | Directory                   | Permit node         |
+| ------------- | --------------------------- | ------------------- |
+| `autorole`    | `modules/roles/autorole`    | `roles.autorole`    |
+| `voiceroles`  | `modules/roles/voiceroles`  | `roles.voiceroles`  |
+| `bulkrole`    | `modules/roles/bulkrole`    | `roles.bulkrole`    |
+| `stickyroles` | `modules/roles/stickyroles` | configuration only  |
 
-All three require **Manage Server** or their permit node. Replies are Components
-V2 cards only. Shared access, config, and hierarchy helpers live in
-`modules/shared/roles.ts`.
+The command-driven modules require **Manage Server** or their permit node. Replies
+are Components V2 cards only. Shared access, config, and hierarchy helpers live in
+`modules/shared/roles.ts`. `stickyroles` has no command surface; its settings come
+from the manifest `configFields`.
 
 `/config autorole` and `/config voiceroles` open the generic module-settings
 panel (also reachable from `/lumi` → Modules) and edit only the manifest
@@ -91,6 +93,64 @@ The prefix-only command remains available:
 - `,autorole resume` — clear `paused` and release the parked queue.
 - `,autorole cancel [user]` — delete all or one member's pending rows.
 - `,autorole status` — show config and pending count.
+
+## Sticky Roles
+
+`stickyroles` snapshots a member's roles when they leave and restores them when
+they rejoin.
+
+### Storage
+
+Settings are stored in `Guild.settings` under `stickyroles`:
+
+```ts
+{
+  restoreOnRejoin: boolean;
+  snapshotTtlDays: number;
+  excludedRoleIds: string[];
+  muteRoleId: string | null;
+  restoreMutedRole: boolean;
+  logChannelId: string | null;
+  logRestores: boolean;
+}
+```
+
+Defaults: `restoreOnRejoin: true`, `snapshotTtlDays: 30`, `excludedRoleIds: []`,
+`muteRoleId: null`, `restoreMutedRole: false`, `logChannelId: null`,
+`logRestores: true`. Module enablement stays in `GuildModule`; there is no
+separate `enabled` setting.
+
+Snapshots are `module_data` rows in the `member(guildId, userId)` scope under
+the `snapshot` key with a TTL equal to `snapshotTtlDays`. A missing settings row
+uses the schema defaults. A stored settings row that fails schema validation is
+logged and disables snapshot/restore for that guild instead of silently using
+defaults.
+
+### Flow
+
+1. `guildMemberRemove` skips bots, reads the config, and snapshots at most 50
+   roles. It drops `@everyone`, integration-managed roles, the booster role,
+   `excludedRoleIds`, and the configured mute role unless `restoreMutedRole` is
+   true. Roles are ordered by position before truncation.
+2. `guildMemberAdd` skips bots and expired snapshots. A restored role must still
+   exist, must not be managed or `@everyone`, must be below the bot's highest
+   role, and is skipped when the member already holds it.
+3. The mute role always wins. With `restoreMutedRole: false`, a member who
+   rejoins while muted gets no sticky roles back and the mute role itself is
+   never saved or restored. With `restoreMutedRole: true`, the mute role is
+   snapshotted and restored, and other roles may be restored while muted.
+4. Deleted roles are pruned from the stored snapshot lazily the next time it is
+   read, and the snapshot is deleted after a restore attempt.
+5. Restoring resolves roles with `mapWithConcurrency` (5 at a time) and applies
+   them in one `roles.add` call after `canManageMember` and `canManageRole`
+   checks.
+6. When `logRestores` and `logChannelId` are set, a Components V2 summary card
+   reports restored, skipped, and deleted roles.
+
+### Management
+
+There is no command. Settings are edited from `/config stickyroles` or
+`/lumi` → Modules → Sticky Roles.
 
 ## Voice Roles
 
@@ -240,11 +300,13 @@ stateful paths are exercised against `createMockModuleServices`:
   counts, change planning.
 - `modules/roles/bulkrole/tests/worker-logic.test.ts` — cursor paging, count-once
   accounting, attempt cap, status classification.
+- `modules/roles/stickyroles/tests/logic.test.ts` — snapshot filtering, restore
+  hierarchy, TTL expiry, deleted-role pruning, mute precedence.
 
 Run with:
 
 ```sh
-nix develop --command bunx vitest run modules/roles/autorole modules/roles/voiceroles modules/roles/bulkrole
+nix develop --command bunx vitest run modules/roles modules/role-menus
 nix develop --command bun run typecheck
 ```
 

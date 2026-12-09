@@ -140,8 +140,16 @@ in-flight loads stale. No process-local assumption is required for correctness.
 - Cross-replica control goes through Redis (`ClusterIpc` pub/sub:
   `GET_GUILD_INFO` and other actions) plus cluster status rows
   (`ClusterRegistry`).
-- Scheduler jobs and their locks are cluster-scoped, so each replica advances
-  its own shard set every minute instead of one replica winning globally.
+- Scheduler cron jobs and their locks are cluster-scoped, so each replica
+  advances its own shard set every minute instead of one replica winning
+  globally. Durable one-off jobs in `scheduled_jobs` are leased with
+  `FOR UPDATE SKIP LOCKED`, so exactly one replica runs each job.
+- Command sync is shard-aware: only the owning shard registers a guild's
+  commands, only cluster `0` on shard `0` clears the stale global set, and short
+  Redis locks prevent restart/reconnect registration storms.
+- Error records are deduplicated by fingerprint (name + normalized message + top
+  frame), capped by an LRU index, and optionally alerted once per fingerprint
+  cooldown through `ERROR_WEBHOOK_URL`.
 - There is no manager process; deployment tooling (Compose, systemd, Kubernetes)
   is responsible for starting, restarting, and rolling replicas.
 
@@ -161,13 +169,14 @@ exclusively through the bot's **internal RPC control server** (default `127.0.0.
   which modules are loaded and what nodes they expose.
 - **Decoupled deployments**: Dashboard can be updated/restarted independently.
   Bot can run without dashboard; dashboard can run without bot (with cached data).
-- **Security**: The listener binds to `127.0.0.1` by default. All `/api/v1/*`
-  endpoints require `RPC_INTERNAL_TOKEN` unless the request socket is loopback;
-  a token is mandatory for container or remote deployments. Health endpoints
-  remain unauthenticated so orchestrators can probe them.
-- **Credential split**: The dashboard does not use the bot's RPC for Discord
-  operations. It holds its own `BOT_TOKEN` only for the Discord REST calls it
-  needs (role/channel reads and verification role changes).
+- **Security**: The listener binds to `127.0.0.1` by default. Every route except
+  the `/healthz`, `/ready` and `/readyz` probes requires `RPC_INTERNAL_TOKEN`
+  unless the request socket is loopback; a token is mandatory for container or
+  remote deployments. Each caller gets a bounded sliding-window rate limit
+  (`429` + `Retry-After` + `X-RateLimit-*`).
+- **Credential split**: The dashboard uses only `RPC_INTERNAL_TOKEN`. It never
+  holds the bot token; Discord guild, role, channel and member reads are served
+  by the bot over RPC.
 
 ### RPC Endpoints
 
@@ -178,6 +187,9 @@ exclusively through the bot's **internal RPC control server** (default `127.0.0.
 | `GET /api/v1/status`                            | Bearer | Bot identity, guild count, loaded modules                                          |
 | `GET /api/v1/permits/nodes?guild_id=`           | Bearer | Dynamic node catalog (built-ins + module commands + custom)                        |
 | `GET /api/v1/guilds/:id`                        | Bearer | Live guild info (name, icon, member count)                                         |
+| `GET /api/v1/guilds/:id/roles`                  | Bearer | Guild roles for config pickers and target validation                               |
+| `GET /api/v1/guilds/:id/channels`               | Bearer | Guild channels for config pickers and target validation                            |
+| `GET /api/v1/guilds/:id/members/:userId`        | Bearer | One member display profile                                                         |
 | `GET /api/v1/guilds/:id/modules`                | Bearer | Loaded module catalog (manifest metadata, config fields, per-guild enabled state)  |
 | `POST /api/v1/guilds/:id/modules/:module/state` | Bearer | Apply a module enable/disable change to the running bot (`{ "enabled": boolean }`) |
 | `GET /api/v1/addons`                            | Bearer | Add-on repositories, candidates, installed modules, and auto-update state          |

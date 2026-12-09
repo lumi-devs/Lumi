@@ -24,24 +24,41 @@ See `.env.example`.
 
 | Variable             | Purpose                                                              |
 | -------------------- | -------------------------------------------------------------------- |
-| `BOT_TOKEN`          | Discord bot token (required; boot exits without it).                 |
+| `NODE_ENV`           | `development`, `test`, or `production`. Production enables mandatory-secret checks; Compose sets `production`. |
+| `BOT_TOKEN`          | Discord bot token. Required in production (boot exits without it).   |
 | `OWNER_IDS`          | Comma-separated user IDs allowed to run owner commands.              |
-| `DATABASE_URL`       | Postgres connection string (required by bot, Prisma, and dashboard). |
-| `REDIS_URL`          | Full Redis URL; takes precedence over the discrete vars below.       |
-| `REDIS_HOST`         | Redis host when `REDIS_URL` is unset. Default `localhost`.           |
-| `REDIS_PORT`         | Redis port when `REDIS_URL` is unset. Default `6379`.                |
-| `REDIS_PASSWORD`     | Redis password when `REDIS_URL` is unset.                            |
+| `DATABASE_URL`       | Postgres connection string. Required in production.                  |
+| `DATABASE_POOL_SIZE` | Per-process Postgres pool size (`1`–`200`, default `10`). Raise with shard concurrency, not above the database's connection budget. |
+| `REDIS_URL`          | Full Redis URL. Required in production; defaults to `redis://localhost:6379/0` locally. |
+| `REDIS_HOST`         | Dashboard-only Redis host when `REDIS_URL` is unset. Default `localhost`. |
+| `REDIS_PORT`         | Dashboard-only Redis port when `REDIS_URL` is unset. Default `6379`. |
+| `REDIS_PASSWORD`     | Dashboard-only Redis password when `REDIS_URL` is unset.             |
 | `CACHE_NAMESPACE`    | Root cache-key namespace. Default `lumi`.                            |
 | `DEFAULT_PREFIX`     | Prefix command fallback. Default `,`.                                |
 | `LOG_LEVEL`          | pino level. Default `info`.                                          |
-| `METRICS_ENABLED`    | Set to `false` to disable the metrics server.                        |
+| `METRICS_ENABLED`    | Strict boolean (`true/false/1/0/yes/no`). `0` disables the metrics server. |
 | `METRICS_PORT`       | `/metrics` and `/healthz` port. Default `9090`.                      |
 | `RPC_HTTP_HOST`      | RPC control-server bind host. Default `127.0.0.1`.                   |
 | `RPC_HTTP_PORT`      | RPC control-server port. Default `8091`.                             |
-| `RPC_INTERNAL_TOKEN` | Bearer token for `/api/v1/*`; required for any non-loopback use.     |
+| `RPC_INTERNAL_TOKEN` | Bearer token for every `/api/v1/*` route. Required in production and for any non-loopback bind. |
+| `RPC_RATE_LIMIT_MAX` | Requests allowed per caller inside one shared window. Default `300`. |
+| `RPC_RATE_LIMIT_WINDOW` | Shared window length (`60s`, `1m`, `60000`). Default `60s`.      |
+| `ERROR_WEBHOOK_URL` | Optional webhook for deduplicated error alerts (one per fingerprint per 15 minute cooldown). |
+| `SHUTDOWN_TIMEOUT_MS` | Graceful-teardown budget (`20s`, `20000`). Default `20s`, max `25s`; Compose stops the bot at 30s. |
+| `TOTAL_SHARDS` | Total shard count reported to Discord (alias `SHARD_COUNT`). Default `1`. Must match on every replica. |
+| `SHARDS_PER_CLUSTER` | Slice size used when `SHARDS` is unset. Default `25`, max `1000`. |
+| `SHARDS` | Explicit slice such as `0-24` or `0-4,10-14`. Wins over `SHARDS_PER_CLUSTER`; ids outside `TOTAL_SHARDS` are dropped. |
+| `CLUSTER_ID` | Replica number (`0`–`1000000`). Scopes scheduler job names, locks, and the cluster heartbeat. |
+| `CLUSTER_PORT_OFFSET` | Strict boolean; when `true` (default) adds `CLUSTER_ID` to `RPC_HTTP_PORT` and `METRICS_PORT`. |
+| `LEAN_MEMORY`        | Strict boolean; set `false` to keep full caches. Default `true`.      |
 | `LUMI_TAG`           | Container image tag used by Compose. Default `latest`.               |
 | `GIT_TOKEN`          | Optional token for private addon repos over HTTPS.                   |
 | `GIT_USERNAME`       | Token username; default `x-access-token`.                            |
+
+Boolean variables accept `true/false`, `1/0`, and `yes/no` case-insensitively;
+any other value fails boot with every invalid variable listed in one error.
+`src/core/env.ts` is the single parser; core code never reads `process.env`
+directly.
 
 ## Local services
 
@@ -85,19 +102,37 @@ Always use `--format docker` (or Docker Buildx) so `HEALTHCHECK` directives are 
 
 ## Metrics
 
-Recorded today: cache hit/miss/negative/write/eviction/invalidation, cache fill
-duration, stale writes, guild/user/shard/active-module gauges, command
-executions, and RPC HTTP request counts and latency.
+Recorded today: cache L1/L2 hits, misses, writes, evictions, invalidations,
+fill duration, stale writes, command executions, economy transactions, RPC HTTP
+request counts and durations, and the Node process defaults.
 
-The registry also defines DB query duration/count, Redis command duration, pg
-pool size/used/waiting, and economy transaction metrics. Those are declared but
-not yet instrumented.
+Declared but **not implemented** (do not build alerts on them): guild, user,
+shard, active-module gauges; DB query duration/count; Redis command duration;
+pg pool size/used/waiting. Shard and cluster visibility comes from the Redis
+cluster heartbeat (`lumi:cluster:status:<id>`, 30 s TTL) and the `/ping`
+command, not from Prometheus.
 
 Health: `GET /healthz` on the RPC server returns `{ ok, ready, checks }`; the
-metrics server's `/healthz` returns `{ ok }` from the readiness callback.
-Unauthenticated RPC health responses expose check names and booleans only;
-authenticated requests also receive check details.
+metrics server's `/healthz` returns `{ ok, draining }` from the readiness
+callback. Unauthenticated RPC health responses expose check names and booleans
+only; authenticated requests also receive check details.
 Metrics: `GET /metrics` on `METRICS_PORT`.
+
+## Sharding
+
+Run one process per slice, or one process for the whole shard space. The
+capacity table, exact `TOTAL_SHARDS`/`SHARDS`/`CLUSTER_ID` settings per
+1k/10k/50k/100k layout, identify budget, rolling deploy, rebalance, failover,
+and what to watch live in [sharding.md](./sharding.md).
+
+## Load testing
+
+`bun run load:test` drives a running bot over HTTP
+(`LOAD_TEST_BASE_URL`). `bun tests/load/synthetic.ts` seeds disposable guilds
+and measures config, module, case, and reminder paths with a concurrency pool;
+see [load-testing.md](../../docs/operations/load-testing.md) for the database
+guard, flags, measured numbers, and the 100k extrapolation. It does not test
+the Discord gateway.
 
 ## Process lifecycle
 
@@ -106,8 +141,13 @@ Metrics: `GET /metrics` on `METRICS_PORT`.
 - SIGINT/SIGTERM: stop the metrics server, RPC server, and scheduler,
   `host.unloadAll()`, shut down Discord, close the invalidation bus, disconnect
   Prisma and the pg pool, then quit Redis.
+- Teardown has a `SHUTDOWN_TIMEOUT_MS` budget (default `20s`, max `25s`); Compose
+  sends SIGKILL only after `stop_grace_period: 30s`, so the drain finishes
+  before the container runtime escalates.
 - The scheduler starts on `clientReady` after guild sync and runs the
   `addons-autoupdate` job every minute; auto-update still respects the
   configured interval in Redis.
-- One process today. Cache invalidation is pub/sub based, so multiple replicas can
-  be added without changing cache keys.
+- One process by default. Multiple processes with disjoint `SHARDS` are
+  supported: cache invalidation is pub/sub based, scheduler locks are scoped to
+  `CLUSTER_ID`, and the cluster registry keeps a heartbeat per replica. See
+  [sharding.md](./sharding.md).

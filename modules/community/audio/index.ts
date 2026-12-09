@@ -5,7 +5,7 @@ import {
 } from "@lumi/module-kit";
 import { audioCommands } from "./commands.js";
 import { AudioConfigSchema } from "./config.js";
-import { AudioModuleName } from "./constants.js";
+import { AudioControlPermitNode, AudioModuleName } from "./constants.js";
 import {
   connectAudioNodes,
   destroyLavalink,
@@ -17,7 +17,12 @@ import { audioInteractionListener, voiceStateListener } from "./listeners.js";
 import { restoreAudioSessions } from "./player.js";
 import { createAudioRpcRoutes } from "./rpc.js";
 import { AudioServerManager } from "./server-manager.js";
-import { getAudioManager, getGuildQueue, getVoicePlayer } from "./service.js";
+import {
+  getAudioManager,
+  getGuildConfig,
+  getGuildQueue,
+  getVoicePlayer,
+} from "./service.js";
 
 let serverManager: AudioServerManager | null = null;
 
@@ -30,6 +35,7 @@ const audioModule: ModuleDefinition = defineModule({
   version: "2.0.0",
   config: AudioConfigSchema,
   commands: audioCommands,
+  permitNodes: [AudioControlPermitNode],
   listeners: [voiceStateListener, audioInteractionListener],
   tasks: [],
   async onLoad(services) {
@@ -53,24 +59,38 @@ const audioModule: ModuleDefinition = defineModule({
     }
 
     const shoukaku = initLavalink(services.client, !env.managed);
-    shoukaku.once("ready", () => {
-      const runRestore = () =>
-        void restoreAudioSessions(
+    let restoreRunning = false;
+    const runRestore = async () => {
+      if (restoreRunning || !isLavalinkAvailable()) return;
+      restoreRunning = true;
+      try {
+        await restoreAudioSessions(
           services,
           (guildId) => getGuildQueue(guildId, services),
           (guildId) => getVoicePlayer(guildId, services),
-        ).catch((error) => {
-          services.observability.logger.error(
-            "[audio] session restore failed",
-            { error },
-          );
-        });
-      if (services.client.isReady()) {
-        runRestore();
-      } else {
-        services.client.once("clientReady", runRestore);
+          async (guildId) =>
+            (await getGuildConfig(guildId, services)).autoDisconnectDelaySec,
+        );
+      } catch (error) {
+        services.observability.logger.error(
+          "[audio] session restore failed",
+          { error },
+        );
+      } finally {
+        restoreRunning = false;
       }
+    };
+    // Restore on the first ready and again after every node failover.
+    shoukaku.on("ready", () => {
+      void runRestore();
     });
+    if (services.client.isReady()) {
+      void runRestore();
+    } else {
+      services.client.once("clientReady", () => {
+        void runRestore();
+      });
+    }
 
     if (env.managed) {
       serverManager = new AudioServerManager({
@@ -99,7 +119,9 @@ const audioModule: ModuleDefinition = defineModule({
       disposers.push(services.capabilities.provide("audio", audioManager));
     }
     if (services.rpc) {
-      for (const route of createAudioRpcRoutes(audioManager)) {
+      for (const route of createAudioRpcRoutes(audioManager, {
+        getPlayer: (guildId) => getVoicePlayer(guildId, services),
+      })) {
         disposers.push(services.rpc.registerRoute(route));
       }
     }

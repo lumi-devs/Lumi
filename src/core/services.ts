@@ -1,5 +1,9 @@
 import { createCache, type NamespacedCache } from "@lumi/cache";
-import { createDatabaseServices, prisma as defaultPrisma } from "@lumi/db";
+import {
+  createDatabaseServices,
+  createSchedulerStore,
+  prisma as defaultPrisma,
+} from "@lumi/db";
 import { TTL } from "@lumi/module-kit";
 import {
   createHealthMonitor,
@@ -12,7 +16,11 @@ import { DistributedScheduler } from "@lumi/scheduler";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
 import type { Redis } from "ioredis";
-import { ConfigService, type GuildSettings } from "./ConfigService.js";
+import {
+  ConfigService,
+  type GuildSettings,
+  registerCoreConfigDefaults,
+} from "./ConfigService.js";
 
 export interface CoreServicesOptions {
   client: Client;
@@ -47,12 +55,14 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
     metrics: prometheusCacheMetrics,
     defaultNegativeTtlMs: TTL.cacheNegative,
     l1TtlMs: TTL.cacheL1,
-  }).namespace(options.cacheNamespace ?? process.env.CACHE_NAMESPACE ?? "lumi");
+  }).namespace(options.cacheNamespace ?? "lumi");
   const cache = cacheRoot as NamespacedCache<GuildSettings>;
   const configCache = cacheRoot.namespace(
     "config",
   ) as NamespacedCache<GuildSettings>;
   const db = createDatabaseServices(options.redis);
+  const configService = new ConfigService({ prisma, cache: configCache });
+  registerCoreConfigDefaults(configService);
 
   return {
     client: options.client,
@@ -70,8 +80,10 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
       options.redis,
       cacheRoot.namespace("permits"),
     ),
-    configService: new ConfigService({ prisma, cache: configCache }),
-    scheduler: new DistributedScheduler(options.redis, options.clusterId ?? 0),
+    configService,
+    scheduler: new DistributedScheduler(options.redis, options.clusterId ?? 0, {
+      store: createSchedulerStore(prisma),
+    }),
     healthMonitor: createHealthMonitor(),
   };
 }

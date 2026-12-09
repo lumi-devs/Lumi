@@ -40,6 +40,23 @@ export interface RpcError {
 
 export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
+export interface DiscordRole {
+  id: string;
+  name: string;
+  color?: number;
+  position?: number;
+}
+
+export interface DiscordChannel {
+  id: string;
+  name: string;
+  type: number;
+  position?: number;
+  parentId?: string | null;
+}
+
+export const VoiceChannelTypes = [2, 13] as const;
+
 function isRpcError(value: unknown): value is RpcError {
   return (
     typeof value === "object" &&
@@ -113,6 +130,43 @@ export async function fetchModules(
     `/api/v1/guilds/${encodeURIComponent(guildId)}/modules`,
   );
   return result.ok ? result.data.modules : null;
+}
+
+export async function guildExists(guildId: string): Promise<boolean> {
+  const result = await rpcRequest(`/api/v1/guilds/${encodeURIComponent(guildId)}`);
+  return result.ok;
+}
+
+export async function fetchMemberDisplayName(
+  guildId: string,
+  userId: string,
+): Promise<string | null> {
+  const result = await rpcRequest<{
+    username: string;
+    globalName: string | null;
+  }>(
+    `/api/v1/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}`,
+  );
+  if (!result.ok) return null;
+  return result.data.globalName || result.data.username || null;
+}
+
+export async function fetchGuildRoles(guildId: string): Promise<DiscordRole[]> {
+  const result = await rpcRequest<{ roles: DiscordRole[] }>(
+    `/api/v1/guilds/${encodeURIComponent(guildId)}/roles`,
+  );
+  if (!result.ok) throw new Error(result.error);
+  return result.data.roles;
+}
+
+export async function fetchGuildChannels(
+  guildId: string,
+): Promise<DiscordChannel[]> {
+  const result = await rpcRequest<{ channels: DiscordChannel[] }>(
+    `/api/v1/guilds/${encodeURIComponent(guildId)}/channels`,
+  );
+  if (!result.ok) throw new Error(result.error);
+  return result.data.channels;
 }
 
 export interface BackupStats {
@@ -854,3 +908,407 @@ export async function completeVerification(
     15000,
   );
 }
+
+function readPath(
+  guildId: string,
+  suffix: string,
+  actorId: string,
+  params: Record<string, string | number | undefined> = {},
+): string {
+  const query = new URLSearchParams({ actorId });
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined) continue;
+    query.set(key, String(value));
+  }
+  return `${guildPath(guildId, suffix)}?${query.toString()}`;
+}
+
+export interface EconomyLotteryPool {
+  drawId: string;
+  totalTickets: number;
+  pot: string;
+  participants: number;
+  drawAt: string | null;
+  createdAt: string | null;
+}
+
+export interface EconomyLotteryDraw {
+  drawId: string;
+  winnerId: string;
+  payout: string;
+  burned: string;
+  totalTickets: number;
+  drawnAt: string | null;
+}
+
+export interface EconomyState {
+  currency: { name: string; symbol: string };
+  lottery: {
+    enabled: boolean;
+    ticketPrice: number;
+    maxTickets: number;
+    maxTicketsPerUser: number;
+    houseEdge: number;
+    pool: EconomyLotteryPool | null;
+    lastDraw: EconomyLotteryDraw | null;
+  };
+}
+
+export async function fetchEconomyState(
+  guildId: string,
+  actorId: string,
+): Promise<RpcResult<EconomyState>> {
+  return rpcRequest<EconomyState>(
+    readPath(guildId, "economy/state", actorId),
+  );
+}
+
+export interface EconomyLeaderboardRow {
+  userId: string;
+  name: string | null;
+  balance: string;
+}
+
+export interface EconomyLeaderboardPage {
+  page: number;
+  totalPages: number;
+  total: number;
+  perPage: number;
+  rows: EconomyLeaderboardRow[];
+}
+
+export async function fetchEconomyLeaderboard(
+  guildId: string,
+  actorId: string,
+  page: number,
+): Promise<RpcResult<EconomyLeaderboardPage>> {
+  return rpcRequest<EconomyLeaderboardPage>(
+    readPath(guildId, "economy/leaderboard", actorId, { page }),
+  );
+}
+
+export interface EconomyAdjustInput {
+  targetId: string;
+  action: "add" | "remove" | "set";
+  amount: string;
+  reason: string;
+  operationId: string;
+}
+
+export interface EconomyAdjustment {
+  targetId: string;
+  action: string;
+  amount: string;
+  balanceBefore: string;
+  balanceAfter: string;
+  replayed: boolean;
+}
+
+export async function adjustEconomyBalance(
+  guildId: string,
+  actorId: string,
+  input: EconomyAdjustInput,
+): Promise<RpcResult<{ adjustment: EconomyAdjustment }>> {
+  return write(guildPath(guildId, "economy/adjust"), "POST", {
+    actorId,
+    ...input,
+  });
+}
+
+export async function reopenTicketViaRpc(
+  guildId: string,
+  actorId: string,
+  ticketId: string,
+): Promise<RpcResult<{ ticket: { id: string; status: string } }>> {
+  return write(
+    guildPath(guildId, `tickets/${encodeURIComponent(ticketId)}/reopen`),
+    "POST",
+    { actorId },
+    30000,
+  );
+}
+
+export async function assignTicketViaRpc(
+  guildId: string,
+  actorId: string,
+  ticketId: string,
+  userId: string | null,
+): Promise<RpcResult<{ claimedBy: string | null }>> {
+  return write(
+    guildPath(guildId, `tickets/${encodeURIComponent(ticketId)}/assign`),
+    "POST",
+    { actorId, userId },
+    15000,
+  );
+}
+
+export interface TicketSlaRecord {
+  priority: string;
+  startedAt: string | null;
+  firstResponseDueAt: string | null;
+  resolutionDueAt: string | null;
+  firstResponseBreachedAt: string | null;
+  resolutionBreachedAt: string | null;
+  firstResponseNotified: boolean;
+  resolutionNotified: boolean;
+}
+
+export async function fetchTicketSla(
+  guildId: string,
+  actorId: string,
+  ticketId: string,
+): Promise<RpcResult<{ enabled: boolean; record: TicketSlaRecord | null }>> {
+  return rpcRequest(
+    readPath(guildId, `tickets/${encodeURIComponent(ticketId)}/sla`, actorId),
+  );
+}
+
+export type LoggingChannelKey =
+  | "membersLogChannel"
+  | "messageLogChannel"
+  | "editLogChannel"
+  | "deleteLogChannel"
+  | "rolesLogChannel"
+  | "channelsLogChannel"
+  | "voiceLogChannel"
+  | "serverLogChannel"
+  | "moderationLogChannel";
+
+export type LoggingToggleKey =
+  | "logMemberJoins"
+  | "logMemberLeaves"
+  | "logMemberNicknames"
+  | "logMemberRoles"
+  | "logMemberTimeouts"
+  | "logMemberProfiles"
+  | "logMessageCreates"
+  | "logMessageEdits"
+  | "logMessageDeletes"
+  | "logMessageBulkDeletes"
+  | "logRoleChanges"
+  | "logChannelChanges"
+  | "logThreadChanges"
+  | "logVoiceJoins"
+  | "logVoiceLeaves"
+  | "logVoiceMoves"
+  | "logVoiceStates"
+  | "logServerChanges"
+  | "logModerationActions";
+
+export type LoggingConfigView = Record<LoggingChannelKey, string | null> &
+  Record<LoggingToggleKey, boolean> & { ignoredChannels: string[] };
+
+export async function fetchLoggingConfig(
+  guildId: string,
+  actorId: string,
+): Promise<RpcResult<{ config: LoggingConfigView }>> {
+  return rpcRequest(readPath(guildId, "logs/config", actorId));
+}
+
+export async function saveLoggingConfig(
+  guildId: string,
+  actorId: string,
+  config: Partial<LoggingConfigView>,
+): Promise<RpcResult<{ config: LoggingConfigView }>> {
+  return write(guildPath(guildId, "logs/config"), "POST", {
+    actorId,
+    config,
+  });
+}
+
+export interface ModerationCaseSummary {
+  id: string;
+  caseNumber: number;
+  type: string;
+  typeLabel: string;
+  targetId: string;
+  moderatorId: string;
+  reason: string | null;
+  active: boolean;
+  archived: boolean;
+  channelId: string | null;
+  messageId: string | null;
+  duration: number | null;
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModerationCasePage {
+  rows: ModerationCaseSummary[];
+  total: number;
+  limit: number;
+  direction: "older" | "newer";
+  hasOlder: boolean;
+  hasNewer: boolean;
+}
+
+export interface ModerationAppealState {
+  caseId: string;
+  caseNumber: number;
+  status: "open" | "upheld" | "reduced" | "revoked";
+  userId: string;
+  threadId: string;
+  reason: string;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionReason: string | null;
+}
+
+export interface ModerationCaseDetail {
+  case: ModerationCaseSummary & { metadata: unknown };
+  link: { channelId: string; messageId: string | null; url: string | null } | null;
+  appeal: ModerationAppealState | null;
+  appealsConfigured: boolean;
+}
+
+export interface ModerationAppealPage {
+  rows: ModerationAppealState[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  status: "open" | "decided";
+  limit: number;
+}
+
+export interface ModerationRestrictionRow {
+  userId: string;
+  type: string;
+  caseNumber: number | null;
+  expiresAt: string;
+  appliedAt: string;
+  moderatorId: string;
+  reason: string;
+  roleIds: string[];
+}
+
+export interface ModerationRestrictionType {
+  type: string;
+  label: string;
+  description: string;
+  roleIds: string[];
+}
+
+export interface ModerationRestrictionsPage {
+  rows: ModerationRestrictionRow[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  configured: ModerationRestrictionType[];
+}
+
+export interface ReconcileReportItem {
+  kind: "action_without_case" | "case_without_action" | "executor_mismatch";
+  action: "ban" | "kick" | "timeout" | "quarantine";
+  targetId: string;
+  caseNumber?: number;
+  moderatorId?: string;
+  executorId?: string | null;
+  at: string;
+  detail: string;
+}
+
+export interface ReconcileReport {
+  generatedAt: string;
+  windowStart: string;
+  windowEnd: string;
+  windowMinutes: number;
+  driftCount: number;
+  items: ReconcileReportItem[];
+  truncated: boolean;
+}
+
+export type ModerationCaseQuery = Record<string, string | number | undefined>;
+
+export async function fetchModerationCases(
+  guildId: string,
+  actorId: string,
+  query: ModerationCaseQuery,
+): Promise<RpcResult<ModerationCasePage>> {
+  return rpcRequest<ModerationCasePage>(
+    readPath(guildId, "moderation/cases", actorId, query),
+  );
+}
+
+export async function fetchModerationCase(
+  guildId: string,
+  actorId: string,
+  caseNumber: number,
+): Promise<RpcResult<ModerationCaseDetail>> {
+  return rpcRequest<ModerationCaseDetail>(
+    readPath(
+      guildId,
+      `moderation/cases/${encodeURIComponent(String(caseNumber))}`,
+      actorId,
+    ),
+  );
+}
+
+export async function archiveModerationCase(
+  guildId: string,
+  actorId: string,
+  caseNumber: number,
+  archived: boolean,
+): Promise<RpcResult<{ archived: boolean; changed: boolean }>> {
+  return write(
+    guildPath(
+      guildId,
+      `moderation/cases/${encodeURIComponent(String(caseNumber))}/${archived ? "archive" : "unarchive"}`,
+    ),
+    "POST",
+    { actorId },
+  );
+}
+
+export async function fetchModerationAppeals(
+  guildId: string,
+  actorId: string,
+  query: ModerationCaseQuery,
+): Promise<RpcResult<ModerationAppealPage>> {
+  return rpcRequest<ModerationAppealPage>(
+    readPath(guildId, "moderation/appeals", actorId, query),
+  );
+}
+
+export async function decideModerationAppeal(
+  guildId: string,
+  actorId: string,
+  caseNumber: number,
+  decision: "uphold" | "reduce" | "revoke",
+  reason: string,
+): Promise<
+  RpcResult<{
+    record: ModerationAppealState | null;
+    detail: string;
+    alreadyDecided: boolean;
+  }>
+> {
+  return write(
+    guildPath(
+      guildId,
+      `moderation/appeals/${encodeURIComponent(String(caseNumber))}/decision`,
+    ),
+    "POST",
+    { actorId, decision, reason },
+    30000,
+  );
+}
+
+export async function fetchModerationReconciliation(
+  guildId: string,
+  actorId: string,
+): Promise<RpcResult<{ report: ReconcileReport | null }>> {
+  return rpcRequest<{ report: ReconcileReport | null }>(
+    readPath(guildId, "moderation/reconciliation/latest", actorId),
+  );
+}
+
+export async function fetchModerationRestrictions(
+  guildId: string,
+  actorId: string,
+  query: ModerationCaseQuery,
+): Promise<RpcResult<ModerationRestrictionsPage>> {
+  return rpcRequest<ModerationRestrictionsPage>(
+    readPath(guildId, "moderation/restrictions", actorId, query),
+  );
+}
+

@@ -4,7 +4,7 @@ Module `role-menus` in `modules/role-menus/menu/`.
 
 Role menus let members claim roles for themselves from a posted message.
 Staff create a group, attach roles, choose a selection mode, and publish the
-group as buttons or a string select.
+group as buttons, a string select, or emoji reactions.
 
 ## Configuration
 
@@ -45,8 +45,10 @@ subcommand requires **Manage Server** or the `rolemenu.manage` permit.
 | `,role-menu add-option`    | Add a role with an optional label, emoji, and description                                                     |
 | `,role-menu remove-option` | Remove a role from a group                                                                                    |
 | `,role-menu post`          | Publish a group as buttons or a select menu                                                                   |
+| `,role-menu reactions`     | Bind a group to emoji reactions on an existing message, or post a legend card and add the reactions           |
+| `,role-menu reaction-clear` | Remove a group's reaction bindings and the bot's reactions                                                   |
 | `,role-menu list`          | List groups with mode, option count, and temporary settings                                                   |
-| `,role-menu refresh`       | Re-render a group's posted messages                                                                           |
+| `,role-menu refresh`       | Re-render a group's posted messages and reaction bindings                                                     |
 
 Group options support autocomplete. Temporary durations are expressed in
 seconds and are capped at 30 days (`2,592,000`). A max selection of `0` and a
@@ -89,23 +91,47 @@ caller actually typed.
 
 - **Buttons**: Components V2 card with up to 25 buttons across five action rows.
 - **Select**: Components V2 card with one string select holding up to 25 options.
-
-Reaction menus are removed. `RoleMenuStyle` is `"buttons" | "select"`, the
-module registers no `messageReactionAdd`/`messageReactionRemove` listeners, and
-the migration `20261208143000_role_menu_temp_role_group` deletes posted rows with
-`style = 'reactions'` (staff repost those menus).
+- **Reactions**: emoji bindings on a posted message, or a bot-posted legend card.
 
 Custom IDs are prefixed with `lumi:rolemenu` and include the group ID. Button
-IDs also include the option ID.
+IDs also include the option ID. Reaction menus do not use custom IDs; they match
+the message ID and the normalized emoji key stored in `module_data`.
+
+## Reaction Roles
+
+`,role-menu reactions group:<group> [message] [channel]` binds each option's
+emoji to the group. Every option must have an emoji, and two options in the same
+group cannot share one. With no `message`, the bot posts a Components V2 legend
+card and reacts to it; with a message ID or link, it reacts to that existing
+message and leaves its content untouched. `reaction-clear` removes the bindings
+and the bot's reactions (and deletes a legend card the bot created).
+
+- Adding a reaction grants the option's role. Removing the reaction takes it
+  back. Reaction changes reuse the same selection planner as buttons/selects:
+  `single` groups swap the held role for the new one, while `multiple` groups
+  apply `maxSelections` and `requireOne`.
+- Bot reactions are ignored, as are reactions outside a guild.
+- Custom emoji are matched by ID, so `<:name:id>` and `<a:name:id>` work even
+  when the emoji is renamed; unicode emoji are matched by their rendered value.
+- A deleted role, deleted message, removed option, or deleted group prunes its
+  binding lazily. A permission failure is logged once per guild, message, role,
+  and action per hour, then suppressed.
+- A `*/10 * * * *` sweep verifies stored bindings against live messages and
+  roles, removes stale reactions, and drops bindings whose message or group is
+  gone. Refresh also re-syncs a group's reaction bindings after role changes.
+- Reaction bindings live in `module_data` under the `role-menus` module in the
+  guild scope, keyed `reaction:<messageId>`. They reference the existing group
+  and option IDs, so there is no second role-menu data model.
 
 ## Temporary Roles
 
 When a group has `tempDurationSeconds`, every successful add records a row in
 `role_menu_temp_roles` with an expiry, the `groupId`, and the `optionId` that
-granted it. Rows are written only after the Discord role calls succeed, so a
-failed plan never claims an expiry the member does not have. Re-selecting a held
-temporary role extends its expiry. Removing the role or removing the option
-clears its record.
+granted it. This includes roles granted through buttons, selects, and reactions.
+Rows are written only after the Discord role calls succeed, so a failed plan
+never claims an expiry the member does not have. Re-selecting a held temporary
+role extends its expiry. Removing the role or removing the option clears its
+record.
 
 A `*/1 * * * *` task takes the same `role-menu:{guild}:{user}:{group}` lock as
 live selections, skips a row whose lock is busy (it retries on the next minute),
@@ -125,7 +151,27 @@ and the row stays cleaned up so the sweep cannot loop forever.
   option, expiry
 
 Deleting a group cascades its options and message records. Deleting or removing
-an option also removes temporary-role tracking for that role.
+an option also removes temporary-role tracking for that role, and removes the
+matching reaction binding.
+
+Reaction bindings are not a Prisma table. They are `module_data` rows under the
+`role-menus` module in the guild scope, keyed `reaction:<messageId>`, and they
+reference the existing group/option records.
+
+## Tests
+
+- `modules/role-menus/menu/tests/ids.test.ts` — custom-ID round-trips and
+  malformed ID rejection.
+- `modules/role-menus/menu/tests/emoji.test.ts` — custom, animated, and unicode
+  emoji normalization.
+- `modules/role-menus/menu/tests/reaction-roles.test.ts` — grant/remove,
+  unique-set swaps, bot and DM ignores, stale role/group/message pruning.
+
+Run with:
+
+```sh
+nix develop --command bunx vitest run modules/role-menus
+```
 
 ## Permissions
 
@@ -134,4 +180,6 @@ an option also removes temporary-role tracking for that role.
 - Members do not need a permit to use posted menus; they can only change roles
   that the menu exposes.
 - The bot needs **Manage Roles** with a role above every menu role it assigns.
+- Reaction menus also need **Add Reactions** and read access to the bound
+  channel.
 - `/lumi` permission checks still apply to module settings.

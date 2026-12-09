@@ -13,7 +13,7 @@ import {
 } from "@lumi/ui";
 import { ButtonStyle } from "discord.js";
 import type { TicketQuestion } from "./config.js";
-import { type Priority, PriorityEmoji } from "./constants.js";
+import { Priorities, type Priority, PriorityEmoji } from "./constants.js";
 import type {
   TicketCategoryRecord,
   TicketPanelRecord,
@@ -32,6 +32,22 @@ const priorityLabel = (value: string): string =>
 
 const priorityRowValue = (value: string): string =>
   `${PriorityEmoji[value as Priority] ?? "🔵"} ${priorityLabel(value)}`;
+
+function priorityActionRows(ticket: TicketRecord): ReturnType<typeof row>[] {
+  return [
+    row(
+      createStringSelectMenu({
+        customId: TicketIds.prioritySet(ticket.id),
+        placeholder: "Set priority…",
+        options: Priorities.map((priority) => ({
+          label: `${PriorityEmoji[priority]} ${priorityLabel(priority)}`,
+          value: priority,
+          default: priority === ticket.priority,
+        })),
+      }),
+    ),
+  ];
+}
 
 const closedByLabel = (closedBy: string | null): string => {
   if (!closedBy) return "Unknown";
@@ -168,6 +184,8 @@ export function ticketOpenedCard(
     subtitle: category?.name ?? "Support ticket",
     statusBadge: { status: "open", label: "Open" },
     footer: `Ticket ${ticket.id}`,
+    actionRows: priorityActionRows(ticket),
+    separatorAboveActionRows: true,
   });
 }
 
@@ -234,10 +252,19 @@ export function ticketInfoCard(
       label: open ? "Open" : "Closed",
     },
     footer: `Ticket ${ticket.id}`,
+    ...(open
+      ? {
+          actionRows: priorityActionRows(ticket),
+          separatorAboveActionRows: true,
+        }
+      : {}),
   });
 }
 
-export function closeConfirmCard(ticket: TicketRecord): CardReply {
+export function closeConfirmCard(
+  ticket: TicketRecord,
+  reopenOnUserMessage = false,
+): CardReply {
   return confirmCard(
     "Close this ticket",
     [
@@ -251,7 +278,9 @@ export function closeConfirmCard(ticket: TicketRecord): CardReply {
       },
       {
         rows: [
-          "Closing locks and archives the thread and saves a transcript. Members cannot reply here afterwards.",
+          reopenOnUserMessage
+            ? "Closing archives the thread and saves a transcript. The opener can reply again to reopen it."
+            : "Closing locks and archives the thread and saves a transcript. Members cannot reply here afterwards.",
         ],
       },
     ],

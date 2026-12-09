@@ -7,6 +7,13 @@ import {
   isBotOwner,
 } from "@lumi/permits";
 import type { Client, PermissionsBitField } from "discord.js";
+import {
+  isCommandDisabled,
+  isDisableable,
+  isIgnoredChannel,
+  readChannelPolicy,
+  readCommandPolicy,
+} from "./commandPolicy.js";
 import type { BotServices } from "./contracts.js";
 import { DefaultCommandTimeoutMs } from "./contracts.js";
 import { isModuleLocked, isPanicLocked } from "./locks.js";
@@ -43,6 +50,12 @@ export interface CommandGuardInput {
   hasMember: boolean;
   /** Slash commands reply with "Module Disabled"; prefix commands silently ignore disabled modules. */
   silentIfModuleDisabled?: boolean;
+  /** Prefix dispatch: disabled-command and ignored-channel rejections stay silent unless policy opts in. */
+  prefix?: boolean;
+  /** Discord channel for `channels.ignoredCategories` matching (threads, forum, voice, …). */
+  channel?: unknown;
+  /** Set false for component dispatch, which is not a command invocation. */
+  enforceChannelPolicy?: boolean;
   /** Prefix commands must enforce Discord's default_member_permissions manually. */
   checkDefaultMemberPermissions?: boolean;
   replyError: (title: string, body: string) => Promise<void>;
@@ -51,6 +64,10 @@ export interface CommandGuardInput {
 export interface CommandGuardResult {
   allowed: boolean;
   release?: (() => Promise<void>) | null;
+  /** Milliseconds until the cooldown ends when a cooldown rejects the command. */
+  retryAfterMs?: number;
+  /** Clears a cooldown this invocation started when the command throws. */
+  rollbackCooldown?: () => Promise<void>;
 }
 
 export interface ComponentGuardInput {
@@ -76,6 +93,7 @@ export async function runComponentGuards(
   const { component, scopeKey, ...rest } = input;
   const result = await runCommandGuards({
     ...rest,
+    enforceChannelPolicy: false,
     command: {
       ...component,
       data: {
@@ -128,6 +146,42 @@ export async function runCommandGuards(
   input: CommandGuardInput,
 ): Promise<CommandGuardResult> {
   const { command, services, guildId, replyError } = input;
+
+  if (guildId && input.enforceChannelPolicy !== false) {
+    const [rawCommands, rawChannels] = await Promise.all([
+      services.configService.get(guildId, "commands"),
+      services.configService.get(guildId, "channels"),
+    ]);
+    const commandPolicy = readCommandPolicy(rawCommands);
+    const channelPolicy = readChannelPolicy(rawChannels);
+    const ownerBypass =
+      isBotOwner(input.userId) ||
+      (input.guildOwnerId !== undefined && input.userId === input.guildOwnerId);
+
+    if (!ownerBypass) {
+      if (isIgnoredChannel(channelPolicy, input.channelId, input.channel)) {
+        if (!input.prefix) {
+          await replyError(
+            "Ignored Channel",
+            "Commands are ignored in this channel. An owner can lift the rule with `/command-policy unignore`.",
+          );
+        }
+        return { allowed: false };
+      }
+      if (
+        isDisableable(command) &&
+        isCommandDisabled(commandPolicy, command, input.channelId)
+      ) {
+        if (!input.prefix || commandPolicy.silent === false) {
+          await replyError(
+            "Command Disabled",
+            `\`/${command.data.name}\` is disabled in this server. An admin can re-enable it with \`/command-policy enable\`.`,
+          );
+        }
+        return { allowed: false };
+      }
+    }
+  }
 
   if (command.module) {
     if (!guildId) {
@@ -314,22 +368,40 @@ export async function runCommandGuards(
     release = () => releaseConcurrency(cache, key, lockTtlMs);
   }
 
+  let rollbackCooldown: (() => Promise<void>) | undefined;
   if (command.cooldownSeconds && command.cooldownSeconds > 0 && cache) {
-    const hits = await cache.incr(
-      `command-cooldown:${scope}`,
-      command.cooldownSeconds * 1000,
-    );
+    const cooldownTtlMs = command.cooldownSeconds * 1000;
+    const cooldownKey = `command-cooldown:${scope}`;
+    const startedKey = `command-cooldown-started:${scope}`;
+    await cache.setNx(startedKey, String(Date.now()), cooldownTtlMs);
+    const hits = await cache.incr(cooldownKey, cooldownTtlMs);
     if (hits > 1) {
+      const started = Number(await cache.getString(startedKey));
+      const retryAfterMs =
+        Number.isFinite(started) && started > 0
+          ? Math.max(0, started + cooldownTtlMs - Date.now())
+          : cooldownTtlMs;
       await release?.();
+      const availableAt = Math.ceil((Date.now() + retryAfterMs) / 1000);
       await replyError(
         "Slow Down",
-        `That command is on cooldown for ${command.cooldownSeconds}s.`,
+        `That command is on cooldown. Try again <t:${availableAt}:R>.`,
       );
-      return { allowed: false };
+      return { allowed: false, retryAfterMs };
+    }
+    if (hits === 1) {
+      rollbackCooldown = async () => {
+        await cache.del(cooldownKey);
+        await cache.del(startedKey);
+      };
     }
   }
 
-  return { allowed: true, release };
+  return {
+    allowed: true,
+    release,
+    ...(rollbackCooldown ? { rollbackCooldown } : {}),
+  };
 }
 
 function isMutatingCommand(command: RegisteredCommand): boolean {

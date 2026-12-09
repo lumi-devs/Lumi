@@ -23,7 +23,6 @@ export interface ServerConfig {
   sessionTtlSeconds: number;
   sessionMaxAgeSeconds: number;
   databaseUrl: string;
-  botToken: string;
   webBaseUrl: string;
   cookieSecure: boolean;
   redisUrl: string | null;
@@ -63,7 +62,6 @@ export function serverConfig(): ServerConfig {
     sessionMaxAgeSeconds:
       Number.isFinite(maxAge) && maxAge > 60 ? maxAge : 2_592_000,
     databaseUrl: required("DATABASE_URL"),
-    botToken: required("BOT_TOKEN"),
     webBaseUrl: webBaseUrl.replace(/\/$/, ""),
     cookieSecure:
       process.env.NODE_ENV === "production" &&

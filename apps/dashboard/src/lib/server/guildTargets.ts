@@ -1,4 +1,4 @@
-import { fetchGuildChannels, fetchGuildRoles } from "./discord";
+import { fetchGuildChannels, fetchGuildRoles } from "./rpc";
 
 type TargetId = string | null | undefined;
 

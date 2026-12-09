@@ -13,14 +13,20 @@ import {
 import { replyError } from "../../../shared/replies.js";
 import { getModerationConfig } from "../config.js";
 import { ModerationModuleName } from "../constants.js";
-import { getCaseLink, getReason, resolveModerationTarget } from "../helpers.js";
+import {
+  getCaseLink,
+  getReason,
+  recordCase,
+  resolveModerationTarget,
+} from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
 
 const MaxTimeoutMs = 2_147_483_647;
 const VoiceMuteExpiryKey = "vcmute-expiry";
 const unmuteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 interface VoiceMuteExpiryRecord {
-  caseId: string;
+  caseId: string | null;
   expiresAt: string;
 }
 
@@ -55,7 +61,15 @@ async function expireVoiceMute(
       await member.voice.setMute(false, "VC mute expired").catch(() => {});
     }
   }
-  await services.db.moderation.close(caseId).catch(() => undefined);
+  if (caseId) {
+    await services.modlog
+      ?.closeCase({
+        guildId,
+        caseId,
+        reason: "Voice mute expired",
+      })
+      .catch(() => undefined);
+  }
   await services.db.moduleData
     .delete(guildId, ModerationModuleName, userId, VoiceMuteExpiryKey)
     .catch(() => undefined);
@@ -162,6 +176,8 @@ export const vcmuteDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.vcmute",
+  botPermissions: [PermissionFlagsBits.MuteMembers],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const duration = interaction.options.getInteger("duration") ?? 0;
@@ -203,15 +219,15 @@ export const vcmuteDef: CommandDefinition = {
       const expiresAt =
         duration > 0 ? new Date(Date.now() + duration * 60 * 1000) : null;
 
-      const createdCase = await services.db.moderation.create({
+      const recorded = await recordCase(services, {
         guildId: guild.id,
-        kind: "voice",
+        action: "voice",
         targetId: target.id,
         moderatorId: interaction.user.id,
         reason,
         ...getCaseLink(interaction),
-        duration: duration > 0 ? duration * 60 : null,
-        expiresAt,
+        ...(duration > 0 ? { durationMs: duration * 60_000 } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
         metadata: { duration },
       });
 
@@ -222,7 +238,7 @@ export const vcmuteDef: CommandDefinition = {
           target.id,
           VoiceMuteExpiryKey,
           {
-            caseId: createdCase.id,
+            caseId: recorded.ok ? recorded.record.id : null,
             expiresAt: expiresAt.toISOString(),
           },
         );
@@ -230,7 +246,7 @@ export const vcmuteDef: CommandDefinition = {
           services,
           guild.id,
           target.id,
-          createdCase.id,
+          recorded.ok ? recorded.record.id : "",
           duration * 60 * 1000,
         );
       } else {
@@ -254,6 +270,9 @@ export const vcmuteDef: CommandDefinition = {
                       : "Permanent",
                 },
                 { label: "Reason", value: reason },
+                ...(recorded.ok
+                  ? []
+                  : [{ label: "Case", value: "Not recorded" }]),
               ],
             },
           ]),
@@ -281,6 +300,7 @@ export const vcmuteRemoveDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.vcmute",
+  botPermissions: [PermissionFlagsBits.MuteMembers],
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
@@ -316,14 +336,18 @@ export const vcmuteRemoveDef: CommandDefinition = {
         .findActive(guild.id, "voice", target.id)
         .catch(() => null);
       if (activeVoiceCase) {
-        await services.db.moderation
-          .close(activeVoiceCase.id)
+        await services.modlog
+          ?.closeCase({
+            guildId: guild.id,
+            caseId: activeVoiceCase.id,
+            reason: "Voice mute removed",
+          })
           .catch(() => undefined);
       }
 
-      await services.db.moderation.create({
+      const recorded = await recordCase(services, {
         guildId: guild.id,
-        kind: "unvoice",
+        action: "unvoice",
         targetId: target.id,
         moderatorId: interaction.user.id,
         reason,
@@ -337,6 +361,9 @@ export const vcmuteRemoveDef: CommandDefinition = {
               rows: [
                 { label: "User", value: target.tag },
                 { label: "Reason", value: reason },
+                ...(recorded.ok
+                  ? []
+                  : [{ label: "Case", value: "Not recorded" }]),
               ],
             },
           ]),

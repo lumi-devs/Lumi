@@ -7,6 +7,7 @@ import {
   findTicketByChannel,
   invalidateTicketChannelCache,
 } from "./repository.js";
+import { reopenTicket } from "./ticket-service.js";
 
 export const ticketMessageListener: ListenerDefinition = {
   event: Events.MessageCreate,
@@ -15,8 +16,23 @@ export const ticketMessageListener: ListenerDefinition = {
     if (!isTicketsModuleEnabled(services, message.guild.id)) return;
     if (!message.channel.isThread()) return;
 
-    const ticket = await findTicketByChannel(services, message.channel.id);
+    let ticket = await findTicketByChannel(services, message.channel.id);
     if (!ticket || ticket.guildId !== message.guild.id) return;
+
+    let config: Awaited<ReturnType<typeof getTicketsConfig>> | null = null;
+    if (ticket.status === "closed") {
+      config = await getTicketsConfig(services, message.guild.id);
+      if (
+        !config.reopenOnUserMessage ||
+        message.author.bot ||
+        message.author.id !== ticket.userId
+      ) {
+        return;
+      }
+      const reopened = await reopenTicket(services, message.guild, ticket);
+      if (!reopened) return;
+      ticket = reopened;
+    }
     if (ticket.status !== "open") return;
 
     await archiveMessage(services, ticket.id, {
@@ -38,7 +54,7 @@ export const ticketMessageListener: ListenerDefinition = {
           .catch(() => undefined);
         await invalidateTicketChannelCache(services, ticket.channelId);
       }
-      const config = await getTicketsConfig(services, message.guild.id);
+      config ??= await getTicketsConfig(services, message.guild.id);
       await applyAutoTags(
         services,
         config,

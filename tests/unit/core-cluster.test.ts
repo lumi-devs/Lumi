@@ -30,6 +30,12 @@ describe("cluster shard assignment", () => {
     expect(parseShardList([3, 1, 2], 10)).toEqual([1, 2, 3]);
     expect(parseShardList("8-15", 10)).toEqual([8, 9]);
   });
+
+  it("returns an empty slice instead of silently claiming shard 0", () => {
+    expect(parseShardList("50-74", 50)).toEqual([]);
+    expect(parseShardList("99", 10)).toEqual([]);
+    expect(parseShardList("nope", 10)).toEqual([]);
+  });
 });
 
 describe("production client options", () => {

@@ -1,0 +1,73 @@
+{
+  "apiVersion": 3,
+  "name": "stickyroles",
+  "displayName": "Sticky Roles",
+  "emoji": "📌",
+  "description": "Snapshot roles when a member leaves and restore them when they rejoin",
+  "version": "2.0.0",
+  "category": "Roles",
+  "entry": "index.ts",
+  "requirements": [],
+  "conflicts": [],
+  "configFields": [
+    {
+      "key": "restoreOnRejoin",
+      "label": "Restore On Rejoin",
+      "type": "boolean",
+      "description": "Restore a member's snapshot when they rejoin the server",
+      "default": true,
+      "category": "Behavior"
+    },
+    {
+      "key": "snapshotTtlDays",
+      "label": "Snapshot Retention",
+      "type": "number",
+      "description": "Days a role snapshot stays valid after the member leaves",
+      "default": 30,
+      "min": 1,
+      "max": 365,
+      "category": "Behavior"
+    },
+    {
+      "key": "excludedRoleIds",
+      "label": "Excluded Roles",
+      "type": "multi-role",
+      "description": "Roles that are never saved or restored",
+      "default": [],
+      "category": "Filters"
+    },
+    {
+      "key": "muteRoleId",
+      "label": "Mute Role",
+      "type": "role",
+      "description": "Mute or quarantine role that takes precedence over a restore",
+      "default": null,
+      "category": "Filters"
+    },
+    {
+      "key": "restoreMutedRole",
+      "label": "Restore Mute Role",
+      "type": "boolean",
+      "description": "Save and restore the mute role, and restore other roles while a member is muted",
+      "default": false,
+      "category": "Filters"
+    },
+    {
+      "key": "logChannelId",
+      "label": "Restore Log Channel",
+      "type": "channel",
+      "description": "Channel that receives a summary card after each restore",
+      "default": null,
+      "channelTypes": [0, 5],
+      "category": "Logging"
+    },
+    {
+      "key": "logRestores",
+      "label": "Log Restores",
+      "type": "boolean",
+      "description": "Send a summary card when roles are restored",
+      "default": true,
+      "category": "Logging"
+    }
+  ]
+}

@@ -97,7 +97,7 @@ export function splitLines(value: string): string[] {
   );
 }
 
-export type DomainFailureStatus = 400 | 404 | 409 | 500 | 502 | 503;
+export type DomainFailureStatus = 400 | 403 | 404 | 409 | 500 | 502 | 503;
 
 export type DomainResult<
   T extends Record<string, unknown> = { success: string },

@@ -19,6 +19,30 @@ export function formatDuration(ms: number): string {
 }
 
 /**
+ * Parses a seek target written as plain seconds ("90") or as a timestamp
+ * ("1:30" or "1:02:03") into milliseconds. Returns null for malformed input.
+ */
+export function parseSeekPosition(input: string): number | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  const parts = trimmed.split(":").map((part) => part.trim());
+  if (parts.length === 0 || parts.length > 3) return null;
+  if (parts.some((part) => !/^\d+$/.test(part))) return null;
+
+  const values = parts.map(Number);
+  if (parts.length === 1) return values[0]! * 1000;
+
+  const seconds = values.at(-1)!;
+  if (seconds >= 60) return null;
+  if (parts.length === 2) return (values[0]! * 60 + seconds) * 1000;
+
+  const minutes = values[1]!;
+  if (minutes >= 60) return null;
+  return (values[0]! * 3600 + minutes * 60 + seconds) * 1000;
+}
+
+/**
  * Renders an ASCII audio playback progress bar.
  */
 export function renderProgressBar(

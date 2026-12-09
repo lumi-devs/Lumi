@@ -52,6 +52,5 @@ export function parseShardList(
     }
   }
 
-  const sorted = Array.from(shards).sort((left, right) => left - right);
-  return sorted.length > 0 ? sorted : [0];
+  return Array.from(shards).sort((left, right) => left - right);
 }

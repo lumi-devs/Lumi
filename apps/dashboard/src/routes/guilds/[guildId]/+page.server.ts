@@ -1,8 +1,8 @@
 import { logger } from "@lumi/observability";
 import { requireGuildId } from "#lib/server/auth.js";
-import { fetchBotGuild, fetchBotUser } from "#lib/server/discord.js";
 import { moduleCatalog } from "#lib/server/modules.js";
 import { getPrisma } from "#lib/server/prisma.js";
+import { fetchMemberDisplayName, guildExists } from "#lib/server/rpc.js";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async (event) => {
@@ -38,7 +38,7 @@ export const load: PageServerLoad = async (event) => {
 
   let botPresent = false;
   try {
-    botPresent = Boolean(await fetchBotGuild(guildId));
+    botPresent = await guildExists(guildId);
   } catch (error) {
     logger.warn("[dashboard] bot guild lookup failed", error);
   }
@@ -47,8 +47,10 @@ export const load: PageServerLoad = async (event) => {
   const userNames = new Map(
     await Promise.all(
       userIds.map(async (id) => {
-        const user = await fetchBotUser(id).catch(() => null);
-        return [id, user?.global_name || user?.username || null] as const;
+        const name = await fetchMemberDisplayName(guildId, id).catch(
+          () => null,
+        );
+        return [id, name] as const;
       }),
     ),
   );

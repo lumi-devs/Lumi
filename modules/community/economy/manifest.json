@@ -44,6 +44,23 @@
       "category": "Rewards"
     },
     {
+      "key": "dailyRoleBonuses",
+      "label": "Daily Role Bonuses",
+      "type": "json",
+      "description": "Map of role ID to the daily bonus it pays. The highest matching role pays once, and the bonus is not additive.",
+      "default": {},
+      "category": "Rewards"
+    },
+    {
+      "key": "dailyBonusCap",
+      "label": "Daily Bonus Cap",
+      "type": "number",
+      "min": 0,
+      "description": "Maximum role bonus paid per day (0 = no cap)",
+      "default": 0,
+      "category": "Rewards"
+    },
+    {
       "key": "weeklyAmount",
       "label": "Weekly Reward",
       "type": "number",
@@ -143,6 +160,62 @@
       "description": "Maximum /work payout",
       "default": 200,
       "category": "Work"
+    },
+    {
+      "key": "lotteryEnabled",
+      "label": "Lottery Enabled",
+      "type": "boolean",
+      "description": "Allow members to buy lottery tickets for a scheduled draw",
+      "default": false,
+      "category": "Lottery"
+    },
+    {
+      "key": "lotteryTicketPrice",
+      "label": "Lottery Ticket Price",
+      "type": "number",
+      "min": 1,
+      "description": "Price of one lottery ticket",
+      "default": 100,
+      "category": "Lottery"
+    },
+    {
+      "key": "lotteryMaxTickets",
+      "label": "Maximum Pool Tickets",
+      "type": "number",
+      "min": 1,
+      "description": "Bound on tickets sold in one draw",
+      "default": 1000,
+      "category": "Lottery"
+    },
+    {
+      "key": "lotteryMaxTicketsPerUser",
+      "label": "Maximum Tickets Per Member",
+      "type": "number",
+      "min": 0,
+      "description": "Per-member ticket limit for one draw (0 = unlimited)",
+      "default": 10,
+      "category": "Lottery"
+    },
+    {
+      "key": "lotteryHouseEdge",
+      "label": "Lottery House Edge",
+      "type": "number",
+      "min": 0,
+      "max": 0.9,
+      "integer": false,
+      "description": "Fraction of the pot burned instead of paid out (0.1 = 10%)",
+      "default": 0.1,
+      "category": "Lottery"
+    },
+    {
+      "key": "lotteryDrawHours",
+      "label": "Lottery Draw Interval (hours)",
+      "type": "number",
+      "min": 1,
+      "max": 720,
+      "description": "Hours until a new pool draws",
+      "default": 24,
+      "category": "Lottery"
     }
   ],
   "conflicts": [],

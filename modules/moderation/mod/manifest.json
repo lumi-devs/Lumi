@@ -3,8 +3,8 @@
   "name": "mod",
   "displayName": "Moderation",
   "emoji": "🛡️",
-  "description": "Case-backed moderation with bans, kicks, timeouts, warns, purge, notes, lockdown, softban, quarantine, voice mute",
-  "version": "2.0.0",
+  "description": "Case-backed moderation with bans, kicks, timeouts, warns, appeals, case search, purge, notes, lockdown, softban, quarantine, voice mute, and restriction roles",
+  "version": "2.2.0",
   "category": "Moderation",
   "entry": "index.ts",
   "configFields": [
@@ -47,6 +47,74 @@
         "quarantine"
       ],
       "category": "Warn Escalation"
+    },
+    {
+      "key": "appealsEnabled",
+      "label": "Appeals Enabled",
+      "type": "boolean",
+      "description": "Allow punished members to open an appeal thread.",
+      "default": true,
+      "category": "Appeals"
+    },
+    {
+      "key": "appealChannelId",
+      "label": "Appeals Channel",
+      "type": "channel",
+      "description": "Text channel where private appeal threads are created.",
+      "default": null,
+      "channelTypes": [
+        0
+      ],
+      "category": "Appeals"
+    },
+    {
+      "key": "appealCooldownHours",
+      "label": "Appeal Cooldown",
+      "type": "number",
+      "description": "Hours a member must wait between appeals. 0 disables the cooldown.",
+      "default": 24,
+      "min": 0,
+      "max": 720,
+      "integer": true,
+      "category": "Appeals"
+    },
+    {
+      "key": "reconcileEnabled",
+      "label": "Audit Reconciliation",
+      "type": "boolean",
+      "description": "Periodically compare recent cases with the Discord audit log and report drift.",
+      "default": false,
+      "category": "Audit Reconciliation"
+    },
+    {
+      "key": "reconcileWindowMinutes",
+      "label": "Reconciliation Window",
+      "type": "number",
+      "description": "How many minutes of audit-log activity each reconciliation run inspects.",
+      "default": 60,
+      "min": 5,
+      "max": 1440,
+      "integer": true,
+      "category": "Audit Reconciliation"
+    },
+    {
+      "key": "restrictionRoles",
+      "label": "Restriction Roles",
+      "type": "json",
+      "description": "Role ids per restriction type (attachments, embeds, emoji, voice, threads), edited with /restriction-roles.",
+      "default": {},
+      "category": "Restrictions"
+    },
+    {
+      "key": "restrictionDefaultMinutes",
+      "label": "Default Restriction Duration",
+      "type": "number",
+      "description": "Minutes a restriction lasts when /restrict omits the duration.",
+      "default": 1440,
+      "min": 1,
+      "max": 40320,
+      "integer": true,
+      "category": "Restrictions"
     }
   ],
   "conflicts": [],

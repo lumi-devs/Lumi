@@ -10,6 +10,7 @@ import {
   resolveActorMember,
 } from "../../../shared/roles.js";
 import type { RoleMenusConfig } from "../config.js";
+import { pruneReactionBindingForRole } from "../reaction-menu.js";
 import { type GroupRecord, invalidateGroupCache } from "../service.js";
 import { commandPrefix } from "./shared.js";
 
@@ -175,6 +176,12 @@ export async function removeOption(
   await services.db.roleMenus
     .deleteTempRolesForRole(group.guildId, option.roleId)
     .catch(() => undefined);
+  await pruneReactionBindingForRole(
+    services,
+    group.guildId,
+    group.id,
+    option.roleId,
+  ).catch(() => undefined);
 
   const prefix = await commandPrefix(interaction, services, group.guildId);
   await interaction.reply(

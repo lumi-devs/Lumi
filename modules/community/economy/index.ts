@@ -1,15 +1,18 @@
 import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
 import { provideEconomyCapability } from "./capability.js";
+import { adjustDef } from "./commands/adjust.js";
 import { balanceDef } from "./commands/balance.js";
 import { depositDef, withdrawDef } from "./commands/bank.js";
 import { baltopComponent, leaderboardDef } from "./commands/leaderboard.js";
+import { lotteryDef } from "./commands/lottery.js";
 import { dailyDef, weeklyDef, workDef } from "./commands/rewards.js";
 import { buyComponent, buyDef, shopDef } from "./commands/shop.js";
 import { shopAdminDef } from "./commands/shopAdmin.js";
 import { transferDef } from "./commands/transfer.js";
 import { EconomyConfigSchema } from "./config.js";
 import { EconomyModuleName } from "./constants.js";
-import { shopLeaseSweep } from "./tasks.js";
+import { economyRpcRoutes } from "./rpc.js";
+import { lotteryDrawSweep, shopLeaseSweep } from "./tasks.js";
 
 const economyModule: ModuleDefinition = defineModule({
   name: EconomyModuleName,
@@ -64,13 +67,16 @@ const economyModule: ModuleDefinition = defineModule({
     depositDef,
     withdrawDef,
     leaderboardDef,
+    lotteryDef,
     shopDef,
     buyDef,
     shopAdminDef,
+    adjustDef,
   ],
   listeners: [],
   components: [baltopComponent, buyComponent],
-  tasks: [shopLeaseSweep],
+  tasks: [shopLeaseSweep, lotteryDrawSweep],
+  rpcRoutes: economyRpcRoutes,
   async onLoad(services) {
     const dispose = provideEconomyCapability(services);
     return dispose ? [dispose] : [];

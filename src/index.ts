@@ -1,5 +1,9 @@
 import { handleHubInteraction, moduleCommands, PermitPanel } from "@lumi/admin";
-import { connectDatabase, disconnectDatabase } from "@lumi/db";
+import {
+  configureDatabase,
+  connectDatabase,
+  disconnectDatabase,
+} from "@lumi/db";
 import { AddonManager } from "@lumi/downloader";
 import { errorMessage } from "@lumi/module-kit";
 import { createModuleLoader } from "@lumi/module-runtime";
@@ -9,7 +13,6 @@ import {
   startMetricsServer,
 } from "@lumi/observability";
 import { createRedisClient } from "@lumi/redis";
-import { resolveClusterId } from "@lumi/scheduler";
 import * as ui from "@lumi/ui";
 import { PermissionFlagsBits } from "discord.js";
 import { version as BOT_VERSION } from "../package.json";
@@ -20,10 +23,12 @@ import { registerClientEvents } from "./core/clientEvents.js";
 import { ClusterIpc } from "./core/cluster/ipc.js";
 import { ClusterRegistry } from "./core/cluster/registry.js";
 import { getShardListForCluster, parseShardList } from "./core/cluster/shards.js";
+import { createCommandPolicyCommand } from "./core/commandPolicy.js";
 import { createCommandSync } from "./core/commandSync.js";
 import { createPingCommand } from "./core/commands.js";
 import type { BotServices } from "./core/contracts.js";
 import { createDataLifecycleService } from "./core/dataLifecycle.js";
+import { loadEnv } from "./core/env.js";
 import { createErrorStore } from "./core/errorStore.js";
 import { createClient } from "./core/gateway.js";
 import { createGuildSync } from "./core/guildSync.js";
@@ -46,24 +51,30 @@ import { createCoreServices } from "./core/services.js";
 import { ShopPerkRegistry } from "./core/shopPerks.js";
 import { createShutdownCoordinator } from "./core/shutdown.js";
 
-const shutdownCoordinator = createShutdownCoordinator(logger);
+const env = loadEnv();
+const shutdownCoordinator = createShutdownCoordinator(
+  logger,
+  env.shutdownTimeoutMs,
+);
 
 async function main(): Promise<void> {
-  const clusterId = resolveClusterId();
-  const totalShards = Number.parseInt(
-    process.env.TOTAL_SHARDS ?? process.env.SHARD_COUNT ?? "1",
-    10,
-  );
-  const shardsPerCluster = Number.parseInt(
-    process.env.SHARDS_PER_CLUSTER ?? "25",
-    10,
-  );
-  const isClustered = totalShards > 1 || process.env.CLUSTER_ID !== undefined;
-  const assignedShards = process.env.SHARDS
-    ? parseShardList(process.env.SHARDS, totalShards)
+  const clusterId = env.shard.clusterId;
+  const totalShards = env.shard.totalShards;
+  const shardsPerCluster = env.shard.shardsPerCluster;
+  const isClustered = totalShards > 1 || env.shard.clusterIdExplicit;
+  const assignedShards = env.shard.shardList
+    ? parseShardList(env.shard.shardList, totalShards)
     : isClustered
       ? getShardListForCluster(clusterId, totalShards, shardsPerCluster)
       : undefined;
+
+  if (isClustered && (!assignedShards || assignedShards.length === 0)) {
+    throw new Error(
+      `No shards assigned to cluster ${clusterId} (TOTAL_SHARDS=${totalShards}, SHARDS_PER_CLUSTER=${shardsPerCluster}` +
+        `${env.shard.shardList ? `, SHARDS=${env.shard.shardList}` : ""}). ` +
+        "Check the shard layout before starting this process.",
+    );
+  }
 
   logger.info(
     isClustered
@@ -71,7 +82,9 @@ async function main(): Promise<void> {
       : "Starting Lumi v2...",
   );
 
-  const redis = createRedisClient(redisOptionsFromEnv());
+  const redis = createRedisClient(
+    redisOptionsFromEnv({ REDIS_URL: env.redisUrl }),
+  );
   shutdownCoordinator.add({ name: "redis", action: () => redis.quit() });
   redis.on("error", (error) =>
     logger.error("Redis error", { error: error.message }),
@@ -94,6 +107,7 @@ async function main(): Promise<void> {
     action: () => clusterIpc.close(),
   });
 
+  configureDatabase({ poolMax: env.databasePoolSize });
   await connectDatabase();
   shutdownCoordinator.add({
     name: "database",
@@ -104,7 +118,7 @@ async function main(): Promise<void> {
   const client = createClient({
     shards: assignedShards,
     shardCount: isClustered ? totalShards : undefined,
-    leanMemory: process.env.LEAN_MEMORY !== "false",
+    leanMemory: env.leanMemory,
   });
   shutdownCoordinator.add({ name: "discord", action: () => shutdown(client) });
 
@@ -122,7 +136,12 @@ async function main(): Promise<void> {
     };
   });
 
-  const coreServices = createCoreServices({ client, redis, clusterId });
+  const coreServices = createCoreServices({
+    client,
+    redis,
+    clusterId,
+    cacheNamespace: env.cacheNamespace,
+  });
   clusterRegistry.startHeartbeat(() => {
     const guilds = Array.from(client.guilds.cache.values());
     const memberCount = guilds.reduce(
@@ -274,18 +293,12 @@ async function main(): Promise<void> {
     name: "scheduler",
     action: () => scheduler.stop(),
   });
-  const baseRpcPort = Number.parseInt(process.env.RPC_HTTP_PORT ?? "8091", 10);
+  const baseRpcPort = env.rpc.port;
   const rpcPort =
-    clusterId > 0 && process.env.CLUSTER_PORT_OFFSET !== "false"
+    clusterId > 0 && env.clusterPortOffset
       ? baseRpcPort + clusterId
       : baseRpcPort;
-  const rpcHost = process.env.RPC_HTTP_HOST ?? "127.0.0.1";
-  const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1"]);
-  if (!loopbackHosts.has(rpcHost) && !process.env.RPC_INTERNAL_TOKEN) {
-    throw new Error(
-      `RPC_INTERNAL_TOKEN is required when binding RPC server to non-loopback host "${rpcHost}".`,
-    );
-  }
+  const rpcHost = env.rpc.host;
   const rpc = createRpcServer({
     port: rpcPort,
     host: rpcHost,
@@ -298,7 +311,8 @@ async function main(): Promise<void> {
       addons: addonManager,
       permits: permitRepo,
       logger,
-      token: process.env.RPC_INTERNAL_TOKEN,
+      token: env.rpc.token ?? undefined,
+      rateLimit: env.rpc.rateLimit,
       getSyncGuildCommands: () => syncGuildCommands,
       configCache: coreServices.configCache,
       configService: coreServices.configService,
@@ -313,13 +327,10 @@ async function main(): Promise<void> {
   logger.info("RPC server listening", { port: rpcPort });
 
   let metricsServer: MetricsServer | undefined;
-  if (process.env.METRICS_ENABLED !== "false") {
-    const baseMetricsPort = Number.parseInt(
-      process.env.METRICS_PORT ?? "9090",
-      10,
-    );
+  if (env.metrics.enabled) {
+    const baseMetricsPort = env.metrics.port;
     const metricsPort =
-      clusterId > 0 && process.env.CLUSTER_PORT_OFFSET !== "false"
+      clusterId > 0 && env.clusterPortOffset
         ? baseMetricsPort + clusterId
         : baseMetricsPort;
     metricsServer = startMetricsServer(
@@ -373,6 +384,7 @@ async function main(): Promise<void> {
       moduleLoader,
     }),
     createPingCommand({ client, prisma }),
+    createCommandPolicyCommand({ registry, configService }),
     createHelpCommand({
       registry,
       loader: moduleLoader,
@@ -437,7 +449,7 @@ async function main(): Promise<void> {
     },
   });
 
-  await boot({ token: process.env.BOT_TOKEN ?? "", client });
+  await boot({ token: env.botToken, client });
   logger.info("Lumi v2 is ready!");
 }
 

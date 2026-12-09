@@ -7,6 +7,7 @@ import { getTicketsConfig } from "../config.js";
 import { PriorityEmoji } from "../constants.js";
 import { ticketInfoCard } from "../panel.js";
 import { feedbackEnabledFor } from "../policy.js";
+import { sortTicketsByPriority } from "../priority.js";
 import {
   findTicketByChannel,
   findTicketById,
@@ -117,9 +118,11 @@ export async function listCommand(
   const config = await getTicketsConfig(services, guildId);
   if (!(await requireStaff(interaction, services, config))) return;
   const status = interaction.options.getString("status") ?? "open";
-  const rows = (await services.db.tickets
-    .listTickets(guildId, status, 25)
-    .catch(() => [])) as TicketRecord[];
+  const rows = sortTicketsByPriority(
+    (await services.db.tickets
+      .listTickets(guildId, status, 100)
+      .catch(() => [])) as TicketRecord[],
+  ).slice(0, 25);
   if (rows.length === 0) {
     await replyCard(
       interaction,

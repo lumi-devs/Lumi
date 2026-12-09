@@ -29,12 +29,10 @@ export interface StatusRouteOptions {
 export interface PermitNodesRouteOptions {
   moduleLoader: ModuleLoader;
   permits: PermitRepository;
-  token: string | undefined;
 }
 
 export interface GuildRouteOptions {
   client: Client;
-  token: string | undefined;
   clusterIpc?: ClusterIpc;
 }
 export interface ModuleRouteOptions {
@@ -47,7 +45,6 @@ export interface ModuleRouteOptions {
   invalidation?: {
     invalidate(keys: string[]): Promise<void>;
   };
-  token: string | undefined;
 }
 
 export interface ConfigRouteOptions {
@@ -55,13 +52,12 @@ export interface ConfigRouteOptions {
   invalidation?: {
     invalidate(keys: string[]): Promise<void>;
   };
-  token: string | undefined;
 }
 
 export function createModuleHandler(
   options: ModuleRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { moduleLoader, prisma, syncCommands, invalidation, token } = options;
+  const { moduleLoader, prisma, syncCommands, invalidation } = options;
   return async function handleModuleStateRequest(
     req: IncomingMessage,
     res: ServerResponse,
@@ -71,11 +67,6 @@ export function createModuleHandler(
     const route = url.pathname;
     const method = req.method ?? "GET";
     const finish = createResponseFinisher(req, res, route, startedAt);
-
-    if (!isAuthorized(req, token)) {
-      finish(401, { error: "unauthorized" });
-      return;
-    }
 
     const catalogMatch = route.match(/^\/api\/v1\/guilds\/([0-9]+)\/modules$/);
     if (catalogMatch) {
@@ -222,7 +213,7 @@ export function createModuleHandler(
 export function createConfigHandler(
   options: ConfigRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { configCache, token } = options;
+  const { configCache } = options;
 
   return async function handleConfigRequest(
     req: IncomingMessage,
@@ -233,11 +224,6 @@ export function createConfigHandler(
     const route = url.pathname;
     const method = req.method ?? "GET";
     const finish = createResponseFinisher(req, res, route, startedAt);
-
-    if (!isAuthorized(req, token)) {
-      finish(401, { error: "unauthorized" });
-      return;
-    }
 
     const match = route.match(
       /^\/api\/v1\/guilds\/([0-9]+)\/config\/invalidate$/,
@@ -260,7 +246,7 @@ export function createConfigHandler(
 export function createPermitNodesHandler(
   options: PermitNodesRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { moduleLoader, permits, token } = options;
+  const { moduleLoader, permits } = options;
 
   return async function handlePermitNodesRequest(
     req: IncomingMessage,
@@ -272,11 +258,6 @@ export function createPermitNodesHandler(
     const finish = createResponseFinisher(req, res, route, startedAt);
 
     if (route === "/api/v1/permits/nodes") {
-      if (!isAuthorized(req, token)) {
-        finish(401, { error: "unauthorized" });
-        return;
-      }
-
       const guildId = url.searchParams.get("guild_id") ?? undefined;
 
       try {
@@ -299,7 +280,7 @@ export function createPermitNodesHandler(
 export function createGuildHandler(
   options: GuildRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { client, token } = options;
+  const { client } = options;
 
   return async function handleGuildRequest(
     req: IncomingMessage,
@@ -312,11 +293,6 @@ export function createGuildHandler(
 
     const match = route.match(/^\/api\/v1\/guilds\/([0-9]+)$/);
     if (match) {
-      if (!isAuthorized(req, token)) {
-        finish(401, { error: "unauthorized" });
-        return;
-      }
-
       const guildId = match[1]!;
       const guild = resolveGuild(guildId, client);
       if (guild) {
@@ -343,6 +319,68 @@ export function createGuildHandler(
       }
 
       finish(404, { error: "guild_not_found" });
+      return;
+    }
+
+    const rolesMatch = route.match(/^\/api\/v1\/guilds\/([0-9]+)\/roles$/);
+    const channelsMatch = route.match(
+      /^\/api\/v1\/guilds\/([0-9]+)\/channels$/,
+    );
+    const memberMatch = route.match(
+      /^\/api\/v1\/guilds\/([0-9]+)\/members\/([0-9]+)$/,
+    );
+    if (rolesMatch || channelsMatch || memberMatch) {
+      const guildId = (rolesMatch ?? channelsMatch ?? memberMatch)![1]!;
+      const guild =
+        resolveGuild(guildId, client) ??
+        (await client.guilds.fetch(guildId).catch(() => null));
+      if (!guild) {
+        finish(404, { error: "guild_not_found" });
+        return;
+      }
+
+      if (rolesMatch) {
+        const roles = await guild.roles.fetch();
+        finish(200, {
+          roles: Array.from(roles.values(), (role) => ({
+            id: role.id,
+            name: role.name,
+            color: role.color,
+            position: role.position,
+          })),
+        });
+        return;
+      }
+
+      if (channelsMatch) {
+        const channels = await guild.channels.fetch();
+        finish(200, {
+          channels: Array.from(channels.values())
+            .filter((channel) => channel !== null)
+            .map((channel) => ({
+              id: channel.id,
+              name: channel.name,
+              type: channel.type,
+              position: channel.position,
+              parentId: channel.parentId,
+            })),
+        });
+        return;
+      }
+
+      const member = await guild.members
+        .fetch(memberMatch![2]!)
+        .catch(() => null);
+      if (!member) {
+        finish(404, { error: "member_not_found" });
+        return;
+      }
+      finish(200, {
+        id: member.id,
+        username: member.user.username,
+        globalName: member.user.globalName,
+        avatar: member.user.avatar,
+      });
       return;
     }
 
@@ -383,10 +421,6 @@ export function createStatusHandler(
     }
 
     if (route === "/api/v1/status") {
-      if (!isAuthorized(req, token)) {
-        finish(401, { error: "unauthorized" });
-        return;
-      }
       let totalGuilds = client.guilds.cache.size;
       let totalUsers = client.users.cache.size;
       let clusterCount = 1;

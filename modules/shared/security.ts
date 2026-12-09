@@ -323,6 +323,47 @@ export async function fetchMember(
   return guild.members.fetch(userId).catch(() => null);
 }
 
+export interface AutomaticCaseInput {
+  readonly guildId: string;
+  readonly action: string;
+  readonly targetId: string;
+  readonly reason: string;
+  readonly durationMs?: number;
+  readonly expiresAt?: Date;
+  readonly metadata?: Record<string, unknown>;
+}
+
+/** Records an automatic punishment as a moderation case, best effort. */
+export async function recordAutomaticCase(
+  services: ModuleServices,
+  input: AutomaticCaseInput,
+): Promise<void> {
+  try {
+    await services.modlog?.createCase({
+      guildId: input.guildId,
+      action: input.action,
+      targetId: input.targetId,
+      moderatorId: services.client.user?.id ?? "0",
+      reason: input.reason,
+      ...(input.durationMs !== undefined
+        ? { durationMs: input.durationMs }
+        : {}),
+      ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+      metadata: { automatic: true, ...input.metadata },
+    });
+  } catch (error) {
+    services.observability?.logger?.warn?.(
+      "security automatic case could not be recorded",
+      {
+        guildId: input.guildId,
+        action: input.action,
+        targetId: input.targetId,
+        error: errorMessage(error),
+      },
+    );
+  }
+}
+
 async function applyQuarantineRoles(
   services: ModuleServices,
   member: GuildMember,
@@ -425,7 +466,15 @@ export async function applyResponse(
         });
         return false;
       });
-    return banned ? "banned" : "failed";
+    if (!banned) return "failed";
+    await recordAutomaticCase(services, {
+      guildId: guild.id,
+      action: "ban",
+      targetId,
+      reason,
+      metadata: { source: "security" },
+    });
+    return "banned";
   }
 
   if (!config.quarantineRoleId) return "failed";
@@ -436,7 +485,15 @@ export async function applyResponse(
     config.quarantineRoleId,
     reason,
   );
-  return quarantined ? "quarantined" : "failed";
+  if (!quarantined) return "failed";
+  await recordAutomaticCase(services, {
+    guildId: guild.id,
+    action: "quarantine",
+    targetId,
+    reason,
+    metadata: { source: "security" },
+  });
+  return "quarantined";
 }
 
 export async function applyJoinAction(
@@ -454,14 +511,33 @@ export async function applyJoinAction(
         .kick(reason)
         .then(() => true)
         .catch(() => false);
-      return kicked ? "kicked" : "failed";
+      if (!kicked) return "failed";
+      await recordAutomaticCase(services, {
+        guildId: member.guild.id,
+        action: "kick",
+        targetId: member.id,
+        reason,
+        metadata: { source: "join-gate" },
+      });
+      return "kicked";
     }
     case "timeout": {
+      const durationMs = 10 * 60_000;
       const timed = await member
-        .timeout(10 * 60_000, reason)
+        .timeout(durationMs, reason)
         .then(() => true)
         .catch(() => false);
-      return timed ? "timed out" : "failed";
+      if (!timed) return "failed";
+      await recordAutomaticCase(services, {
+        guildId: member.guild.id,
+        action: "timeout",
+        targetId: member.id,
+        reason,
+        durationMs,
+        expiresAt: new Date(Date.now() + durationMs),
+        metadata: { source: "join-gate" },
+      });
+      return "timed out";
     }
     case "quarantine": {
       if (!config.quarantineRoleId) return "failed";
@@ -471,7 +547,15 @@ export async function applyJoinAction(
         config.quarantineRoleId,
         reason,
       );
-      return quarantined ? "quarantined" : "failed";
+      if (!quarantined) return "failed";
+      await recordAutomaticCase(services, {
+        guildId: member.guild.id,
+        action: "quarantine",
+        targetId: member.id,
+        reason,
+        metadata: { source: "join-gate" },
+      });
+      return "quarantined";
     }
   }
 }

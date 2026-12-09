@@ -25,7 +25,6 @@ import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import type { GuildVoicePlayer } from "./player.js";
 import { getRecommendedTracks } from "./search.js";
 import {
-  getGuildConfig,
   getGuildQueue,
   getVoicePlayer,
   saveGuildConfig,
@@ -357,16 +356,19 @@ export async function handleAudioInteraction(
     return true;
   }
 
-  const config = await getGuildConfig(guildId, services);
-  if (!canControlAudio(member, config)) {
+  const allowed = await canControlAudio(member, services, guildId, {
+    channelId: interaction.channelId,
+    guildOwnerId: interaction.guild?.ownerId ?? null,
+    memberPermissions: interaction.memberPermissions ?? null,
+  });
+  if (!allowed) {
     await replyError(
       interaction,
       "Access denied",
-      "You do not have the DJ role required to control audio playback.",
+      "You need the `audio.control` permit to control audio playback.",
     );
     return true;
   }
-
   const queue = getGuildQueue(guildId, services);
   if (!queue) {
     await replyError(
@@ -403,23 +405,54 @@ export async function handleAudioInteraction(
   switch (actionId) {
     case AudioCustomIds.PlayPause:
       if (queue.state === "playing") {
-        queue.pause();
-        voicePlayer.pause();
+        await voicePlayer.pause();
       } else if (queue.state === "paused") {
-        queue.resume();
-        voicePlayer.resume();
+        await voicePlayer.resume();
       }
       break;
-    case AudioCustomIds.Skip: {
-      const next = queue.skip();
-      if (next) void voicePlayer.playTrack(next, false);
-      else voicePlayer.stop();
+    case AudioCustomIds.Skip:
+      await voicePlayer.skip();
+      break;
+    case AudioCustomIds.Previous: {
+      const previous = await voicePlayer.previous();
+      if (!previous) {
+        await replyEmpty(
+          interaction,
+          "No previous track",
+          "Nothing has played before this track in this session.",
+        );
+        return true;
+      }
       break;
     }
     case AudioCustomIds.Stop:
-      queue.stop();
-      voicePlayer.stop();
+      await voicePlayer.stop();
       break;
+    case AudioCustomIds.VolumeDown:
+      await voicePlayer.setVolume(queue.volume - 10);
+      break;
+    case AudioCustomIds.VolumeUp:
+      await voicePlayer.setVolume(queue.volume + 10);
+      break;
+    case AudioCustomIds.SeekBack:
+    case AudioCustomIds.SeekForward: {
+      const current = queue.currentTrack;
+      if (!current || current.durationMs <= 0) {
+        await replyEmpty(
+          interaction,
+          "Cannot seek",
+          "There is no seekable track playing.",
+        );
+        return true;
+      }
+      const delta = actionId === AudioCustomIds.SeekBack ? -10_000 : 10_000;
+      const target = Math.min(
+        current.durationMs,
+        Math.max(0, voicePlayer.getPosition() + delta),
+      );
+      await voicePlayer.seek(target);
+      break;
+    }
     case AudioCustomIds.Loop:
       queue.setLoopMode(NEXT_LOOP_MODE[queue.loopMode]);
       break;
@@ -470,8 +503,8 @@ export async function handleAudioInteraction(
         if (member.voice.channel)
           await voicePlayer.connect(member.voice.channel);
         const next = queue.currentTrack ?? queue.next();
-        if (next) void voicePlayer.playTrack(next, false);
-        else if (voicePlayer.getLastTrack()) void voicePlayer.handleTrackEnd();
+        if (next) await voicePlayer.playTrack(next, false);
+        else if (voicePlayer.getLastTrack()) await voicePlayer.handleTrackEnd();
       }
       break;
     }
@@ -499,7 +532,7 @@ export async function handleAudioInteraction(
     case AudioCustomIds.PlayNow: {
       if (queue.tracks.length > 0) {
         const track = queue.skipto(queue.tracks.length);
-        if (track) void voicePlayer.playTrack(track, false);
+        if (track) await voicePlayer.playTrack(track, false);
       }
       break;
     }

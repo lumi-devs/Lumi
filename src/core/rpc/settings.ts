@@ -6,7 +6,6 @@ import { z } from "zod";
 import { authorizeGuildActor } from "./authz.js";
 import {
   createResponseFinisher,
-  isAuthorized,
   parseUrl,
   readJsonBody,
 } from "./shared.js";
@@ -20,7 +19,6 @@ export interface SettingsRouteOptions {
     set(guildId: string, key: string, value: unknown): Promise<void>;
     reset(guildId: string, key: string): Promise<void>;
   };
-  readonly token: string | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -57,7 +55,7 @@ const CoreSettingsSchema = z.object({
 export function createSettingsHandler(
   options: SettingsRouteOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
-  const { client, permits, moduleLoader, configService, token } = options;
+  const { client, permits, moduleLoader, configService } = options;
 
   return async function handleSettingsRequest(
     req: IncomingMessage,
@@ -80,11 +78,6 @@ export function createSettingsHandler(
 
     const startedAt = performance.now();
     const finish = createResponseFinisher(req, res, route, startedAt);
-
-    if (!isAuthorized(req, token)) {
-      finish(401, { error: "unauthorized" });
-      return true;
-    }
 
     let payload: unknown;
     try {

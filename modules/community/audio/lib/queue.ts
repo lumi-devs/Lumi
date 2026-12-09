@@ -149,14 +149,14 @@ export class AudioQueue {
     return added;
   }
 
-  next(): AudioTrack | null {
+  next(ignoreLoop = false): AudioTrack | null {
     if (this.current) {
-      if (this.loop === "track") {
+      if (!ignoreLoop && this.loop === "track") {
         this.posMs = 0;
         this.playbackState = "playing";
         return this.current;
       }
-      if (this.loop === "queue") {
+      if (!ignoreLoop && this.loop === "queue") {
         this.queue.push(this.current);
       } else {
         this.history.push(this.current);
@@ -174,6 +174,15 @@ export class AudioQueue {
     }
 
     return this.current;
+  }
+
+  /** Rehydrates an exact current track plus its upcoming queue without advancing. */
+  restore(current: AudioTrack, tracks: readonly AudioTrack[]): void {
+    this.current = current;
+    this.queue = tracks.slice(0, this.maxQueueLength);
+    this.history.clear();
+    this.posMs = 0;
+    this.playbackState = "playing";
   }
 
   previous(): AudioTrack | null {

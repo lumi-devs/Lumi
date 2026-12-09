@@ -2,11 +2,6 @@ import { error, fail } from "@sveltejs/kit";
 import { z } from "zod";
 import { recordAudit } from "#lib/server/audit.js";
 import { requireGuildForm, requireGuildId } from "#lib/server/auth.js";
-import {
-  type DiscordChannel,
-  fetchGuildChannels,
-  VoiceChannelTypes,
-} from "#lib/server/discord.js";
 import { verifyGuildTargets } from "#lib/server/guildTargets.js";
 import {
   configFor,
@@ -21,8 +16,11 @@ import {
   setGuildModuleEnabled,
 } from "#lib/server/modules.js";
 import {
+  type DiscordChannel,
+  fetchGuildChannels,
   resetModuleConfig,
   saveModuleConfig,
+  VoiceChannelTypes,
 } from "#lib/server/rpc.js";
 import { readGuildSettings } from "#lib/server/settings.js";
 import { formString, IdSchema } from "#lib/server/validation.js";

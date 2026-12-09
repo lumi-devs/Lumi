@@ -57,3 +57,23 @@ cache clears its local state. Writes must call this after commit.
   with the same semantics.
 
 Do not use a local `Map` for cross-process coordination.
+
+## RPC rate limiting
+
+`src/core/rpc/rateLimit.ts` uses a Redis fixed window shared by every replica:
+one `lumi:rpc:ratelimit:<bucket>:<caller>` key per caller/window, `INCR` plus a
+window expiry in one Lua script. A `lumi:rpc:ratelimit:index` sorted set bounds
+the live key cardinality and evicts the oldest callers above the cap. The
+in-memory `SlidingWindowRateLimiter` is test-only. Responses keep the same
+`429` body, `Retry-After`, and `X-RateLimit-*` headers.
+
+## Command sync locks
+
+Command registration dedupes through the shared coordination client with short
+TTL locks (`lumi:command-sync:guild:<id>` and `lumi:command-sync:global`). Only
+the owning shard registers a guild; only cluster `0` on shard `0` clears the
+stale global command set.
+
+The shared coordination client (`src/core/cluster/redis.ts`) is a lazy extra
+connection used only by these two paths; it is not the cache client and does not
+carry pub/sub traffic.

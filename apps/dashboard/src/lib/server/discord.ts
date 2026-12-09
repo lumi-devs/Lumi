@@ -43,45 +43,6 @@ const GuildSummarySchema = z.object({
 
 export type GuildSummary = z.infer<typeof GuildSummarySchema>;
 
-const GuildDetailSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  icon: z.string().nullable().optional(),
-  owner_id: z.string().optional(),
-});
-
-export type GuildDetail = z.infer<typeof GuildDetailSchema>;
-
-const BotUserSchema = z.object({
-  id: z.string(),
-  username: z.string(),
-  global_name: z.string().nullable().optional(),
-  avatar: z.string().nullable().optional(),
-});
-
-export type BotUser = z.infer<typeof BotUserSchema>;
-
-const RoleSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  color: z.number().optional(),
-  position: z.number().optional(),
-});
-
-export type DiscordRole = z.infer<typeof RoleSchema>;
-
-const ChannelSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  type: z.number(),
-  position: z.number().optional(),
-  parent_id: z.string().nullable().optional(),
-});
-
-export type DiscordChannel = z.infer<typeof ChannelSchema>;
-
-export const VoiceChannelTypes = [2, 13] as const;
-
 export class DiscordError extends Error {
   readonly status: number;
   readonly body: string;
@@ -279,75 +240,6 @@ export function canManageGuild(guild: GuildSummary): boolean {
   } catch {
     return false;
   }
-}
-
-async function botRequest<T>(
-  path: string,
-  init: RequestInit = {},
-  schema?: z.ZodType<T>,
-): Promise<T | null> {
-  const response = await fetch(`${ApiBase}${path}`, {
-    ...init,
-    headers: {
-      authorization: `Bot ${serverConfig().botToken}`,
-      "content-type": "application/json",
-      ...(init.headers ?? {}),
-    },
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  const allowNotFound = init.method === undefined || init.method === "GET";
-  if (response.status === 404 && allowNotFound) return null;
-  if (!response.ok) {
-    throw new DiscordError(
-      "Discord bot API request failed.",
-      response.status,
-      (await response.text()).slice(0, 500),
-    );
-  }
-  if (response.status === 204) return null;
-
-  const json: unknown = await response.json();
-  if (!schema) return json as T;
-  const parsed = schema.safeParse(json);
-  if (!parsed.success) {
-    throw new DiscordError("Discord returned an invalid response.", 502);
-  }
-  return parsed.data;
-}
-
-export async function fetchBotGuild(
-  guildId: string,
-): Promise<GuildDetail | null> {
-  return botRequest(
-    `/guilds/${encodeURIComponent(guildId)}`,
-    {},
-    GuildDetailSchema,
-  );
-}
-
-export async function fetchBotUser(userId: string): Promise<BotUser | null> {
-  return botRequest(`/users/${encodeURIComponent(userId)}`, {}, BotUserSchema);
-}
-
-export async function fetchGuildRoles(guildId: string): Promise<DiscordRole[]> {
-  const roles = await botRequest(
-    `/guilds/${encodeURIComponent(guildId)}/roles`,
-    {},
-    z.array(RoleSchema),
-  );
-  return roles ?? [];
-}
-
-export async function fetchGuildChannels(
-  guildId: string,
-): Promise<DiscordChannel[]> {
-  const channels = await botRequest(
-    `/guilds/${encodeURIComponent(guildId)}/channels`,
-    {},
-    z.array(ChannelSchema),
-  );
-  return channels ?? [];
 }
 
 const DiscordAssetUrl =

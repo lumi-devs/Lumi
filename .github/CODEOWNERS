@@ -1,0 +1,7 @@
+# Default owner for the repository; keep CI and release configuration with the
+# maintainers who can change repository settings.
+* @rebizzz
+
+/.github/ @rebizzz
+/Dockerfile @rebizzz
+/apps/dashboard/Dockerfile @rebizzz

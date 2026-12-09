@@ -5,6 +5,7 @@ import { roleIdsFrom } from "@lumi/permits";
 import { cardMessage, ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { Client, Message } from "discord.js";
 import { runCommandGuards } from "./commandGuards.js";
+import { schedulePrefixAutoDelete } from "./commandPolicy.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
@@ -80,11 +81,13 @@ export async function handlePrefixMessage(
       guildId: message.guild.id,
       guildOwnerId: message.guild.ownerId,
       channelId: message.channelId,
+      channel: message.channel,
       userId: message.author.id,
       roleIds: roleIdsFrom(message.member, message.guild.id),
       memberPermissions: message.member?.permissions,
       botPermissions,
       hasMember: true,
+      prefix: true,
       silentIfModuleDisabled: false,
       checkDefaultMemberPermissions: true,
       replyError: async (title, body) => {
@@ -117,6 +120,7 @@ export async function handlePrefixMessage(
         status: "ok",
       });
     } catch (error) {
+      await guard.rollbackCooldown?.().catch(() => undefined);
       const record = await context.errorStore?.record?.({
         error,
         source: "command",
@@ -140,6 +144,10 @@ export async function handlePrefixMessage(
         .catch(() => undefined);
     } finally {
       await release?.();
+      await schedulePrefixAutoDelete(message, {
+        configService: context.services.configService,
+        moduleLoader: context.moduleLoader,
+      });
     }
   } catch (error) {
     context.logger.error("Prefix dispatch failed", {

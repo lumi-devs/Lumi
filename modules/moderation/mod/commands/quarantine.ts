@@ -3,15 +3,17 @@ import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
-import { botMember } from "../../../shared/roles.js";
 import { getModerationConfig } from "../config.js";
 import {
   applyQuarantine,
   getCaseLink,
   getReason,
   quarantineCacheKey,
+  recordCase,
   resolveModerationTarget,
+  restoreRolesAfterQuarantine,
 } from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
 
 export const quarantineDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -32,6 +34,8 @@ export const quarantineDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.quarantine",
+  botPermissions: [PermissionFlagsBits.ManageRoles],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
@@ -139,6 +143,7 @@ export const unquarantineDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.quarantine",
+  botPermissions: [PermissionFlagsBits.ManageRoles],
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
@@ -171,33 +176,18 @@ export const unquarantineDef: CommandDefinition = {
         ? meta.oldRoles.filter((id): id is string => typeof id === "string")
         : [];
 
-      const botTop = (await botMember(guild))?.roles.highest.position ?? 0;
       const actorTop =
         actor.id === guild.ownerId ? Infinity : actor.roles.highest.position;
-      const validRoles = oldRoles
-        .map((id) => guild.roles.cache.get(id))
-        .filter((r): r is NonNullable<typeof r> =>
-          Boolean(
-            r && !r.managed && r.position < botTop && r.position < actorTop,
-          ),
-        )
-        .map((r) => r.id);
 
-      const preservedRoles = member.roles.cache
-        .filter(
-          (r) =>
-            r.id !== guild.id &&
-            (r.managed ||
-              Boolean(r.tags?.premiumSubscriberRole) ||
-              r.position >= botTop),
-        )
-        .map((r) => r.id);
-
+      let validRoles: string[];
       try {
-        await member.roles.set(
-          [...new Set([...validRoles, ...preservedRoles])],
+        validRoles = await restoreRolesAfterQuarantine({
+          guild,
+          member,
+          oldRoleIds: oldRoles,
+          actorPosition: actorTop,
           reason,
-        );
+        });
       } catch (error) {
         services.observability?.logger?.warn?.(
           "unquarantine role restore failed",
@@ -212,16 +202,22 @@ export const unquarantineDef: CommandDefinition = {
       }
 
       if (quarantineCase) {
-        await services.db.moderation.close(quarantineCase.id);
+        await services.modlog
+          ?.closeCase({
+            guildId: guild.id,
+            caseId: quarantineCase.id,
+            reason: "Quarantine lifted",
+          })
+          .catch(() => undefined);
       }
 
       await services.db.cache
         .del(quarantineCacheKey(guild.id, target.id))
         .catch(() => undefined);
 
-      await services.db.moderation.create({
+      const recorded = await recordCase(services, {
         guildId: guild.id,
-        kind: "unquarantine",
+        action: "unquarantine",
         targetId: target.id,
         moderatorId: interaction.user.id,
         reason,
@@ -237,12 +233,18 @@ export const unquarantineDef: CommandDefinition = {
                 rows: [
                   { label: "Roles restored", value: String(validRoles.length) },
                   { label: "Reason", value: reason },
+                  ...(recorded.ok
+                    ? []
+                    : [{ label: "Case", value: "Not recorded" }]),
                 ],
               },
             ],
             {
               subtitle: target.tag,
               thumbnailUrl: target.displayAvatarURL({ size: 128 }),
+              footer: recorded.ok
+                ? undefined
+                : "Check the bot logs for the case write error",
             },
           ),
         ),

@@ -21,6 +21,7 @@ import {
   runCommandGuards,
   runComponentGuards,
 } from "./commandGuards.js";
+import { scheduleInteractionAutoDelete } from "./commandPolicy.js";
 import { handlePingButton } from "./commands.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
@@ -159,6 +160,7 @@ async function handleChatInput(
     guildId: interaction.guildId,
     guildOwnerId: interaction.guild?.ownerId,
     channelId: interaction.channelId ?? undefined,
+    channel: interaction.channel,
     userId: interaction.user.id,
     roleIds: interaction.guildId
       ? roleIdsFrom(interaction.member, interaction.guildId)
@@ -170,6 +172,7 @@ async function handleChatInput(
   });
   if (!guard.allowed) return;
   const release = guard.release;
+  const rollbackCooldown = guard.rollbackCooldown;
 
   try {
     if (command.module === null) {
@@ -186,6 +189,7 @@ async function handleChatInput(
       status: "ok",
     });
   } catch (error) {
+    await rollbackCooldown?.().catch(() => undefined);
     if (command.module !== null) {
       const loadedModule = context.moduleLoader.getModule?.(command.module);
       if (loadedModule?.definition.onCommandError) {
@@ -235,6 +239,10 @@ async function handleChatInput(
     await deliverErrorCard(interaction, error, record.id, context.logger);
   } finally {
     await release?.();
+    await scheduleInteractionAutoDelete(interaction, {
+      configService: context.services.configService,
+      moduleLoader: context.moduleLoader,
+    });
   }
 }
 

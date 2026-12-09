@@ -32,13 +32,6 @@
       "category": "Queue"
     },
     {
-      "key": "djRoleId",
-      "label": "DJ Role",
-      "type": "role",
-      "description": "Role required to stop, clear, or manage playback if restricted",
-      "category": "Permissions"
-    },
-    {
       "key": "autoDisconnectDelaySec",
       "label": "Auto Disconnect Delay (seconds)",
       "type": "number",

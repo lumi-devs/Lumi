@@ -15,6 +15,8 @@ import {
   postSuccessCard,
   refreshRoleMenuMessage,
 } from "../posting.js";
+import { refreshReactionMenusForGroup } from "../reaction-menu.js";
+import { listReactionMenusForGroup } from "../reaction-store.js";
 import type { GroupRecord } from "../service.js";
 import { type RoleMenuStyle, roleMenuListCard } from "../ui.js";
 import { commandPrefix, groupSummary } from "./shared.js";
@@ -117,13 +119,18 @@ export async function refreshGroup(
   group: GroupRecord,
 ): Promise<void> {
   const messages = await services.db.roleMenus.listGroupMessages(group.id);
-  if (messages.length === 0) {
+  const reactionMenus = await listReactionMenusForGroup(
+    services,
+    group.guildId,
+    group.id,
+  );
+  if (messages.length === 0 && reactionMenus.length === 0) {
     await interaction.reply(
       ephemeralCard(
         makeEmptyCard(
           `🎭 ${group.name}`,
           "This menu has not been posted in any channel.",
-          "Publish it with `/role-menu post`.",
+          "Publish it with `/role-menu post` or `/role-menu reactions`.",
         ),
       ),
     );
@@ -144,6 +151,7 @@ export async function refreshGroup(
     else if (outcome === "deleted") deleted += 1;
     else skipped += 1;
   }
+  const reactionResult = await refreshReactionMenusForGroup(services, group);
 
   const tempRoles = await services.db.roleMenus
     .listGroupTempRoles(group.id)
@@ -167,6 +175,35 @@ export async function refreshGroup(
           : []),
       ],
     },
+    ...(reactionMenus.length > 0
+      ? [
+          {
+            label: "Reaction menus",
+            rows: [
+              {
+                label: "Refreshed",
+                value: `${reactionResult.refreshed} of ${reactionMenus.length}`,
+              },
+              ...(reactionResult.deleted > 0
+                ? [
+                    {
+                      label: "Removed",
+                      value: `${reactionResult.deleted} message${reactionResult.deleted === 1 ? "" : "s"} no longer exist`,
+                    },
+                  ]
+                : []),
+              ...(reactionResult.skipped > 0
+                ? [
+                    {
+                      label: "Unbound options",
+                      value: `${reactionResult.skipped} without an emoji`,
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ]
+      : []),
     {
       label: "Temporary roles",
       rows:

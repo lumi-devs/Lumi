@@ -1,9 +1,16 @@
 export const AudioModuleName = "audio";
 
+export const AudioControlPermitNode = "audio.control";
+
 export const AudioCustomIds = {
   PlayPause: "audio:play_pause",
   Skip: "audio:skip",
+  Previous: "audio:previous",
   Stop: "audio:stop",
+  VolumeDown: "audio:volume_down",
+  VolumeUp: "audio:volume_up",
+  SeekBack: "audio:seek_back",
+  SeekForward: "audio:seek_forward",
   Loop: "audio:loop",
   Shuffle: "audio:shuffle",
   AudioFilters: "audio:filters",

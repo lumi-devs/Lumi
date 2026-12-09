@@ -9,11 +9,17 @@ Source: `modules/community/economy/`.
 
 | File | Purpose |
 | :--- | :--- |
-| `config.ts` | Zod config, shop item schemas, global catalogue, item helpers. |
+| `config.ts` | Zod config, shop item schemas, global catalogue, transfer tax, item helpers. |
 | `purchase.ts` | Debit, delivery, refund, stock, limits, leases, and the expiry sweep. |
+| `adjust.ts` | Administrator add/remove/set with BIGINT guards and idempotent audit records. |
+| `dailyBonus.ts` | `/daily` claim plus the highest-role bonus and its cap. |
+| `lottery.ts` | Ticket sales, pot math, one-winner draw, and scheduled/lazy draw. |
+| `leaderboard.ts` | Bot-filtered, briefly cached, bounded `/baltop` pages. |
 | `commands/shop.ts` | `/shop` and `/buy`, including the confirmation card. |
 | `commands/shopAdmin.ts` | `/shop-admin add`, `edit`, `remove`, `list`, `perks`. |
-| `tasks.ts` | Five-minute sweep for expired role leases and perk purchases. |
+| `commands/adjust.ts` | `/economy adjust` admin command. |
+| `commands/lottery.ts` | `/lottery buy` and `/lottery status`. |
+| `tasks.ts` | Five-minute shop lease sweep and scheduled lottery draw. |
 | `capability.ts` | `economy` ledger capability used by add-ons and other modules. |
 
 ## Shop items
@@ -154,6 +160,43 @@ enabled again or the record is cleared with the user's data.
 XP boosts stack by purchase and apply the strongest active multiplier. Buying another boost extends
 the coverage without changing the multiplier of the first purchase.
 
+## Daily role payday
+
+`dailyRoleBonuses` maps a role ID to a bonus amount. `/daily` claims `lastDailyAt` first, then pays
+the base reward and at most one role bonus. The highest role the member holds (by Discord position)
+that has a configured bonus wins; bonuses never add together. `dailyBonusCap` caps the bonus, with
+`0` meaning uncapped. The compare-and-set claim is the only payday gate, so concurrent commands and
+replicas cannot pay twice.
+
+## Administrator adjustment
+
+`/economy adjust action:<add|remove|set> user:<member> amount:<n> reason:<text> [operation_id:<id>]`
+requires Administrator/Manage Server. It rejects removals below zero and additions past the
+PostgreSQL `BIGINT` maximum. `set` applies one compensating credit or debit so lifetime earned/spent
+totals are not inflated. Each operation writes an `adjust:<operationId>` audit record to
+`module_data`; replaying the same id with the same details returns the original result without
+moving money, while a different payload on the same id is rejected.
+
+## Lottery sink
+
+`lotteryEnabled` starts a pool. `/lottery buy tickets:<n>` debits `lotteryTicketPrice * n` under the
+per-guild lottery lock and records the tickets in `lottery:pool`. The pool is bounded by
+`lotteryMaxTickets`, and each member is bounded by `lotteryMaxTicketsPerUser` (`0` unlimited). The
+five-minute `lottery-draw` task draws a due pool; `/lottery status` performs the same lazy draw on
+the next interaction. `lotteryHouseEdge` is burned, one weighted winner receives the rest, and the
+result is stored under `lottery:last`. The ticket debit and the winner credit both use ledger entries.
+
+## Transfer tax
+
+`taxRate` is charged on `/pay` in whole units, rounded half-up. The fee is debited from the sender
+and never credited to the recipient, so it is burned. `transferGuard` still enforces the min, max,
+and daily caps; the fee is clamped to the amount.
+
+## Leaderboard
+
+`/baltop [page]` reads a bounded window, filters bot accounts through the guild member cache, and
+caches the serialized page for 15 seconds. Pagination uses the shared leaderboard helper.
+
 ## Owner commands
 
 - `/shop-admin add kind:Role|Perk ...` adds a guild item, or a global perk for bot owners.
@@ -162,6 +205,7 @@ the coverage without changing the multiplier of the first purchase.
 - `/shop-admin remove item:<name>` removes an item. Existing purchases are kept.
 - `/shop-admin list [scope]` shows prices, stock, limits, and ids.
 - `/shop-admin perks` lists registered perk keys and defaults.
+- `/economy adjust` applies an audited balance change. It is Administrator/Manage Server gated.
 
 Item creation rejects roles the bot cannot manage, integration roles, duplicate roles, and sale
 prices that are not below the normal price. The command requires Manage Server or an admin permit.
@@ -170,6 +214,11 @@ prices that are not below the normal price. The command requires Manage Server o
 
 - `modules/community/economy/tests/config.test.ts`: pricing, item helpers, global merge.
 - `modules/community/economy/tests/shop.test.ts`: stock, limits, sales, retries, timed roles, perks.
+- `modules/community/economy/tests/adjust.test.ts`: permission gate, audit, replay, negative, overflow.
+- `modules/community/economy/tests/dailyBonus.test.ts`: highest-role selection, cap, once per day.
+- `modules/community/economy/tests/transfer.test.ts`: rounded transfer tax.
+- `modules/community/economy/tests/lottery.test.ts`: house edge, weighted winner, empty/not-due pool, bounds.
+- `modules/community/economy/tests/leaderboard.test.ts`: pagination and bot exclusion.
 
 Use `createMockModuleServices({ moduleName: "economy", db: { economy: ... } })`. It includes an
 in-memory `services.shop` registry and `services.data`.

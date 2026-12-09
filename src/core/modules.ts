@@ -10,7 +10,9 @@ import {
   type Disposer,
   type ModlogCaseRecord,
   type ModlogCaseTypeDefinition,
+  type ModlogCloseCaseInput,
   type ModlogCreateCaseInput,
+  type ModlogExpiredCasesInput,
   type ModuleCapabilityRegistry,
   type ModuleModlogService,
   type ModulePaths,
@@ -259,6 +261,111 @@ async function resolveGuildModlogChannelId(
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+interface ModerationCaseRow {
+  id: string;
+  caseNumber: number;
+  guildId: string;
+  type: string;
+  targetId: string;
+  moderatorId: string;
+  reason: string | null;
+  createdAt: Date;
+}
+
+async function postModlogCard(
+  services: BotServices,
+  guildId: string,
+  title: string,
+  lines: string[],
+): Promise<void> {
+  let channelId: string | null = null;
+  try {
+    channelId = await resolveGuildModlogChannelId(services, guildId);
+  } catch (error) {
+    services.observability?.logger?.warn?.(
+      "Could not read the modlog channel for this guild",
+      { guildId, error },
+    );
+  }
+  if (!channelId || !services.client?.channels?.fetch || !services.ui?.makeCard) {
+    return;
+  }
+  const channel = await services.client.channels
+    .fetch(channelId)
+    .catch(() => null);
+  if (!channel?.isTextBased() || !("send" in channel)) return;
+  try {
+    const card = services.ui.makeCard("info", title, lines);
+    await channel
+      .send(services.ui.cardCreateOptions(card))
+      .catch(() => undefined);
+  } catch (error) {
+    services.observability?.logger?.warn?.("modlog card could not be sent", {
+      guildId,
+      error,
+    });
+  }
+}
+
+function caseDurationSeconds(durationMs: number | undefined): number | null {
+  if (durationMs === undefined) return null;
+  return Math.max(0, Math.round(durationMs / 1000));
+}
+
+function toModlogRecord(created: ModerationCaseRow): ModlogCaseRecord {
+  return {
+    id: created.id,
+    caseNumber: created.caseNumber,
+    guildId: created.guildId,
+    action: created.type,
+    targetId: created.targetId,
+    moderatorId: created.moderatorId,
+    reason: created.reason ?? undefined,
+    createdAt: created.createdAt,
+  };
+}
+
+async function createCustomCase(
+  services: BotServices,
+  input: ModlogCreateCaseInput,
+): Promise<ModerationCaseRow> {
+  const caseType = input.action.toUpperCase();
+  for (let attempt = 0; attempt < MaxCaseNumberAttempts; attempt++) {
+    const latest = await services.prisma.moderationCase.findFirst({
+      where: { guildId: input.guildId },
+      orderBy: { caseNumber: "desc" },
+      select: { caseNumber: true },
+    });
+    const caseNumber = (latest?.caseNumber ?? 0) + 1;
+    try {
+      return await services.prisma.moderationCase.create({
+        data: {
+          guildId: input.guildId,
+          caseNumber,
+          type: caseType,
+          targetId: input.targetId,
+          moderatorId: input.moderatorId,
+          reason: input.reason ?? null,
+          messageId: input.messageId ?? null,
+          channelId: input.channelId ?? null,
+          duration: caseDurationSeconds(input.durationMs),
+          expiresAt: input.expiresAt ?? null,
+          metadata: input.metadata as Prisma.InputJsonValue | undefined,
+          active: true,
+        },
+      });
+    } catch (error) {
+      const conflict =
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002";
+      if (!conflict || attempt === MaxCaseNumberAttempts - 1) {
+        throw error;
+      }
+    }
+  }
+  throw new Error("Failed to allocate a moderation case number");
+}
+
 function createModuleModlog(
   services: BotServices,
   caseTypes: Map<
@@ -278,118 +385,92 @@ function createModuleModlog(
       input: ModlogCreateCaseInput,
     ): Promise<ModlogCaseRecord | null> {
       const normalizedAction = input.action.toLowerCase();
-      const isBuiltinKind = BuiltinModerationKinds.has(normalizedAction);
-      let created: {
-        id: string;
-        caseNumber: number;
-        guildId: string;
-        type: string;
-        targetId: string;
-        moderatorId: string;
-        reason: string | null;
-        createdAt: Date;
-      } | null = null;
+      const created = BuiltinModerationKinds.has(normalizedAction)
+        ? await services.db.moderation.create({
+            guildId: input.guildId,
+            kind: normalizedAction as ModerationCaseKind,
+            targetId: input.targetId,
+            moderatorId: input.moderatorId,
+            reason: input.reason ?? null,
+            messageId: input.messageId ?? null,
+            channelId: input.channelId ?? null,
+            duration: caseDurationSeconds(input.durationMs),
+            expiresAt: input.expiresAt ?? null,
+            metadata: input.metadata as Prisma.InputJsonValue | undefined,
+          })
+        : await createCustomCase(services, input);
 
-      if (isBuiltinKind && services.db?.moderation) {
-        created = await services.db.moderation.create({
-          guildId: input.guildId,
-          kind: normalizedAction as ModerationCaseKind,
-          targetId: input.targetId,
-          moderatorId: input.moderatorId,
-          reason: input.reason ?? null,
-          duration: input.durationMs ?? null,
-          metadata: input.metadata as Prisma.InputJsonValue | undefined,
-        });
-      } else if (services.prisma?.moderationCase) {
-        const caseType = input.action.toUpperCase();
-        for (let attempt = 0; attempt < MaxCaseNumberAttempts; attempt++) {
-          const latest = await services.prisma.moderationCase.findFirst({
-            where: { guildId: input.guildId },
-            orderBy: { caseNumber: "desc" },
-            select: { caseNumber: true },
-          });
-          const caseNumber = (latest?.caseNumber ?? 0) + 1;
-          try {
-            created = await services.prisma.moderationCase.create({
-              data: {
-                guildId: input.guildId,
-                caseNumber,
-                type: caseType,
-                targetId: input.targetId,
-                moderatorId: input.moderatorId,
-                reason: input.reason ?? null,
-                duration: input.durationMs ?? null,
-                metadata: input.metadata as Prisma.InputJsonValue | undefined,
-                active: true,
-              },
-            });
-            break;
-          } catch (error) {
-            const conflict =
-              error instanceof Prisma.PrismaClientKnownRequestError &&
-              error.code === "P2002";
-            if (!conflict || attempt === MaxCaseNumberAttempts - 1) {
-              throw error;
-            }
-          }
-        }
-      } else if (services.db?.moderation) {
-        created = await services.db.moderation.create({
-          guildId: input.guildId,
-          kind: normalizedAction as ModerationCaseKind,
-          targetId: input.targetId,
-          moderatorId: input.moderatorId,
-          reason: input.reason ?? null,
-          duration: input.durationMs ?? null,
-          metadata: input.metadata as Prisma.InputJsonValue | undefined,
-        });
-      }
+      const typeDef = caseTypes.get(created.type.toUpperCase())?.definition;
+      const prefix = typeDef?.emoji ? `${typeDef.emoji} ` : "";
+      await postModlogCard(
+        services,
+        input.guildId,
+        `${prefix}${typeDef?.defaultTitle ?? created.type} · Case #${created.caseNumber}`,
+        [
+          `**Target:** <@${created.targetId}> (\`${created.targetId}\`)`,
+          `**Moderator:** <@${created.moderatorId}> (\`${created.moderatorId}\`)`,
+          ...(created.reason ? [`**Reason:** ${created.reason}`] : []),
+        ],
+      );
 
-      if (!created) return null;
-
-      let channelId: string | null = null;
-      try {
-        channelId = await resolveGuildModlogChannelId(services, input.guildId);
-      } catch (error) {
-        services.observability?.logger?.warn?.(
-          "Could not read the modlog channel for this guild",
-          { guildId: input.guildId, error },
-        );
-      }
+      return toModlogRecord(created);
+    },
+    async closeCase(
+      input: ModlogCloseCaseInput,
+    ): Promise<ModlogCaseRecord | null> {
+      const existing = await services.prisma.moderationCase.findFirst({
+        where: { id: input.caseId, guildId: input.guildId, active: true },
+      });
+      if (!existing) return null;
       if (
-        channelId &&
-        services.client?.channels?.fetch &&
-        services.ui?.makeCard
+        input.expiresBefore &&
+        (!existing.expiresAt || existing.expiresAt > input.expiresBefore)
       ) {
-        const channel = await services.client.channels
-          .fetch(channelId)
-          .catch(() => null);
-        if (channel?.isTextBased() && "send" in channel) {
-          const typeDef = caseTypes.get(created.type.toUpperCase())?.definition;
-          const prefix = typeDef?.emoji ? `${typeDef.emoji} ` : "";
-          const title = `${prefix}${typeDef?.defaultTitle ?? created.type} · Case #${created.caseNumber}`;
-          const lines = [
-            `**Target:** <@${created.targetId}> (\`${created.targetId}\`)`,
-            `**Moderator:** <@${created.moderatorId}> (\`${created.moderatorId}\`)`,
-            ...(created.reason ? [`**Reason:** ${created.reason}`] : []),
-          ];
-          const card = services.ui.makeCard("info", title, lines);
-          await channel
-            .send(services.ui.cardCreateOptions(card))
-            .catch(() => undefined);
-        }
+        return null;
       }
-
-      return {
-        id: created.id,
-        caseNumber: created.caseNumber,
-        guildId: created.guildId,
-        action: created.type,
-        targetId: created.targetId,
-        moderatorId: created.moderatorId,
-        reason: created.reason ?? undefined,
-        createdAt: created.createdAt,
-      };
+      const claimed = await services.prisma.moderationCase.updateMany({
+        where: {
+          id: existing.id,
+          guildId: input.guildId,
+          active: true,
+          ...(input.expiresBefore
+            ? { expiresAt: { lte: input.expiresBefore } }
+            : {}),
+        },
+        data: { active: false },
+      });
+      if (claimed.count === 0) return null;
+      const closed = await services.prisma.moderationCase.findUnique({
+        where: { id: existing.id },
+      });
+      if (!closed) return null;
+      await postModlogCard(
+        services,
+        input.guildId,
+        `Case #${closed.caseNumber} closed`,
+        [
+          `**Target:** <@${closed.targetId}> (\`${closed.targetId}\`)`,
+          `**Type:** ${closed.type}`,
+          ...(input.reason ? [`**Reason:** ${input.reason}`] : []),
+        ],
+      );
+      return toModlogRecord(closed);
+    },
+    async listExpiredCases(
+      input: ModlogExpiredCasesInput,
+    ): Promise<ModlogCaseRecord[]> {
+      const limit = Math.min(500, Math.max(1, Math.floor(input.limit ?? 100)));
+      const rows = await services.prisma.moderationCase.findMany({
+        where: {
+          type: input.action.toUpperCase(),
+          active: true,
+          expiresAt: { lte: input.before },
+          ...(input.afterId ? { id: { gt: input.afterId } } : {}),
+        },
+        orderBy: { id: "asc" },
+        take: limit,
+      });
+      return rows.map(toModlogRecord);
     },
   };
 }

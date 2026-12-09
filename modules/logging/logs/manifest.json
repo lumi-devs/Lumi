@@ -3,57 +3,241 @@
   "name": "logs",
   "displayName": "Logging",
   "emoji": "📝",
-  "description": "Message, edit, delete, and voice logging",
-  "version": "2.0.0",
+  "description": "Per-category audit logging for members, messages, roles, channels, voice, server, and moderation",
+  "version": "2.1.0",
   "category": "Logging",
   "entry": "index.ts",
   "configKey": "logs",
   "configFields": [
     {
+      "key": "membersLogChannel",
+      "label": "Members Log Channel",
+      "type": "channel",
+      "description": "Joins, leaves, nicknames, roles, timeouts, and profile changes",
+      "category": "Channels",
+      "channelTypes": [0, 5]
+    },
+    {
       "key": "messageLogChannel",
       "label": "Message Log Channel",
       "type": "channel",
-      "description": "Channel for new messages",
+      "description": "Message events; edits and deletes can be overridden below",
       "category": "Channels",
-      "channelTypes": [
-        0
-      ]
+      "channelTypes": [0, 5]
     },
     {
       "key": "editLogChannel",
-      "label": "Edit Log Channel",
+      "label": "Message Edit Override",
       "type": "channel",
-      "description": "Channel for edited messages",
+      "description": "Overrides the message log channel for edited messages",
       "category": "Channels",
-      "channelTypes": [
-        0
-      ]
+      "channelTypes": [0, 5]
     },
     {
       "key": "deleteLogChannel",
-      "label": "Delete Log Channel",
+      "label": "Message Delete Override",
       "type": "channel",
-      "description": "Channel for deleted messages",
+      "description": "Overrides the message log channel for deleted messages and bulk deletes",
       "category": "Channels",
-      "channelTypes": [
-        0
-      ]
+      "channelTypes": [0, 5]
+    },
+    {
+      "key": "rolesLogChannel",
+      "label": "Roles Log Channel",
+      "type": "channel",
+      "description": "Role create, delete, and update events",
+      "category": "Channels",
+      "channelTypes": [0, 5]
+    },
+    {
+      "key": "channelsLogChannel",
+      "label": "Channels Log Channel",
+      "type": "channel",
+      "description": "Channel and thread create, delete, and update events",
+      "category": "Channels",
+      "channelTypes": [0, 5]
     },
     {
       "key": "voiceLogChannel",
       "label": "Voice Log Channel",
       "type": "channel",
-      "description": "Channel for voice activity",
+      "description": "Voice join, leave, move, mute, deafen, stream, and camera events",
       "category": "Channels",
-      "channelTypes": [
-        0
-      ]
+      "channelTypes": [0, 5]
+    },
+    {
+      "key": "serverLogChannel",
+      "label": "Server Log Channel",
+      "type": "channel",
+      "description": "Server name, icon, owner, and verification level changes",
+      "category": "Channels",
+      "channelTypes": [0, 5]
+    },
+    {
+      "key": "moderationLogChannel",
+      "label": "Moderation Log Channel",
+      "type": "channel",
+      "description": "Bans and unbans with executor and reason",
+      "category": "Channels",
+      "channelTypes": [0, 5]
+    },
+    {
+      "key": "logMemberJoins",
+      "label": "Log Member Joins",
+      "type": "boolean",
+      "description": "Log members joining the server",
+      "category": "Members",
+      "default": true
+    },
+    {
+      "key": "logMemberLeaves",
+      "label": "Log Member Leaves",
+      "type": "boolean",
+      "description": "Log members leaving or being kicked",
+      "category": "Members",
+      "default": true
+    },
+    {
+      "key": "logMemberNicknames",
+      "label": "Log Nickname Changes",
+      "type": "boolean",
+      "description": "Log member nickname changes",
+      "category": "Members",
+      "default": true
+    },
+    {
+      "key": "logMemberRoles",
+      "label": "Log Member Roles",
+      "type": "boolean",
+      "description": "Log roles added to or removed from members",
+      "category": "Members",
+      "default": true
+    },
+    {
+      "key": "logMemberTimeouts",
+      "label": "Log Timeouts",
+      "type": "boolean",
+      "description": "Log timeouts applied to or removed from members",
+      "category": "Members",
+      "default": true
+    },
+    {
+      "key": "logMemberProfiles",
+      "label": "Log Profile Changes",
+      "type": "boolean",
+      "description": "Log username and avatar changes",
+      "category": "Members",
+      "default": true
+    },
+    {
+      "key": "logMessageCreates",
+      "label": "Log New Messages",
+      "type": "boolean",
+      "description": "Log every new message sent in the server",
+      "category": "Messages",
+      "default": true
+    },
+    {
+      "key": "logMessageEdits",
+      "label": "Log Message Edits",
+      "type": "boolean",
+      "description": "Log edited messages with before and after content",
+      "category": "Messages",
+      "default": true
+    },
+    {
+      "key": "logMessageDeletes",
+      "label": "Log Message Deletes",
+      "type": "boolean",
+      "description": "Log deleted messages with cached content",
+      "category": "Messages",
+      "default": true
+    },
+    {
+      "key": "logMessageBulkDeletes",
+      "label": "Log Bulk Deletes",
+      "type": "boolean",
+      "description": "Log bulk message deletes as one bounded summary",
+      "category": "Messages",
+      "default": true
+    },
+    {
+      "key": "logRoleChanges",
+      "label": "Log Role Changes",
+      "type": "boolean",
+      "description": "Log role create, delete, and update events",
+      "category": "Roles",
+      "default": true
+    },
+    {
+      "key": "logChannelChanges",
+      "label": "Log Channel Changes",
+      "type": "boolean",
+      "description": "Log channel create, delete, and update events",
+      "category": "Channel Events",
+      "default": true
+    },
+    {
+      "key": "logThreadChanges",
+      "label": "Log Thread Changes",
+      "type": "boolean",
+      "description": "Log thread create and delete events",
+      "category": "Channel Events",
+      "default": true
+    },
+    {
+      "key": "logVoiceJoins",
+      "label": "Log Voice Joins",
+      "type": "boolean",
+      "description": "Log members joining voice channels",
+      "category": "Voice",
+      "default": true
+    },
+    {
+      "key": "logVoiceLeaves",
+      "label": "Log Voice Leaves",
+      "type": "boolean",
+      "description": "Log members leaving voice channels",
+      "category": "Voice",
+      "default": true
+    },
+    {
+      "key": "logVoiceMoves",
+      "label": "Log Voice Moves",
+      "type": "boolean",
+      "description": "Log members moving between voice channels",
+      "category": "Voice",
+      "default": true
+    },
+    {
+      "key": "logVoiceStates",
+      "label": "Log Voice States",
+      "type": "boolean",
+      "description": "Log server mute, deafen, stream, and camera changes",
+      "category": "Voice",
+      "default": true
+    },
+    {
+      "key": "logServerChanges",
+      "label": "Log Server Changes",
+      "type": "boolean",
+      "description": "Log server name, icon, owner, and verification changes",
+      "category": "Server",
+      "default": true
+    },
+    {
+      "key": "logModerationActions",
+      "label": "Log Moderation Actions",
+      "type": "boolean",
+      "description": "Log bans and unbans with audit-log attribution",
+      "category": "Moderation",
+      "default": true
     },
     {
       "key": "ignoredChannels",
       "label": "Ignored Channels",
       "type": "multi-channel",
-      "description": "Channels excluded from logging",
+      "description": "Channels excluded from message logging",
       "category": "Filters"
     }
   ],

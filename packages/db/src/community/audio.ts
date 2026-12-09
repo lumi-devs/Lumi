@@ -59,7 +59,6 @@ export function createAudioHelpers(prisma: PrismaClient, redis?: Redis) {
       data: {
         defaultVolume?: number;
         maxQueueLength?: number;
-        djRoleId?: string | null;
         autoDisconnectDelaySec?: number;
         defaultLoopMode?: string;
         autoplay?: boolean;

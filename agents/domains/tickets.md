@@ -25,13 +25,16 @@ for every private thread it opens.
 | `config.ts`         | Zod config and question/id parsing                            |
 | `access.ts`         | Manager, permit, and category staff-role checks               |
 | `repository.ts`     | Prisma reads and message archive helpers                      |
-| `ticket-service.ts` | Close/transcript/feedback flow and inactivity sweep           |
+| `ticket-service.ts` | Close/transcript/feedback, inactivity warning/close, reopen   |
+| `sla.ts`            | Per-ticket SLA deadlines, breach detection, and alert dedupe  |
+| `assignment.ts`     | Round-robin or least-open auto-assignment                      |
+| `priority.ts`       | Priority persistence, SLA refresh, and list sort order        |
 | `transcript.ts`     | HTML file write and transcript-channel upload                 |
 | `html.ts`           | Escaping and HTML transcript renderer                         |
 | `naming.ts`         | Thread naming template and sanitization                       |
 | `validation.ts`     | Close and feedback validation                                 |
-| `inactivity.ts`     | Pure inactive-ticket selection                                |
-| `listeners.ts`      | `messageCreate` archiving and orphaned thread/channel cleanup  |
+| `inactivity.ts`     | Pure warning/close/awaiting-user decision                     |
+| `listeners.ts`      | `messageCreate` archiving/reopen and orphaned cleanup         |
 
 ## Flow
 
@@ -92,11 +95,40 @@ Deleting a ticket thread (or losing its channel to a permission purge) fires a
 `closedBy = "system"` and reason "Ticket thread deleted" and no transcript. Staff
 can also recover any orphaned row with `/ticket close ticket:<id>`.
 
-A five-minute scheduler task (`auto-close`) closes open tickets whose
-`lastActivityAt` is older than the guild's `autoCloseMinutes` when
-`autoCloseEnabled` is on. It uses `selectInactiveTickets`, closes through the
-normal close/transcript path, and records `closedBy = "system"`. The shared
-scheduler holds a distributed lock per tick, so replicas do not double-close.
+A five-minute scheduler task (`auto-close`) warns open tickets
+`autoCloseWarningMinutes` before the inactivity threshold, then closes them when
+`lastActivityAt` is older than `autoCloseMinutes`. A ticket
+whose newest archived message is from ticket staff is treated as awaiting the
+opener and is skipped, so staff cannot accidentally close the ball back into the
+member's court. Warnings are recorded against the ticket's `lastActivityAt`, so
+one warning is posted per inactivity cycle. Closing goes through the normal
+close/transcript path and records `closedBy = "system"`. The shared scheduler
+holds a distributed lock per tick, so replicas do not double-close.
+
+With `reopenOnUserMessage`, a message from the opener on a closed ticket flips
+the row back to `open`, clears the close metadata, unlocks and unarchives the
+thread, restarts the SLA cycle, and posts a confirmation card. The transition is
+serialized with a per-ticket distributed lock. Staff and bot messages never
+reopen a ticket.
+
+`autoAssignEnabled` claims each new ticket for a member of `autoAssignRoleId`.
+`autoAssignMode` is `round-robin` (cursor stored in `module_data`) or
+`least-open` (counts open claimed tickets). The assignee is added to the private
+thread before the opened-ticket card is posted.
+
+## SLA tracking
+
+`slaEnabled` stores one SLA record per ticket under `sla:<ticketId>` in
+`module_data`. Each record carries the priority, cycle start, first-response and
+resolution deadlines, and one dedupe flag per breach type. Targets come from
+`slaTargets[priority]`; a zero target disables that deadline. The five-minute
+`sla-sweep` task checks open tickets and posts a single warning card per ticket
+and breach type to `slaStaffChannelId`. A failed channel send does not set the
+flag, so the next sweep retries it.
+
+SLA records are deleted when a ticket closes or is pruned by retention. A
+priority change recomputes the deadlines from the ticket's creation time but
+keeps existing breach flags, preventing escalation from spamming staff.
 
 A daily `retention-cleanup` task deletes closed ticket rows (and their local
 HTML transcripts) older than the guild's `retentionDays` when it is greater than
@@ -115,7 +147,7 @@ All commands live under `/ticket`.
 | `/ticket category list`                                | Admin           | List categories and their settings                                          |
 | `/ticket close` (`ticket:<id>` is staff-only)          | Opener or staff | Close, transcript, lock/archive; recover orphaned tickets by ID              |
 | `/ticket claim` / `unclaim`                            | Staff           | Claim/assign or release a ticket                                            |
-| `/ticket priority`                                     | Staff           | Set low/normal/high/urgent                                                  |
+| `/ticket priority`                                     | Staff           | Set low/normal/high/urgent (the opened/info cards also expose a select)     |
 | `/ticket note`                                         | Staff           | Add an internal note included in the transcript                             |
 | `/ticket add` / `remove`                               | Staff           | Add/remove a thread member                                                  |
 | `/ticket blacklist add` / `remove` / `list`            | Staff           | Manage members barred from opening                                          |
@@ -206,6 +238,14 @@ characters and capped at 100 characters.
 | `staffRoleIds`        | role[]  | `[]`    | Extra roles treated as ticket staff          |
 | `autoCloseEnabled`    | boolean | `true`  | Enable inactivity closing                    |
 | `autoCloseMinutes`    | number  | `1440`  | Inactivity window in minutes                 |
+| `autoCloseWarningMinutes` | number | `60` | Warn this long before the inactivity close   |
+| `reopenOnUserMessage` | boolean | `false` | Reopen when the opener replies after close   |
+| `slaEnabled`          | boolean | `false` | Track first-response and resolution targets  |
+| `slaStaffChannelId`   | channel | `null`  | One alert per ticket and SLA breach type     |
+| `slaTargets`          | json    | defaults | Per-priority first-response/resolution minutes |
+| `autoAssignEnabled`   | boolean | `false` | Claim new tickets for an assignment role     |
+| `autoAssignRoleId`    | role    | `null`  | Staff role used for auto-assignment          |
+| `autoAssignMode`      | select  | `round-robin` | `round-robin` or `least-open`          |
 | `feedbackEnabled`     | boolean | `true`  | Send the post-close feedback prompt          |
 | `maxOpenPerUser`      | number  | `3`     | Maximum simultaneous open tickets per member |
 | `mentionStaffOnOpen`  | boolean | `true`  | Ping category ping/staff roles on open       |
@@ -226,4 +266,14 @@ characters and capped at 100 characters.
 - `TicketTagApplication` — records which auto-tags were applied to a ticket.
 
 The schema and migration are owned by the database package; the module does not
-alter them.
+alter them. SLA deadlines, breach flags, and inactivity warnings live in
+`module_data` under `sla:<ticketId>` and `inactivity:warn:<ticketId>`; assignment
+rotation uses `assign:cursor`.
+
+## Tests
+
+- `tests/sla.test.ts`: breach detection, notification dedupe, priority refresh.
+- `tests/inactivity.test.ts`: warning/close thresholds, awaiting-user skip, reopen.
+- `tests/assignment.test.ts`: round-robin rotation and least-open selection.
+- `tests/priority.test.ts`: urgency ordering and persisted priority/SLA refresh.
+- `tests/routing.test.ts`: the priority select customId round-trips.

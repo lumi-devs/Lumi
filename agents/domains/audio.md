@@ -57,8 +57,18 @@ High-performance, distributed audio streaming engine built on NodeLink / Lavalin
 
 ### D. Search & Recommendations (`modules/community/audio/search.ts`)
 
-- A bare query expands to `ytmsearch:`, `ytsearch:`, `spsearch:`, and `scsearch:` in order; explicit prefixes and URLs pass through untouched.
-- Lavalink responses are flattened for track, search, and playlist shapes, so album and playlist links queue their whole track list.
+- A bare query expands to `ytmsearch:`, `ytsearch:`, `spsearch:`, and `scsearch:` in order; explicit prefixes pass through untouched.
+- YouTube playlist/album URLs return the full track list (bounded to 100 per resolve) and are enqueued as one playlist; searches still return a single track.
+- Spotify/Apple Music/Deezer/Tidal URLs are classified by host and resolved through public oEmbed/OpenGraph metadata into a `ytmsearch:` lookup; no API keys and no fabricated tracks on failure.
 - Resolved tracks are cached by id and URI (`resolvedLavalinkTracks`, 1000 entries) so playback never resolves the same query twice.
 - `resolveTrackOnline` returns `null` when nothing matches; callers reply with a "No results" card instead of queueing an unplayable placeholder.
-- Recommendations resolve a cached pool of up to 10 tracks, skip live streams, shorts, non-song uploads, and near-duplicate titles (Dice bigram similarity), then queue up to 5 that are not already queued or recently played. Autoplay reuses the same filters and the last 20 played titles.
+- Recommendations resolve a cached pool of up to 10 tracks, skip live streams, shorts, non-song uploads, and near-duplicate titles (Dice bigram similarity), then queue up to 5 that are not already queued or recently played. Autoplay reuses the same filters, the last 20 played titles, and prefetches the next pool before the current track ends.
+
+### E. Playback Controls & Lifecycle (`player.ts`, `commands.ts`, `permissions.ts`)
+
+- Volume is applied to the live Shoukaku player (`setGlobalVolume`), persisted per guild, and re-applied on restore; `/volume` and the transport buttons are the only entry points.
+- `/seek` accepts seconds or `mm:ss`/`hh:mm:ss` and validates against track length; `/previous` replays the prior track.
+- `/stop`, `/skip`, `/pause`, `/resume`, `/volume`, `/seek`, and `/previous` all pass through a single `canControlAudio` gate: guild managers always, `audio.control` permit holders when permits are enforced. There is no DJ role.
+- A `stuck` event skips the track and retries once after node failover instead of leaving the player frozen; track-end handling is iterative, never recursive.
+- Session restore puts the saved track back at its exact position, and runs on every node-ready, not just the first.
+- An empty voice channel pauses playback and resumes when listeners return; the channel is destroyed after the configured auto-disconnect delay.

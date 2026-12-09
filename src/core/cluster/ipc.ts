@@ -26,6 +26,7 @@ export type IpcHandler = (
 
 const RequestChannel = "lumi:cluster:ipc:requests";
 const ReplyChannel = "lumi:cluster:ipc:replies";
+const MaxPendingReplies = 1_024;
 
 export class ClusterIpc {
   private readonly clusterId: number;
@@ -92,6 +93,7 @@ export class ClusterIpc {
       resolve: resolve as (value: unknown) => void,
       timer,
     });
+    this.evictPendingReplies();
 
     const settle = (result: unknown): void => {
       const pending = this.pendingFirstReplies.get(id);
@@ -164,14 +166,25 @@ export class ClusterIpc {
     );
   }
 
-  private handleIncomingReply(reply: IpcReplyMessage): void {
-    if (!reply.success) return;
+  private handleIncomingReply(reply: IpcReplyMessage): void {    if (!reply.success) return;
     if (reply.result === null || reply.result === undefined) return;
     const pending = this.pendingFirstReplies.get(reply.id);
     if (!pending) return;
     clearTimeout(pending.timer);
     this.pendingFirstReplies.delete(reply.id);
     pending.resolve(reply.result);
+  }
+
+  private evictPendingReplies(): void {
+    while (this.pendingFirstReplies.size > MaxPendingReplies) {
+      const oldestId = this.pendingFirstReplies.keys().next().value;
+      if (oldestId === undefined) return;
+      const pending = this.pendingFirstReplies.get(oldestId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.pendingFirstReplies.delete(oldestId);
+      pending.resolve(null);
+    }
   }
 
   async close(): Promise<void> {

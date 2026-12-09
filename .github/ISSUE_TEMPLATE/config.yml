@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup and operations documentation
+    url: https://github.com/lumi-devs/Lumi/blob/main/docs/README.md
+    about: Install, configure, and operate Lumi.
+  - name: Private security report
+    url: https://github.com/lumi-devs/Lumi/security/advisories/new
+    about: Report a vulnerability without opening a public issue.

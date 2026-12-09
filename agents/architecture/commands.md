@@ -41,6 +41,20 @@ links. It is available as both `/about` and `,about`.
 - an **Open** button swaps the message for that module's command card (5 per
   page, back button to the catalogue).
 
+## Command sync
+
+`src/core/commandSync.ts` keeps slash registration idempotent at fleet scale:
+
+- Guild commands are registered only by the shard that owns the guild
+  (`client.shard.ids` plus `guild.shardId`).
+- The stale global command set is cleared only by cluster `0` when it owns shard
+  `0`; every other replica leaves it alone.
+- Guild and global writes take short-TTL Redis locks (`command-sync:guild:<id>`,
+  `command-sync:global`), so a restart or reconnect cannot start a duplicate
+  registration storm.
+- Payloads are capped at Discord's 100-command limit, and `syncAll()` logs an
+  owned/skipped/registered/failed summary.
+
 `/admin` is the admin-only counterpart. It lists every gated command the caller
 can actually run: `requiresAdmin`, `requiredPermit`, and owner-only commands
 (for bot owners). It is not permission locked, so custom-permit holders can see
@@ -119,18 +133,22 @@ Interaction dispatch is in `src/core/dispatch.ts`:
 
 1. Look up the slash command.
 2. Reject unknown commands with an ephemeral error card.
-3. For module commands, reject DMs as Server Only, then check
+3. Apply guild command policy first: ignored channels, then `commands.disabled`
+   and per-channel entries. Prefix rejections stay silent unless
+   `commands.silent` is false; slash rejections use an ephemeral card. Admin and
+   owner commands skip the disable check, and bot/guild owners skip both rules.
+4. For module commands, reject DMs as Server Only, then check
    `moduleLoader.isEnabled(guildId, module)` (the module's own effective enabled
    state from `GuildModule`), the panic module lock, and — when the `panic`
    module is enabled and a lockdown is active — refuse mutating commands for
    everyone except the guild owner, bot owners, and `/panic` itself.
-4. For `requiresAdmin` commands, check **Manage Server** or an `admin.*`/`*`
+5. For `requiresAdmin` commands, check **Manage Server** or an `admin.*`/`*`
    permit.
-5. Acquire the declared `concurrency` slot (a Redis counter, TTL from
+6. Acquire the declared `concurrency` slot (a Redis counter, TTL from
    `timeoutMs`, released when the run finishes or the cooldown rejects it), then
    apply `cooldownSeconds`.
-6. Run `execute`, then record command metrics.
-7. On failure, reply with an ephemeral error card.
+7. Run `execute`, then record command metrics.
+8. On failure, reply with an ephemeral error card.
 
 `findMissingPermissions` reports nothing for a member holding **Administrator**,
 so `botPermissions`/`userPermissions` never block an administrator.
@@ -141,6 +159,43 @@ bot mention), looks up the same command registry, checks the module switch,
 synthetic chat-input interaction for the existing command body. This keeps one
 implementation per command. Prefix option parsing supports `--name value` and
 positional values for the subcommand's options.
+
+## Command and channel policy
+
+`runCommandGuards` enforces guild policy for slash, prefix, and
+component dispatch. Policy lives in `Guild.settings` (no schema change) and is
+read on every invocation through `ConfigService`, so module unload/reload never
+leaves a cached command snapshot behind.
+
+- `commands.disabled` — exact command names plus `<module>.*` wildcards; `core.*`
+  covers built-ins. Built-in commands belong to `core`; module commands belong to
+  their module name. Aliases resolve to the canonical command first.
+- `commands.channels` — `{ channelId: string[] }` with the same entries, applied
+  only inside that channel.
+- `commands.silent` — when true (the default), prefix commands that are disabled
+  are ignored silently; when false they reply with a disabled-command card.
+- `channels.ignored` — channel ids where every non-owner command is ignored.
+  Prefix commands stay silent; slash commands reply with a short ephemeral card.
+- `channels.ignoredCategories` — channel kinds such as `threads`, `forum`,
+  `voice`, `stage`, `announcement`, or `category`.
+- `channels.autoDeleteResponses` — seconds (0 = off, max 86400) before the bot
+  deletes its own command response and interaction follow-ups. Deletion is
+  skipped in modlog (`security.logChannelId`, `logChannels.*`), verification
+  (`verification.verificationChannelId`), ticket (`tickets.transcriptChannelId`,
+  `tickets.slaStaffChannelId`, and ticket threads while `tickets` is enabled),
+  and any storage channel that is already gone. Timers go through the bounded
+  `BoundedResponseScheduler`, which drops work past its capacity instead of
+  growing without limit.
+
+Admin (`requiresAdmin`) and owner (`ownerOnly`) commands can never be disabled.
+Bot owners and the guild owner bypass disable and ignored-channel rules.
+`/command-policy` (`disable`, `enable`, `list`, `channel disable`,
+`channel enable`, `ignore`, `unignore`, `auto-delete`, `silent`) manages the
+policy with **Manage Guild** and remains protected from disabling. It validates
+`disable` targets against the live `CommandRegistry`, canonicalises aliases,
+refuses protected commands, and reports disabled entries whose module is no
+longer loaded as stale; `enable` can clear those stale entries. The command
+autocompletes disableable commands and module groups.
 
 Module `interactionCreate` listeners are normal Discord listeners attached by the
 loader; they run independently of the dispatcher. Within `handleComponent` the

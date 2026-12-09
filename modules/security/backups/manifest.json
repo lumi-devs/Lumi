@@ -3,8 +3,8 @@
   "name": "backups",
   "displayName": "Backups",
   "emoji": "💾",
-  "description": "Periodic server structure snapshots for auto-recovery and manual restore",
-  "version": "2.0.0",
+  "description": "Periodic server structure snapshots with verified restores",
+  "version": "2.1.0",
   "category": "Security",
   "entry": "index.ts",
   "configFields": [

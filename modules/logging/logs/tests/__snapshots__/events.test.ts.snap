@@ -1,0 +1,689 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`member formatters > renders a join card 1`] = `
+{
+  "accent": "success",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Account created",
+      "value": "<t:1704067200:R>",
+    },
+    {
+      "label": "Joined",
+      "value": "<t:1767225600:f>",
+    },
+    {
+      "label": "Members",
+      "value": "42",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member joined",
+}
+`;
+
+exports[`member formatters > renders a kick card with actor and reason 1`] = `
+{
+  "accent": "warning",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Repeated spam\`",
+    },
+  ],
+  "details": [
+    {
+      "label": "Joined",
+      "value": "<t:1767225600:f>",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member kicked",
+}
+`;
+
+exports[`member formatters > renders a member role card with bounded role lists 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Added",
+      "value": "<@&1> (\`1\`), <@&2> (\`2\`), <@&3> (\`3\`), <@&4> (\`4\`), <@&5> (\`5\`), <@&6> (\`6\`), <@&7> (\`7\`), <@&8> (\`8\`), <@&9> (\`9\`), <@&10> (\`10\`) and 2 more",
+    },
+    {
+      "label": "Removed",
+      "value": "<@&13> (\`13\`)",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member roles updated",
+}
+`;
+
+exports[`member formatters > renders a nickname card 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Requested\`",
+    },
+  ],
+  "details": [
+    {
+      "label": "Before",
+      "value": "\`Old Nick\`",
+    },
+    {
+      "label": "After",
+      "value": "\`New Nick\`",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member nickname updated",
+}
+`;
+
+exports[`member formatters > renders a profile card 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Username",
+      "value": "\`old_name\` → \`new_name\`",
+    },
+    {
+      "label": "Avatar",
+      "value": "Updated",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member profile updated",
+}
+`;
+
+exports[`member formatters > renders a voluntary leave card 1`] = `
+{
+  "accent": "muted",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Joined",
+      "value": "<t:1767225600:f>",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member left",
+}
+`;
+
+exports[`member formatters > renders timeout apply and removal cards 1`] = `
+{
+  "accent": "warning",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Cool down\`",
+    },
+  ],
+  "details": [
+    {
+      "label": "Until",
+      "value": "<t:1767229200:f> (<t:1767229200:R>)",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member timeout applied",
+}
+`;
+
+exports[`member formatters > renders timeout apply and removal cards 2`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Until",
+      "value": "Removed",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member timeout removed",
+}
+`;
+
+exports[`message formatters > renders a bounded bulk delete summary 1`] = `
+{
+  "accent": "danger",
+  "context": [
+    {
+      "label": "Channel",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Purge\`",
+    },
+  ],
+  "details": [
+    {
+      "label": "Deleted",
+      "value": "10",
+    },
+    {
+      "value": "**1.** <@111111111111111111> (\`111111111111111111\`) — \`message 1\`",
+    },
+    {
+      "value": "**2.** <@111111111111111111> (\`111111111111111111\`) — \`message 2\`",
+    },
+    {
+      "value": "**3.** <@111111111111111111> (\`111111111111111111\`) — \`message 3\`",
+    },
+    {
+      "value": "-# 7 more not shown.",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Messages bulk deleted",
+}
+`;
+
+exports[`message formatters > renders a delete card for an uncached message 1`] = `
+{
+  "accent": "danger",
+  "context": [
+    {
+      "label": "Author",
+      "value": "*Unknown (uncached)*",
+    },
+  ],
+  "details": [
+    {
+      "label": "Channel",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Message",
+      "value": "\`444444444444444444\`",
+    },
+    {
+      "label": "Content",
+      "value": "*Not cached*",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Message deleted",
+}
+`;
+
+exports[`message formatters > renders a message create card 1`] = `
+{
+  "accent": "success",
+  "context": [
+    {
+      "label": "Author",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Channel",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Message",
+      "value": "\`444444444444444444\`",
+    },
+    {
+      "label": "Content",
+      "value": "\`\`\`
+hello world
+\`\`\`",
+    },
+    {
+      "label": "Attachments",
+      "value": "2 · \`one.png\`, \`two.txt\`",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Message sent",
+}
+`;
+
+exports[`message formatters > renders an edit card 1`] = `
+{
+  "accent": "warning",
+  "context": [
+    {
+      "label": "Author",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Channel",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Message",
+      "value": "\`444444444444444444\`",
+    },
+    {
+      "label": "Before",
+      "value": "\`\`\`
+before
+\`\`\`",
+    },
+    {
+      "label": "After",
+      "value": "\`\`\`
+after
+\`\`\`",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Message edited",
+}
+`;
+
+exports[`role, channel, and server formatters > renders a server update card 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Server",
+      "value": "\`Test Guild\` (\`guild-1\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Rename\`",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`Old\` → \`New\`",
+    },
+    {
+      "label": "Icon",
+      "value": "Updated",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Server updated",
+}
+`;
+
+exports[`role, channel, and server formatters > renders channel change cards 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Channel",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`old\` → \`new\`",
+    },
+    {
+      "label": "Settings",
+      "value": "Slowmode Off → 10s · NSFW On",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Channel updated",
+}
+`;
+
+exports[`role, channel, and server formatters > renders role create, update, and delete cards 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Role",
+      "value": "<@&555555555555555555> (\`555555555555555555\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`Moderator\`",
+    },
+    {
+      "label": "Color",
+      "value": "#ff0000",
+    },
+    {
+      "label": "Flags",
+      "value": "Hoisted · Mentionable",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Role created",
+}
+`;
+
+exports[`role, channel, and server formatters > renders role create, update, and delete cards 2`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Role",
+      "value": "<@&555555555555555555> (\`555555555555555555\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Rebrand\`",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`Old\` → \`New\`",
+    },
+    {
+      "label": "Permissions",
+      "value": "added ManageGuild",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Role updated",
+}
+`;
+
+exports[`role, channel, and server formatters > renders role create, update, and delete cards 3`] = `
+{
+  "accent": "danger",
+  "context": [
+    {
+      "label": "Role",
+      "value": "<@&555555555555555555> (\`555555555555555555\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`Moderator\`",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Role deleted",
+}
+`;
+
+exports[`role, channel, and server formatters > renders thread change cards 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Thread",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`Support thread\`",
+    },
+    {
+      "label": "Parent",
+      "value": "<#666666666666666666> (\`666666666666666666\`)",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Thread created",
+}
+`;
+
+exports[`role, channel, and server formatters > renders thread change cards 2`] = `
+{
+  "accent": "danger",
+  "context": [
+    {
+      "label": "Thread",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Name",
+      "value": "\`Support thread\`",
+    },
+    {
+      "label": "Parent",
+      "value": "<#666666666666666666> (\`666666666666666666\`)",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Thread deleted",
+}
+`;
+
+exports[`voice and moderation formatters > renders ban and unban cards 1`] = `
+{
+  "accent": "danger",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+    {
+      "label": "Reason",
+      "value": "\`Raid\`",
+    },
+  ],
+  "details": [],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Member banned",
+}
+`;
+
+exports[`voice and moderation formatters > renders ban and unban cards 2`] = `
+{
+  "accent": "warning",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Member unbanned",
+}
+`;
+
+exports[`voice and moderation formatters > renders voice cards 1`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "Channel",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "Members now",
+      "value": "3",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "thumbnailUrl": "https://cdn.example/avatar.png",
+  "title": "Voice joined",
+}
+`;
+
+exports[`voice and moderation formatters > renders voice cards 2`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "From",
+      "value": "<#333333333333333333> (\`333333333333333333\`)",
+    },
+    {
+      "label": "To",
+      "value": "<#777777777777777777> (\`777777777777777777\`)",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Voice moved",
+}
+`;
+
+exports[`voice and moderation formatters > renders voice cards 3`] = `
+{
+  "accent": "info",
+  "context": [
+    {
+      "label": "Member",
+      "value": "<@111111111111111111> (\`111111111111111111\`)",
+    },
+    {
+      "label": "Actor",
+      "value": "<@222222222222222222> (\`222222222222222222\`)",
+    },
+  ],
+  "details": [
+    {
+      "label": "State",
+      "value": "Server muted · Camera on",
+    },
+  ],
+  "footer": "Guild Test Guild · <t:1767225600:f>",
+  "title": "Voice state updated",
+}
+`;

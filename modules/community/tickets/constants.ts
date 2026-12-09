@@ -4,6 +4,9 @@ export const TicketsConfigKey = "tickets";
 export const Priorities = ["low", "normal", "high", "urgent"] as const;
 export type Priority = (typeof Priorities)[number];
 
+export const AssignmentModes = ["round-robin", "least-open"] as const;
+export type AssignmentMode = (typeof AssignmentModes)[number];
+
 export const PriorityEmoji: Record<Priority, string> = {
   low: "🟢",
   normal: "🔵",

@@ -1,0 +1,59 @@
+{
+  "apiVersion": 3,
+  "name": "snipe",
+  "displayName": "Snipe",
+  "emoji": "🔍",
+  "description": "Inspect recently deleted and edited messages in a channel",
+  "version": "1.0.0",
+  "category": "Utility",
+  "entry": "index.ts",
+  "configKey": "snipe",
+  "minBotVersion": ">=2.0.0",
+  "endUserDataStatement": "Deleted and edited message content is kept in process memory only, bounded to the newest entries per channel for at most 15 minutes, and is never written to the database. Per-guild settings are stored with the guild configuration.",
+  "configFields": [
+    {
+      "key": "maxAgeMinutes",
+      "label": "Cache Window (minutes)",
+      "type": "number",
+      "description": "How long deleted and edited messages remain available",
+      "min": 1,
+      "max": 15,
+      "integer": true,
+      "default": 15,
+      "category": "Cache"
+    },
+    {
+      "key": "maxPerChannel",
+      "label": "Entries Per Channel",
+      "type": "number",
+      "description": "How many recent deletes and edits are kept per channel",
+      "min": 1,
+      "max": 10,
+      "integer": true,
+      "default": 10,
+      "category": "Cache"
+    },
+    {
+      "key": "allowModeratorsOnly",
+      "label": "Moderators Only",
+      "type": "boolean",
+      "description": "Require Manage Messages; when off, the utility.snipe permit may also grant access",
+      "default": true,
+      "category": "Access"
+    },
+    {
+      "key": "logChannelId",
+      "label": "Audit Log Channel",
+      "type": "channel",
+      "description": "Optional channel that records each time cached content is viewed",
+      "channelTypes": [
+        0
+      ],
+      "default": null,
+      "category": "Logging"
+    }
+  ],
+  "dependencies": {},
+  "requirements": [],
+  "conflicts": []
+}

@@ -23,6 +23,11 @@ import { createTicketsHelpers } from "./tickets/index.js";
 
 let defaultPool: Pool | null = null;
 let defaultPrisma: PrismaClient | null = null;
+let poolMax = 10;
+
+export function configureDatabase(options: { poolMax?: number }): void {
+  if (options.poolMax !== undefined) poolMax = options.poolMax;
+}
 
 export function getDatabasePool(): Pool {
   if (!defaultPool) {
@@ -30,7 +35,7 @@ export function getDatabasePool(): Pool {
     if (!connectionString) {
       throw new Error("DATABASE_URL is not set.");
     }
-    defaultPool = new Pool({ connectionString });
+    defaultPool = new Pool({ connectionString, max: poolMax });
     defaultPool.on("error", (error) => {
       logger.error("postgres pool error", { error });
     });
@@ -111,3 +116,4 @@ export type {
 } from "./cache.js";
 export { createCacheFacade, createTieredRecordCache } from "./cache.js";
 export type { DbContext } from "./context.js";
+export { createSchedulerStore } from "./scheduler/index.js";

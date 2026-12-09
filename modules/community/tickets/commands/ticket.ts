@@ -12,6 +12,7 @@ import {
   ticketClosedCard,
 } from "../panel.js";
 import { claimingEnabledFor } from "../policy.js";
+import { updateTicketPriority } from "../priority.js";
 import {
   invalidateTicketChannelCache,
   type TicketRecord,
@@ -88,7 +89,10 @@ export async function closeCurrentTicket(
 
   const reason = interaction.options.getString("reason")?.trim() || null;
   if (!reason) {
-    await replyCard(interaction, closeConfirmCard(context.ticket));
+    await replyCard(
+      interaction,
+      closeConfirmCard(context.ticket, context.config.reopenOnUserMessage),
+    );
     return;
   }
 
@@ -259,10 +263,12 @@ export async function setPriority(
     );
     return;
   }
-  await services.db.tickets.updateTicket(context.ticket.id, {
-    priority: value,
-  });
-  await invalidateTicketChannelCache(services, context.ticket.channelId);
+  await updateTicketPriority(
+    services,
+    context.ticket,
+    value,
+    context.config,
+  );
   await replyCard(
     interaction,
     makeSuccessCard(

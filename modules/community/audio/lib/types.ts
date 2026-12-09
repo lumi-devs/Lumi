@@ -9,6 +9,8 @@ export interface AudioTrack {
   readonly durationMs: number;
   readonly uri: string;
   readonly artworkUrl?: string;
+  /** Provider the track was matched from when a link needed a metadata fallback. */
+  readonly source?: string;
   readonly requesterId: string;
   readonly requesterTag: string;
 }

@@ -26,6 +26,59 @@ x-hardening: &hardening
   tmpfs:
     - /tmp:exec,size=256M
 
+x-cluster-environment: &cluster-environment
+  NODE_ENV: production
+  BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN in .env}
+  OWNER_IDS: ${OWNER_IDS:-}
+  DATABASE_URL: postgresql://lumi:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/lumi
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+  CACHE_NAMESPACE: ${CACHE_NAMESPACE:-lumi}
+  DEFAULT_PREFIX: "${DEFAULT_PREFIX:-,}"
+  GIT_TOKEN: ${GIT_TOKEN:-}
+  GIT_USERNAME: ${GIT_USERNAME:-x-access-token}
+  CONFESSIONS_PEPPER: ${CONFESSIONS_PEPPER:-}
+  WEB_BASE_URL: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  METRICS_ENABLED: "true"
+  SHUTDOWN_TIMEOUT_MS: "20s"
+  RPC_RATE_LIMIT_MAX: "300"
+  RPC_RATE_LIMIT_WINDOW: "60s"
+  RPC_HTTP_HOST: 0.0.0.0
+  RPC_INTERNAL_TOKEN: ${RPC_INTERNAL_TOKEN:?set RPC_INTERNAL_TOKEN in .env}
+  AUDIO_ENGINE: ${AUDIO_ENGINE:-nodelink}
+  AUTO_START_LOCAL_AUDIO_SERVER: ${AUTO_START_LOCAL_AUDIO_SERVER:-false}
+  LAVALINK_HOST: ${LAVALINK_HOST:-127.0.0.1}
+  LAVALINK_PORT: ${LAVALINK_PORT:-2333}
+  LAVALINK_PASSWORD: ${LAVALINK_PASSWORD:-youshallnotpass}
+  LAVALINK_SECURE: ${LAVALINK_SECURE:-false}
+  AUDIO_NODES: ${AUDIO_NODES:-}
+  NODELINK_CLUSTER: ${NODELINK_CLUSTER:-false}
+
+x-cluster: &cluster
+  <<: [*lumi-image, *hardening]
+  profiles:
+    - scale
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+  stop_grace_period: 25s
+  pids_limit: 512
+  deploy:
+    resources:
+      limits:
+        cpus: "2.0"
+        memory: 2g
+      reservations:
+        memory: 512M
+  tmpfs:
+    - /tmp:exec,size=256M
+  volumes:
+    - lumi_data:/app/data
+
 services:
   postgres:
     image: docker.io/postgres:18-alpine
@@ -104,12 +157,11 @@ services:
     <<: [*lumi-image, *hardening]
     container_name: lumi-bot
     environment:
+      NODE_ENV: production
       BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN in .env}
       OWNER_IDS: ${OWNER_IDS:-}
       DATABASE_URL: postgresql://lumi:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/lumi
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
       CACHE_NAMESPACE: ${CACHE_NAMESPACE:-lumi}
       DEFAULT_PREFIX: "${DEFAULT_PREFIX:-,}"
       GIT_TOKEN: ${GIT_TOKEN:-}
@@ -119,6 +171,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       METRICS_ENABLED: "true"
       METRICS_PORT: "9090"
+      SHUTDOWN_TIMEOUT_MS: "20s"
+      RPC_RATE_LIMIT_MAX: "300"
+      RPC_RATE_LIMIT_WINDOW: "60s"
       RPC_HTTP_HOST: 0.0.0.0
       RPC_HTTP_PORT: "8091"
       RPC_INTERNAL_TOKEN: ${RPC_INTERNAL_TOKEN:?set RPC_INTERNAL_TOKEN in .env}
@@ -137,6 +192,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    stop_grace_period: 30s
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8091/healthz || exit 1"]
       interval: 15s
@@ -151,6 +207,90 @@ services:
     volumes:
       - lumi_data:/app/data
 
+  # Multi-cluster gateway profile.
+  #
+  # Start these instead of `bot`, never alongside it: the cluster services own
+  # every shard, so a second process on shard 0 would take over the session.
+  # The environment anchor mirrors the single-node bot service (Compose cannot
+  # inherit only the environment map); keep the two in sync when adding a
+  # process-wide variable.
+  #
+  #   docker compose --profile scale up -d cluster-1 cluster-2 cluster-3 cluster-4
+  #
+  # Shard slices come from .env (see agents/workflows/sharding.md). The defaults
+  # are the 100k-guild, 100-shard layout.
+  cluster-1:
+    <<: *cluster
+    container_name: lumi-cluster-1
+    environment:
+      <<: *cluster-environment
+      CLUSTER_ID: "0"
+      SHARDS: ${CLUSTER_1_SHARDS:-0-24}
+      TOTAL_SHARDS: ${TOTAL_SHARDS:-100}
+      SHARDS_PER_CLUSTER: "25"
+      CLUSTER_PORT_OFFSET: "false"
+      METRICS_PORT: "9091"
+      RPC_HTTP_PORT: "9092"
+    ports:
+      - "127.0.0.1:9091:9091"
+      - "127.0.0.1:8092:8092"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9091/healthz || exit 1"]
+
+  cluster-2:
+    <<: *cluster
+    container_name: lumi-cluster-2
+    environment:
+      <<: *cluster-environment
+      CLUSTER_ID: "1"
+      SHARDS: ${CLUSTER_2_SHARDS:-25-49}
+      TOTAL_SHARDS: ${TOTAL_SHARDS:-100}
+      SHARDS_PER_CLUSTER: "25"
+      CLUSTER_PORT_OFFSET: "false"
+      METRICS_PORT: "9092"
+      RPC_HTTP_PORT: "8093"
+    ports:
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:8093:8093"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9092/healthz || exit 1"]
+
+  cluster-3:
+    <<: *cluster
+    container_name: lumi-cluster-3
+    environment:
+      <<: *cluster-environment
+      CLUSTER_ID: "2"
+      SHARDS: ${CLUSTER_3_SHARDS:-50-74}
+      TOTAL_SHARDS: ${TOTAL_SHARDS:-100}
+      SHARDS_PER_CLUSTER: "25"
+      CLUSTER_PORT_OFFSET: "false"
+      METRICS_PORT: "9093"
+      RPC_HTTP_PORT: "8094"
+    ports:
+      - "127.0.0.1:9093:9093"
+      - "127.0.0.1:8094:8094"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9093/healthz || exit 1"]
+
+  cluster-4:
+    <<: *cluster
+    container_name: lumi-cluster-4
+    environment:
+      <<: *cluster-environment
+      CLUSTER_ID: "3"
+      SHARDS: ${CLUSTER_4_SHARDS:-75-99}
+      TOTAL_SHARDS: ${TOTAL_SHARDS:-100}
+      SHARDS_PER_CLUSTER: "25"
+      CLUSTER_PORT_OFFSET: "false"
+      METRICS_PORT: "9094"
+      RPC_HTTP_PORT: "8095"
+    ports:
+      - "127.0.0.1:9094:9094"
+      - "127.0.0.1:8095:8095"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9094/healthz || exit 1"]
+
   dashboard:
     <<: [*dashboard-image, *hardening]
     container_name: lumi-dashboard
@@ -162,7 +302,6 @@ services:
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?set DISCORD_CLIENT_ID in .env}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:?set DISCORD_CLIENT_SECRET in .env}
       DISCORD_OAUTH_REDIRECT_URI: ${DISCORD_OAUTH_REDIRECT_URI:-${WEB_BASE_URL}/auth/callback}
-      BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN in .env}
       DATABASE_URL: postgresql://lumi:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/lumi
       REDIS_HOST: redis
       REDIS_PORT: "6379"

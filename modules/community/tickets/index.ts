@@ -16,7 +16,9 @@ import {
   ticketThreadDeleteListener,
 } from "./listeners.js";
 import { clearTicketChannelCache } from "./repository.js";
+import { ticketRpcRoutes } from "./rpc.js";
 import { clearTicketSessions } from "./sessions.js";
+import { sweepTicketSla } from "./sla.js";
 import {
   sweepExpiredClosedTickets,
   sweepInactiveTickets,
@@ -47,6 +49,15 @@ const retentionTask: TaskDefinition = {
   },
 };
 
+const slaTask: TaskDefinition = {
+  name: "sla-sweep",
+  cron: "*/5 * * * *",
+  timezone: "UTC",
+  async handler(services) {
+    await sweepTicketSla(services);
+  },
+};
+
 const ticketsModule: ModuleDefinition = defineModule({
   name: TicketsModuleName,
   displayName: "Tickets",
@@ -74,7 +85,8 @@ const ticketsModule: ModuleDefinition = defineModule({
     ticketThreadDeleteListener,
     ticketChannelDeleteListener,
   ],
-  tasks: [autoCloseTask, retentionTask],
+  tasks: [autoCloseTask, retentionTask, slaTask],
+  rpcRoutes: ticketRpcRoutes,
   async onUnload(services) {
     clearTicketSessions();
     clearTicketChannelCache();

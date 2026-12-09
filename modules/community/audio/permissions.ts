@@ -1,11 +1,23 @@
+import type { ModuleServices } from "@lumi/module-kit";
+import {
+  hasPermitAccess,
+  type PermitPermissionSet,
+  permitEnforcementEnabled,
+} from "@lumi/permits";
 import type { GuildMember, VoiceBasedChannel } from "discord.js";
 import { PermissionFlagsBits } from "discord.js";
-import type { AudioConfig } from "./config.js";
+import { AudioControlPermitNode } from "./constants.js";
 
-interface VoiceCheckResult {
+export interface VoiceCheckResult {
   readonly allowed: boolean;
   readonly reason?: string;
   readonly voiceChannel?: VoiceBasedChannel;
+}
+
+export interface AudioControlContext {
+  readonly channelId?: string | null;
+  readonly guildOwnerId?: string | null;
+  readonly memberPermissions?: PermitPermissionSet | null;
 }
 
 export function validateVoiceAccess(
@@ -36,10 +48,17 @@ export function validateVoiceAccess(
   };
 }
 
-export function canControlAudio(
+/**
+ * Single playback-control gate shared by slash commands and component
+ * interactions: guild managers always pass, otherwise the `audio.control`
+ * permit decides (permit enforcement off means everyone in voice may control).
+ */
+export async function canControlAudio(
   member: GuildMember,
-  config: AudioConfig,
-): boolean {
+  services: ModuleServices,
+  guildId: string,
+  context: AudioControlContext = {},
+): Promise<boolean> {
   if (
     member.permissions.has(PermissionFlagsBits.Administrator) ||
     member.permissions.has(PermissionFlagsBits.ManageGuild)
@@ -47,10 +66,22 @@ export function canControlAudio(
     return true;
   }
 
-  if (config.djRoleId) {
-    return member.roles.cache.has(config.djRoleId);
+  if (!(await permitEnforcementEnabled(services.config, guildId))) {
+    return true;
   }
 
-  // Without a designated DJ role, any user in the voice channel can control playback
-  return true;
+  return hasPermitAccess(
+    services,
+    {
+      guildId,
+      userId: member.id,
+      roleIds: [...member.roles.cache.keys()],
+      channelId: context.channelId ?? null,
+      guildOwnerId: context.guildOwnerId ?? null,
+    },
+    AudioControlPermitNode,
+    {
+      memberPermissions: context.memberPermissions ?? member.permissions,
+    },
+  );
 }

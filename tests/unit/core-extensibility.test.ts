@@ -18,6 +18,7 @@ import {
   ModuleHost,
   servicesForModule,
 } from "../../src/core/modules.js";
+import { SlidingWindowRateLimiter } from "../../src/core/rpc/rateLimit.js";
 import { createRpcRouter, RpcRouteRegistry } from "../../src/core/rpcRouter.js";
 
 function makeReq(
@@ -165,6 +166,7 @@ describe("RpcRouteRegistry & createRpcRouter", () => {
       permits: {} as never,
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       token: "secret",
+      rateLimiter: new SlidingWindowRateLimiter(),
       getSyncGuildCommands: () => undefined,
       configCache: { delete: async () => {} },
       configService: {
@@ -285,6 +287,147 @@ describe("servicesForModule", () => {
       expect.stringContaining("modlog"),
       expect.objectContaining({ guildId: "g1" }),
     );
+  });
+});
+
+describe("modlog case closure", () => {
+  function modlogServices(options: {
+    activeCase?: Record<string, unknown> | null;
+    expiredCases?: Array<Record<string, unknown>>;
+  }) {
+    const closedRow = {
+      id: "case-1",
+      caseNumber: 7,
+      guildId: "g1",
+      type: "TIMEOUT",
+      targetId: "u1",
+      moderatorId: "bot",
+      reason: "spam",
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    };
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const channelSend = vi.fn(async () => undefined);
+    const findFirst = vi.fn(async () => options.activeCase ?? null);
+    const findMany = vi.fn(async () => options.expiredCases ?? []);
+    const findUnique = vi.fn(async () => closedRow);
+    const services = baseBotServices({
+      prisma: {
+        moderationCase: { findFirst, findMany, updateMany, findUnique },
+      },
+      db: {
+        cache: {
+          incr: vi.fn(async () => 1),
+          takeLock: vi.fn(async () => async () => {}),
+          getOrLoad: vi.fn(async () => false),
+        },
+      },
+      client: {
+        channels: {
+          fetch: vi.fn(async () => ({
+            isTextBased: () => true,
+            send: channelSend,
+          })),
+        },
+        guilds: { cache: new Map() },
+        isReady: () => false,
+      },
+      configService: {
+        getAll: vi.fn(async () => ({ security: { logChannelId: "log-1" } })),
+      },
+    });
+    return { services, updateMany, channelSend, findFirst, findMany };
+  }
+
+  it("closes a case, posts a closure card, and returns the record", async () => {
+    const { services, updateMany, channelSend, findFirst } = modlogServices({
+      activeCase: { id: "case-1" },
+    });
+
+    const record = await servicesForModule(services, "my-mod").modlog!.closeCase({
+      guildId: "g1",
+      caseId: "case-1",
+      reason: "Timeout expired",
+    });
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: "case-1", guildId: "g1", active: true },
+    });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: "case-1", guildId: "g1", active: true },
+      data: { active: false },
+    });
+    expect(channelSend).toHaveBeenCalledOnce();
+    expect(record).toMatchObject({ caseNumber: 7, action: "TIMEOUT" });
+  });
+
+  it("does not close a case from another guild", async () => {
+    const { services, updateMany } = modlogServices({ activeCase: null });
+
+    const record = await servicesForModule(services, "my-mod").modlog!.closeCase({
+      guildId: "g2",
+      caseId: "case-1",
+    });
+
+    expect(record).toBeNull();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses to close a case whose expiry moved past the sweep instant", async () => {
+    const { services, updateMany } = modlogServices({
+      activeCase: {
+        id: "case-1",
+        expiresAt: new Date("2026-01-02T00:00:00.000Z"),
+      },
+    });
+
+    const record = await servicesForModule(services, "my-mod").modlog!.closeCase({
+      guildId: "g1",
+      caseId: "case-1",
+      expiresBefore: new Date("2026-01-01T00:00:00.000Z"),
+    });
+
+    expect(record).toBeNull();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("lists expired cases by action and cursor", async () => {
+    const expired = [
+      {
+        id: "case-2",
+        caseNumber: 2,
+        guildId: "g1",
+        type: "TIMEOUT",
+        targetId: "u1",
+        moderatorId: "bot",
+        reason: null,
+        createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      },
+    ];
+    const { services, findMany } = modlogServices({ expiredCases: expired });
+
+    const records = await servicesForModule(
+      services,
+      "my-mod",
+    ).modlog!.listExpiredCases({
+      action: "timeout",
+      before: new Date("2026-01-02T00:00:00.000Z"),
+      afterId: "case-1",
+      limit: 10,
+    });
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        type: "TIMEOUT",
+        active: true,
+        expiresAt: { lte: new Date("2026-01-02T00:00:00.000Z") },
+        id: { gt: "case-1" },
+      },
+      orderBy: { id: "asc" },
+      take: 10,
+    });
+    expect(records).toEqual([
+      expect.objectContaining({ id: "case-2", action: "TIMEOUT" }),
+    ]);
   });
 });
 

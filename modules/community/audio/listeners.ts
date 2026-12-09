@@ -44,20 +44,26 @@ export async function handleVoiceStateChange(
   const queue = getGuildQueue(guildId, services);
   if (!queue) return;
 
+  const voicePlayer = getVoicePlayer(guildId, services);
   const botChannel = guild.members.me?.voice.channel;
   if (!botChannel) {
     clearDisconnectTimer(guildId);
     if (queue.state !== "idle") {
-      queue.stop();
-      getVoicePlayer(guildId, services).stop();
+      await voicePlayer.stop();
+    }
+    if (voicePlayer.isConnected()) {
+      voicePlayer.destroy();
     }
     return;
   }
 
   if (hasHumanListeners(guild, botChannel.id)) {
     clearDisconnectTimer(guildId);
+    await voicePlayer.resumeIfAutoPaused();
     return;
   }
+
+  await voicePlayer.pauseForEmptyChannel();
 
   if (disconnectTimers.has(guildId)) return;
 
@@ -70,17 +76,16 @@ export async function handleVoiceStateChange(
   }
 
   const delayMs = config.autoDisconnectDelaySec * 1000;
+  voicePlayer.setAutoDisconnectDelay(delayMs);
   const timer = setTimeout(() => {
     disconnectTimers.delete(guildId);
     const activeChannel = guild.members.me?.voice.channel;
     if (activeChannel && hasHumanListeners(guild, activeChannel.id)) {
+      void voicePlayer.resumeIfAutoPaused();
       return;
     }
-    const currentQueue = getGuildQueue(guildId, services);
-    if (currentQueue) {
-      currentQueue.stop();
-      getVoicePlayer(guildId, services).stop();
-    }
+    getGuildQueue(guildId, services)?.stop();
+    voicePlayer.destroy();
     services.observability.logger.info(
       `[audio] Auto-disconnected from empty voice channel in guild ${guildId}`,
     );

@@ -7,6 +7,7 @@ import {
   caseNotRecordedNote,
   recordCase,
 } from "./helpers.js";
+import { recordTimeoutCase } from "./timeouts.js";
 
 export interface EscalationInput {
   readonly services: ModuleServices;
@@ -85,17 +86,19 @@ async function applyTimeoutEscalation(
   const { services, guild, member, threshold, warnCount, botId, caseLink } =
     input;
   if (!member.moderatable) return "timeout failed - my role is too low";
+  const durationMinutes = threshold.duration ?? 60;
   await member.timeout(
-    (threshold.duration ?? 60) * 1000,
+    durationMinutes * 60 * 1000,
     escalationReason(warnCount),
   );
-  const recorded = await recordCase(services, {
+  const recorded = await recordTimeoutCase(services, {
     guildId: guild.id,
-    kind: "timeout",
     targetId: member.id,
     moderatorId: botId,
     reason: escalationReason(warnCount),
-    ...caseLink,
+    durationMinutes,
+    ...(caseLink.channelId ? { channelId: caseLink.channelId } : {}),
+    ...(caseLink.messageId ? { messageId: caseLink.messageId } : {}),
     metadata: { automatic: true, warnCount },
   });
   return `timeout${caseNotRecordedNote(recorded)}`;
@@ -107,7 +110,7 @@ async function applyKickEscalation(input: EscalationInput): Promise<string> {
   await member.kick(escalationReason(warnCount));
   const recorded = await recordCase(services, {
     guildId: guild.id,
-    kind: "kick",
+    action: "kick",
     targetId: member.id,
     moderatorId: botId,
     reason: escalationReason(warnCount),
@@ -123,7 +126,7 @@ async function applyBanEscalation(input: EscalationInput): Promise<string> {
   await guild.members.ban(member, { reason: escalationReason(warnCount) });
   const recorded = await recordCase(services, {
     guildId: guild.id,
-    kind: "ban",
+    action: "ban",
     targetId: member.id,
     moderatorId: botId,
     reason: escalationReason(warnCount),

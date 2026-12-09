@@ -50,8 +50,6 @@ export async function getGuildConfig(
       typeof dbConfig.maxQueueLength === "number"
         ? dbConfig.maxQueueLength
         : DefaultAudioConfig.maxQueueLength,
-    djRoleId:
-      typeof dbConfig.djRoleId === "string" ? dbConfig.djRoleId : undefined,
     autoDisconnectDelaySec:
       typeof dbConfig.autoDisconnectDelaySec === "number"
         ? dbConfig.autoDisconnectDelaySec
@@ -95,6 +93,7 @@ export async function getOrCreateGuildQueue(
   const config = await getGuildConfig(guildId, services);
   const vp = getVoicePlayer(guildId, services);
   vp.setAutoplay(config.autoplay);
+  vp.setAutoDisconnectDelay(config.autoDisconnectDelaySec * 1000);
   return getAudioManager(services).getOrCreateQueue(guildId, {
     maxQueueLength: config.maxQueueLength,
     defaultVolume: config.defaultVolume,

@@ -10,6 +10,7 @@ import {
   recordCase,
   resolveModerationTarget,
 } from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
 
 export const softbanDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -28,6 +29,8 @@ export const softbanDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.ban",
+  botPermissions: [PermissionFlagsBits.BanMembers],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const reason = getReason(interaction);
@@ -60,7 +63,7 @@ export const softbanDef: CommandDefinition = {
 
     const recorded = await recordCase(services, {
       guildId: guild.id,
-      kind: unbanError === null ? "softban" : "ban",
+      action: unbanError === null ? "softban" : "ban",
       targetId: target.id,
       moderatorId: interaction.user.id,
       reason:

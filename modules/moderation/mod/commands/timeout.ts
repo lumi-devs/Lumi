@@ -7,9 +7,10 @@ import { getModerationConfig } from "../config.js";
 import {
   getCaseLink,
   getReason,
-  recordCase,
   resolveModerationTarget,
 } from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
+import { closeExpiredTimeoutCases, recordTimeoutCase } from "../timeouts.js";
 
 export const timeoutDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -42,6 +43,8 @@ export const timeoutDef: CommandDefinition = {
         .setRequired(false),
     ),
   requiredPermit: "mod.timeout",
+  botPermissions: [PermissionFlagsBits.ModerateMembers],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     const target = interaction.options.getUser("user", true);
     const duration = interaction.options.getInteger("duration", true);
@@ -64,15 +67,13 @@ export const timeoutDef: CommandDefinition = {
       return;
     }
 
-    const recorded = await recordCase(services, {
+    const recorded = await recordTimeoutCase(services, {
       guildId: guild.id,
-      kind: "timeout",
       targetId: target.id,
       moderatorId: interaction.user.id,
       reason,
+      durationMinutes: duration,
       ...getCaseLink(interaction),
-      duration: duration * 60,
-      expiresAt: new Date(Date.now() + duration * 60 * 1000),
       metadata: { duration },
     });
 
@@ -107,11 +108,10 @@ export const timeoutExpiryTask: TaskDefinition = {
   cron: "*/5 * * * *",
   async handler(services) {
     try {
-      const closed =
-        await services.db.moderation.closeExpiredTimeouts(new Date());
-      if (closed.count > 0) {
+      const closed = await closeExpiredTimeoutCases(services);
+      if (closed > 0) {
         services.observability.logger.info("[mod] timeout cases expired", {
-          closed: closed.count,
+          closed,
         });
       }
     } catch (error) {

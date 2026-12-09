@@ -37,7 +37,10 @@ function makeDispatchContext(
     moduleLoader: { isEnabled: () => true },
     services: {
       prisma,
-      configService: { get: async () => false },
+      configService: {
+        get: async () => false,
+        getAll: async () => ({}),
+      },
       permits: { explainPermit: async () => ({ allowed: false, rows: [] }) },
       db: { cache },
     } as never,
@@ -208,7 +211,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       registry,
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       } as never,
       logger: { error: vi.fn() },
@@ -227,7 +230,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       registry,
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       } as never,
       logger: { error: vi.fn() },
@@ -246,7 +249,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
       registry,
       moduleLoader: { isEnabled: () => true },
       services: {
-        configService: { get: async () => "," },
+        configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
       } as never,
       logger: { error: vi.fn() },

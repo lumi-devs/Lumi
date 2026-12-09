@@ -3,8 +3,8 @@
   "name": "automod",
   "displayName": "Automod",
   "emoji": "🤖",
-  "description": "Heat-based automod with 13 filters, escalating punishments, and permit-based immunity",
-  "version": "2.0.0",
+  "description": "Heat-based automod with 13 filters, per-rule actions, dry-run previews, and permit-based immunity",
+  "version": "2.1.0",
   "category": "Security",
   "entry": "index.ts",
   "configFields": [
@@ -324,6 +324,38 @@
       "min": 0,
       "max": 40320,
       "category": "Filters"
+    },
+    {
+      "key": "exemptRoleIds",
+      "label": "Exempt Roles",
+      "type": "multi-role",
+      "description": "Members with these roles skip automod",
+      "default": [],
+      "category": "Exemptions"
+    },
+    {
+      "key": "exemptChannelIds",
+      "label": "Exempt Channels",
+      "type": "multi-channel",
+      "description": "Messages in these channels skip automod",
+      "default": [],
+      "category": "Exemptions"
+    },
+    {
+      "key": "exemptUserIds",
+      "label": "Exempt Members",
+      "type": "multi-string",
+      "description": "Member IDs that skip automod (one per line)",
+      "default": [],
+      "category": "Exemptions"
+    },
+    {
+      "key": "rules",
+      "label": "Rule Actions",
+      "type": "json",
+      "description": "Per-rule enabled, alert, log, delete, and punish flags, edited with /automod toggle",
+      "default": {},
+      "category": "Rules"
     },
     {
       "key": "logChannelId",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddonManager } from "@lumi/downloader";
 import type { ModuleRpcRoute, ModuleServices } from "@lumi/module-kit";
@@ -7,6 +8,7 @@ import type { PermitRepository } from "@lumi/permits";
 import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
 import type { ClusterIpc } from "./cluster/ipc.js";
+import { getSharedRedisClient } from "./cluster/redis.js";
 import type { ClusterRegistry } from "./cluster/registry.js";
 import type { SyncGuildCommands } from "./commandSync.js";
 import { createAddonHandler } from "./rpc/addons.js";
@@ -18,6 +20,14 @@ import {
   createStatusHandler,
 } from "./rpc/guilds.js";
 import { createPermitsHandler } from "./rpc/permits.js";
+import {
+  createRateLimiter,
+  DefaultRateLimitPolicy,
+  type RateLimiter,
+  type RateLimitPolicy,
+  type RateLimitRedis,
+  rateLimitHeaders,
+} from "./rpc/rateLimit.js";
 import { createSettingsHandler } from "./rpc/settings.js";
 import {
   createResponseFinisher,
@@ -84,6 +94,20 @@ function normalizeMethods(
   if (!method) return null;
   const list = typeof method === "string" ? [method] : method;
   return list.map((m) => m.toUpperCase());
+}
+
+function rateLimitCaller(
+  req: IncomingMessage,
+  authorized: boolean,
+): string {
+  const header = req.headers.authorization;
+  if (authorized && header?.startsWith("Bearer ")) {
+    const digest = createHash("sha256")
+      .update(header.slice("Bearer ".length), "utf8")
+      .digest("hex");
+    return `token:${digest.slice(0, 32)}`;
+  }
+  return `ip:${req.socket.remoteAddress ?? "unknown"}`;
 }
 
 export class RpcRouteRegistry {
@@ -227,6 +251,11 @@ export interface RpcRouterOptions {
   readonly rpcRegistry?: RpcRouteRegistry;
   readonly clusterRegistry?: ClusterRegistry;
   readonly clusterIpc?: ClusterIpc;
+  /** Coordination Redis for the shared rate limiter. */
+  readonly redis?: RateLimitRedis;
+  /** Test seam; production always uses the Redis-backed limiter. */
+  readonly rateLimiter?: RateLimiter;
+  readonly rateLimit?: RateLimitPolicy;
 }
 
 export function createRpcRouter(
@@ -243,6 +272,12 @@ export function createRpcRouter(
     token,
     rpcRegistry,
   } = options;
+  const limiter =
+    options.rateLimiter ??
+    createRateLimiter({
+      redis: options.redis ?? getSharedRedisClient(),
+      policy: options.rateLimit ?? DefaultRateLimitPolicy,
+    });
   const statusHandler = createStatusHandler({
     client,
     healthMonitor,
@@ -253,14 +288,12 @@ export function createRpcRouter(
   const nodesHandler = createPermitNodesHandler({
     moduleLoader,
     permits,
-    token,
   });
   const guildHandler = createGuildHandler({
     client,
-    token,
     clusterIpc: options.clusterIpc,
   });
-  const addonHandler = createAddonHandler({ addons, token });
+  const addonHandler = createAddonHandler({ addons });
   const moduleHandler = createModuleHandler({
     moduleLoader,
     client,
@@ -270,25 +303,21 @@ export function createRpcRouter(
     syncCommands: (guildId) =>
       options.getSyncGuildCommands()?.(guildId) ?? Promise.resolve(),
     invalidation: options.invalidation,
-    token,
   });
   const configHandler = createConfigHandler({
     configCache: options.configCache,
-    token,
   });
   const settingsHandler = createSettingsHandler({
     client,
     permits,
     moduleLoader,
     configService: options.configService,
-    token,
   });
   const permitsHandler = createPermitsHandler({
     client,
     prisma,
     permits,
     config: options.configService,
-    token,
   });
 
   return async (req, res) => {
@@ -299,6 +328,32 @@ export function createRpcRouter(
       res.setHeader("content-type", "application/json");
       res.statusCode = 400;
       res.end(JSON.stringify({ error: "invalid_url" }));
+      return;
+    }
+
+    const startedAt = performance.now();
+    const authorized = isAuthorized(req, token);
+    const decision = await limiter.take(rateLimitCaller(req, authorized));
+    for (const [name, value] of Object.entries(rateLimitHeaders(decision))) {
+      res.setHeader(name, value);
+    }
+
+    const finish = createResponseFinisher(req, res, url.pathname, startedAt);
+
+    if (!decision.allowed) {
+      res.setHeader("retry-after", String(decision.retryAfterSeconds));
+      finish(429, { error: "rate_limited" });
+      return;
+    }
+
+    // Every route except the unauthenticated liveness/readiness probes is gated
+    // here; handlers only handle their payload.
+    const isProbe =
+      url.pathname === "/healthz" ||
+      url.pathname === "/ready" ||
+      url.pathname === "/readyz";
+    if (!isProbe && !authorized) {
+      finish(401, { error: "unauthorized" });
       return;
     }
 

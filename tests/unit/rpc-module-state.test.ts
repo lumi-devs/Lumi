@@ -79,7 +79,6 @@ describe("createModuleHandler", () => {
       ...actorDeps(),
       syncCommands,
       invalidation: { invalidate },
-      token: undefined,
     });
 
     const res = response();
@@ -95,56 +94,6 @@ describe("createModuleHandler", () => {
     ]);
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toEqual({ module: "demo", enabled: false });
-  });
-
-  it("rejects unauthenticated requests from non-loopback addresses", async () => {
-    const setEnabled = vi.fn(async () => {});
-    const handler = createModuleHandler({
-      moduleLoader: {
-        listGlobal: () => [{ name: "demo" }] as never,
-        setEnabled,
-        isEnabled: () => false,
-      },
-      ...actorDeps(),
-      token: undefined,
-    });
-
-    const res = response();
-    await handler(
-      request({ enabled: false, actorId: OwnerId }, "POST", "203.0.113.5") as never,
-      res as never,
-    );
-
-    expect(res.statusCode).toBe(401);
-    expect(setEnabled).not.toHaveBeenCalled();
-  });
-
-  it("requires a matching bearer token when a secret is configured", async () => {
-    const setEnabled = vi.fn(async () => {});
-    const handler = createModuleHandler({
-      moduleLoader: {
-        listGlobal: () => [{ name: "demo" }] as never,
-        setEnabled,
-        isEnabled: () => false,
-      },
-      ...actorDeps(),
-      token: "secret",
-    });
-
-    const unauthorized = response();
-    await handler(
-      request({ enabled: false, actorId: OwnerId }) as never,
-      unauthorized as never,
-    );
-    expect(unauthorized.statusCode).toBe(401);
-    expect(setEnabled).not.toHaveBeenCalled();
-
-    const authorized = response();
-    const req = request({ enabled: false, actorId: OwnerId });
-    req.headers.authorization = "Bearer secret";
-    await handler(req as never, authorized as never);
-    expect(authorized.statusCode).toBe(200);
-    expect(setEnabled).toHaveBeenCalledWith("demo", GuildId, false);
   });
 
   it("rejects an actor without Manage Server", async () => {
@@ -180,7 +129,6 @@ describe("createModuleHandler", () => {
         hasWhitelistScope: async () => false,
       } as never,
       config: { get: async () => true } as never,
-      token: undefined,
     });
 
     const res = response();

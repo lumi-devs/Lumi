@@ -29,7 +29,12 @@ import {
   type ThreadChannel,
 } from "discord.js";
 import { replyError, replySuccess } from "../../shared/replies.js";
-import { resolveStaffThreadMemberIds } from "./access.js";
+import {
+  accessContextFromInteraction,
+  resolveStaffThreadMemberIds,
+  ticketAccess,
+} from "./access.js";
+import { autoAssignTicket } from "./assignment.js";
 import { applyAutoTags } from "./autotags.js";
 import { cancelCloseTicket, confirmCloseTicket } from "./commands/ticket.js";
 import {
@@ -42,17 +47,20 @@ import {
 } from "./config.js";
 import { escapeHtml } from "./html.js";
 import { ticketThreadName } from "./naming.js";
-import { ticketOpenedCard } from "./panel.js";
+import { ticketInfoCard, ticketOpenedCard } from "./panel.js";
 import { feedbackEnabledFor, validateTicketOpen } from "./policy.js";
+import { updateTicketPriority } from "./priority.js";
 import {
   countGuildTickets,
   findCategory,
   findPanel,
   findTicketById,
   invalidateTicketChannelCache,
+  listTicketNotes,
   questionsOf,
   type TicketCategoryRecord,
   type TicketPanelRecord,
+  type TicketRecord,
 } from "./repository.js";
 import {
   parseTicketId,
@@ -66,6 +74,7 @@ import {
   type TicketOpenSession,
   updateTicketOpenSession,
 } from "./sessions.js";
+import { ensureTicketSla } from "./sla.js";
 import { isPriority, validateFeedback } from "./validation.js";
 
 const DefaultQuestion: TicketQuestion = {
@@ -476,6 +485,18 @@ async function createTicketFromAnswers(
     },
   ).catch(() => undefined);
 
+  const ticketRecord = ticket as TicketRecord;
+  await ensureTicketSla(services, ticketRecord, config).catch(() => undefined);
+  const assignee = await autoAssignTicket(
+    services,
+    guild,
+    ticketRecord,
+    config,
+  ).catch(() => null);
+  if (assignee) {
+    await thread.members.add(assignee).catch(() => undefined);
+  }
+
   const answerLines = questions.flatMap((question, index) => {
     const answer = answers[index]?.trim();
     if (!answer) return [];
@@ -787,6 +808,68 @@ async function openPanelCategory(
   );
 }
 
+async function handlePrioritySelect(
+  interaction: Interaction,
+  services: ModuleServices,
+  ticketId: string,
+): Promise<void> {
+  if (!interaction.isStringSelectMenu()) return;
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) return;
+
+  const ticket = await findTicketById(services, ticketId);
+  if (!ticket || ticket.guildId !== guildId) {
+    await replyError(
+      interaction,
+      "Ticket missing",
+      "That ticket was deleted. Check `/ticket list` for open tickets.",
+    );
+    return;
+  }
+  if (ticket.status !== "open") {
+    await replyError(
+      interaction,
+      "Ticket closed",
+      "This ticket is closed and its priority can no longer change.",
+    );
+    return;
+  }
+
+  const config = await getTicketsConfig(services, guildId);
+  const context = accessContextFromInteraction(interaction);
+  if (!context) return;
+  const access = await ticketAccess(
+    services,
+    context,
+    config,
+    ticket.category?.staffRoleIds ?? [],
+  );
+  if (!access.isStaff) {
+    await replyError(
+      interaction,
+      "Staff only",
+      "You need a ticket staff role or the **tickets.manage** permit to change priority.",
+    );
+    return;
+  }
+
+  const value = interaction.values[0];
+  if (!isPriority(value)) {
+    await replyError(
+      interaction,
+      "Invalid priority",
+      "Choose low, normal, high, or urgent.",
+    );
+    return;
+  }
+
+  const updated = await updateTicketPriority(services, ticket, value, config);
+  const notes = await listTicketNotes(services, ticket.id);
+  await interaction
+    .update(cardCreateOptions(ticketInfoCard(updated, notes.length)) as never)
+    .catch(() => undefined);
+}
+
 type TicketInteractionKind = "button" | "select" | "modal";
 
 export interface TicketRouteHandler {
@@ -922,6 +1005,14 @@ export const TicketRouteHandlers: Record<TicketRouteKey, TicketRouteHandler> = {
         ticketId,
         rating,
       );
+    },
+  },
+  "priority:set": {
+    kind: "select",
+    async run(interaction, services, args) {
+      const ticketId = args[0];
+      if (!ticketId) return;
+      await handlePrioritySelect(interaction, services, ticketId);
     },
   },
 };

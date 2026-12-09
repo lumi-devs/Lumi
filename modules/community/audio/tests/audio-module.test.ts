@@ -1,3 +1,4 @@
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { describe, expect, it } from "vitest";
 import {
   audioCommands,
@@ -11,7 +12,6 @@ import {
   savedCommand,
   skipCommand,
 } from "../commands.js";
-import { DefaultAudioConfig } from "../config.js";
 import { isLavalinkAvailable } from "../lavalink.js";
 import { FilterPresets } from "../lib/filters.js";
 import { AudioQueue } from "../lib/queue.js";
@@ -21,8 +21,8 @@ import { canControlAudio, validateVoiceAccess } from "../permissions.js";
 import {
   buildSearchQueries,
   getAutoplayTrack,
+  resolveQueryOnline,
   resolveTrack,
-  resolveTrackOnline,
 } from "../search.js";
 import { getVoicePlayer } from "../service.js";
 import {
@@ -76,25 +76,36 @@ describe("Audio Permissions", () => {
     expect(result.reason).toContain("same voice channel");
   });
 
-  it("grants control to administrators and DJs", () => {
+  it("grants control to administrators and permits control on unrestricted servers", async () => {
+    const services = createMockModuleServices();
+    const guildId = "123456789012345678";
     const adminMember = {
+      id: "1",
       permissions: { has: () => true },
       roles: { cache: new Map() },
     };
-    expect(canControlAudio(adminMember as never, DefaultAudioConfig)).toBe(
-      true,
-    );
+    expect(
+      await canControlAudio(adminMember as never, services, guildId),
+    ).toBe(true);
 
     const regularMember = {
+      id: "2",
       permissions: { has: () => false },
-      roles: { cache: new Map([["dj-role", true]]) },
+      roles: { cache: new Map() },
     };
     expect(
-      canControlAudio(regularMember as never, {
-        ...DefaultAudioConfig,
-        djRoleId: "dj-role",
-      }),
+      await canControlAudio(regularMember as never, services, guildId),
     ).toBe(true);
+
+    const strict = createMockModuleServices({
+      permits: {
+        explainPermit: async () => ({ allowed: false }),
+      } as never,
+    });
+    await strict.config.set(guildId, "enforcePermits", true);
+    expect(
+      await canControlAudio(regularMember as never, strict, guildId),
+    ).toBe(false);
   });
 });
 
@@ -186,12 +197,12 @@ describe("Audio Commands", () => {
     expect(typeof isLavalinkAvailable).toBe("function");
   });
 
-  it("returns null when no audio node can resolve a query", async () => {
-    const track = await resolveTrackOnline(
-      "Nonexistent Offline Sample",
-      { id: "123", tag: "User#0001" },
-    );
-    expect(track).toBeNull();
+  it("returns no tracks when no audio node can resolve a query", async () => {
+    const resolved = await resolveQueryOnline("Nonexistent Offline Sample", {
+      id: "123",
+      tag: "User#0001",
+    });
+    expect(resolved.tracks).toEqual([]);
   });
 
   it("renders pure Discord Components v2 Container cards", () => {
@@ -240,7 +251,7 @@ describe("Audio Commands", () => {
     expect(savedCommand.data.name).toBe("saved");
     expect(historyCommand.data.name).toBe("history");
     expect(lyricsCommand.data.name).toBe("lyrics");
-    expect(audioCommands.length).toBe(19);
+    expect(audioCommands.length).toBe(22);
   });
 
   it("fetches lyrics via lrclib clean resolver", async () => {

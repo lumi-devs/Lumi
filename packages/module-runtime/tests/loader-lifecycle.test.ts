@@ -124,6 +124,26 @@ describe("ModuleLoader lifecycle", () => {
     expect(loader.listAll().map((m) => m.manifest.name)).toEqual(["base"]);
   });
 
+  it("fails a module whose onLoad never settles", async () => {
+    const loader = new ModuleLoader({
+      botVersion: "2.0.0",
+      moduleInitTimeoutMs: 20,
+    });
+
+    await expect(
+      loader.loadAll(
+        [
+          makeLoaded("slow", {
+            onLoad: (() => new Promise(() => {})) as unknown as () =>
+              Promise<Array<() => Promise<void> | void>>,
+          }),
+        ],
+        fakeServices(),
+      ),
+    ).rejects.toThrow(/slow.*timed out/);
+    expect(loader.listAll().map((m) => m.manifest.name)).toEqual([]);
+  });
+
   it("throws on a dependency cycle", async () => {
     const loader = new ModuleLoader({ botVersion: "2.0.0" });
     await expect(

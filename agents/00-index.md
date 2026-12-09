@@ -14,6 +14,9 @@ convention, workflow, and research note that is still current is indexed here.
 | [overview.md](../docs/architecture/overview.md) | System architecture, Mermaid diagrams, 3-tier cache, and module DAG lifecycle. |
 | [reference-bots-map.md](../docs/architecture/reference-bots-map.md) | Structural map of the patterns borrowed from YAGPDB, Red-DiscordBot, and Skyra. |
 | [deployment.md](../docs/operations/deployment.md) | Production Compose, health probes, metrics, sharding, and dashboard deployment. |
+| [deploy-rollback.md](../docs/operations/deploy-rollback.md) | Deploy and rollback drill for the Pi/VPS: build, tag, migrate, per-slice smoke, rollback. |
+| [load-testing.md](../docs/operations/load-testing.md) | HTTP and synthetic-guild load harnesses, measured 1k/10k results, 100k extrapolation. |
+| [ci.md](../docs/operations/ci.md) | CI jobs, coverage gate, supply-chain checks, manual load tests, and the tag-driven release. |
 | [authoring/module.md](../docs/authoring/module.md) | First-party module guide: manifest, `defineModule`, commands, components, listeners, tasks, permissions, `dataLifecycle`, testing, runnable example. |
 | [authoring/addon.md](../docs/authoring/addon.md) | Third-party add-on guide: the same surface, guideline findings, what is not isolated, install/update/pin. |
 | [authoring/packaging.md](../docs/authoring/packaging.md) | Packaging: required files, `requirements`, archives, version rules, `addon:validate` and the missing `addon:package`. |
@@ -38,7 +41,7 @@ convention, workflow, and research note that is still current is indexed here.
 | [permissions.md](./architecture/permissions.md) | Permit chains, node hierarchy, wildcard resolution, and evaluation. |
 | [downloader.md](./architecture/downloader.md) | Add-on git manager, SSRF guard, directory layout, static validation, and manifest checks. |
 | [cron.md](./architecture/cron.md) | Five-field cron parser and timezone evaluator (`@lumi/cron`). |
-| [dashboard.md](./architecture/dashboard.md) | SvelteKit SSR dashboard, OAuth sessions, Discord REST client, and RPC calls. |
+| [dashboard.md](./architecture/dashboard.md) | SvelteKit SSR dashboard, OAuth sessions, and RPC calls. |
 | [rpc-and-dashboard-contracts.md](./architecture/rpc-and-dashboard-contracts.md) | Endpoint-by-endpoint RPC contract and cache invalidation flow. |
 
 ---
@@ -47,16 +50,20 @@ convention, workflow, and research note that is still current is indexed here.
 
 | Document | Purpose |
 | :--- | :--- |
-| [role-automation.md](./domains/role-automation.md) | Autorole on join, voice channel roles, and resumable bulk role jobs. |
+| [role-automation.md](./domains/role-automation.md) | Autorole on join, sticky role snapshots, voice channel roles, and resumable bulk role jobs. |
 | [economy.md](./domains/economy.md) | Currency, shop items, global catalogue, timed roles, and the perk registry contract. |
-| [role-menus.md](./domains/role-menus.md) | Button and select-menu role menus, including temporary roles. |
+| [role-menus.md](./domains/role-menus.md) | Button, select, and reaction role menus, including temporary roles. |
 | [reminders.md](./domains/reminders.md) | Reminder parsing, recurrence, delivery, and storage. |
 | [tickets.md](./domains/tickets.md) | Ticket panels, private threads, claim/close flows, and transcripts. |
 | [stats.md](./domains/stats.md) | Message and voice analytics, rolling counters, aggregation, and stats cards. |
 | [verification-web.md](./domains/verification-web.md) | Web verification: token exchange, captcha, and role assignment. |
 | [ui.md](./domains/ui.md) | `@lumi/ui` card system: containers, sections, buttons, limits, and modals. |
-| [audio.md](./domains/audio.md) | Audio subsystem: engine selection, node failover, queue, and filters. |
+| [audio.md](./domains/audio.md) | Audio subsystem: engine selection, node failover, queue, controls, search, and filters. |
 | [tempvc.md](./domains/tempvc.md) | Join-to-create voice channels, caching, expiry timers, and control panels. |
+| [moderation.md](./domains/moderation.md) | Cases, modlog truth, appeals, reconciliation, search/archive, warnings, and restrictions. |
+| [security.md](./domains/security.md) | Automod heat engine, antinuke, join gate, verification, panic, backups, and restore drills. |
+| [logging.md](./domains/logging.md) | Guild event logging: member, role, channel, voice, server, and message routes. |
+| [utility.md](./domains/utility.md) | AFK, info, nick, reminders, snipe, and TempVC utilities. |
 
 ---
 
@@ -76,7 +83,8 @@ convention, workflow, and research note that is still current is indexed here.
 | [addon-dev-guide.md](./workflows/addon-dev-guide.md) | Add-on development walkthrough, security model, and packaging. |
 | [module-dev-guide.md](./workflows/module-dev-guide.md) | First-party module walkthrough: commands, listeners, tasks, and config. |
 | [migration-guide.md](./workflows/migration-guide.md) | V1 to V2 migration runbook. |
-| [operations.md](./workflows/operations.md) | Environment variables, Docker run, Prometheus metrics, and health probes. |
+| [operations.md](./workflows/operations.md) | Environment variables, Docker run, Prometheus metrics, health probes, and load testing. |
+| [sharding.md](./workflows/sharding.md) | Capacity math, exact shard layouts, identify budget, rolling deploy, rebalance, failover, and what to watch. |
 | [addon-audit-and-security.md](./workflows/addon-audit-and-security.md) | Add-on review checklist and validator findings. |
 
 ---

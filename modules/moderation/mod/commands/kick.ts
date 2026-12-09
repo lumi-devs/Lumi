@@ -19,6 +19,7 @@ import {
   resolveActor,
   validateModerationMember,
 } from "../helpers.js";
+import { reasonAutocomplete } from "../reasons.js";
 
 export const kickDef: CommandDefinition = {
   data: new SlashCommandBuilder()
@@ -43,6 +44,8 @@ export const kickDef: CommandDefinition = {
         .setAutocomplete(true),
     ),
   requiredPermit: "mod.kick",
+  botPermissions: [PermissionFlagsBits.KickMembers],
+  autocomplete: reasonAutocomplete,
   async execute(interaction, services) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
@@ -111,7 +114,7 @@ async function executeKick(
 
     const recorded = await recordCase(services, {
       guildId: guild.id,
-      kind: "kick",
+      action: "kick",
       targetId: target.id,
       moderatorId: interaction.user.id,
       reason,

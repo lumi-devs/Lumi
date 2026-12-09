@@ -73,6 +73,17 @@ Modules register their own paths, so these disappear when the module is disabled
   `/restore`.
 - `community/audio`: `GET /api/v1/guilds/:guildId/audio` and
   `POST /api/v1/guilds/:guildId/audio/control`.
+- `community/economy`: `GET /api/v1/guilds/:guildId/economy/state`,
+  `GET /api/v1/guilds/:guildId/economy/leaderboard`, and
+  `POST /api/v1/guilds/:guildId/economy/adjust`.
+- `community/tickets`: `/api/v1/guilds/:guildId/ticket-categories`,
+  `/ticket-panels`, and `/tickets/:ticketId/{close,reopen,claim,assign,sla}`.
+- `logging/logs`: `GET` and `POST /api/v1/guilds/:guildId/logs/config`.
+
+Reads on the economy, tickets, and logging routes take `actorId` as a query
+parameter; writes take it in the body. The bot re-checks guild membership and
+admin or ticket staff access for every call, so the internal bearer alone does
+not authorize a guild change.
 
 Module routes are matched before the core guild routes, and `auth` defaults to `true`.
 

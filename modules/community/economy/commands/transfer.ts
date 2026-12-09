@@ -5,7 +5,7 @@ import type {
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
 import { SlashCommandBuilder } from "discord.js";
-import { getEconomyConfig, transferGuard } from "../config.js";
+import { getEconomyConfig, transferFee, transferGuard } from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
 import { getOrCreateUser } from "../store.js";
 
@@ -85,8 +85,7 @@ export const transferDef: CommandDefinition = {
     }
 
     await getOrCreateUser(services, guildId, userId, config);
-    const fee =
-      (amount * BigInt(Math.floor(config.taxRate * 10_000))) / 10_000n;
+    const fee = transferFee(amount, config.taxRate);
 
     let result: EconomyOperationResult;
     try {

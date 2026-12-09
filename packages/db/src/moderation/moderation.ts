@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { type ModerationCase, Prisma } from "@prisma/client";
 import type { DbContext } from "../context.js";
 
 export const ModerationCaseTypes = {
@@ -48,6 +48,88 @@ export interface ModerationCaseUpdate {
 export const AnonymisedUserId = "000000000000000000";
 
 const MaxCaseNumberAttempts = 5;
+
+/** Archived cases live in `metadata.archived`; there is no dedicated column. */
+export type ModerationArchivedFilter = "exclude" | "include" | "only";
+
+export interface ModerationGuildCaseFilters {
+  targetId?: string;
+  moderatorId?: string;
+  /** Case type such as `ban`, `warn`, or `restrict_attachments`. */
+  type?: string;
+  active?: boolean;
+  archived?: ModerationArchivedFilter;
+  createdAfter?: Date;
+  createdBefore?: Date;
+}
+
+export interface ModerationGuildCaseQuery extends ModerationGuildCaseFilters {
+  /** Case number to start after. With `older`, returns lower case numbers. */
+  cursor?: number;
+  direction?: "older" | "newer";
+  limit?: number;
+}
+
+export interface ModerationGuildCasePage {
+  readonly rows: ModerationCase[];
+  readonly hasMore: boolean;
+  /** Boundary case number for the next page in the requested direction. */
+  readonly nextCursor: number | null;
+}
+
+export const MaxModerationGuildCaseLimit = 100;
+export const DefaultModerationGuildCaseLimit = 25;
+
+function guildCaseWhere(
+  guildId: string,
+  filters: ModerationGuildCaseFilters,
+): Prisma.ModerationCaseWhereInput {
+  const archived =
+    filters.archived === "only"
+      ? { metadata: { path: ["archived"], equals: true } }
+      : filters.archived === "exclude"
+        ? {
+            OR: [
+              { metadata: { path: ["archived"], not: true } },
+              {
+                metadata: {
+                  path: ["archived"],
+                  equals: Prisma.AnyNull,
+                },
+              },
+            ],
+          }
+        : {};
+
+  return {
+    guildId,
+    ...(filters.targetId ? { targetId: filters.targetId } : {}),
+    ...(filters.moderatorId ? { moderatorId: filters.moderatorId } : {}),
+    ...(filters.type
+      ? { type: filters.type.toUpperCase() }
+      : {}),
+    ...(filters.active !== undefined ? { active: filters.active } : {}),
+    ...(filters.createdAfter || filters.createdBefore
+      ? {
+          createdAt: {
+            ...(filters.createdAfter ? { gte: filters.createdAfter } : {}),
+            ...(filters.createdBefore ? { lte: filters.createdBefore } : {}),
+          },
+        }
+      : {}),
+    ...archived,
+  };
+}
+
+function normalizeGuildCaseLimit(limit: number | undefined): number {
+  if (limit === undefined || !Number.isFinite(limit)) {
+    return DefaultModerationGuildCaseLimit;
+  }
+  return Math.min(
+    MaxModerationGuildCaseLimit,
+    Math.max(1, Math.trunc(limit)),
+  );
+}
 
 export function createModerationHelpers(ctx: DbContext) {
   const { prisma } = ctx;
@@ -162,6 +244,47 @@ export function createModerationHelpers(ctx: DbContext) {
         orderBy: { createdAt: "desc" },
         skip,
         take,
+      }),
+    /**
+     * One bounded, keyset-paginated page of guild cases. Ordering is by case
+     * number, which is unique inside a guild and backed by the
+     * `(guild_id, target_id, type, active)` index for filtered reads.
+     */
+    async listForGuild(
+      guildId: string,
+      filters: ModerationGuildCaseFilters = {},
+      options: Pick<ModerationGuildCaseQuery, "cursor" | "direction" | "limit"> = {},
+    ): Promise<ModerationGuildCasePage> {
+      const limit = normalizeGuildCaseLimit(options.limit);
+      const direction = options.direction === "newer" ? "newer" : "older";
+      const where = guildCaseWhere(guildId, filters);
+      if (options.cursor !== undefined) {
+        where.caseNumber =
+          direction === "newer"
+            ? { gt: options.cursor }
+            : { lt: options.cursor };
+      }
+
+      const rows = await prisma.moderationCase.findMany({
+        where,
+        orderBy: { caseNumber: direction === "newer" ? "asc" : "desc" },
+        take: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const nextCursor = page.at(-1)?.caseNumber ?? null;
+      return {
+        rows: direction === "newer" ? page.reverse() : page,
+        hasMore,
+        nextCursor,
+      };
+    },
+    countForGuild: (
+      guildId: string,
+      filters: ModerationGuildCaseFilters = {},
+    ) =>
+      prisma.moderationCase.count({
+        where: guildCaseWhere(guildId, filters),
       }),
     async exportForUser(guildId: string, userId: string) {
       const cases = await prisma.moderationCase.findMany({

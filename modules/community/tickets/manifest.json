@@ -58,6 +58,94 @@
       "category": "Auto-Close"
     },
     {
+      "key": "autoCloseWarningMinutes",
+      "label": "Auto-Close Warning (minutes)",
+      "type": "number",
+      "description": "Warn the ticket this many minutes before the inactivity auto-close fires",
+      "default": 60,
+      "min": 0,
+      "max": 525600,
+      "category": "Auto-Close"
+    },
+    {
+      "key": "reopenOnUserMessage",
+      "label": "Reopen On Opener Reply",
+      "type": "boolean",
+      "description": "Reopen a closed ticket when its opener sends a new message",
+      "default": false,
+      "category": "Auto-Close"
+    },
+    {
+      "key": "slaEnabled",
+      "label": "SLA Tracking",
+      "type": "boolean",
+      "description": "Flag tickets that miss their first-response or resolution target",
+      "default": false,
+      "category": "SLA"
+    },
+    {
+      "key": "slaStaffChannelId",
+      "label": "SLA Alert Channel",
+      "type": "channel",
+      "description": "Channel that receives one alert per ticket and breach type",
+      "category": "SLA",
+      "channelTypes": [
+        0
+      ]
+    },
+    {
+      "key": "slaTargets",
+      "label": "SLA Targets",
+      "type": "json",
+      "description": "Per-priority targets: {\"urgent\":{\"firstResponseMinutes\":15,\"resolutionMinutes\":120}, ...}. Set a target to 0 to disable it.",
+      "default": {
+        "low": {
+          "firstResponseMinutes": 480,
+          "resolutionMinutes": 2880
+        },
+        "normal": {
+          "firstResponseMinutes": 240,
+          "resolutionMinutes": 1440
+        },
+        "high": {
+          "firstResponseMinutes": 60,
+          "resolutionMinutes": 480
+        },
+        "urgent": {
+          "firstResponseMinutes": 15,
+          "resolutionMinutes": 120
+        }
+      },
+      "category": "SLA"
+    },
+    {
+      "key": "autoAssignEnabled",
+      "label": "Auto-Assign Tickets",
+      "type": "boolean",
+      "description": "Claim each new ticket for a member of the assignment role",
+      "default": false,
+      "category": "Assignment"
+    },
+    {
+      "key": "autoAssignRoleId",
+      "label": "Assignment Role",
+      "type": "role",
+      "description": "Staff role whose members receive new tickets",
+      "category": "Assignment"
+    },
+    {
+      "key": "autoAssignMode",
+      "label": "Assignment Mode",
+      "type": "select",
+      "description": "Rotate through the role, or pick the member with the fewest open tickets",
+      "default": "round-robin",
+      "choices": [
+        "round-robin",
+        "least-open"
+      ],
+      "category": "Assignment"
+    },
+    {
       "key": "feedbackEnabled",
       "label": "Feedback Prompt",
       "type": "boolean",

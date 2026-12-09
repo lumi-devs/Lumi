@@ -2,6 +2,7 @@ import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
 import { SlashCommandBuilder } from "discord.js";
 import { type EconomyConfig, getEconomyConfig } from "../config.js";
+import { claimDailyReward, type MemberRolePosition } from "../dailyBonus.js";
 import { formatMoney, requireGuild } from "../format.js";
 import {
   addBalance,
@@ -10,7 +11,6 @@ import {
   type RewardField,
 } from "../store.js";
 
-const DailyCooldownMs = 24 * 60 * 60 * 1000;
 const WeeklyCooldownMs = 7 * 24 * 60 * 60 * 1000;
 
 interface RewardDefinition {
@@ -122,19 +122,95 @@ async function claimFixedReward(
   );
 }
 
+function memberRolePositions(
+  interaction: Parameters<CommandDefinition["execute"]>[0],
+): MemberRolePosition[] {
+  const member = interaction.member;
+  if (!member || !("roles" in member)) return [];
+  const roles = member.roles;
+  if (Array.isArray(roles)) {
+    return roles.map((roleId) => ({
+      id: roleId,
+      position: interaction.guild?.roles.cache.get(roleId)?.position ?? 0,
+    }));
+  }
+  return [...roles.cache.values()].map((role) => ({
+    id: role.id,
+    position: role.position,
+  }));
+}
+
 export const dailyDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("daily")
     .setDescription("Claim your daily reward"),
   async execute(interaction, services) {
-    await claimFixedReward(interaction, services, {
-      label: "daily",
-      field: "lastDailyAt",
-      cooldownMs: DailyCooldownMs,
-      amount: (config) => config.dailyAmount,
-      type: "daily",
-      description: "Daily reward",
-    });
+    const guild = await requireGuild(interaction);
+    if (!guild) return;
+
+    const guildId = guild.id;
+    const userId = interaction.user.id;
+    const config = await getEconomyConfig(services, guildId);
+    await getOrCreateUser(services, guildId, userId, config);
+
+    const result = await claimDailyReward(
+      services,
+      guildId,
+      userId,
+      config,
+      memberRolePositions(interaction),
+    );
+    if (!result.claimed) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Already claimed", [
+            {
+              rows: [
+                "Your daily is still on cooldown.",
+                {
+                  label: "Next daily",
+                  value: `<t:${Math.floor(result.nextAt.getTime() / 1000)}:R>`,
+                },
+                "**Next** — Run `/daily` again once it is ready.",
+              ],
+            },
+          ]),
+        ),
+      );
+      return;
+    }
+
+    const symbol = config.currencySymbol;
+    await interaction.reply(
+      ephemeralCard(
+        makeSuccessCard("Daily claimed", [
+          {
+            rows: [
+              { label: "Base reward", value: formatMoney(symbol, result.base) },
+              ...(result.bonus
+                ? [
+                    {
+                      label: "Role bonus",
+                      value: `${formatMoney(symbol, result.bonus.amount)} (<@&${result.bonus.roleId}>)`,
+                    },
+                  ]
+                : []),
+              {
+                label: "Total",
+                value: formatMoney(
+                  symbol,
+                  result.base + (result.bonus?.amount ?? 0n),
+                ),
+              },
+              {
+                label: "Next daily",
+                value: `<t:${Math.floor(result.nextAt.getTime() / 1000)}:R>`,
+              },
+            ],
+          },
+        ]),
+      ),
+    );
   },
 };
 

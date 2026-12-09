@@ -25,6 +25,7 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 - `tempvc` — Join-to-create temporary voice channels with ownership controls. Creation, expiry refresh, and sweep deletion serialize on a per-channel lock so two joins cannot create duplicate channels and a rejoin cannot race an expired-channel delete.
 - `info` — Avatar, banner, whois, serverinfo, and consolidated `/info` commands (user, channel, role, emoji)
 - `reminders` — Durable DM-first reminders with snooze, recurring schedules, and retention cleanup
+- `snipe` — Bounded per-channel deleted/edited message cache with Manage Messages gating, TTL expiry, and media-preserving cards
 
 ### Community
 
@@ -43,14 +44,15 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 - `autorole` — Join autoroles with delays and filters
 - `voiceroles` — Per voice/stage channel roles with grace periods
 - `bulkrole` — Resumable bulk add/remove role jobs with filters and dry runs
+- `stickyroles` — Per-member role snapshots restored on rejoin with TTL, hierarchy checks, and mute precedence
 
 ### Moderation
 
-- `mod` — Case-backed moderation (ban, kick, timeout, warn remove, purge, notes, lock/unlock, lockdown/unlockdown, quarantine, voice mute); destructive actions require the actor's highest role to outrank the target (guild owner bypasses, Administrators do not)
+- `mod` — Case-backed moderation (ban, kick, timeout, warn/remove, purge, notes, lock/unlock, lockdown/unlockdown, quarantine, voice mute, restrictions); every case goes through the modlog service, published as a card; appeals, audit-log reconciliation, case search/archive/history, and `/mywarnings`; destructive actions require the actor's highest role to outrank the target (guild owner bypasses, Administrators do not)
 
 ### Logging
 
-- `logs` — Message, edit, delete, voice, and moderation logging. Message
+- `logs` — Member, role, channel, voice, server, moderation, and message logging with per-category routing. Message
   content is placed in dynamic-length code fences and user/author mentions are
   inline-coded so stored text cannot inject formatting, links, or spoilers.
 
@@ -60,9 +62,9 @@ only difference is their discovery root (`modules/` vs `data/addons/`) and
 - `join-gate` — On-join security filters: no avatar, min age, unverified bots, advertising, raid detection
 - `verification` — Member verification with a typed challenge, web verification, pending/verified roles; falls back to a channel prompt and never kicks a member whose prompt could not be delivered
 - `panic` — Guild lockdown: freezes mutating commands for non-owners and locks the configured modules until the timer expires; exposes the `security.lockdown` capability
-- `backups` — Periodic server structure snapshots with per-backup stats, safe-repair restore previews (create missing, update existing, never delete), and confirm/reject controls in Discord and the dashboard. Restore preflights the bot member and Manage Roles/Manage Channels before mutating; partial failures return warnings and are shown as a warning card and security log instead of a success message.
+- `backups` — Periodic server structure snapshots with per-backup stats; restore plan with dry-run diff, pre-restore safety snapshot, ordered/idempotent apply, optional prune, and a verify-only drill. Restore preflights the bot member and Manage Roles/Manage Channels before mutating; partial failures are reported per stage.
 - `autorecovery` — Automatic server restore from latest backup when panic triggers
-- `automod` — Heat-based automod with 13 filters, escalating punishments, permit-based immunity
+- `automod` — Heat-based automod with 13 filters, escalating punishments, permit-based immunity, per-rule term/regex management, alert/log/delete toggles, exemptions, reset scope, and dry-run preview
 
 ## Layout
 
