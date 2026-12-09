@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Run lint
         run: bun run lint
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Run unit tests
         run: bun run test
@@ -96,7 +96,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Apply migrations to the test database
         run: bun run db:migrate:deploy
@@ -161,7 +161,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Apply every migration to an empty database
         run: bun run db:migrate:deploy
@@ -181,7 +181,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Build
         run: bun run build
@@ -317,7 +317,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

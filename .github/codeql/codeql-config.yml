@@ -1,0 +1,6 @@
+name: Lumi CodeQL configuration
+
+# Test fixtures intentionally contain unsafe input patterns.
+paths-ignore:
+  - tests/**
+  - "**/tests/**"

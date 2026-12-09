@@ -9,4 +9,6 @@ packages/db/generated
 .DS_Store
 *.tsbuildinfo
 .lumi-audio
+.agents
+skills-lock.json
 core.*

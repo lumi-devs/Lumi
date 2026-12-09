@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun environment
-        uses: ./.github/actions/setup-bun-env
+        uses: $/.github/actions/setup-bun-env
 
       - name: Run typecheck
         run: bun run typecheck
@@ -43,6 +43,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -73,6 +76,7 @@ jobs:
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: .
@@ -94,6 +98,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -124,6 +131,7 @@ jobs:
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: .
@@ -140,25 +148,99 @@ jobs:
   github-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     needs: [publish-bot, publish-dashboard]
     permissions:
       contents: write
+      packages: read
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Run release
+      - name: Setup Bun environment
+        uses: $/.github/actions/setup-bun-env
+
+      - name: Generate changelog
+        env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: bun run scripts/changelog.ts --tag "$TAG" --repository "$REPOSITORY" --output CHANGELOG.md
+
+      - name: Compose release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs['publish-bot'].outputs.version }}
+          BOT_DIGEST: ${{ needs['publish-bot'].outputs.digest }}
+          DASHBOARD_DIGEST: ${{ needs['publish-dashboard'].outputs.digest }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          image_root="$(echo "ghcr.io/$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          bot_image="$image_root-bot"
+          dashboard_image="$image_root-dashboard"
+
+          cp CHANGELOG.md release-notes.md
+          {
+            echo
+            echo "## Container images"
+            echo
+            echo "| Image | Tag | Digest |"
+            echo "| :--- | :--- | :--- |"
+            echo "| \`$bot_image\` | \`$VERSION\` | \`$BOT_DIGEST\` |"
+            echo "| \`$dashboard_image\` | \`$VERSION\` | \`$DASHBOARD_DIGEST\` |"
+            echo
+            echo "Images are built for \`linux/amd64\` and \`linux/arm64\`."
+            echo
+            echo '```sh'
+            echo "docker pull $bot_image:$VERSION"
+            echo "docker pull $dashboard_image:$VERSION"
+            echo '```'
+          } >> release-notes.md
+
+          jq -n \
+            --arg tag "$TAG" \
+            --arg version "$VERSION" \
+            --arg bot "$bot_image:$VERSION@$BOT_DIGEST" \
+            --arg dashboard "$dashboard_image:$VERSION@$DASHBOARD_DIGEST" \
+            '{tag: $tag, version: $version, platforms: ["linux/amd64", "linux/arm64"], images: {bot: $bot, dashboard: $dashboard}}' \
+            > release-manifest.json
+
+      - name: Export image SBOMs
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs['publish-bot'].outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          image_root="$(echo "ghcr.io/$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx imagetools inspect "$image_root-bot:$VERSION" --format '{{ json .SBOM }}' > bot-sbom.json
+          docker buildx imagetools inspect "$image_root-dashboard:$VERSION" --format '{{ json .SBOM }}' > dashboard-sbom.json
+
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
-          args=(--title "$TAG" --generate-notes --verify-tag)
+          args=(--title "$TAG" --notes-file release-notes.md --verify-tag)
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
-          # Re-running a partially failed release must not fail on an existing release.
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" "${args[@]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "${args[@]}"
+          fi
+
+      - name: Attach release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          assets=(CHANGELOG.md release-manifest.json)
+          for file in bot-sbom.json dashboard-sbom.json; do
+            if [ -f "$file" ]; then assets+=("$file"); fi
+          done
+          gh release upload "$TAG" "${assets[@]}" --clobber

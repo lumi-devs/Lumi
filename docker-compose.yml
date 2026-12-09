@@ -230,7 +230,7 @@ services:
       SHARDS_PER_CLUSTER: "25"
       CLUSTER_PORT_OFFSET: "false"
       METRICS_PORT: "9091"
-      RPC_HTTP_PORT: "9092"
+      RPC_HTTP_PORT: "8092"
     ports:
       - "127.0.0.1:9091:9091"
       - "127.0.0.1:8092:8092"
