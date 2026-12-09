@@ -6,17 +6,18 @@ vi.mock("@lumi/module-kit", async (importOriginal) => {
   return {
     ...actual,
     safeFetchImage: vi.fn(async () => {
-      throw new Error("no avatar in tests");
+      throw new Error("no remote images in tests");
     }),
   };
 });
 
-import {
-  defaultQuoteRenderer,
-  type QuoteInput,
-  resolveCustomEmoji,
-  stripMarkdown,
-} from "../render.js";
+vi.mock("../render/fonts.js", () => ({
+  ensureQuoteFonts: vi.fn(async () => undefined),
+}));
+
+import { segmentQuoteText } from "../render/segments.js";
+import type { QuoteInput } from "../render.js";
+import { defaultQuoteRenderer, stripMarkdown } from "../render.js";
 
 const options = {
   color: false,
@@ -91,6 +92,17 @@ describe("defaultQuoteRenderer", () => {
 
     expect(info.height).toBe(630);
   });
+
+  it("renders long text without overflowing the card", async () => {
+    const info = pngInfo(
+      await defaultQuoteRenderer.render(
+        textInput({ text: "This is a long quote. ".repeat(60) }),
+      ),
+    );
+
+    expect(info.width).toBe(1200);
+    expect(info.height).toBe(630);
+  });
 });
 
 describe("quote text preparation", () => {
@@ -100,9 +112,25 @@ describe("quote text preparation", () => {
     );
   });
 
-  it("turns custom emoji into names", () => {
-    expect(resolveCustomEmoji("hi <:wave:123> <a:spin:456>")).toBe(
-      "hi :wave: :spin:",
-    );
+  it("keeps custom emoji as renderable segments", () => {
+    expect(segmentQuoteText("hi <:wave:123456789012345678>")).toEqual([
+      { kind: "text", value: "hi " },
+      {
+        kind: "emoji",
+        url: "https://cdn.discordapp.com/emojis/123456789012345678.png?size=64",
+        fallback: "<:wave:123456789012345678>",
+      },
+    ]);
+  });
+
+  it("finds unicode emoji", () => {
+    expect(segmentQuoteText("hi 😀")).toEqual([
+      { kind: "text", value: "hi " },
+      {
+        kind: "emoji",
+        url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/1f600.png",
+        fallback: "😀",
+      },
+    ]);
   });
 });

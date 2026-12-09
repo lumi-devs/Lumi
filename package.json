@@ -40,6 +40,8 @@
   },
   "dependencies": {
     "@prisma/client": "^7.10.1",
+    "@twemoji/parser": "^17.0.2",
+    "budoux": "^0.10.5",
     "canvas": "^3.2.4",
     "discord.js": "^14.28.1",
     "ioredis": "^6.1.1",

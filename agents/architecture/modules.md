@@ -176,7 +176,10 @@ filter as well.
   add-on downloader installs those specs into the add-on directory.
 - `quote` draws its images with the host `canvas` package: it declares no
   `requirements`, never calls an external image API, and runs on any host that
-  can load the bot's own canvas dependency.
+  can load the bot's own canvas dependency. It renders the Make it a Quote dark
+  card in-house (layout, wrapping, avatar fade), draws Unicode emoji as Twemoji
+  PNGs, and caches M PLUS Rounded 1c plus script fallback fonts under
+  `data/makeitaquote/fonts`.
 
 ## Definition
 

@@ -133,6 +133,8 @@ module-to-module dependencies in `dependencies` and incompatible module names in
 
 `quote` follows that rule: it draws with the host `canvas` package and declares
 no requirements, so quote generation never depends on an external image API.
+Fonts and Twemoji images are the only downloads, cached under `data/` on first
+use.
 
 ---
 
