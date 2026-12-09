@@ -26,6 +26,7 @@ import {
   type GuildMember,
   SlashCommandBuilder,
 } from "discord.js";
+import { clipText } from "../../../shared/markdown.js";
 import {
   effectivePrice,
   getShopListings,
@@ -44,9 +45,6 @@ import { getOrCreateUser } from "../store.js";
 
 const ShopPerPage = 4;
 export const BuyPrefix = "economy:buy" as const;
-
-const clip = (value: string, max: number): string =>
-  value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
 function ownedRoles(interaction: { member: unknown }): Set<string> {
   const member = interaction.member as GuildMember | null;
@@ -89,14 +87,14 @@ function detailLines(
 ): string[] {
   const lines: string[] = [];
   if (item.type === "role") {
-    lines.push(options.owned ? `Owned · <@&${item.roleId}>` : `<@&${item.roleId}>`);
+    lines.push(
+      options.owned ? `Owned · <@&${item.roleId}>` : `<@&${item.roleId}>`,
+    );
   } else {
     lines.push("Perk");
   }
   if (item.durationDays > 0) {
-    lines.push(
-      item.durationDays === 1 ? "1 day" : `${item.durationDays} days`,
-    );
+    lines.push(item.durationDays === 1 ? "1 day" : `${item.durationDays} days`);
   } else {
     lines.push("Permanent");
   }
@@ -111,7 +109,11 @@ function detailLines(
     );
   }
   if (source === "global") lines.push("Global item");
-  if (onSale(item) && item.saleEndsAt !== null && item.saleEndsAt > options.now) {
+  if (
+    onSale(item) &&
+    item.saleEndsAt !== null &&
+    item.saleEndsAt > options.now
+  ) {
     lines.push(`Sale ends <t:${Math.floor(item.saleEndsAt / 1000)}:R>`);
   }
   return lines;
@@ -124,19 +126,15 @@ function itemRow(
   stock: number | null,
 ): { label: string; value: string } {
   const { item } = listing;
-  const details = clip(item.description, 120);
+  const details = clipText(item.description, 120);
   const meta = detailLines(item, listing.source, {
     owned,
     stock,
     now: Date.now(),
   }).join(" · ");
   return {
-    label: clip(item.name, 80),
-    value: [
-      priceLine(item, symbol),
-      details,
-      meta ? `-# ${meta}` : "",
-    ]
+    label: clipText(item.name, 80),
+    value: [priceLine(item, symbol), details, meta ? `-# ${meta}` : ""]
       .filter(Boolean)
       .join(" · "),
   };
@@ -279,8 +277,7 @@ function purchaseSections(
   const rows: { label: string; value: string }[] = [
     {
       label: "Item",
-      value:
-        item.type === "role" ? `<@&${item.roleId}>` : `${item.name} perk`,
+      value: item.type === "role" ? `<@&${item.roleId}>` : `${item.name} perk`,
     },
     { label: "Price", value: priceLine(item, symbol) },
     { label: "Wallet", value: formatMoney(symbol, balance) },
@@ -503,19 +500,16 @@ export const buyDef: CommandDefinition = {
     if (listing.item.description) {
       rows.push({
         label: "Details",
-        value: clip(listing.item.description, 200),
+        value: clipText(listing.item.description, 200),
       });
     }
 
     await interaction.reply(
       ephemeralCard(
-        confirmCard(`Buy ${clip(listing.item.name, 60)}`, [{ rows }], {
+        confirmCard(`Buy ${clipText(listing.item.name, 60)}`, [{ rows }], {
           confirmId: `${BuyPrefix}:confirm:${listing.item.id}`,
           cancelId: `${BuyPrefix}:cancel`,
-          confirmLabel: clip(
-            `Buy for ${formatMoney(symbol, price)}`,
-            80,
-          ),
+          confirmLabel: clipText(`Buy for ${formatMoney(symbol, price)}`, 80),
           footer: `Nothing is charged until you confirm. Item ${listing.item.id}`,
         }),
       ),
@@ -531,9 +525,7 @@ export const buyDef: CommandDefinition = {
     const focused = interaction.options.getFocused().toLowerCase();
     const { config, listings } = await getShopListings(services, guildId);
     const choices = availableListings(services, listings)
-      .filter((listing) =>
-        listing.item.name.toLowerCase().includes(focused),
-      )
+      .filter((listing) => listing.item.name.toLowerCase().includes(focused))
       .slice(0, 25)
       .map((listing) => ({
         name: `${listing.item.name} (${config.currencySymbol} ${effectivePrice(listing.item)})`,

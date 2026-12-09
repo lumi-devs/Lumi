@@ -3,12 +3,17 @@ import type {
   ModuleRpcRoute,
   ModuleServices,
 } from "@lumi/module-kit";
+import { isSnowflake } from "@lumi/module-kit";
 import type { Guild } from "discord.js";
 import {
   authorizeDashboardActor,
   type DashboardActor,
-  isSnowflakeId,
 } from "../../shared/dashboard-auth.js";
+import {
+  isJsonRecord,
+  type JsonRecord,
+  readJsonBody,
+} from "../../shared/rpc.js";
 import {
   getLoggingConfig,
   type LoggingConfig,
@@ -19,7 +24,6 @@ import {
 const PathPrefix = "/api/v1/guilds/:guildId/logs/config";
 const MaxIgnoredChannels = 100;
 
-/** Channel-valued keys of `LoggingConfigSchema`, in operator order. */
 const ChannelKeys = [
   "membersLogChannel",
   "messageLogChannel",
@@ -32,7 +36,6 @@ const ChannelKeys = [
   "moderationLogChannel",
 ] as const;
 
-/** Boolean toggle keys of `LoggingConfigSchema`. */
 const ToggleKeys = [
   "logMemberJoins",
   "logMemberLeaves",
@@ -58,21 +61,6 @@ const ToggleKeys = [
 const ChannelKeySet: ReadonlySet<string> = new Set(ChannelKeys);
 const ToggleKeySet: ReadonlySet<string> = new Set(ToggleKeys);
 
-type Body = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Body {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function readBody(ctx: ModuleRpcContext): Promise<Body | null> {
-  try {
-    const body = await ctx.readJsonBody();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
-
 async function authorizeRead(
   ctx: ModuleRpcContext,
   services: ModuleServices,
@@ -92,8 +80,8 @@ async function authorizeRead(
 async function authorizeWrite(
   ctx: ModuleRpcContext,
   services: ModuleServices,
-): Promise<{ body: Body; actor: DashboardActor } | null> {
-  const body = await readBody(ctx);
+): Promise<{ body: JsonRecord; actor: DashboardActor } | null> {
+  const body = await readJsonBody(ctx);
   if (!body) {
     ctx.finish(400, { error: "invalid_body" });
     return null;
@@ -110,11 +98,6 @@ async function authorizeWrite(
   return { body, actor: result.actor };
 }
 
-/**
- * Resolves which of `ids` are channels of this guild. Cached channels answer
- * without a request; the remainder are fetched individually so a cross-guild
- * snowflake cannot be stored as a log destination.
- */
 async function knownChannels(
   guild: Guild,
   ids: readonly string[],
@@ -128,9 +111,7 @@ async function knownChannels(
   }
   if (missing.length > 0) {
     const fetched = await Promise.all(
-      missing.map((id) =>
-        guild.channels.fetch(id).catch(() => null),
-      ),
+      missing.map((id) => guild.channels.fetch(id).catch(() => null)),
     );
     for (const channel of fetched) {
       if (channel) known.add(channel.id);
@@ -140,13 +121,12 @@ async function knownChannels(
 }
 
 type PatchResult =
-  | { ok: true; config: LoggingConfig }
-  | { ok: false; error: string };
+  { ok: true; config: LoggingConfig } | { ok: false; error: string };
 
 async function applyPatch(
   actor: DashboardActor,
   current: LoggingConfig,
-  patch: Body,
+  patch: JsonRecord,
 ): Promise<PatchResult> {
   const next: Record<string, unknown> = { ...current };
   const channelIds: string[] = [];
@@ -165,7 +145,7 @@ async function applyPatch(
       next[key] = null;
       continue;
     }
-    if (!isSnowflakeId(value)) {
+    if (!isSnowflake(value)) {
       return { ok: false, error: `invalid_channel: ${key}` };
     }
     next[key] = value;
@@ -188,7 +168,7 @@ async function applyPatch(
     }
     const ids: string[] = [];
     for (const entry of value) {
-      if (!isSnowflakeId(entry)) {
+      if (!isSnowflake(entry)) {
         return { ok: false, error: "invalid_ignored_channels" };
       }
       if (!ids.includes(entry)) ids.push(entry);
@@ -231,7 +211,7 @@ async function handleSaveConfig(
   const input = await authorizeWrite(ctx, services);
   if (!input) return;
   const { body, actor } = input;
-  if (!isRecord(body.config)) {
+  if (!isJsonRecord(body.config)) {
     ctx.finish(400, { error: "invalid_body" });
     return;
   }

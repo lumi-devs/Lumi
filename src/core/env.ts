@@ -3,9 +3,7 @@ export type EnvSource = Readonly<Record<string, string | undefined>>;
 export type NodeEnvironment = "development" | "test" | "production";
 
 export interface RpcRateLimitConfig {
-  /** Maximum requests allowed per caller inside one window. */
   readonly max: number;
-  /** Sliding-window length in milliseconds. */
   readonly windowMs: number;
 }
 
@@ -24,10 +22,8 @@ export interface BotEnvironment {
   readonly shard: {
     readonly totalShards: number;
     readonly shardsPerCluster: number;
-    /** Raw explicit slice (`SHARDS=0-1,4`), validated but not expanded here. */
     readonly shardList: string | null;
     readonly clusterId: number;
-    /** True when `CLUSTER_ID`/`LUMI_CLUSTER_ID` was provided, even as 0. */
     readonly clusterIdExplicit: boolean;
   };
   readonly metrics: {
@@ -37,14 +33,12 @@ export interface BotEnvironment {
   readonly rpc: {
     readonly host: string;
     readonly port: number;
-    /** Null only outside production on a loopback bind. */
     readonly token: string | null;
     readonly rateLimit: RpcRateLimitConfig;
   };
 }
 
 export interface ParseEnvOptions {
-  /** Overrides `NODE_ENV` when deciding whether production secrets are mandatory. */
   readonly production?: boolean;
 }
 
@@ -63,7 +57,7 @@ export class EnvValidationError extends Error {
 }
 
 const LoopbackHosts = new Set(["127.0.0.1", "localhost", "::1"]);
-const SnowflakePattern = /^\d{16,22}$/;
+const SnowflakePattern = /^\d{16,20}$/;
 const ShardListPattern = /^\d+(?:-\d+)?(?:\s*,\s*\d+(?:-\d+)?)*$/;
 const DurationPattern = /^(\d+)(ms|s|m|h)?$/i;
 const UnitMilliseconds: Record<string, number> = {
@@ -79,10 +73,7 @@ function isLoopbackHost(host: string): boolean {
   return LoopbackHosts.has(host);
 }
 
-function parseNodeEnv(
-  source: EnvSource,
-  issues: string[],
-): NodeEnvironment {
+function parseNodeEnv(source: EnvSource, issues: string[]): NodeEnvironment {
   const raw = source.NODE_ENV?.trim();
   if (!raw) return "development";
   if (raw === "development" || raw === "test" || raw === "production") {
@@ -102,7 +93,8 @@ export function parseEnv(
   const nodeEnv = parseNodeEnv(source, issues);
   const production = options.production ?? nodeEnv === "production";
 
-  const read = (name: string): string | undefined => source[name]?.trim() || undefined;
+  const read = (name: string): string | undefined =>
+    source[name]?.trim() || undefined;
 
   const required = (name: string): string => {
     const value = read(name);
@@ -208,7 +200,9 @@ export function parseEnv(
         `${name} must be a comma-separated list of 16-22 digit user IDs (invalid: ${invalid.join(", ")}).`,
       );
     }
-    return Object.freeze(values.filter((value) => SnowflakePattern.test(value)));
+    return Object.freeze(
+      values.filter((value) => SnowflakePattern.test(value)),
+    );
   };
 
   const botToken = required("BOT_TOKEN");
@@ -326,7 +320,6 @@ export function parseEnv(
 
 let loaded: BotEnvironment | null = null;
 
-/** Parses the process environment once and reuses the frozen result. */
 export function loadEnv(
   source: EnvSource = process.env,
   options: ParseEnvOptions = {},

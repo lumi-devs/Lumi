@@ -5,6 +5,7 @@ import {
   type TaskDefinition,
 } from "@lumi/module-kit";
 import type { Guild, Message, MessageReaction, User } from "discord.js";
+import { isReadableMessageChannel } from "./channels.js";
 import { emojiKeyFromReaction } from "./emoji.js";
 import { removeBotReactionForEmoji } from "./reaction-menu.js";
 import {
@@ -25,23 +26,6 @@ import { groupMode } from "./ui.js";
 
 const ModuleName = "role-menus";
 const WarningTtlMs = 60 * 60 * 1000;
-
-interface ReadableChannel {
-  readonly messages: {
-    fetch(messageId: string): Promise<Message>;
-  };
-}
-
-function isReadableChannel(value: unknown): value is ReadableChannel {
-  if (!value || typeof value !== "object") return false;
-  const messages = (value as { messages?: unknown }).messages;
-  return Boolean(
-    messages &&
-    typeof messages === "object" &&
-    "fetch" in messages &&
-    typeof (messages as { fetch?: unknown }).fetch === "function",
-  );
-}
 
 async function warnOnce(
   services: ModuleServices,
@@ -221,7 +205,7 @@ export async function sweepReactionBindings(
     const channel = await services.client.channels
       .fetch(record.channelId)
       .catch(() => null);
-    if (!isReadableChannel(channel)) {
+    if (!isReadableMessageChannel(channel)) {
       await deleteReactionMenu(services, guild.id, record.messageId);
       continue;
     }

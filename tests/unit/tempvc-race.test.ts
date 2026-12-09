@@ -5,6 +5,7 @@ import {
   TempVcConfigSchema,
 } from "../../modules/utility/tempvc/panel.ts";
 import { createCacheFacade } from "../../packages/db/src/cache.ts";
+import { createInMemoryLockService } from "./fixtures/moduleLocks.ts";
 
 const makeChannel = (
   guild: any,
@@ -205,6 +206,7 @@ const makeFixture = (guildId: string, userId: string) => {
         },
       },
     },
+    locks: createInMemoryLockService(),
     modules: { isEnabled: () => true },
   };
 

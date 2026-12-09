@@ -8,11 +8,7 @@ import {
   type ModuleServices,
   safeRegexTest,
 } from "@lumi/module-kit";
-import {
-  ephemeralCard,
-  makeErrorCard,
-  settingsCard,
-} from "@lumi/ui";
+import { ephemeralCard, makeErrorCard, settingsCard } from "@lumi/ui";
 import { type GuildMember, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
 import { requireGuildId } from "../../shared/guards.js";
@@ -227,11 +223,12 @@ const onMemberAddListener: ListenerDefinition = {
               { label: "Action", value: outcome },
             ],
           },
-          ...(warns
-            ? [{ label: "Alerted", rows: [warns] }]
-            : []),
+          ...(warns ? [{ label: "Alerted", rows: [warns] }] : []),
         ],
-        { accent: outcome === "logged" ? "warning" : "danger", footer: `Member ID ${member.id}` },
+        {
+          accent: outcome === "logged" ? "warning" : "danger",
+          footer: `Member ID ${member.id}`,
+        },
       ),
     );
   },
@@ -351,10 +348,11 @@ const joinGateCommand: CommandDefinition = {
               status: enabled ? "online" : "paused",
               label: enabled ? "Active" : "Off",
             },
-            thumbnailUrl: interaction.guild?.iconURL({ size: 256 }) ?? undefined,
+            thumbnailUrl:
+              interaction.guild?.iconURL({ size: 256 }) ?? undefined,
             footer: healthy
               ? undefined
-              : "Raid joins are counted in this process only until the counter store returns.",
+              : "Raid joins are not counted until the counter store returns.",
           },
         ),
       ),

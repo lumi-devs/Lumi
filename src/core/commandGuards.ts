@@ -1,11 +1,7 @@
 import type { CacheFacade } from "@lumi/db";
 import { findMissingPermissions } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
-import {
-  hasAdminAccess,
-  hasPermitAccess,
-  isBotOwner,
-} from "@lumi/permits";
+import { hasAdminAccess, hasPermitAccess, isBotOwner } from "@lumi/permits";
 import type { Client, PermissionsBitField } from "discord.js";
 import {
   isCommandDisabled,
@@ -48,15 +44,9 @@ export interface CommandGuardInput {
   memberPermissions?: PermissionSet;
   botPermissions?: PermissionSet;
   hasMember: boolean;
-  /** Slash commands reply with "Module Disabled"; prefix commands silently ignore disabled modules. */
-  silentIfModuleDisabled?: boolean;
-  /** Prefix dispatch: disabled-command and ignored-channel rejections stay silent unless policy opts in. */
   prefix?: boolean;
-  /** Discord channel for `channels.ignoredCategories` matching (threads, forum, voice, …). */
   channel?: unknown;
-  /** Set false for component dispatch, which is not a command invocation. */
   enforceChannelPolicy?: boolean;
-  /** Prefix commands must enforce Discord's default_member_permissions manually. */
   checkDefaultMemberPermissions?: boolean;
   replyError: (title: string, body: string) => Promise<void>;
 }
@@ -64,9 +54,7 @@ export interface CommandGuardInput {
 export interface CommandGuardResult {
   allowed: boolean;
   release?: (() => Promise<void>) | null;
-  /** Milliseconds until the cooldown ends when a cooldown rejects the command. */
   retryAfterMs?: number;
-  /** Clears a cooldown this invocation started when the command throws. */
   rollbackCooldown?: () => Promise<void>;
 }
 
@@ -109,9 +97,6 @@ export async function runComponentGuards(
   };
 }
 
-/**
- * Checks whether a user has admin access in a guild, replying with an error card if denied.
- */
 export async function requireAdminAccess(
   input: AdminAccessGuardInput,
 ): Promise<boolean> {
@@ -138,10 +123,6 @@ export async function requireAdminAccess(
   return allowed;
 }
 
-/**
- * Runs the shared command precondition pipeline (module state, locks, owner/guild/admin/permit
- * checks, Discord permissions, cooldowns, and concurrency locks) for both slash and prefix dispatch.
- */
 export async function runCommandGuards(
   input: CommandGuardInput,
 ): Promise<CommandGuardResult> {
@@ -192,12 +173,10 @@ export async function runCommandGuards(
       return { allowed: false };
     }
     if (!input.moduleLoader.isEnabled(guildId, command.module)) {
-      if (!input.silentIfModuleDisabled) {
-        await replyError(
-          "Module Disabled",
-          `The **${command.module}** module is disabled on this server. Open \`/lumi\` to enable it.`,
-        );
-      }
+      await replyError(
+        "Module Disabled",
+        `The **${command.module}** module is disabled on this server. Open \`/lumi\` to enable it.`,
+      );
       return { allowed: false };
     }
     if (
@@ -407,9 +386,9 @@ export async function runCommandGuards(
 function isMutatingCommand(command: RegisteredCommand): boolean {
   return Boolean(
     command.requiredPermit ||
-      command.requiresAdmin ||
-      command.botPermissions?.length ||
-      command.userPermissions?.length,
+    command.requiresAdmin ||
+    command.botPermissions?.length ||
+    command.userPermissions?.length,
   );
 }
 
@@ -419,7 +398,9 @@ function isLockdownExempt(
 ): boolean {
   if (command.module === "panic") return true;
   if (isBotOwner(input.userId)) return true;
-  return input.guildOwnerId !== undefined && input.userId === input.guildOwnerId;
+  return (
+    input.guildOwnerId !== undefined && input.userId === input.guildOwnerId
+  );
 }
 
 async function releaseConcurrency(

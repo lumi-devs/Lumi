@@ -2,6 +2,7 @@ import { SlashCommandBuilder } from "discord.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandRegistry } from "../../src/core/modules.ts";
 import { handlePrefixMessage } from "../../src/core/prefix.ts";
+import { createTestErrorStore } from "./fixtures/errorStore.js";
 
 const OriginalOwnerIds = process.env.OWNER_IDS;
 
@@ -69,6 +70,7 @@ async function run(
       permits: {},
     } as never,
     logger: { error: vi.fn() },
+    errorStore: createTestErrorStore(),
   });
   return source;
 }

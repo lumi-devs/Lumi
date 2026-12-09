@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { handleInteraction } from "../../src/core/dispatch.ts";
 import { CommandRegistry } from "../../src/core/modules.ts";
 import { handlePrefixMessage } from "../../src/core/prefix.ts";
+import { createTestErrorStore } from "./fixtures/errorStore.js";
 
 function makeDispatchContext(
   registry: CommandRegistry,
@@ -215,6 +216,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
         permits: {},
       } as never,
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     });
     expect(execute).not.toHaveBeenCalled();
     expect(JSON.stringify(missingUserMsg.reply.mock.calls[0])).toContain(
@@ -234,6 +236,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
         permits: {},
       } as never,
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     });
     expect(execute).not.toHaveBeenCalled();
     expect(JSON.stringify(missingBotMsg.reply.mock.calls[0])).toContain(
@@ -253,6 +256,7 @@ describe("declarative botPermissions & userPermissions preconditions", () => {
         permits: {},
       } as never,
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     });
     expect(execute).toHaveBeenCalledTimes(1);
   });

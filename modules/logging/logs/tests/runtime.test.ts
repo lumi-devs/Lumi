@@ -1,18 +1,18 @@
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import type { CardReply } from "@lumi/ui";
 import { describe, expect, it, vi } from "vitest";
-import {
-  isGuildOnThisProcess,
-  LogRuntime,
-} from "../runtime.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
+import { LogRuntime } from "../runtime.js";
 
 const card: CardReply = { components: [] };
 
-function harness(options: {
-  channel?: unknown;
-  hasPermission?: boolean;
-  fetchThrows?: boolean;
-} = {}) {
+function harness(
+  options: {
+    channel?: unknown;
+    hasPermission?: boolean;
+    fetchThrows?: boolean;
+  } = {},
+) {
   const warn = vi.fn();
   const send = vi.fn(async () => undefined);
   const channel = options.channel ?? {
@@ -81,9 +81,9 @@ describe("log runtime delivery", () => {
   it("sends to a readable channel", async () => {
     const runtime = new LogRuntime();
     const { services, send, warn } = harness();
-    expect(
-      await runtime.send(services, "guild-1", "channel-1", card),
-    ).toBe(true);
+    expect(await runtime.send(services, "guild-1", "channel-1", card)).toBe(
+      true,
+    );
     expect(send).toHaveBeenCalledWith(card);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -96,12 +96,12 @@ describe("log runtime delivery", () => {
     };
     client.channels.cache.clear();
 
-    expect(
-      await runtime.send(services, "guild-1", "channel-1", card),
-    ).toBe(false);
-    expect(
-      await runtime.send(services, "guild-1", "channel-1", card),
-    ).toBe(false);
+    expect(await runtime.send(services, "guild-1", "channel-1", card)).toBe(
+      false,
+    );
+    expect(await runtime.send(services, "guild-1", "channel-1", card)).toBe(
+      false,
+    );
 
     expect(send).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
@@ -115,9 +115,9 @@ describe("log runtime delivery", () => {
   it("disables a channel without Send Messages", async () => {
     const runtime = new LogRuntime();
     const { services, send, warn } = harness({ hasPermission: false });
-    expect(
-      await runtime.send(services, "guild-1", "channel-1", card),
-    ).toBe(false);
+    expect(await runtime.send(services, "guild-1", "channel-1", card)).toBe(
+      false,
+    );
     expect(send).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
       "[logging] disabled log route until it is readable",
@@ -138,9 +138,9 @@ describe("log runtime delivery", () => {
         send: async () => undefined,
       },
     });
-    expect(
-      await runtime.send(services, "guild-1", "channel-1", card),
-    ).toBe(false);
+    expect(await runtime.send(services, "guild-1", "channel-1", card)).toBe(
+      false,
+    );
     expect(send).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
   });
@@ -159,8 +159,8 @@ describe("log runtime delivery", () => {
     const client = { shard: { ids: [0, 1] } } as never;
     expect(isGuildOnThisProcess(client, { shardId: 1 })).toBe(true);
     expect(isGuildOnThisProcess(client, { shardId: 2 })).toBe(false);
-    expect(
-      isGuildOnThisProcess({ shard: null } as never, { shardId: 2 }),
-    ).toBe(true);
+    expect(isGuildOnThisProcess({ shard: null } as never, { shardId: 2 })).toBe(
+      true,
+    );
   });
 });

@@ -69,7 +69,9 @@ const LevelingDefaults: LevelingConfig = {
   whitelistedRoles: [],
 };
 
-const SnowflakeSchema = z.string().regex(/^\d{16,22}$/);
+const SnowflakeSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
 
 export const LevelingConfigSchema = z.object({
   levelFormula: z.enum(LevelFormulas).default("disgaea"),
@@ -201,9 +203,6 @@ interface ConfigServices {
   moduleName?: string;
 }
 
-/**
- * Reads and normalizes the guild's leveling configuration.
- */
 export async function getLevelingConfig(
   services: ConfigServices,
   guildId: string,

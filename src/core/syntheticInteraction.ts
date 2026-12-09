@@ -1,3 +1,4 @@
+import { isSnowflake } from "@lumi/module-kit";
 import { type CardReply, cardMessage } from "@lumi/ui";
 import type { ChatInputCommandInteraction, Message } from "discord.js";
 import type { RegisteredCommand } from "./modules.js";
@@ -5,7 +6,6 @@ import type { RegisteredCommand } from "./modules.js";
 const UserMention = /^<@!?(\d+)>$/;
 const RoleMention = /^<@&(\d+)>$/;
 const ChannelMention = /^<#(\d+)>$/;
-const Snowflake = /^\d{15,20}$/;
 
 interface CommandOption {
   readonly name: string;
@@ -15,14 +15,9 @@ interface CommandOption {
 
 function idFromValue(value: string | null, pattern: RegExp): string | null {
   if (!value) return null;
-  return pattern.exec(value)?.[1] ?? (Snowflake.test(value) ? value : null);
+  return pattern.exec(value)?.[1] ?? (isSnowflake(value) ? value : null);
 }
 
-/**
- * Wraps a prefix `Message` and parsed CLI-style/positional arguments in a Proxy
- * implementing the `ChatInputCommandInteraction` surface so slash command handlers
- * can execute seamlessly from prefix invocations.
- */
 export function createSyntheticInteraction(
   message: Message,
   command: RegisteredCommand,

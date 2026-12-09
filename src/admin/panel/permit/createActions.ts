@@ -27,7 +27,7 @@ async function activeCreateFlow(host: PermitHost): Promise<CreateFlow | null> {
   return null;
 }
 
-export function showCreateNameModal(
+function showCreateNameModal(
   host: PermitHost,
   flow: CreateFlow,
 ): Promise<void> {
@@ -190,7 +190,9 @@ export async function handleCreateSelect(
   if (customId === "permit_create_namespace") {
     const value = interaction.values[0];
     if (value === undefined) return true;
-    await interaction.update(await host.createCard({ ...flow, namespace: value }));
+    await interaction.update(
+      await host.createCard({ ...flow, namespace: value }),
+    );
     return true;
   }
 
@@ -226,15 +228,11 @@ export async function handleCreateSelect(
 
   const value = interaction.values[0];
   if (value !== "Grant" && value !== "Deny") return true;
-  await interaction.update(
-    await host.createCard({ ...flow, polarity: value }),
-  );
+  await interaction.update(await host.createCard({ ...flow, polarity: value }));
   return true;
 }
 
-export async function handleCreateNameSubmit(
-  host: PermitHost,
-): Promise<void> {
+export async function handleCreateNameSubmit(host: PermitHost): Promise<void> {
   const interaction = host.interaction;
   if (!interaction.isModalSubmit()) return;
 
@@ -255,7 +253,10 @@ export async function handleCreateNameSubmit(
   if (name.length === 0) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Missing name", "Enter a name before creating the permit."),
+        makeErrorCard(
+          "Missing name",
+          "Enter a name before creating the permit.",
+        ),
       ),
     );
     return;

@@ -57,7 +57,6 @@ export interface SelectMenuOptions {
 
 export type CreateUserSelectMenuOptions = SelectMenuOptions;
 export type CreateRoleSelectMenuOptions = SelectMenuOptions;
-export type CreateMentionableSelectMenuOptions = SelectMenuOptions;
 
 export interface CreateChannelSelectMenuOptions extends SelectMenuOptions {
   readonly channelTypes?: readonly ChannelType[];

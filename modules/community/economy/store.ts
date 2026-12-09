@@ -46,42 +46,6 @@ export async function addBalance(
   });
 }
 
-interface WalletOptions {
-  trackSpent?: boolean;
-  trackEarned?: boolean;
-  type?: string;
-  description?: string;
-}
-
-export async function debitWallet(
-  services: ModuleServices,
-  guildId: string,
-  userId: string,
-  amount: bigint,
-  options: WalletOptions = {},
-): Promise<boolean> {
-  return services.db.economy.debit(guildId, userId, amount, {
-    trackSpent: options.trackSpent ?? true,
-    ledger: options.type
-      ? { type: options.type, description: options.description }
-      : undefined,
-  });
-}
-
-export async function refundWallet(
-  services: ModuleServices,
-  guildId: string,
-  userId: string,
-  amount: bigint,
-): Promise<void> {
-  if (amount <= 0n) return;
-
-  await services.db.economy.refund(guildId, userId, amount, {
-    type: "shop_refund",
-    description: "Refunded failed shop purchase",
-  });
-}
-
 export async function depositToBank(
   services: ModuleServices,
   guildId: string,

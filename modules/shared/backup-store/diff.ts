@@ -7,9 +7,7 @@ import {
   type Role,
 } from "discord.js";
 import type {
-  BackupChange,
   BackupChannel,
-  BackupDiff,
   BackupForumTag,
   BackupOverwrite,
   BackupRole,
@@ -360,7 +358,7 @@ function forumTagSignature(tag: BackupForumTag): string {
   return `${tag.name}:${tag.moderated ? 1 : 0}:${tag.emoji?.id ?? ""}:${tag.emoji?.name ?? ""}`;
 }
 
-function sameForumTags(
+export function sameForumTags(
   left: readonly BackupForumTag[] | undefined,
   right: readonly BackupForumTag[] | undefined,
 ): boolean {
@@ -375,105 +373,4 @@ export function defaultReactionSignature(
   emoji: BackupChannel["defaultReactionEmoji"],
 ): string {
   return emoji ? `${emoji.id ?? ""}:${emoji.name ?? ""}` : "";
-}
-
-export function previewBackupRestore(
-  guild: Guild,
-  data: GuildBackupData,
-): BackupDiff {
-  const warnings: string[] = [];
-  const roleMap = new Map<string, string>();
-  const roleChanges: BackupChange[] = [];
-  let unchangedRoles = 0;
-
-  for (const role of [...data.roles].sort((a, b) => a.position - b.position)) {
-    if (isEveryoneRole(guild, role)) {
-      roleMap.set(role.id, guild.id);
-      const fields = roleFieldChanges(guild, role, guild.roles.everyone);
-      if (fields.length === 0) unchangedRoles += 1;
-      else {
-        roleChanges.push({
-          id: role.id,
-          name: role.name,
-          action: "update",
-          fields,
-        });
-      }
-      continue;
-    }
-
-    const existing = findRole(guild, role);
-    if (existing?.managed) {
-      warnings.push(`Role "${role.name}" is managed and cannot be restored.`);
-      continue;
-    }
-
-    if (!existing) {
-      roleMap.set(role.id, `pending:${role.id}`);
-      roleChanges.push({
-        id: role.id,
-        name: role.name,
-        action: "create",
-        fields: ["role"],
-      });
-      continue;
-    }
-
-    roleMap.set(role.id, existing.id);
-    const fields = roleFieldChanges(guild, role, existing);
-    if (fields.length === 0) unchangedRoles += 1;
-    else {
-      roleChanges.push({
-        id: role.id,
-        name: role.name,
-        action: "update",
-        fields,
-      });
-    }
-  }
-
-  const channelMap = new Map<string, string>();
-  const channelChanges: BackupChange[] = [];
-  let unchangedChannels = 0;
-
-  for (const channel of orderedChannels(data.channels)) {
-    const existing = findChannel(guild, channel);
-    if (!existing) {
-      channelMap.set(channel.id, `pending:${channel.id}`);
-      channelChanges.push({
-        id: channel.id,
-        name: channel.name,
-        action: "create",
-        fields: ["channel"],
-      });
-      continue;
-    }
-
-    channelMap.set(channel.id, existing.id);
-    const fields = channelFieldChanges(
-      guild,
-      channel,
-      existing,
-      roleMap,
-      channelMap,
-      warnings,
-    );
-    if (fields.length === 0) unchangedChannels += 1;
-    else {
-      channelChanges.push({
-        id: channel.id,
-        name: channel.name,
-        action: "update",
-        fields,
-      });
-    }
-  }
-
-  return {
-    roles: roleChanges,
-    channels: channelChanges,
-    unchangedRoles,
-    unchangedChannels,
-    warnings: [...new Set(warnings)],
-  };
 }

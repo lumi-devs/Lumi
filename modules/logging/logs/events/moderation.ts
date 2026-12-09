@@ -1,4 +1,5 @@
 import { AuditLogEvent, type GuildBan } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
 
 import { findAuditEntry } from "../audit.js";
 import { resolveEventRoute } from "../config.js";
@@ -11,7 +12,7 @@ import {
   userRef,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 export interface ModerationBanInput {
   readonly guild: GuildInfo;

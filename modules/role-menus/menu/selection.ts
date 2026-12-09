@@ -162,10 +162,6 @@ export function tempRoleExpiry(
   return new Date(now.getTime() + bounded * 1000);
 }
 
-export function isTempRoleExpired(expiresAt: Date, now: Date): boolean {
-  return expiresAt.getTime() <= now.getTime();
-}
-
 export function formatTempDuration(seconds: number | null | undefined): string {
   if (!seconds || seconds <= 0) return "Permanent";
   const safe = Math.min(Math.floor(seconds), MaxTempDurationSeconds);

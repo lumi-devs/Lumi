@@ -110,16 +110,6 @@
       "category": "Heat"
     },
     {
-      "key": "webhookMultiplier",
-      "label": "Webhook Multiplier",
-      "type": "number",
-      "description": "Heat multiplier for webhook messages",
-      "default": 1,
-      "min": 1,
-      "max": 20,
-      "category": "Heat"
-    },
-    {
       "key": "decayPerMinute",
       "label": "Heat Decay per Minute",
       "type": "number",
@@ -185,26 +175,6 @@
       "default": 2,
       "min": 2,
       "max": 10,
-      "category": "Escalation"
-    },
-    {
-      "key": "panicRaiderCount",
-      "label": "Heat Panic Raider Count",
-      "type": "number",
-      "description": "Distinct raiders to trigger heat panic mode",
-      "default": 0,
-      "min": 0,
-      "max": 100,
-      "category": "Escalation"
-    },
-    {
-      "key": "panicWindowSeconds",
-      "label": "Heat Panic Window (seconds)",
-      "type": "number",
-      "description": "Window for counting raiders",
-      "default": 30,
-      "min": 5,
-      "max": 600,
       "category": "Escalation"
     },
     {
@@ -356,16 +326,6 @@
       "description": "Per-rule enabled, alert, log, delete, and punish flags, edited with /automod toggle",
       "default": {},
       "category": "Rules"
-    },
-    {
-      "key": "logChannelId",
-      "label": "Log Channel",
-      "type": "channel",
-      "description": "Channel for filter hit logs",
-      "channelTypes": [
-        0
-      ],
-      "category": "Logging"
     }
   ],
   "dependencies": {

@@ -1,5 +1,6 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
+import { isIgnoredId } from "../../shared/guards.js";
 
 export const LoggingConfigKey = "logs";
 
@@ -46,7 +47,9 @@ export const LoggingConfigSchema = z.object({
 
 export type LoggingConfig = z.infer<typeof LoggingConfigSchema>;
 
-export const defaultLoggingConfig: LoggingConfig = LoggingConfigSchema.parse({});
+export const defaultLoggingConfig: LoggingConfig = LoggingConfigSchema.parse(
+  {},
+);
 
 export type LogCategory =
   | "members"
@@ -170,10 +173,6 @@ function channelForEvent(
   }
 }
 
-/**
- * Resolves the destination channel for an event. A null result means the event
- * is either toggled off or has no configured channel.
- */
 export function resolveLogChannel(
   config: LoggingConfig,
   event: LogEvent,
@@ -186,7 +185,7 @@ export function isIgnoredChannel(
   config: LoggingConfig,
   channelId: string | null | undefined,
 ): boolean {
-  return Boolean(channelId && config.ignoredChannels.includes(channelId));
+  return isIgnoredId(config.ignoredChannels, channelId);
 }
 
 export interface LogRoute {
@@ -210,9 +209,6 @@ export const isLoggingEnabled = (
   guildId: string,
 ): boolean => services.modules.isEnabled(guildId, "logs");
 
-/**
- * Reads and validates the guild's logging configuration.
- */
 export async function getLoggingConfig(
   services: ModuleServices,
   guildId: string,

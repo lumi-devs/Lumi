@@ -1,6 +1,10 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
-import { AuditLogEvent, type Guild, type GuildAuditLogsEntry } from "discord.js";
+import {
+  AuditLogEvent,
+  type Guild,
+  type GuildAuditLogsEntry,
+} from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import antiNukeModule, {
   AntiNukeConfigSchema,
@@ -97,7 +101,7 @@ const entry = (
   }) as unknown as GuildAuditLogsEntry;
 
 describe("anti-nuke detection", () => {
-  it("still trips with a failing distributed counter store", async () => {
+  it("propagates a failing counter store instead of counting in-process", async () => {
     const { guild, services, bansCreate } = harness({
       config: { maxBans: 1, responseBans: "ban", windowSeconds: 60 },
       cache: {
@@ -110,15 +114,10 @@ describe("anti-nuke detection", () => {
       },
     });
 
-    await run(entry(AuditLogEvent.MemberBanAdd), guild, services);
+    await expect(
+      run(entry(AuditLogEvent.MemberBanAdd), guild, services),
+    ).rejects.toThrow("redis down");
     expect(bansCreate).not.toHaveBeenCalled();
-
-    await run(entry(AuditLogEvent.MemberBanAdd), guild, services);
-    expect(bansCreate).toHaveBeenCalledTimes(1);
-    expect(bansCreate).toHaveBeenCalledWith(
-      "raider-1",
-      expect.objectContaining({ reason: expect.stringContaining("ban") }),
-    );
   });
 
   it("trips on the aggregate window when action types are mixed", async () => {

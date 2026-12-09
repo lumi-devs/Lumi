@@ -14,15 +14,20 @@ import {
 } from "@lumi/observability";
 import { createRedisClient } from "@lumi/redis";
 import * as ui from "@lumi/ui";
-import { PermissionFlagsBits } from "discord.js";
+import { Client, PermissionFlagsBits } from "discord.js";
 import { version as BOT_VERSION } from "../package.json";
 import { createAboutCommand } from "./core/about.js";
 import { createAddonNotifier } from "./core/addonNotify.js";
 import { createAdminCommand } from "./core/admin.js";
 import { registerClientEvents } from "./core/clientEvents.js";
+import { getProductionClientOptions } from "./core/cluster/clientOptions.js";
 import { ClusterIpc } from "./core/cluster/ipc.js";
+import { closeSharedRedisClient } from "./core/cluster/redis.js";
 import { ClusterRegistry } from "./core/cluster/registry.js";
-import { getShardListForCluster, parseShardList } from "./core/cluster/shards.js";
+import {
+  getShardListForCluster,
+  parseShardList,
+} from "./core/cluster/shards.js";
 import { createCommandPolicyCommand } from "./core/commandPolicy.js";
 import { createCommandSync } from "./core/commandSync.js";
 import { createPingCommand } from "./core/commands.js";
@@ -30,7 +35,6 @@ import type { BotServices } from "./core/contracts.js";
 import { createDataLifecycleService } from "./core/dataLifecycle.js";
 import { loadEnv } from "./core/env.js";
 import { createErrorStore } from "./core/errorStore.js";
-import { createClient } from "./core/gateway.js";
 import { createGuildSync } from "./core/guildSync.js";
 import { registerCoreHealthChecks } from "./core/health.js";
 import { createHelpCommand } from "./core/help.js";
@@ -43,7 +47,10 @@ import {
   ComponentRegistry,
   ModuleHost,
 } from "./core/modules.js";
-import { createOwnerCommands, handleOwnerComponent } from "./core/ownerCommands.js";
+import {
+  createOwnerCommands,
+  handleOwnerComponent,
+} from "./core/ownerCommands.js";
 import { redisOptionsFromEnv } from "./core/redis.js";
 import { createRpcServer } from "./core/rpc.js";
 import { createRpcRouter, RpcRouteRegistry } from "./core/rpcRouter.js";
@@ -106,6 +113,10 @@ async function main(): Promise<void> {
     name: "cluster-ipc",
     action: () => clusterIpc.close(),
   });
+  shutdownCoordinator.add({
+    name: "coordination-redis",
+    action: () => closeSharedRedisClient(),
+  });
 
   configureDatabase({ poolMax: env.databasePoolSize });
   await connectDatabase();
@@ -115,11 +126,13 @@ async function main(): Promise<void> {
   });
   logger.info("Connected to Database");
 
-  const client = createClient({
-    shards: assignedShards,
-    shardCount: isClustered ? totalShards : undefined,
-    leanMemory: env.leanMemory,
-  });
+  const client = new Client(
+    getProductionClientOptions({
+      shards: assignedShards,
+      shardCount: isClustered ? totalShards : undefined,
+      leanMemory: env.leanMemory,
+    }),
+  );
   shutdownCoordinator.add({ name: "discord", action: () => shutdown(client) });
 
   clusterIpc.registerHandler("GET_GUILD_INFO", (data) => {
@@ -137,7 +150,6 @@ async function main(): Promise<void> {
   });
 
   const coreServices = createCoreServices({
-    client,
     redis,
     clusterId,
     cacheNamespace: env.cacheNamespace,
@@ -194,9 +206,7 @@ async function main(): Promise<void> {
     logger.error("Uncaught exception", { error });
     void errorStore
       .record({ error, source: "uncaughtException" })
-      .finally(() =>
-        shutdownCoordinator.run().finally(() => process.exit(1)),
-      );
+      .finally(() => shutdownCoordinator.run().finally(() => process.exit(1)));
   });
 
   registerCoreHealthChecks({
@@ -441,7 +451,9 @@ async function main(): Promise<void> {
       }),
     handleComponentInteraction: async (interaction, botServices) => {
       if (interaction.isButton()) {
-        if (await handleOwnerComponent(interaction, { client, dataLifecycle })) {
+        if (
+          await handleOwnerComponent(interaction, { client, dataLifecycle })
+        ) {
           return true;
         }
       }

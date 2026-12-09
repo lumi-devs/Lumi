@@ -1,5 +1,8 @@
-import type { UserDataDeletionResult } from "@lumi/module-kit";
-import { errorMessage } from "@lumi/module-kit";
+import {
+  errorMessage,
+  mapWithConcurrency,
+  type UserDataDeletionResult,
+} from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import type { BotServices } from "./contracts.js";
 import { servicesForModule } from "./modules.js";
@@ -61,25 +64,6 @@ async function withTimeout<T>(
   } finally {
     if (timer) clearTimeout(timer);
   }
-}
-
-async function mapWithConcurrency<T>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return;
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  let index = 0;
-
-  async function next(): Promise<void> {
-    while (index < items.length) {
-      const current = items[index++]!;
-      await worker(current);
-    }
-  }
-
-  await Promise.all(Array.from({ length: limit }, () => next()));
 }
 
 export function createDataLifecycleService(

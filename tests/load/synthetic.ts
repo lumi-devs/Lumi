@@ -1,20 +1,12 @@
 #!/usr/bin/env bun
-import {
-  connectDatabase,
-  disconnectDatabase,
-  getDatabasePool,
-} from "@lumi/db";
+import { connectDatabase, disconnectDatabase, getDatabasePool } from "@lumi/db";
 import { createModuleLoader } from "@lumi/module-runtime";
 import { logger } from "@lumi/observability";
-import { Client } from "discord.js";
 import Redis from "ioredis";
 import { createGuildSync } from "../../src/core/guildSync.js";
 import { redisOptionsFromEnv } from "../../src/core/redis.js";
 import { createCoreServices } from "../../src/core/services.js";
-import {
-  assertTestDatabase,
-  parseLoadTestOptions,
-} from "./lib/cli.js";
+import { assertTestDatabase, parseLoadTestOptions } from "./lib/cli.js";
 import {
   cleanupDataset,
   createRunId,
@@ -32,22 +24,6 @@ import {
 } from "./lib/report.js";
 import { LoadMetrics, operationsFor, runWorker } from "./lib/workload.js";
 
-/**
- * Synthetic-guild load harness.
- *
- * Seeds disposable guild, module, moderation, and reminder rows into a test
- * Postgres database, then exercises the real config, module-projection, case,
- * and reminder queue code paths with a fixed worker pool. An optional RPC lane
- * drives the bot's dashboard API when a live instance is available.
- *
- *   DATABASE_URL=postgresql://lumi:lumi@localhost:55432/lumi_loadtest \
- *   REDIS_URL=redis://localhost:56379/0 \
- *   bun tests/load/synthetic.ts --guilds 1000 --concurrency 32 --duration 30
- *
- * The harness refuses non-disposable databases, deletes every row it seeded,
- * writes JSON results, and exits non-zero when a latency or error budget is
- * exceeded. It measures database and cache paths, not Discord gateway load.
- */
 const CacheNamespace = "lumi-loadtest";
 
 function log(line: string): void {
@@ -94,7 +70,6 @@ async function main(): Promise<void> {
   await connectDatabase();
 
   const core = createCoreServices({
-    client: new Client({ intents: [] }),
     redis,
     clusterId: 0,
     cacheNamespace: CacheNamespace,
@@ -127,8 +102,6 @@ async function main(): Promise<void> {
       `seeded       ${seed.counts.guilds} guilds, ${seed.counts.guildModules} module rows, ${seed.counts.moderationCases} cases, ${seed.counts.reminders} reminders in ${(seed.durationMs / 1_000).toFixed(1)}s`,
     );
 
-    // Fresh synthetic rows would otherwise be measured against stale planner
-    // statistics (and bloat left by earlier runs).
     const vacuumStartedAt = performance.now();
     await core.prisma.$executeRaw`
       VACUUM (ANALYZE) guilds, guild_modules, moderation_cases, reminders
@@ -199,10 +172,7 @@ async function main(): Promise<void> {
       statements,
     });
 
-    await Bun.write(
-      options.outputFile,
-      `${JSON.stringify(report, null, 2)}\n`,
-    );
+    await Bun.write(options.outputFile, `${JSON.stringify(report, null, 2)}\n`);
     log("");
     log(formatSummary(report));
     log(`results      ${options.outputFile}`);

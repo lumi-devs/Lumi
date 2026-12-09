@@ -37,7 +37,6 @@ model Guild {
   economyConfig     EconomyConfig?
   tempVcConfig      TempVcConfig?
   moduleData        ModuleData[]
-  audioConfig       AudioConfig?
   audioHistory      AudioHistory[]
   @@map("guilds")
 }
@@ -770,21 +769,6 @@ model UserBlacklist {
 }
 
 // Audio Subsystem
-model AudioConfig {
-  id                     String   @id @default(cuid())
-  guildId                String   @unique @map("guild_id")
-  guild                  Guild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
-  defaultVolume          Int      @default(100) @map("default_volume")
-  maxQueueLength         Int      @default(250) @map("max_queue_length")
-  autoDisconnectDelaySec Int      @default(60) @map("auto_disconnect_delay_sec")
-  defaultLoopMode        String   @default("off") @map("default_loop_mode")
-  autoplay               Boolean  @default(false)
-  activeFilter           String   @default("none") @map("active_filter")
-  updatedAt              DateTime @updatedAt @map("updated_at")
-
-  @@map("audio_configs")
-}
-
 model AudioSavedTrack {
   id         String   @id @default(cuid())
   userId     String   @map("user_id")

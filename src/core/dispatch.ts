@@ -1,10 +1,6 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
 import { commandsExecuted } from "@lumi/observability";
-import {
-  hasAdminAccess,
-  isBotOwner,
-  roleIdsFrom,
-} from "@lumi/permits";
+import { hasAdminAccess, isBotOwner, roleIdsFrom } from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import {
   type AnySelectMenuInteraction,
@@ -26,7 +22,8 @@ import { handlePingButton } from "./commands.js";
 import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
-import { handleHelpComponent } from "./help.js";import {
+import { handleHelpComponent } from "./help.js";
+import {
   type CommandRegistry,
   type ComponentRegistry,
   servicesForModule,
@@ -334,7 +331,7 @@ async function handleComponent(
     return;
   }
 
-  const registeredComponent = context.components?.match(interaction.customId);
+  const registeredComponent = context.components?.find(interaction.customId);
   if (registeredComponent) {
     let memberPermissions:
       PermissionsBitField | Readonly<PermissionsBitField> | null =

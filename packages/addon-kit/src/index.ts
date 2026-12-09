@@ -1,7 +1,4 @@
-import type {
-  AddonServices,
-  ModuleDefinition,
-} from "@lumi/module-contracts";
+import type { AddonServices, ModuleDefinition } from "@lumi/module-contracts";
 
 export type {
   AddonServices,
@@ -9,7 +6,9 @@ export type {
   ShopPerkDefinition,
   ShopPerkGrantResult,
   ShopPerkPurchase,
-} from "@lumi/module-contracts";import {
+} from "@lumi/module-contracts";
+
+import {
   hasPermitAccess,
   type PermitInteractionLike,
   permitActorFromInteraction,

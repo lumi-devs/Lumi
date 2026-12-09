@@ -49,7 +49,10 @@ const AutoUpdatePatchSchema = z
 
 const StoredAutoUpdateSchema = z.object({
   enabled: z.enum(["true", "false"]).optional(),
-  intervalMinutes: z.string().regex(/^\d{1,5}$/).optional(),
+  intervalMinutes: z
+    .string()
+    .regex(/^\d{1,5}$/)
+    .optional(),
   lastCheckedAt: z.iso.datetime({ offset: true }).optional(),
 });
 
@@ -68,18 +71,12 @@ const DefaultAutoUpdate: AutoUpdateState = {
   lastCheckedAt: null,
 };
 
-const NoopLogger: AddonLogger = {
-  info: () => undefined,
-  warn: () => undefined,
-  error: () => undefined,
-};
-
 export interface AddonManagerOptions {
   readonly prisma: PrismaClient;
   readonly redis: Redis;
   readonly runtime: AddonRuntimeProvider;
   readonly root?: string;
-  readonly logger?: AddonLogger;
+  readonly logger: AddonLogger;
   readonly notify?: AddonNotifier;
 }
 
@@ -103,7 +100,7 @@ export class AddonManager {
     this.redis = options.redis;
     this.runtimeProvider = options.runtime;
     this.storage = new AddonStorage(resolve(options.root ?? process.cwd()));
-    this.logger = options.logger ?? NoopLogger;
+    this.logger = options.logger;
     this.notify = options.notify;
   }
 
@@ -502,7 +499,9 @@ export class AddonManager {
         recursive: true,
         force: true,
       });
-      await this.prisma.downloaderModule.delete({ where: { name: moduleName } });
+      await this.prisma.downloaderModule.delete({
+        where: { name: moduleName },
+      });
     });
   }
 
@@ -529,7 +528,6 @@ export class AddonManager {
     }));
   }
 
-  /** Runs the same validator the installer uses against each installed add-on. */
   async listFindings(): Promise<AddonFindingSummary[]> {
     const rows = await this.listInstalled();
     return Promise.all(

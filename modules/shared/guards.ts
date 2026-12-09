@@ -1,19 +1,12 @@
 import { requireGuildId as extractGuildId } from "@lumi/module-kit";
-import type { Guild } from "discord.js";
+import type { Client, Guild } from "discord.js";
 import { type ReplyTarget, replyError } from "./replies.js";
 
-/**
- * Interaction-like object that may carry a guild ID and/or cached Guild.
- */
 export type GuildInteraction = ReplyTarget & {
   guildId: string | null;
   guild?: Guild | null;
 };
 
-/**
- * Ensures the interaction occurred inside a guild, replying with an ephemeral
- * "Server Only" error card and returning `null` if not.
- */
 export async function requireGuildId(
   interaction: GuildInteraction,
   message = "This command can only be used inside a server.",
@@ -24,10 +17,6 @@ export async function requireGuildId(
   return null;
 }
 
-/**
- * Ensures the interaction occurred inside a cached guild, replying with an
- * ephemeral "Server Only" error card and returning `null` if not.
- */
 export async function requireGuild(
   interaction: GuildInteraction,
   message = "This command can only be used inside a server.",
@@ -35,4 +24,20 @@ export async function requireGuild(
   if (interaction.guild) return interaction.guild;
   await replyError(interaction, "Server Only", message);
   return null;
+}
+
+export function isIgnoredId(
+  ids: readonly string[],
+  id: string | null | undefined,
+): boolean {
+  return Boolean(id && ids.includes(id));
+}
+
+export function isGuildOnThisProcess(
+  client: Client,
+  guild: { readonly shardId: number },
+): boolean {
+  const ids = client.shard?.ids;
+  if (!ids || ids.length === 0) return true;
+  return ids.includes(guild.shardId);
 }

@@ -12,10 +12,8 @@ import type {
   RegisteredCommand,
 } from "./modules.js";
 
-/** Upper bound for `channels.autoDeleteResponses`; also enforced by `/command-policy`. */
 export const MaxAutoDeleteSeconds = 86_400;
 
-/** Pending response deletions kept in memory. New requests are dropped past this cap. */
 export const DefaultResponseDeleteCapacity = 500;
 
 const InteractionResponseFetchLimit = 100;
@@ -33,13 +31,7 @@ const IgnoredChannelCategories = [
 type IgnoredChannelCategory = (typeof IgnoredChannelCategories)[number];
 
 export type ChannelKind =
-  | "thread"
-  | "forum"
-  | "voice"
-  | "stage"
-  | "announcement"
-  | "category"
-  | "text";
+  "thread" | "forum" | "voice" | "stage" | "announcement" | "category" | "text";
 
 const KindCategoryAliases: Record<ChannelKind, readonly string[]> = {
   thread: ["threads", "thread"],
@@ -52,20 +44,14 @@ const KindCategoryAliases: Record<ChannelKind, readonly string[]> = {
 };
 
 export interface CommandPolicySettings {
-  /** Exact command names and `<module>.*` (or `core.*`) wildcards. */
   readonly disabled: readonly string[];
-  /** Channel id → extra entries disabled only in that channel. */
   readonly channels: Readonly<Record<string, readonly string[]>>;
-  /** Prefix replies for a disabled command; defaults to silent. */
   readonly silent: boolean;
 }
 
 export interface ChannelPolicySettings {
-  /** Channel ids where every non-owner command is ignored. */
   readonly ignored: readonly string[];
-  /** Channel kinds (for example `threads`) where commands are ignored. */
   readonly ignoredCategories: readonly string[];
-  /** Seconds before the bot deletes its own command response; 0 disables it. */
   readonly autoDeleteResponses: number;
 }
 
@@ -124,12 +110,10 @@ export function readChannelPolicy(value: unknown): ChannelPolicySettings {
   };
 }
 
-/** Admin and owner commands are never disable-able. */
 export function isDisableable(command: PolicyCommand): boolean {
   return !command.ownerOnly && !command.requiresAdmin;
 }
 
-/** Wildcard group for a command: its owning module, or `core` for built-ins. */
 export function commandPolicyGroup(command: PolicyCommand): string {
   return (command.module ?? "core").toLowerCase();
 }
@@ -227,15 +211,9 @@ function collectProtectedChannelIds(
 export interface AutoDeleteContext {
   readonly channelId: string;
   readonly channel?: unknown;
-  /** Ticket threads are never auto-deleted while the tickets module is enabled. */
   readonly ticketsEnabled?: boolean;
 }
 
-/**
- * Resolves the auto-delete delay for a command response. Returns 0 when the
- * feature is off, the channel is protected (ticket, verification, or modlog),
- * or the delay is invalid.
- */
 export function resolveAutoDeleteDelayMs(
   settings: Record<string, unknown>,
   context: AutoDeleteContext,
@@ -243,20 +221,12 @@ export function resolveAutoDeleteDelayMs(
   const policy = readChannelPolicy(settings.channels);
   if (policy.autoDeleteResponses <= 0) return 0;
   if (collectProtectedChannelIds(settings).has(context.channelId)) return 0;
-  if (
-    context.ticketsEnabled &&
-    channelKindOf(context.channel) === "thread"
-  ) {
+  if (context.ticketsEnabled && channelKindOf(context.channel) === "thread") {
     return 0;
   }
   return policy.autoDeleteResponses * 1_000;
 }
 
-/**
- * Bounded, in-process delay queue. Every pending deletion holds one timer and
- * the queue refuses new work past its capacity, so a burst of commands cannot
- * leak an unbounded number of timers.
- */
 export class BoundedResponseScheduler {
   private readonly timers = new Set<NodeJS.Timeout>();
 
@@ -288,7 +258,7 @@ export class BoundedResponseScheduler {
   }
 }
 
-export const responseDeletionScheduler = new BoundedResponseScheduler();
+const responseDeletionScheduler = new BoundedResponseScheduler();
 
 interface DeletableMessage {
   readonly author?: { readonly id?: string } | null;
@@ -366,7 +336,6 @@ async function deleteInteractionResponses(
   if (removed === 0) await deleteReply();
 }
 
-/** Schedules deletion of an interaction response and its follow-ups. */
 export async function scheduleInteractionAutoDelete(
   interaction: ChatInputCommandInteraction,
   services: AutoDeleteServices,
@@ -415,7 +384,6 @@ async function deletePrefixResponses(
   }
 }
 
-/** Schedules deletion of the bot replies to a prefix command message. */
 export async function schedulePrefixAutoDelete(
   message: PrefixMessageLike,
   services: AutoDeleteServices,
@@ -448,7 +416,10 @@ function resolvePolicyTarget(
 ): { ok: true; target: PolicyTarget } | { ok: false; error: string } {
   const value = raw.trim().toLowerCase();
   if (value.length === 0) {
-    return { ok: false, error: "Give a command name or a `<module>.*` grouping." };
+    return {
+      ok: false,
+      error: "Give a command name or a `<module>.*` grouping.",
+    };
   }
   const allowUnregistered = mode === "enable";
   if (value.endsWith(".*")) {
@@ -542,7 +513,10 @@ function unresolvedEntries(
 
 function formatEntries(entries: readonly string[]): string {
   if (entries.length === 0) return "None";
-  return ui.fitLines(entries.map((entry) => `\`${entry}\``), 900);
+  return ui.fitLines(
+    entries.map((entry) => `\`${entry}\``),
+    900,
+  );
 }
 
 function listCard(
@@ -608,7 +582,9 @@ export function createCommandPolicyCommand(
     userPermissions: [PermissionFlagsBits.ManageGuild],
     data: new SlashCommandBuilder()
       .setName("command-policy")
-      .setDescription("Disable commands, ignore channels, and auto-delete replies")
+      .setDescription(
+        "Disable commands, ignore channels, and auto-delete replies",
+      )
       .addSubcommand((subcommand) =>
         subcommand
           .setName("disable")

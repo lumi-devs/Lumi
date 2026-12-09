@@ -23,7 +23,7 @@ const DefaultDraftMinutes = 10;
 const MaxSelectOptions = 25;
 const MaxDurationMinutes = 40_320;
 
-export interface EscalationEntry {
+interface EscalationEntry {
   count: number;
   action: string;
   duration: number | null;

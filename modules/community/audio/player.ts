@@ -27,7 +27,6 @@ const DefaultAutoDisconnectMs = 60_000;
 const AutoplayPrefetchLeadMs = 20_000;
 const SessionSaveIntervalMs = 60_000;
 
-/** Lavalink expresses volume 0-1000 where 100 is the original loudness. */
 function toLavalinkVolume(volume: number): number {
   return Math.round(clamp(volume, 0, 100) * 10);
 }
@@ -103,7 +102,9 @@ export class GuildVoicePlayer {
   }
 
   isConnected(): boolean {
-    return Boolean(getShoukakuPlayer(this.guildId)) || Boolean(this.activeChannelId);
+    return (
+      Boolean(getShoukakuPlayer(this.guildId)) || Boolean(this.activeChannelId)
+    );
   }
 
   setAutoDisconnectDelay(delayMs: number): void {
@@ -307,9 +308,7 @@ export class GuildVoicePlayer {
           await player.node.rest.resolve(search),
         );
         if (encoded) return encoded;
-      } catch {
-        // Try next prefix
-      }
+      } catch {}
     }
 
     throw new Error(
@@ -347,7 +346,6 @@ export class GuildVoicePlayer {
     return true;
   }
 
-  /** Starts queued playback when nothing is currently live on Shoukaku. */
   async startIfIdle(): Promise<boolean> {
     const queue = this.getQueueFn();
     if (!queue?.currentTrack) return false;
@@ -486,7 +484,6 @@ export class GuildVoicePlayer {
     return true;
   }
 
-  /** Pauses playback while no human listeners remain in the voice channel. */
   async pauseForEmptyChannel(): Promise<void> {
     const queue = this.getQueueFn();
     if (queue?.state !== "playing") return;
@@ -494,7 +491,6 @@ export class GuildVoicePlayer {
     await this.pause();
   }
 
-  /** Resumes only playback that was paused because the channel emptied. */
   async resumeIfAutoPaused(): Promise<void> {
     if (!this.autoPaused) return;
     this.autoPaused = false;
@@ -571,7 +567,11 @@ export class GuildVoicePlayer {
       this.reportSessionFailure("clear", error),
     );
     const shoukaku = getShoukaku();
-    if (shoukaku) void shoukaku.leaveVoiceChannel(this.guildId);
+    if (shoukaku) {
+      void shoukaku.leaveVoiceChannel(this.guildId).catch((error: unknown) => {
+        this.log("warn", "failed to leave voice channel", { error });
+      });
+    }
     this.activeChannelId = null;
     voicePlayers.delete(this.guildId);
   }
@@ -595,12 +595,10 @@ export class GuildVoicePlayer {
     }
   }
 
-  /** Advances to the next queued track or starts autoplay. */
   async handleTrackEnd(ignoreLoop = false): Promise<void> {
     await this.advance(ignoreLoop);
   }
 
-  /** Handles a Lavalink `stuck` event by skipping the wedged track. */
   async handleStuck(): Promise<void> {
     if (this.stuckInFlight) return;
     this.stuckInFlight = true;
@@ -634,10 +632,6 @@ export class GuildVoicePlayer {
     }
   }
 
-  /**
-   * Re-arms playback after a node failover by moving the player and retrying
-   * the current track exactly once before giving up.
-   */
   private async recoverPlayback(error: unknown): Promise<void> {
     this.log("warn", "playback failed", { error });
     const player = getShoukakuPlayer(this.guildId);
@@ -711,13 +705,6 @@ export function getGuildVoicePlayer(
   return player;
 }
 
-export function destroyVoicePlayer(guildId: string): void {
-  const player = voicePlayers.get(guildId);
-  if (player) {
-    player.destroy();
-  }
-}
-
 export function clearAllVoicePlayers(): void {
   for (const player of voicePlayers.values()) {
     player.destroy();
@@ -750,6 +737,7 @@ export async function restoreAudioSessions(
     for (const row of page.rows) {
       const guildId = row.guildId;
       if (guildId === null) continue;
+      if (!services.modules.isEnabled(guildId, moduleName)) continue;
       const session = row.value;
       const accessor = data.guild(guildId);
 
@@ -758,7 +746,6 @@ export async function restoreAudioSessions(
         continue;
       }
 
-      // A live track means this node already resumed playback (failover path).
       if (getShoukakuPlayer(guildId)?.track) continue;
 
       const guild = services.client.guilds.cache.get(guildId);

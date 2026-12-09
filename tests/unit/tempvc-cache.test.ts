@@ -13,6 +13,7 @@ import {
   createTieredRecordCache,
 } from "../../packages/db/src/cache.ts";
 import { createUtilityHelpers } from "../../packages/db/src/community/utility.ts";
+import { createInMemoryLockService } from "./fixtures/moduleLocks.ts";
 
 function makeRedisMock(store = new Map<string, string>()) {
   return {
@@ -189,6 +190,7 @@ function makeModuleServices(options: {
     config: { set: vi.fn(async () => undefined) },
     client: { guilds: { cache: guildsCache } },
     db: { utility, cache },
+    locks: createInMemoryLockService(),
     observability: { logger: { warn: vi.fn(), error: vi.fn() } },
   };
 

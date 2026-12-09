@@ -1,30 +1,15 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import type { AudioConfig } from "./config.js";
-import { DefaultAudioConfig } from "./config.js";
+import {
+  type AudioConfig,
+  AudioConfigSchema,
+  DefaultAudioConfig,
+} from "./config.js";
+import { AudioModuleName } from "./constants.js";
 import { AudioManager } from "./lib/manager.js";
 import type { AudioQueue } from "./lib/queue.js";
 import { type GuildVoicePlayer, getGuildVoicePlayer } from "./player.js";
 
 const moduleAudioManager = new AudioManager();
-
-interface AudioDatabaseHelper {
-  getConfig(guildId: string): Promise<Record<string, unknown> | null>;
-  updateConfig(guildId: string, data: Partial<AudioConfig>): Promise<unknown>;
-}
-
-function getAudioHelper(services: ModuleServices): AudioDatabaseHelper | null {
-  if (
-    "helpers" in services &&
-    services.db &&
-    typeof services.db === "object" &&
-    "audio" in services.db &&
-    services.db.audio &&
-    typeof services.db.audio === "object"
-  ) {
-    return services.db.audio as unknown as AudioDatabaseHelper;
-  }
-  return null;
-}
 
 export function getAudioManager(services?: ModuleServices): AudioManager {
   const fromCapability = services?.capabilities?.get<AudioManager>("audio");
@@ -35,37 +20,23 @@ export async function getGuildConfig(
   guildId: string,
   services: ModuleServices,
 ): Promise<AudioConfig> {
-  const audioHelper = getAudioHelper(services);
-  if (!audioHelper) return DefaultAudioConfig;
-
-  const dbConfig = await audioHelper.getConfig(guildId);
-  if (!dbConfig) return DefaultAudioConfig;
-
-  return {
-    defaultVolume:
-      typeof dbConfig.defaultVolume === "number"
-        ? dbConfig.defaultVolume
-        : DefaultAudioConfig.defaultVolume,
-    maxQueueLength:
-      typeof dbConfig.maxQueueLength === "number"
-        ? dbConfig.maxQueueLength
-        : DefaultAudioConfig.maxQueueLength,
-    autoDisconnectDelaySec:
-      typeof dbConfig.autoDisconnectDelaySec === "number"
-        ? dbConfig.autoDisconnectDelaySec
-        : DefaultAudioConfig.autoDisconnectDelaySec,
-    defaultLoopMode: (["off", "track", "queue"].includes(
-      String(dbConfig.defaultLoopMode),
-    )
-      ? dbConfig.defaultLoopMode
-      : "off") as "off" | "track" | "queue",
-    autoplay:
-      typeof dbConfig.autoplay === "boolean" ? dbConfig.autoplay : false,
-    activeFilter:
-      typeof dbConfig.activeFilter === "string"
-        ? dbConfig.activeFilter
-        : "none",
-  };
+  let stored: unknown;
+  try {
+    stored = await services.moduleConfig.read(guildId, AudioModuleName);
+  } catch (error) {
+    services.observability.logger.warn("[audio] config read failed", {
+      guildId,
+      error,
+    });
+    return DefaultAudioConfig;
+  }
+  const parsed = AudioConfigSchema.safeParse(stored ?? {});
+  if (parsed.success) return parsed.data;
+  services.observability.logger.warn("[audio] invalid config, using defaults", {
+    guildId,
+    issues: parsed.error.issues,
+  });
+  return DefaultAudioConfig;
 }
 
 export async function saveGuildConfig(
@@ -73,10 +44,11 @@ export async function saveGuildConfig(
   services: ModuleServices,
   data: Partial<AudioConfig>,
 ): Promise<void> {
-  const audioHelper = getAudioHelper(services);
-  if (audioHelper) {
-    await audioHelper.updateConfig(guildId, data);
-  }
+  const current = await getGuildConfig(guildId, services);
+  await services.moduleConfig.save(guildId, AudioModuleName, {
+    ...current,
+    ...data,
+  });
 }
 
 export function getGuildQueue(

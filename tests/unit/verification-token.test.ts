@@ -3,7 +3,6 @@ import {
   buildVerificationUrl,
   generateVerificationToken,
   hashVerificationToken,
-  isVerificationTokenUsable,
   normalizeWebBaseUrl,
   resolveWebBaseUrl,
   VerificationTokenBytes,
@@ -39,49 +38,6 @@ describe("verification tokens", () => {
     expect(hashVerificationToken("hello")).toBe(
       "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
     );
-  });
-
-  it("accepts unexpired, unused tokens", () => {
-    const now = new Date("2026-01-01T00:00:00.000Z");
-
-    expect(
-      isVerificationTokenUsable(
-        { expiresAt: new Date(now.getTime() + 1_000), usedAt: null },
-        now,
-      ),
-    ).toBe(true);
-    expect(
-      isVerificationTokenUsable(
-        { expiresAt: now.getTime() + 1_000 },
-        now.getTime(),
-      ),
-    ).toBe(true);
-  });
-
-  it("rejects expired, used, and invalid tokens", () => {
-    const now = new Date("2026-01-01T00:00:00.000Z");
-
-    expect(
-      isVerificationTokenUsable(
-        { expiresAt: new Date(now.getTime() - 1_000), usedAt: null },
-        now,
-      ),
-    ).toBe(false);
-    expect(
-      isVerificationTokenUsable(
-        { expiresAt: now.getTime(), usedAt: null },
-        now,
-      ),
-    ).toBe(false);
-    expect(
-      isVerificationTokenUsable(
-        { expiresAt: new Date(now.getTime() + 60_000), usedAt: now },
-        now,
-      ),
-    ).toBe(false);
-    expect(
-      isVerificationTokenUsable({ expiresAt: "not-a-date", usedAt: null }, now),
-    ).toBe(false);
   });
 });
 

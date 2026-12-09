@@ -4,6 +4,7 @@ import {
   hashVerificationToken,
   VerificationTokenLength,
 } from "../../modules/security/verification/token.ts";
+import { createInMemoryLockService } from "./fixtures/moduleLocks.ts";
 
 const GuildId = "123456789012345678";
 const UserId = "223456789012345678";
@@ -83,7 +84,10 @@ function services(overrides: Record<string, unknown> = {}) {
       guilds: { cache: new Map([[GuildId, guild]]), fetch: async () => guild },
       users: {
         cache: new Map([
-          [UserId, { id: UserId, username: "member", displayAvatarURL: () => null }],
+          [
+            UserId,
+            { id: UserId, username: "member", displayAvatarURL: () => null },
+          ],
         ]),
         fetch: async () => null,
       },
@@ -102,6 +106,7 @@ function services(overrides: Record<string, unknown> = {}) {
         sRem: vi.fn(async () => 1),
       },
     },
+    locks: createInMemoryLockService(),
     moduleConfig: { read: async () => config },
     modules: { isEnabled: () => true },
     modlog: { createCase: vi.fn(async () => null) },

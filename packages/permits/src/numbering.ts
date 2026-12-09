@@ -7,10 +7,6 @@ export function isUniqueConstraintError(error: unknown): boolean {
   return hasPrismaCode(error, "P2002");
 }
 
-export function isRecordNotFoundError(error: unknown): boolean {
-  return hasPrismaCode(error, "P2025");
-}
-
 export function isPermitNumberConflict(error: unknown): boolean {
   if (!hasPrismaCode(error, "P2002")) return false;
   const target = (error as { meta?: { target?: unknown } }).meta?.target;

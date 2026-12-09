@@ -24,11 +24,7 @@ import { fetchLyrics } from "./lyrics.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import type { GuildVoicePlayer } from "./player.js";
 import { getRecommendedTracks } from "./search.js";
-import {
-  getGuildQueue,
-  getVoicePlayer,
-  saveGuildConfig,
-} from "./service.js";
+import { getGuildQueue, getVoicePlayer, saveGuildConfig } from "./service.js";
 import {
   createFilterSelectCard,
   createLyricsCard,
@@ -498,7 +494,17 @@ export async function handleAudioInteraction(
     case AudioCustomIds.Autoplay: {
       const newState = !voicePlayer.isAutoplayEnabled();
       voicePlayer.setAutoplay(newState);
-      void saveGuildConfig(guildId, services, { autoplay: newState });
+      void saveGuildConfig(guildId, services, {
+        autoplay: newState,
+      }).catch((error: unknown) => {
+        services.observability.logger.warn(
+          "[audio] autoplay preference save failed",
+          {
+            guildId,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        );
+      });
       if (newState && queue.state !== "playing") {
         if (member.voice.channel)
           await voicePlayer.connect(member.voice.channel);

@@ -1,8 +1,13 @@
-import type { ModuleServices } from "@lumi/module-kit";
-import { errorMessage } from "@lumi/module-kit";
+import {
+  errorMessage,
+  isSnowflake,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import { z } from "zod";
 
-const SnowflakeSchema = z.string().regex(/^\d{17,20}$/);
+const SnowflakeSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
 
 export const SecurityConfigSchema = z.object({
   logChannelId: z.string().nullable().default(null),

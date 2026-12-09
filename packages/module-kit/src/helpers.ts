@@ -10,22 +10,15 @@ import {
 } from "discord.js";
 import type { ModuleServices } from "./types.js";
 
-const SnowflakePattern = /^\d{17,20}$/;
+const SnowflakePattern = /^\d{16,20}$/;
 const DefaultMaxImageBytes = 8 * 1024 * 1024;
 const DefaultFetchTimeoutMs = 10_000;
 const MaxRedirects = 3;
 
-/**
- * Returns `true` if `value` is a valid Discord snowflake ID (17–20 digits).
- */
 export function isSnowflake(value: unknown): value is string {
   return typeof value === "string" && SnowflakePattern.test(value);
 }
 
-/**
- * Returns `interaction.guild` or throws an `Error` if the interaction occurred
- * outside a guild.
- */
 export function requireGuild(
   interaction: { guild: Guild | null },
   message = "This command can only be used in a server.",
@@ -36,9 +29,6 @@ export function requireGuild(
   return interaction.guild;
 }
 
-/**
- * Returns `guildId` when it is a non-empty string, otherwise `null`.
- */
 export function requireGuildId(
   guildId: string | null | undefined,
 ): string | null {
@@ -49,9 +39,6 @@ export interface IdListOptions {
   readonly unique?: boolean;
 }
 
-/**
- * Filters `value` down to valid snowflake IDs, optionally deduplicated.
- */
 export function asIdList(
   value: unknown,
   options: IdListOptions = {},
@@ -61,17 +48,10 @@ export function asIdList(
   return options.unique === true ? [...new Set(ids)] : ids;
 }
 
-/**
- * Clamps `value` to the inclusive `[min, max]` range.
- */
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-/**
- * Resolves a guild from `services.client.guilds` cache or fetches it, returning
- * `null` if unavailable.
- */
 export async function resolveGuild(
   services: ModuleServices,
   guildId: string,
@@ -81,10 +61,6 @@ export async function resolveGuild(
   return services.client.guilds.fetch(guildId).catch(() => null);
 }
 
-/**
- * Resolves a guild member from `guild.members` cache or fetches it, returning
- * `null` if unavailable.
- */
 export async function resolveMember(
   guild: Guild,
   userId: string,
@@ -94,19 +70,12 @@ export async function resolveMember(
   return guild.members.fetch(userId).catch(() => null);
 }
 
-/**
- * Resolves the bot's `GuildMember` in `guild`, falling back to `fetchMe()`.
- */
 export async function resolveBotMember(
   guild: Guild,
 ): Promise<GuildMember | null> {
   return guild.members.me ?? guild.members.fetchMe().catch(() => null);
 }
 
-/**
- * Checks whether the bot can manage `member` in `guild` based on bot status,
- * ownership, `ManageRoles` permission, and role hierarchy.
- */
 export function canManageMember(
   guild: Guild,
   member: GuildMember,
@@ -137,10 +106,6 @@ export function canManageMember(
   return { ok: true };
 }
 
-/**
- * Checks whether the bot can manage `role` in `guild` based on permissions,
- * integration management, and role hierarchy.
- */
 export function canManageRole(
   guild: Guild,
   role: Role,
@@ -170,10 +135,6 @@ export function canManageRole(
   return { ok: true };
 }
 
-/**
- * Fetches `roleId` in `guild`, resolves the bot member, and checks
- * `canManageRole`.
- */
 export async function resolveManageableRole(
   guild: Guild,
   roleId: string,
@@ -205,10 +166,6 @@ export async function resolveManageableRole(
   return { ok: true, role };
 }
 
-/**
- * Returns `true` if `error` is a Discord API/HTTP error matching any of
- * `codes`.
- */
 export function isDiscordErrorCode(
   error: unknown,
   ...codes: number[]
@@ -226,10 +183,6 @@ export function isDiscordErrorCode(
   return code !== undefined && codes.includes(code);
 }
 
-/**
- * Maps `items` through `fn` with at most `limit` concurrent promises,
- * preserving input order.
- */
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   limit: number,
@@ -358,16 +311,13 @@ function isBlockedIpv6(ip: string): boolean {
     number,
   ];
 
-  // ::/96 (unspecified, loopback ::1, and deprecated IPv4-compatible IPv6)
   if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) {
     return true;
   }
 
-  // ::ffff:0:0/96 (IPv4-mapped IPv6)
   const mappedV4 = normalizeIpv6Mapped(ip);
   if (mappedV4) return isBlockedIpv4(mappedV4);
 
-  // ::ffff:0:0:0/96 (IPv4-translated IPv6, RFC 2765)
   if (
     w0 === 0 &&
     w1 === 0 &&
@@ -379,22 +329,16 @@ function isBlockedIpv6(ip: string): boolean {
     return true;
   }
 
-  // 64:ff9b::/96 (NAT64 well-known prefix) and 64:ff9b:1::/48 (NAT64 local-use)
   if (w0 === 0x0064 && w1 === 0xff9b) {
     if (w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) return true;
     if (w2 === 0x0001) return true;
   }
 
-  // 2002::/16 (6to4)
   if (w0 === 0x2002) return true;
 
-  // fc00::/7 (unique local)
   if ((w0 & 0xfe00) === 0xfc00) return true;
-  // fe80::/10 (link-local)
   if ((w0 & 0xffc0) === 0xfe80) return true;
-  // ff00::/8 (multicast)
   if ((w0 & 0xff00) === 0xff00) return true;
-  // 100::/64 (discard) or 2001:db8::/32 (documentation)
   if (w0 === 0x0100 && w1 === 0 && w2 === 0 && w3 === 0) return true;
   if (w0 === 0x2001 && w1 === 0x0db8) return true;
 
@@ -538,10 +482,6 @@ function pinnedRequest(
   });
 }
 
-/**
- * SSRF-hardened, DNS-pinned image fetcher that blocks private, loopback,
- * link-local, and metadata IP ranges across redirects.
- */
 export async function safeFetchImage(
   url: string,
   options: { maxBytes?: number; timeoutMs?: number } = {},

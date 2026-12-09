@@ -12,7 +12,6 @@ export interface ExemptionSubject {
   readonly channelId: string;
 }
 
-/** Checks the guild-configured role, channel, and member exemptions. */
 export function configExempts(
   config: AutomodConfig,
   subject: ExemptionSubject,
@@ -33,10 +32,6 @@ export interface ExemptionCheck {
   readonly channelId: string;
 }
 
-/**
- * Trusted roles, configured exemptions, shop exemptions, and the
- * `automod.bypass` permit all skip automod for a member.
- */
 export async function isAutomodExempt(check: ExemptionCheck): Promise<boolean> {
   const { services, guild, member, security, config, channelId } = check;
 
@@ -66,10 +61,6 @@ export async function isAutomodExempt(check: ExemptionCheck): Promise<boolean> {
       "automod.bypass",
       { memberPermissions: member.permissions },
     );
-  if (!cache.distributed) return load();
   const key = securityKey("automod", "bypass", guild.id, member.id);
-  const cached = await cache
-    .getOrLoad<boolean>(key, 60_000, load)
-    .catch(() => null);
-  return cached === true;
+  return (await cache.getOrLoad<boolean>(key, 60_000, load)) === true;
 }

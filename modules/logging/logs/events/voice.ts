@@ -1,5 +1,6 @@
 import type { CardRow } from "@lumi/ui";
 import { AuditLogEvent, type VoiceState } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
 
 import { findAuditEntry } from "../audit.js";
 import {
@@ -18,7 +19,7 @@ import {
   userRef,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 export type VoiceChangeKind = "joined" | "left" | "moved" | "state";
 

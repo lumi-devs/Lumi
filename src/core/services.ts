@@ -14,7 +14,6 @@ import { PermitRepository } from "@lumi/permits";
 import { InvalidationBus } from "@lumi/redis";
 import { DistributedScheduler } from "@lumi/scheduler";
 import type { PrismaClient } from "@prisma/client";
-import type { Client } from "discord.js";
 import type { Redis } from "ioredis";
 import {
   ConfigService,
@@ -23,7 +22,6 @@ import {
 } from "./ConfigService.js";
 
 export interface CoreServicesOptions {
-  client: Client;
   redis: Redis;
   prisma?: PrismaClient;
   cacheNamespace?: string;
@@ -31,14 +29,10 @@ export interface CoreServicesOptions {
 }
 
 export interface CoreServices {
-  client: Client;
-  redis: Redis;
   prisma: PrismaClient;
   db: ReturnType<typeof createDatabaseServices>;
   invalidation: InvalidationBus;
   cacheRoot: NamespacedCache<unknown>;
-  createNamespace: <T = unknown>(name: string) => NamespacedCache<T>;
-  cache: NamespacedCache<GuildSettings>;
   configCache: NamespacedCache<GuildSettings>;
   permits: PermitRepository;
   configService: ConfigService;
@@ -56,7 +50,6 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
     defaultNegativeTtlMs: TTL.cacheNegative,
     l1TtlMs: TTL.cacheL1,
   }).namespace(options.cacheNamespace ?? "lumi");
-  const cache = cacheRoot as NamespacedCache<GuildSettings>;
   const configCache = cacheRoot.namespace(
     "config",
   ) as NamespacedCache<GuildSettings>;
@@ -65,15 +58,10 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
   registerCoreConfigDefaults(configService);
 
   return {
-    client: options.client,
-    redis: options.redis,
     prisma,
     db,
     invalidation,
     cacheRoot,
-    createNamespace: <T = unknown>(name: string) =>
-      cacheRoot.namespace(name) as NamespacedCache<T>,
-    cache,
     configCache,
     permits: new PermitRepository(
       prisma,

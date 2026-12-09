@@ -3,11 +3,11 @@ import { TTL } from "@lumi/module-kit";
 import type { PrismaClient } from "@prisma/client";
 
 function guildKey(guildId: string): string {
-  return `blocked:${guildId}`;
+  return `blocked:guild:${guildId}`;
 }
 
-function pressKey(guildId: string | null, userId: string): string {
-  return `blocked:${guildId ?? "-"}:${userId}`;
+function userKey(userId: string): string {
+  return `blocked:user:${userId}`;
 }
 
 async function loadGuildBlocked(
@@ -19,40 +19,43 @@ async function loadGuildBlocked(
   );
 }
 
-/** Guild-level block, used where there is no acting user (guild join). */
+async function loadUserBlocked(
+  prisma: PrismaClient,
+  userId: string,
+): Promise<boolean> {
+  return Boolean(await prisma.userBlacklist.findUnique({ where: { userId } }));
+}
+
 export async function isGuildBlacklisted(
   prisma: PrismaClient,
   cache: DatabaseServices["cache"],
   guildId: string | null | undefined,
 ): Promise<boolean> {
   if (!guildId) return false;
-  return (await cache.getOrLoad(guildKey(guildId), TTL.blacklist, () =>
-    loadGuildBlocked(prisma, guildId),
-  )) as boolean;
+  return Boolean(
+    await cache.getOrLoad(guildKey(guildId), TTL.blacklist, () =>
+      loadGuildBlocked(prisma, guildId),
+    ),
+  );
 }
 
-/**
- * One lookup per interaction for both block dimensions. Guild block changes
- * reach cached entries within `TTL.blacklist`; user block changes likewise.
- */
 export async function isBlocked(
   prisma: PrismaClient,
   cache: DatabaseServices["cache"],
   guildId: string | null | undefined,
   userId: string,
 ): Promise<boolean> {
-  const blocked = await cache.getOrLoad(
-    pressKey(guildId ?? null, userId),
-    TTL.blacklist,
-    async () => {
-      const [user, guild] = await Promise.all([
-        prisma.userBlacklist.findUnique({ where: { userId } }),
-        guildId ? loadGuildBlocked(prisma, guildId) : false,
-      ]);
-      return Boolean(user) || guild;
-    },
-  );
-  return Boolean(blocked);
+  const [userBlocked, guildBlocked] = await Promise.all([
+    cache.getOrLoad(userKey(userId), TTL.blacklist, () =>
+      loadUserBlocked(prisma, userId),
+    ),
+    guildId
+      ? cache.getOrLoad(guildKey(guildId), TTL.blacklist, () =>
+          loadGuildBlocked(prisma, guildId),
+        )
+      : false,
+  ]);
+  return Boolean(userBlocked) || Boolean(guildBlocked);
 }
 
 export async function setGuildBlacklisted(
@@ -80,6 +83,7 @@ export async function clearGuildBlacklisted(
 
 export async function setUserBlacklisted(
   prisma: PrismaClient,
+  cache: DatabaseServices["cache"],
   userId: string,
   reason: string | null | undefined,
 ): Promise<void> {
@@ -88,11 +92,14 @@ export async function setUserBlacklisted(
     update: { reason },
     create: { userId, reason },
   });
+  await cache.del(userKey(userId));
 }
 
 export async function clearUserBlacklisted(
   prisma: PrismaClient,
+  cache: DatabaseServices["cache"],
   userId: string,
 ): Promise<void> {
   await prisma.userBlacklist.deleteMany({ where: { userId } });
+  await cache.del(userKey(userId));
 }

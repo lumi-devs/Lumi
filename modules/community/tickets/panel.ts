@@ -12,6 +12,7 @@ import {
   row,
 } from "@lumi/ui";
 import { ButtonStyle } from "discord.js";
+import { clipText } from "../../shared/markdown.js";
 import type { TicketQuestion } from "./config.js";
 import { Priorities, type Priority, PriorityEmoji } from "./constants.js";
 import type {
@@ -20,9 +21,6 @@ import type {
   TicketRecord,
 } from "./repository.js";
 import { TicketIds } from "./routing.js";
-
-const clip = (value: string, max: number): string =>
-  value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
 const RowsPerSection = 5;
 const MaxSections = 3;
@@ -75,9 +73,9 @@ export function panelCard(
   const hidden = usable.length - shown;
   const categoryRows: string[] = visible.map(
     (category) =>
-      `${category.emoji ? `${category.emoji} ` : ""}**${clip(category.name, 60)}** — ${
+      `${category.emoji ? `${category.emoji} ` : ""}**${clipText(category.name, 60)}** — ${
         category.description
-          ? clip(category.description, 120)
+          ? clipText(category.description, 120)
           : `Default priority: ${priorityLabel(category.defaultPriority)}`
       }`,
   );
@@ -99,10 +97,10 @@ export function panelCard(
         customId: TicketIds.panelSelect(panel.id),
         placeholder: "Select a ticket category…",
         options: usable.map((category) => ({
-          label: clip(category.name, 100),
+          label: clipText(category.name, 100),
           value: category.id,
           ...(category.description
-            ? { description: clip(category.description, 100) }
+            ? { description: clipText(category.description, 100) }
             : {}),
           ...(category.emoji ? { emoji: category.emoji } : {}),
         })),
@@ -125,7 +123,8 @@ export function panelCard(
 
   return makeCard("info", panel.title, sections, {
     subtitle:
-      panel.description ?? "Choose a category to open a private support thread.",
+      panel.description ??
+      "Choose a category to open a private support thread.",
     footer:
       "Private threads are visible to you, ticket staff, and members with Manage Threads here.",
     actionRows,
@@ -145,7 +144,7 @@ export function ticketOpenedCard(
     { label: "Opened by", value: `<@${openerId}>` },
     { label: "Priority", value: priorityRowValue(ticket.priority) },
     ...(ticket.subject
-      ? [{ label: "Subject", value: clip(ticket.subject, 200) }]
+      ? [{ label: "Subject", value: clipText(ticket.subject, 200) }]
       : []),
     ...(pingRoleIds.length > 0
       ? [
@@ -161,8 +160,8 @@ export function ticketOpenedCard(
     questions.length > 4 ? questions.slice(0, 4) : questions;
   const answerRows: (string | CardRow)[] = visibleAnswers.map(
     (question, index) => ({
-      label: clip(question.label, 80),
-      value: clip(answers[index]?.trim() || "No answer provided", 300),
+      label: clipText(question.label, 80),
+      value: clipText(answers[index]?.trim() || "No answer provided", 300),
     }),
   );
   if (questions.length > visibleAnswers.length) {
@@ -177,7 +176,7 @@ export function ticketOpenedCard(
     sections.push({ label: "Answers", rows: answerRows });
   }
   if (category?.openingMessage) {
-    sections.push({ rows: [clip(category.openingMessage, 1500)] });
+    sections.push({ rows: [clipText(category.openingMessage, 1500)] });
   }
 
   return makeCard("success", "Ticket opened", sections, {
@@ -195,7 +194,7 @@ export function ticketInfoCard(
 ): CardReply {
   const open = ticket.status === "open";
   const feedback = ticket.feedback
-    ? `${ticket.feedback}/5${ticket.feedbackComment ? ` — ${clip(ticket.feedbackComment, 200)}` : ""}`
+    ? `${ticket.feedback}/5${ticket.feedbackComment ? ` — ${clipText(ticket.feedbackComment, 200)}` : ""}`
     : "Not rated";
 
   const details: CardRow[] = [

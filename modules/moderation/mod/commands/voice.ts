@@ -92,7 +92,15 @@ function scheduleUnmute(
       scheduleUnmute(services, guildId, userId, caseId, next);
       return;
     }
-    void expireVoiceMute(services, guildId, userId, caseId);
+    void expireVoiceMute(services, guildId, userId, caseId).catch(
+      (error: unknown) => {
+        services.observability?.logger?.warn?.("voice mute expiry failed", {
+          guildId,
+          userId,
+          error: errorMessage(error),
+        });
+      },
+    );
   }, delay);
   timer.unref?.();
   unmuteTimers.set(key, timer);
@@ -115,15 +123,13 @@ export const vcmuteExpiryTask: TaskDefinition = {
     try {
       let after: string | undefined;
       for (;;) {
-        const page = await services.db.moduleData.list<VoiceMuteExpiryRecord>(
-          {
-            scope: "guild",
-            moduleName: ModerationModuleName,
-            key: VoiceMuteExpiryKey,
-            limit: 200,
-            ...(after !== undefined ? { after: { id: after } } : {}),
-          },
-        );
+        const page = await services.db.moduleData.list<VoiceMuteExpiryRecord>({
+          scope: "guild",
+          moduleName: ModerationModuleName,
+          key: VoiceMuteExpiryKey,
+          limit: 200,
+          ...(after !== undefined ? { after: { id: after } } : {}),
+        });
         const now = Date.now();
         for (const entry of page.rows) {
           if (entry.guildId === null) continue;

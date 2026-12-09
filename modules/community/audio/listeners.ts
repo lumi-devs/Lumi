@@ -81,7 +81,15 @@ export async function handleVoiceStateChange(
     disconnectTimers.delete(guildId);
     const activeChannel = guild.members.me?.voice.channel;
     if (activeChannel && hasHumanListeners(guild, activeChannel.id)) {
-      void voicePlayer.resumeIfAutoPaused();
+      void voicePlayer.resumeIfAutoPaused().catch((error: unknown) => {
+        services.observability.logger.warn(
+          "[audio] failed to resume after listeners returned",
+          {
+            guildId,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        );
+      });
       return;
     }
     getGuildQueue(guildId, services)?.stop();

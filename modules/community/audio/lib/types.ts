@@ -9,7 +9,6 @@ export interface AudioTrack {
   readonly durationMs: number;
   readonly uri: string;
   readonly artworkUrl?: string;
-  /** Provider the track was matched from when a link needed a metadata fallback. */
   readonly source?: string;
   readonly requesterId: string;
   readonly requesterTag: string;
@@ -30,22 +29,4 @@ export interface AudioQueueStats {
   readonly queueLength: number;
   readonly totalDurationMs: number;
   readonly tracks: readonly AudioTrack[];
-}
-
-export type AudioControlAction =
-  | "play"
-  | "pause"
-  | "resume"
-  | "skip"
-  | "stop"
-  | "shuffle"
-  | "clear"
-  | "volume"
-  | "loop";
-
-export interface AudioControlPayload {
-  readonly action: AudioControlAction;
-  readonly volume?: number;
-  readonly loopMode?: LoopMode;
-  readonly track?: AudioTrack;
 }

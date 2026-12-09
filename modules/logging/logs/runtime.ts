@@ -2,7 +2,6 @@ import type { ModuleServices } from "@lumi/module-kit";
 import type { CardReply } from "@lumi/ui";
 import {
   type Channel,
-  type Client,
   type GuildMember,
   PermissionFlagsBits,
 } from "discord.js";
@@ -59,12 +58,6 @@ export interface LogRuntimeOptions {
   readonly routeMaxEntries?: number;
 }
 
-/**
- * Process-local logging state: a bounded dedupe window so repeated gateway
- * events (or the audit-log echo of the same action) only post once, and a
- * short-lived route disable flag so a deleted or unreadable channel produces
- * one warning instead of one failed send per event.
- */
 export class LogRuntime {
   private readonly seen = new Map<string, number>();
   private readonly disabled = new Map<string, number>();
@@ -187,17 +180,3 @@ export class LogRuntime {
 }
 
 export const logRuntime = new LogRuntime();
-
-/**
- * Discord only delivers a guild's events to the shard that owns it. This guard
- * makes that explicit so a listener invoked in-process for another shard's
- * cached guild (or in tests) cannot post to the wrong destination.
- */
-export function isGuildOnThisProcess(
-  client: Client,
-  guild: { readonly shardId: number },
-): boolean {
-  const ids = client.shard?.ids;
-  if (!ids || ids.length === 0) return true;
-  return ids.includes(guild.shardId);
-}

@@ -1,9 +1,5 @@
 import { TTL } from "@lumi/redis";
-import type {
-  AudioConfig,
-  AudioSavedTrack,
-  PrismaClient,
-} from "@prisma/client";
+import type { AudioSavedTrack, PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import { createCacheFacade, createTieredRecordCache } from "../cache.js";
 
@@ -17,13 +13,6 @@ export interface AudioTrackRecord {
 
 export function createAudioHelpers(prisma: PrismaClient, redis?: Redis) {
   const cache = createCacheFacade(redis);
-
-  const configCache = createTieredRecordCache<AudioConfig>(cache, {
-    prefix: "audio:cfg:",
-    positiveTtlMs: TTL.config * 1000,
-    negativeTtlMs: 30_000,
-    maxEntries: 2_000,
-  });
 
   const savedCache = createTieredRecordCache<AudioSavedTrack[]>(cache, {
     prefix: "audio:saved:",
@@ -39,41 +28,7 @@ export function createAudioHelpers(prisma: PrismaClient, redis?: Redis) {
     artworkUrl: track.artworkUrl ?? null,
   });
 
-  const loadConfig = async (guildId: string): Promise<AudioConfig> => {
-    const existing = await prisma.audioConfig.findUnique({
-      where: { guildId },
-    });
-    return existing ?? prisma.audioConfig.create({ data: { guildId } });
-  };
-
   return {
-    async getConfig(guildId: string): Promise<AudioConfig> {
-      const cached = await configCache.getOrLoad(guildId, () =>
-        loadConfig(guildId),
-      );
-      return cached ?? loadConfig(guildId);
-    },
-
-    async updateConfig(
-      guildId: string,
-      data: {
-        defaultVolume?: number;
-        maxQueueLength?: number;
-        autoDisconnectDelaySec?: number;
-        defaultLoopMode?: string;
-        autoplay?: boolean;
-        activeFilter?: string;
-      },
-    ) {
-      const updated = await prisma.audioConfig.upsert({
-        where: { guildId },
-        update: data,
-        create: { guildId, ...data },
-      });
-      await configCache.set(guildId, updated);
-      return updated;
-    },
-
     async saveTrack(userId: string, track: AudioTrackRecord) {
       const metadata = toTrackMetadata(track);
       const saved = await prisma.audioSavedTrack.upsert({

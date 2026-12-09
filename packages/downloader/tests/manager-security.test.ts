@@ -18,6 +18,7 @@ function manager(root: string): AddonManager {
     redis: {} as never,
     runtime: (() => ({})) as never,
     root,
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   });
 }
 
@@ -86,6 +87,7 @@ describe("AddonManager repository URLs", () => {
       redis: {} as never,
       runtime: (() => ({})) as never,
       root,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
     await expect(
       mgr.addRepo("repo", "https://example.com/repo.git"),

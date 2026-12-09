@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AddonManager } from "../src/manager.js";
 import { AddonStorage } from "../src/storage.js";
 import type { AddonRuntime } from "../src/types.js";
@@ -58,9 +58,7 @@ function fakePrisma() {
       },
       downloaderModule: {
         findUnique: async ({ where }: { where: { name: string } }) =>
-          modules.get(where.name)
-            ? { ...modules.get(where.name), repo }
-            : null,
+          modules.get(where.name) ? { ...modules.get(where.name), repo } : null,
         findMany: async () => [...modules.values()],
         count: async () => modules.size,
         create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -105,8 +103,16 @@ async function setup() {
     redis: {} as never,
     runtime: () => runtime,
     root,
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   });
-  return { root, runtime, prisma, modules, manager, storage: new AddonStorage(root) };
+  return {
+    root,
+    runtime,
+    prisma,
+    modules,
+    manager,
+    storage: new AddonStorage(root),
+  };
 }
 
 describeBun("AddonManager install lifecycle", () => {
@@ -128,10 +134,12 @@ describeBun("AddonManager install lifecycle", () => {
     const order: string[] = [];
     runtime.mountError = new Error("mount exploded");
     runtime.unmount = async (name) => {
-      order.push(await readdir(storage.addonDir(name)).then(
-        () => "files-present",
-        () => "files-gone",
-      ));
+      order.push(
+        await readdir(storage.addonDir(name)).then(
+          () => "files-present",
+          () => "files-gone",
+        ),
+      );
     };
 
     await expect(manager.install("demo", "demo-addon")).rejects.toThrow(
@@ -140,9 +148,9 @@ describeBun("AddonManager install lifecycle", () => {
 
     expect(order).toEqual(["files-present"]);
     expect(modules.has("demo-addon")).toBe(false);
-    expect(await readdir(storage.addonDir("demo-addon")).catch(() => null)).toBe(
-      null,
-    );
+    expect(
+      await readdir(storage.addonDir("demo-addon")).catch(() => null),
+    ).toBe(null);
   });
 
   it("aborts uninstall when unmount fails", async () => {
@@ -180,12 +188,12 @@ describeBun("AddonManager install lifecycle", () => {
 
     expect(removedWhen).toEqual(["files-present"]);
     expect(modules.has("demo-addon")).toBe(false);
-    expect(await readdir(storage.addonDir("demo-addon")).catch(() => null)).toBe(
-      null,
-    );
-    expect(await readdir(`${storage.addonDir("demo-addon")}.old`).catch(() => null)).toBe(
-      null,
-    );
+    expect(
+      await readdir(storage.addonDir("demo-addon")).catch(() => null),
+    ).toBe(null);
+    expect(
+      await readdir(`${storage.addonDir("demo-addon")}.old`).catch(() => null),
+    ).toBe(null);
   });
 });
 

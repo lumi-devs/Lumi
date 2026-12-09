@@ -24,6 +24,7 @@ import type {
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
 import { botMember } from "../../shared/roles.js";
+import { quarantineCacheKey } from "../../shared/security.js";
 import { getModerationConfig, type ModerationConfig } from "./config.js";
 import { rememberReason } from "./reasons.js";
 import {
@@ -246,7 +247,6 @@ export function caseNotRecordedNote(result: CaseRecordResult): string {
   return result.ok ? "" : " — action succeeded, case not recorded";
 }
 
-
 export type BotHierarchyCheck =
   "manageable" | "kickable" | "bannable" | "moderatable";
 
@@ -273,7 +273,6 @@ export type ValidateMemberResult =
       shortReason: string;
     };
 
-/** Validates target self-check, guild membership, actor hierarchy, immunity, and bot hierarchy. */
 export async function validateModerationMember(
   options: ValidateMemberOptions,
 ): Promise<ValidateMemberResult> {
@@ -349,7 +348,6 @@ export interface ResolveTargetOptions {
 export type ResolveTargetResult =
   { ok: true; actor: GuildMember; member: GuildMember | null } | { ok: false };
 
-/** Resolves actor and validates a single moderation target, replying with an error card on failure. */
 export async function resolveModerationTarget(
   interaction: ChatInputCommandInteraction,
   options: ResolveTargetOptions,
@@ -388,24 +386,14 @@ export async function resolveModerationTarget(
   return { ok: true, actor, member: validation.member };
 }
 
-export function quarantineCacheKey(guildId: string, userId: string): string {
-  return `lumi:mod:${guildId}:quarantine:${userId}`;
-}
-
 export interface RestoreQuarantineRolesOptions {
   guild: Guild;
   member: GuildMember;
   oldRoleIds: readonly string[];
-  /** Highest role position the acting moderator may grant. */
   actorPosition: number;
   reason: string;
 }
 
-/**
- * Restores the roles captured on a quarantine case, skipping roles above the
- * bot or the acting moderator. Managed and booster roles the member still has
- * are preserved. Returns the ids that were actually restored.
- */
 export async function restoreRolesAfterQuarantine(
   options: RestoreQuarantineRolesOptions,
 ): Promise<string[]> {
@@ -416,9 +404,9 @@ export async function restoreRolesAfterQuarantine(
     .filter((role): role is Role =>
       Boolean(
         role &&
-          !role.managed &&
-          role.position < botTop &&
-          role.position < actorPosition,
+        !role.managed &&
+        role.position < botTop &&
+        role.position < actorPosition,
       ),
     )
     .map((role) => role.id);
@@ -433,7 +421,10 @@ export async function restoreRolesAfterQuarantine(
     )
     .map((role) => role.id);
 
-  await member.roles.set([...new Set([...validRoles, ...preservedRoles])], reason);
+  await member.roles.set(
+    [...new Set([...validRoles, ...preservedRoles])],
+    reason,
+  );
   return validRoles;
 }
 
@@ -452,7 +443,6 @@ export type ApplyQuarantineResult =
   | { ok: true; oldRoles: string[]; caseRecorded: boolean; caseError?: string }
   | { ok: false; reason: "already_quarantined" };
 
-/** Quarantines a member while preserving managed, booster, and bot-unmanageable roles. */
 export async function applyQuarantine(
   options: ApplyQuarantineOptions,
 ): Promise<ApplyQuarantineResult> {

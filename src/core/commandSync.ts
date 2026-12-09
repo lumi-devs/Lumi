@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import type { Logger } from "@lumi/observability";
+import { RELEASE_LOCK_SCRIPT } from "@lumi/redis";
 import { resolveClusterId } from "@lumi/scheduler";
 import type { Client, Guild } from "discord.js";
 import { getSharedRedisClient } from "./cluster/redis.js";
@@ -13,8 +14,6 @@ const DefaultLockTtlMs = 30_000;
 const DefaultMinSyncIntervalMs = 5_000;
 const MaxTrackedGuilds = 50_000;
 const LockKeyPrefix = "lumi:command-sync";
-const ReleaseLockScript =
-  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 export interface CommandSyncRedis {
   set(
@@ -37,11 +36,8 @@ export interface CommandSyncOptions {
   registry: CommandRegistry;
   moduleLoader: Pick<ModuleLoader, "isEnabled">;
   logger: Logger;
-  /** Coordination Redis. Defaults to the shared lazy client. */
   redis?: CommandSyncRedis;
-  /** Cluster id that owns global command registration. Defaults to env. */
   clusterId?: number;
-  /** Shards owned by this process. Defaults to `client.shard.ids`. */
   shardIds?: readonly number[];
   lockTtlMs?: number;
   minSyncIntervalMs?: number;
@@ -107,13 +103,7 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
     const token = randomUUID();
     let acquired: string | null;
     try {
-      acquired = await redis().set(
-        fullKey,
-        token,
-        "PX",
-        lockTtlMs,
-        "NX",
-      );
+      acquired = await redis().set(fullKey, token, "PX", lockTtlMs, "NX");
     } catch (error) {
       logger.error("Command sync lock acquisition failed", { scope, error });
       return null;
@@ -128,7 +118,7 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
       return await action();
     } finally {
       await redis()
-        .eval(ReleaseLockScript, 1, fullKey, token)
+        .eval(RELEASE_LOCK_SCRIPT, 1, fullKey, token)
         .catch((error) =>
           logger.error("Command sync lock release failed", { scope, error }),
         );
@@ -223,8 +213,6 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
       });
     }
 
-    // Command enablement is per guild, so the desired global set is empty. Only
-    // the designated replica clears stale rows left by older deployments.
     await withLock("global", async () => {
       if (!client.application) return;
       try {
@@ -261,11 +249,7 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
     summary.owned = ownedGuildIds.length;
     summary.skipped = summary.guilds - summary.owned;
 
-    for (
-      let index = 0;
-      index < ownedGuildIds.length;
-      index += GuildBatchSize
-    ) {
+    for (let index = 0; index < ownedGuildIds.length; index += GuildBatchSize) {
       const batch = ownedGuildIds.slice(index, index + GuildBatchSize);
       await Promise.all(
         batch.map(async (guildId) => {

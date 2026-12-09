@@ -93,6 +93,7 @@ describe("ModuleLoader nested discovery", () => {
       ]);
 
       const loader = createModuleLoader({ botVersion: "2.0.0" });
+      loader.setServicesResolver((name) => ({ moduleName: name }) as never);
       loader.addRoot(root, "bundled");
       const discovered = await loader.discover();
 
@@ -103,7 +104,7 @@ describe("ModuleLoader nested discovery", () => {
         "loader-valid",
       ]);
 
-      const { loaded } = await loader.loadAll(discovered, {} as never);
+      const { loaded } = await loader.loadAll(discovered);
       expect(loaded.map((module) => module.manifest.name)).toEqual([
         "loader-deep",
         "loader-dupe",

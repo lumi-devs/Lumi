@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MaxTempDurationSeconds } from "../../modules/role-menus/menu/config.ts";
 import {
-  isTempRoleExpired,
   planReplace,
   planSelection,
   type RoleMenuRules,
@@ -170,16 +169,6 @@ describe("role menu selection", () => {
     const expiry = tempRoleExpiry(now, MaxTempDurationSeconds + 5000);
     expect(expiry?.getTime()).toBe(
       now.getTime() + MaxTempDurationSeconds * 1000,
-    );
-  });
-
-  it("detects expired temporary roles", () => {
-    const now = new Date("2026-10-30T12:00:00.000Z");
-    expect(isTempRoleExpired(new Date("2026-10-30T11:59:59.000Z"), now)).toBe(
-      true,
-    );
-    expect(isTempRoleExpired(new Date("2026-10-30T12:00:01.000Z"), now)).toBe(
-      false,
     );
   });
 });

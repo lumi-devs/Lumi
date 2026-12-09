@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  canManageOwnerOnlyPermit,
   isBotOwner,
-  isOwnerOnlyPermitNodes,
   parseOwnerIds,
 } from "../../apps/dashboard/src/lib/server/permissions.ts";
 
@@ -32,26 +30,5 @@ describe("dashboard owner ids", () => {
       false,
     );
     expect(isBotOwner(undefined, ["123456789012345678"])).toBe(false);
-  });
-});
-
-describe("owner-only permits", () => {
-  it("treats wildcard permits as owner-only", () => {
-    expect(isOwnerOnlyPermitNodes(["*"])).toBe(true);
-    expect(isOwnerOnlyPermitNodes(["admin.*", "mod.ban"])).toBe(false);
-  });
-
-  it("requires an owner to manage wildcard permits", () => {
-    const owners = ["123456789012345678"];
-
-    expect(canManageOwnerOnlyPermit("123456789012345678", ["*"], owners)).toBe(
-      true,
-    );
-    expect(canManageOwnerOnlyPermit("223456789012345678", ["*"], owners)).toBe(
-      false,
-    );
-    expect(
-      canManageOwnerOnlyPermit("223456789012345678", ["admin.*"], owners),
-    ).toBe(true);
   });
 });

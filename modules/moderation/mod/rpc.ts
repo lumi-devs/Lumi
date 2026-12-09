@@ -3,6 +3,7 @@ import type {
   ModuleRpcRoute,
   ModuleServices,
 } from "@lumi/module-kit";
+import { isSnowflake } from "@lumi/module-kit";
 import {
   hasAdminAccess,
   hasPermitAccess,
@@ -11,6 +12,7 @@ import {
   roleIdsFrom,
 } from "@lumi/permits";
 import type { Guild, GuildMember } from "discord.js";
+import { type JsonRecord, readJsonBody } from "../../shared/rpc.js";
 import {
   AppealKeyPrefix,
   type AppealRecord,
@@ -26,17 +28,9 @@ import {
   parseDateBoundary,
   withCaseArchiveFlag,
 } from "./cases.js";
-import {
-  getModerationConfig,
-  type ModerationConfig,
-} from "./config.js";
-import {
-  ModerationModuleName,
-  RestrictionStateKey,
-} from "./constants.js";
-import {
-  readReconcileReport,
-} from "./reconciliation.js";
+import { getModerationConfig, type ModerationConfig } from "./config.js";
+import { ModerationModuleName, RestrictionStateKey } from "./constants.js";
+import { readReconcileReport } from "./reconciliation.js";
 import {
   activeRestrictions,
   normalizeRestrictionState,
@@ -62,12 +56,6 @@ const MetadataKeyLimit = 50;
 const MetadataArrayLimit = 50;
 const MetadataStringLimit = 500;
 
-const SnowflakePattern = /^\d{16,22}$/;
-
-interface Body {
-  readonly [key: string]: unknown;
-}
-
 interface ModerationActor {
   readonly guild: Guild;
   readonly member: GuildMember;
@@ -82,19 +70,6 @@ type ActorResult =
 type CaseRow = NonNullable<
   Awaited<ReturnType<ModuleServices["db"]["moderation"]["findByNumber"]>>
 >;
-
-function isRecord(value: unknown): value is Body {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function readBody(ctx: ModuleRpcContext): Promise<Body | null> {
-  try {
-    const body = await ctx.readJsonBody();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
 
 function boundedInt(
   value: unknown,
@@ -113,10 +88,6 @@ function optionalText(value: unknown, max: number): string | undefined {
   return trimmed.length <= max ? trimmed : undefined;
 }
 
-function isSnowflake(value: unknown): value is string {
-  return typeof value === "string" && SnowflakePattern.test(value);
-}
-
 function sanitizeJson(value: unknown, depth = 0): JsonValue {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "string") return value.slice(0, MetadataStringLimit);
@@ -131,7 +102,10 @@ function sanitizeJson(value: unknown, depth = 0): JsonValue {
   }
   if (typeof value === "object") {
     const out: Record<string, JsonValue> = {};
-    for (const [key, entry] of Object.entries(value).slice(0, MetadataKeyLimit)) {
+    for (const [key, entry] of Object.entries(value).slice(
+      0,
+      MetadataKeyLimit,
+    )) {
       out[key.slice(0, MetadataKeyLimit)] = sanitizeJson(entry, depth + 1);
     }
     return out;
@@ -158,11 +132,6 @@ async function permitAllows(
   });
 }
 
-/**
- * Resolves a dashboard actor for moderation. Membership is always required;
- * bot owners and admin permits bypass the moderator gate. Reads need
- * `mod.case`, while decisions require `mod.manage`.
- */
 async function resolveActor(
   services: ModuleServices,
   guildId: string,
@@ -182,14 +151,21 @@ async function resolveActor(
     return { ok: false, status: 403, error: "not_a_member" };
   }
   if (isBotOwner(member.id)) {
-    return { ok: true, actor: { guild, member, userId: member.id, admin: true } };
+    return {
+      ok: true,
+      actor: { guild, member, userId: member.id, admin: true },
+    };
   }
-  const admin = await hasAdminAccess(services, actorPermitActor({
-    guild,
-    member,
-    userId: member.id,
-    admin: false,
-  }), { memberPermissions: member.permissions });
+  const admin = await hasAdminAccess(
+    services,
+    actorPermitActor({
+      guild,
+      member,
+      userId: member.id,
+      admin: false,
+    }),
+    { memberPermissions: member.permissions },
+  );
   return {
     ok: true,
     actor: { guild, member, userId: member.id, admin },
@@ -215,8 +191,8 @@ async function authorizeQuery(
 async function authorizeBody(
   ctx: ModuleRpcContext,
   services: ModuleServices,
-): Promise<{ body: Body; actor: ModerationActor } | null> {
-  const body = await readBody(ctx);
+): Promise<{ body: JsonRecord; actor: ModerationActor } | null> {
+  const body = await readJsonBody(ctx);
   if (!body) {
     ctx.finish(400, { error: "invalid_body" });
     return null;
@@ -353,8 +329,11 @@ async function handleCases(
   }
 
   const cursorParam = ctx.url.searchParams.get("cursor");
-  const cursor = cursorParam ? boundedInt(cursorParam, 1, 2_147_483_647) : undefined;
-  const direction = ctx.url.searchParams.get("dir") === "newer" ? "newer" : "older";
+  const cursor = cursorParam
+    ? boundedInt(cursorParam, 1, 2_147_483_647)
+    : undefined;
+  const direction =
+    ctx.url.searchParams.get("dir") === "newer" ? "newer" : "older";
   const limit =
     boundedInt(ctx.url.searchParams.get("limit"), 1, CaseListPageSizeMax) ??
     CaseListPageSize;
@@ -443,9 +422,13 @@ async function handleArchive(
     return;
   }
 
-  const updated = await services.db.moderation.amend(actor.guild.id, caseNumber, {
-    metadata: withCaseArchiveFlag(row.metadata, archived, actor.userId),
-  });
+  const updated = await services.db.moderation.amend(
+    actor.guild.id,
+    caseNumber,
+    {
+      metadata: withCaseArchiveFlag(row.metadata, archived, actor.userId),
+    },
+  );
   if (!updated) {
     ctx.finish(404, { error: "case_not_found" });
     return;
@@ -469,7 +452,11 @@ async function scanAppeals(
   status: "open" | "decided" | "all",
   after: string | null,
   limit: number,
-): Promise<{ rows: AppealRecord[]; hasMore: boolean; nextCursor: string | null }> {
+): Promise<{
+  rows: AppealRecord[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}> {
   const store = services.data.guild(guildId);
   const rows: AppealRecord[] = [];
   let cursor = after;
@@ -510,9 +497,7 @@ async function handleAppeals(
 
   const statusParam = ctx.url.searchParams.get("status");
   const status =
-    statusParam === "open" || statusParam === "decided"
-      ? statusParam
-      : "open";
+    statusParam === "open" || statusParam === "decided" ? statusParam : "open";
   const after = ctx.url.searchParams.get("after");
   const limit =
     boundedInt(ctx.url.searchParams.get("limit"), 1, AppealsPageSizeMax) ??
@@ -571,10 +556,9 @@ async function handleAppealDecision(
       reason: rawReason,
     });
     if (!result.ok) {
-      ctx.finish(
-        result.title === "Case not found" ? 404 : 400,
-        { error: result.message },
-      );
+      ctx.finish(result.title === "Case not found" ? 404 : 400, {
+        error: result.message,
+      });
       return;
     }
     ctx.finish(200, {
@@ -640,11 +624,7 @@ async function handleRestrictions(
       ctx.finish(400, { error: "invalid_user" });
       return;
     }
-    const state = await readRestrictionState(
-      services,
-      actor.guild.id,
-      userId,
-    );
+    const state = await readRestrictionState(services, actor.guild.id, userId);
     ctx.finish(200, {
       rows: activeRestrictions(state).map((record) =>
         restrictionPayload(userId, record),
@@ -658,11 +638,8 @@ async function handleRestrictions(
 
   const after = ctx.url.searchParams.get("after");
   const limit =
-    boundedInt(
-      ctx.url.searchParams.get("limit"),
-      1,
-      RestrictionsPageSizeMax,
-    ) ?? RestrictionsPageSize;
+    boundedInt(ctx.url.searchParams.get("limit"), 1, RestrictionsPageSizeMax) ??
+    RestrictionsPageSize;
 
   const rows: ReturnType<typeof restrictionPayload>[] = [];
   let cursor = after;

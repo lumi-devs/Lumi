@@ -1,8 +1,8 @@
+import { isSnowflake } from "@lumi/module-kit";
 import type { Guild, Message } from "discord.js";
 
 const MessageLinkPattern =
   /^https?:\/\/(?:www\.|ptb\.|canary\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)(?:\?.*)?$/i;
-const SnowflakePattern = /^\d{15,20}$/;
 const QuoteInvocationNames: Record<string, true> = {
   quote: true,
   q: true,
@@ -26,7 +26,7 @@ export function parseMessageReference(
       messageId: link[3]!,
     };
   }
-  if (SnowflakePattern.test(trimmed)) {
+  if (isSnowflake(trimmed)) {
     return { guildId: null, channelId: null, messageId: trimmed };
   }
   return null;

@@ -41,14 +41,6 @@ export interface ConfigServiceOptions {
   readonly defaults?: Readonly<Record<string, unknown>>;
 }
 
-/**
- * Frozen-by-default guild configuration.
- *
- * Reads share one frozen view per cached database object, so hot paths (prefix
- * resolution, permit checks, module guards) perform no cloning. Mutations read
- * the row inside a Serializable transaction, change a fresh copy, and drop the
- * cache entry; the next read builds a new frozen view.
- */
 export class ConfigService {
   private readonly defaults = new Map<string, unknown>();
   private views = new WeakMap<GuildSettings, GuildSettings>();
@@ -95,10 +87,8 @@ export class ConfigService {
 
   private async read(guildId: string): Promise<GuildSettings> {
     const settings = this.options.cache
-      ? await this.options.cache.getOrLoad(
-          guildId,
-          TTL.guildConfig,
-          () => this.load(guildId),
+      ? await this.options.cache.getOrLoad(guildId, TTL.guildConfig, () =>
+          this.load(guildId),
         )
       : await this.load(guildId);
     return this.view(asSettings(settings));
@@ -178,33 +168,27 @@ export class ConfigService {
   }
 }
 
-/**
- * Core guild-settings defaults. Registered on every ConfigService that core
- * wiring creates, so a read always produces a typed shape for these keys while
- * unknown module keys pass through untouched.
- */
-export const CoreConfigDefaults: Readonly<Record<string, unknown>> =
-  Object.freeze({
-    prefix: DefaultPrefix,
-    enforcePermits: false,
-    logChannels: Object.freeze({
-      message: null,
-      moderation: null,
-      security: null,
-      audit: null,
-    }),
-    [ModlogChannelSection]: Object.freeze({ logChannelId: null }),
-    commands: Object.freeze({
-      disabled: Object.freeze([]),
-      channels: Object.freeze({}),
-      silent: true,
-    }),
-    channels: Object.freeze({
-      ignored: Object.freeze([]),
-      ignoredCategories: Object.freeze([]),
-      autoDeleteResponses: 0,
-    }),
-  });
+const CoreConfigDefaults: Readonly<Record<string, unknown>> = Object.freeze({
+  prefix: DefaultPrefix,
+  enforcePermits: false,
+  logChannels: Object.freeze({
+    message: null,
+    moderation: null,
+    security: null,
+    audit: null,
+  }),
+  [ModlogChannelSection]: Object.freeze({ logChannelId: null }),
+  commands: Object.freeze({
+    disabled: Object.freeze([]),
+    channels: Object.freeze({}),
+    silent: true,
+  }),
+  channels: Object.freeze({
+    ignored: Object.freeze([]),
+    ignoredCategories: Object.freeze([]),
+    autoDeleteResponses: 0,
+  }),
+});
 
 export function registerCoreConfigDefaults(config: ConfigService): void {
   for (const [key, value] of Object.entries(CoreConfigDefaults)) {

@@ -1,4 +1,4 @@
-export { backupStats, previewBackupRestore } from "./diff.js";
+export { backupStats } from "./diff.js";
 export { restoreBackup } from "./restore.js";
 export { snapshotGuild } from "./snapshot.js";
 export {

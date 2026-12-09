@@ -1,9 +1,10 @@
 import { AuditLogEvent, type Guild } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
+import { inlineCode } from "../../../shared/markdown.js";
 
 import { findAuditEntry } from "../audit.js";
 import { resolveEventRoute } from "../config.js";
 import {
-  inlineCode,
   type LogCardModel,
   logCard,
   renderLogCard,
@@ -11,7 +12,7 @@ import {
   userRef,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 export interface ServerChange {
   readonly label: string;
@@ -32,7 +33,10 @@ export function serverUpdateCard(input: ServerUpdateInput): LogCardModel {
     accent: "info",
     title: "Server updated",
     guild: input.guild,
-    target: row("Server", `${inlineCode(input.guild.name)} (${inlineCode(input.guild.id)})`),
+    target: row(
+      "Server",
+      `${inlineCode(input.guild.name)} (${inlineCode(input.guild.id)})`,
+    ),
     actorId: input.actorId,
     reason: input.reason,
     details: input.changes.map((change) => row(change.label, change.value)),
@@ -66,7 +70,10 @@ export const onGuildUpdate = logListener<[Guild, Guild]>(
       });
     }
     if (oldGuild.icon !== newGuild.icon) {
-      changes.push({ label: "Icon", value: newGuild.icon ? "Updated" : "Removed" });
+      changes.push({
+        label: "Icon",
+        value: newGuild.icon ? "Updated" : "Removed",
+      });
     }
     if (oldGuild.ownerId !== newGuild.ownerId) {
       changes.push({

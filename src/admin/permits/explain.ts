@@ -29,7 +29,7 @@ const verdictLabel = (verdict: PermitTierExplanation["verdict"]): string => {
 const formatNodeList = (nodes: readonly string[]): string =>
   nodes.map((node) => `\`${node}\``).join(" · ");
 
-export function nodeRows(nodes: readonly string[]): CardRow[] {
+function nodeRows(nodes: readonly string[]): CardRow[] {
   const rows: CardRow[] = [];
   for (let index = 0; index < nodes.length; index += NodesPerRow) {
     if (rows.length === MaxListRows - 1 && nodes.length > index + NodesPerRow) {
@@ -37,7 +37,9 @@ export function nodeRows(nodes: readonly string[]): CardRow[] {
       rows.push({ value: `-# ${hidden} more not shown.` });
       break;
     }
-    rows.push({ value: formatNodeList(nodes.slice(index, index + NodesPerRow)) });
+    rows.push({
+      value: formatNodeList(nodes.slice(index, index + NodesPerRow)),
+    });
   }
   return rows.slice(0, MaxListRows);
 }
@@ -91,8 +93,7 @@ export function explanationCard(
       { rows: facts },
       {
         label: "Tiers",
-        rows:
-          tiers.length > 0 ? tiers : ["No permit tiers matched this node."],
+        rows: tiers.length > 0 ? tiers : ["No permit tiers matched this node."],
       },
     ],
     options.actionRows,

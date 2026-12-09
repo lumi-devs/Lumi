@@ -1,11 +1,12 @@
 import type { PermissionsBitField, Role } from "discord.js";
 import { AuditLogEvent } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
+import { inlineCode } from "../../../shared/markdown.js";
 
 import { findAuditEntry } from "../audit.js";
 import { resolveEventRoute } from "../config.js";
 import {
   type GuildInfo,
-  inlineCode,
   type LogCardModel,
   logCard,
   renderLogCard,
@@ -13,7 +14,7 @@ import {
   row,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 export type RoleChangeKind = "created" | "deleted" | "updated";
 
@@ -97,7 +98,11 @@ export const onRoleCreate = logListener<[Role]>(
   async (role, services) => {
     if (!isGuildOnThisProcess(services.client, role.guild)) return;
 
-    const route = await resolveEventRoute(services, role.guild.id, "roleChange");
+    const route = await resolveEventRoute(
+      services,
+      role.guild.id,
+      "roleChange",
+    );
     if (!route) return;
 
     const entry = await findAuditEntry(
@@ -136,7 +141,11 @@ export const onRoleDelete = logListener<[Role]>(
   async (role, services) => {
     if (!isGuildOnThisProcess(services.client, role.guild)) return;
 
-    const route = await resolveEventRoute(services, role.guild.id, "roleChange");
+    const route = await resolveEventRoute(
+      services,
+      role.guild.id,
+      "roleChange",
+    );
     if (!route) return;
 
     const entry = await findAuditEntry(

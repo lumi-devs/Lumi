@@ -1,7 +1,7 @@
 import type { ConfigField } from "@lumi/module-runtime";
 import { pagesOf } from "./pages.js";
 
-export interface FieldPage {
+interface FieldPage {
   label: string;
   fields: ConfigField[];
 }

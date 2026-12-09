@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isIgnoredId } from "../../shared/guards.js";
 import { StatsConfigKey } from "./constants.js";
 
 export const StatsConfigSchema = z.object({
@@ -20,10 +21,7 @@ export async function getStatsConfig(
   services: ConfigServices,
   guildId: string,
 ): Promise<StatsConfig> {
-  const stored = await services.moduleConfig.read(
-    guildId,
-    StatsConfigKey,
-  );
+  const stored = await services.moduleConfig.read(guildId, StatsConfigKey);
   const parsed = StatsConfigSchema.safeParse(stored ?? {});
   return parsed.success ? parsed.data : StatsConfigSchema.parse({});
 }
@@ -32,7 +30,7 @@ export function isIgnoredChannel(
   config: StatsConfig,
   channelId: string | null | undefined,
 ): boolean {
-  return Boolean(channelId && config.ignoredChannels.includes(channelId));
+  return isIgnoredId(config.ignoredChannels, channelId);
 }
 
 export function isIgnoredMember(

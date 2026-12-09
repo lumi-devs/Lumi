@@ -83,7 +83,8 @@ function userDataCard(userId: string, result: UserDataResult): ui.CardReply {
     ],
     {
       subtitle: `Some data for <@${userId}> could not be removed.`,
-      footer: "Retry the command; the trace in the error log names each module.",
+      footer:
+        "Retry the command; the trace in the error log names each module.",
     },
   );
 }
@@ -436,13 +437,16 @@ export function createOwnerCommands(
           case "blacklist_user_add": {
             const user = interaction.options.getUser("user", true);
             const reason = interaction.options.getString("reason");
-            await setUserBlacklisted(prisma, user.id, reason);
-            await reply("User blocked", `${user.tag} can no longer use the bot.`);
+            await setUserBlacklisted(prisma, cache, user.id, reason);
+            await reply(
+              "User blocked",
+              `${user.tag} can no longer use the bot.`,
+            );
             return;
           }
           case "blacklist_user_remove": {
             const user = interaction.options.getUser("user", true);
-            await clearUserBlacklisted(prisma, user.id);
+            await clearUserBlacklisted(prisma, cache, user.id);
             await reply("User unblocked", `${user.tag} can use the bot again.`);
             return;
           }
@@ -481,7 +485,9 @@ export function createOwnerCommands(
             }
             const attachment = interaction.options.getAttachment("file", true);
             if (attachment.size > 1_000_000) {
-              await fail("That file is larger than 1 MB. Split it or export a smaller configuration.");
+              await fail(
+                "That file is larger than 1 MB. Split it or export a smaller configuration.",
+              );
               return;
             }
             try {
@@ -500,7 +506,9 @@ export function createOwnerCommands(
                 typeof parsed !== "object" ||
                 Array.isArray(parsed)
               ) {
-                await fail("That file is not a JSON object. Export the configuration again and import that file.");
+                await fail(
+                  "That file is not a JSON object. Export the configuration again and import that file.",
+                );
                 return;
               }
               await configService.replaceAll(guildId, parsed as GuildSettings);
@@ -535,7 +543,9 @@ export function createOwnerCommands(
               interaction.options.getString("id", true),
             );
             if (!row) {
-              await fail("No error exists with that ID. List recent errors to copy a current one.");
+              await fail(
+                "No error exists with that ID. List recent errors to copy a current one.",
+              );
               return;
             }
             await reply(
@@ -580,13 +590,10 @@ export function createOwnerCommands(
             } catch (error) {
               await interaction.editReply(
                 ui.cardMessage(
-                  ui.makeErrorCard(
-                    "Reload failed",
-                    [
-                      `${name} could not be reloaded: ${errorMessage(error)}`,
-                      "**Next:** fix the module and reload it again, or restart the bot if it stopped responding.",
-                    ],
-                  ),
+                  ui.makeErrorCard("Reload failed", [
+                    `${name} could not be reloaded: ${errorMessage(error)}`,
+                    "**Next:** fix the module and reload it again, or restart the bot if it stopped responding.",
+                  ]),
                 ),
               );
             }

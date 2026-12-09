@@ -1,4 +1,5 @@
 import {
+  isSnowflake,
   type ModuleServices,
   mapWithConcurrency,
   resolveBotMember,
@@ -19,6 +20,7 @@ import {
   type MessageCreateOptions,
   PermissionFlagsBits,
 } from "discord.js";
+import { isReadableMessageChannel } from "./channels.js";
 import { emojiKeyFromReaction, parseEmojiString } from "./emoji.js";
 import {
   deleteReactionMenu,
@@ -42,13 +44,6 @@ interface MessageReference {
   readonly messageId: string;
 }
 
-interface ReadableChannel {
-  readonly id: string;
-  readonly messages: {
-    fetch(messageId: string): Promise<Message>;
-  };
-}
-
 interface SendableChannel {
   send(options: MessageCreateOptions): Promise<Message>;
 }
@@ -56,8 +51,7 @@ interface SendableChannel {
 function isSendableChannel(value: unknown): value is SendableChannel {
   if (!value || typeof value !== "object") return false;
   return (
-    "send" in value &&
-    typeof (value as { send?: unknown }).send === "function"
+    "send" in value && typeof (value as { send?: unknown }).send === "function"
   );
 }
 
@@ -82,24 +76,13 @@ function parseMessageReference(
     };
   }
 
-  if (!/^\d{17,20}$/.test(trimmed)) {
+  if (!isSnowflake(trimmed)) {
     return { error: "Provide a message ID or a full Discord message link." };
   }
   if (!channelId) {
     return { error: "Choose the channel that contains that message." };
   }
   return { guildId, channelId, messageId: trimmed };
-}
-
-function isReadableChannel(value: unknown): value is ReadableChannel {
-  if (!value || typeof value !== "object") return false;
-  const messages = (value as { messages?: unknown }).messages;
-  return Boolean(
-    messages &&
-    typeof messages === "object" &&
-    "fetch" in messages &&
-    typeof (messages as { fetch?: unknown }).fetch === "function",
-  );
 }
 
 function reactionLegendCard(group: GroupRecord) {
@@ -109,8 +92,7 @@ function reactionLegendCard(group: GroupRecord) {
     [
       {
         rows: [
-          group.description ??
-            "React with an emoji below to claim its role.",
+          group.description ?? "React with an emoji below to claim its role.",
         ],
       },
       {
@@ -196,7 +178,9 @@ async function validateRoles(
       return null;
     },
   );
-  const failures = results.filter((reason): reason is string => reason !== null);
+  const failures = results.filter(
+    (reason): reason is string => reason !== null,
+  );
   return failures.length > 0 ? failures.join("\n") : null;
 }
 
@@ -263,7 +247,9 @@ export async function createReactionMenu(
   const bindingResult = bindingFromOptions(group);
   if ("error" in bindingResult) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Cannot bind reactions", bindingResult.error)),
+      ephemeralCard(
+        makeErrorCard("Cannot bind reactions", bindingResult.error),
+      ),
     );
     return;
   }
@@ -276,9 +262,7 @@ export async function createReactionMenu(
         makeErrorCard("Role hierarchy problem", [
           { rows: [roleProblem] },
           {
-            rows: [
-              "Move my role above those roles, then try again.",
-            ],
+            rows: ["Move my role above those roles, then try again."],
           },
         ]),
       ),
@@ -312,7 +296,7 @@ export async function createReactionMenu(
   const channel =
     guild.channels.cache.get(channelId) ??
     (await guild.channels.fetch(channelId).catch(() => null));
-  if (!isReadableChannel(channel)) {
+  if (!isReadableMessageChannel(channel)) {
     await interaction.reply(
       ephemeralCard(
         makeErrorCard(
@@ -327,7 +311,9 @@ export async function createReactionMenu(
   let message: Message | null = null;
   let created = false;
   if (reference) {
-    message = await channel.messages.fetch(reference.messageId).catch(() => null);
+    message = await channel.messages
+      .fetch(reference.messageId)
+      .catch(() => null);
     if (!message) {
       await interaction.reply(
         ephemeralCard(
@@ -393,9 +379,7 @@ export async function createReactionMenu(
   const added: string[] = [];
   let reactionError: unknown = null;
   for (const binding of bindings) {
-    const option = group.options.find(
-      (entry) => entry.id === binding.optionId,
-    );
+    const option = group.options.find((entry) => entry.id === binding.optionId);
     try {
       await message.react(option?.emoji ?? binding.emoji);
       added.push(binding.emoji);
@@ -406,10 +390,11 @@ export async function createReactionMenu(
   }
 
   if (reactionError) {
-    services.observability?.logger?.warn?.(
-      "reaction role setup failed",
-      { guildId: guild.id, messageId: message.id, error: reactionError },
-    );
+    services.observability?.logger?.warn?.("reaction role setup failed", {
+      guildId: guild.id,
+      messageId: message.id,
+      error: reactionError,
+    });
     await removeBotReactions(message, bindings, me.id);
     await deleteReactionMenu(services, guild.id, message.id);
     if (created) await message.delete().catch(() => undefined);
@@ -426,28 +411,32 @@ export async function createReactionMenu(
 
   await interaction.reply(
     ephemeralCard(
-      makeSuccessCard(`🎭 ${group.name}`, [
+      makeSuccessCard(
+        `🎭 ${group.name}`,
+        [
+          {
+            rows: [
+              {
+                label: "Message",
+                value: `[Open it](https://discord.com/channels/${guild.id}/${channelId}/${message.id})`,
+              },
+              {
+                label: "How it works",
+                value:
+                  "Adding a reaction grants its role; removing it takes the role back.",
+              },
+            ],
+          },
+          {
+            label: "Bindings",
+            rows: bindingLines(bindings, group.options),
+          },
+        ],
         {
-          rows: [
-            {
-              label: "Message",
-              value: `[Open it](https://discord.com/channels/${guild.id}/${channelId}/${message.id})`,
-            },
-            {
-              label: "How it works",
-              value:
-                "Adding a reaction grants its role; removing it takes the role back.",
-            },
-          ],
+          subtitle: "Reaction menu created",
+          footer: "Run `/role-menu refresh` after changing the group's roles.",
         },
-        {
-          label: "Bindings",
-          rows: bindingLines(bindings, group.options),
-        },
-      ], {
-        subtitle: "Reaction menu created",
-        footer: "Run `/role-menu refresh` after changing the group's roles.",
-      }),
+      ),
     ),
   );
 }
@@ -467,7 +456,7 @@ export async function clearReactionMenus(
     const channel = await services.client.channels
       .fetch(record.channelId)
       .catch(() => null);
-    if (!isReadableChannel(channel)) {
+    if (!isReadableMessageChannel(channel)) {
       await deleteReactionMenu(services, group.guildId, record.messageId);
       continue;
     }
@@ -483,16 +472,20 @@ export async function clearReactionMenus(
 
   await interaction.reply(
     ephemeralCard(
-      makeSuccessCard(`🎭 ${group.name}`, [
-        {
-          label: "Removed reaction menus",
-          value: `${records.length}`,
-        },
-        {
-          label: "Member roles",
-          value: "Roles already claimed are left untouched.",
-        },
-      ], { subtitle: "Reaction bindings cleared" }),
+      makeSuccessCard(
+        `🎭 ${group.name}`,
+        [
+          {
+            label: "Removed reaction menus",
+            value: `${records.length}`,
+          },
+          {
+            label: "Member roles",
+            value: "Roles already claimed are left untouched.",
+          },
+        ],
+        { subtitle: "Reaction bindings cleared" },
+      ),
     ),
   );
 }
@@ -517,7 +510,7 @@ export async function pruneReactionBindingForRole(
     const channel = await services.client.channels
       .fetch(record.channelId)
       .catch(() => null);
-    const message = isReadableChannel(channel)
+    const message = isReadableMessageChannel(channel)
       ? await channel.messages.fetch(record.messageId).catch(() => null)
       : null;
     if (message) {
@@ -540,17 +533,13 @@ export async function deleteReactionMenusForDeletedGroup(
   guildId: string,
   groupId: string,
 ): Promise<number> {
-  const records = await deleteReactionMenusForGroup(
-    services,
-    guildId,
-    groupId,
-  );
+  const records = await deleteReactionMenusForGroup(services, guildId, groupId);
   const botId = services.client.user?.id ?? "";
   for (const record of records) {
     const channel = await services.client.channels
       .fetch(record.channelId)
       .catch(() => null);
-    if (!isReadableChannel(channel)) continue;
+    if (!isReadableMessageChannel(channel)) continue;
     const message = await channel.messages
       .fetch(record.messageId)
       .catch(() => null);
@@ -579,7 +568,7 @@ export async function refreshReactionMenusForGroup(
     const channel = await services.client.channels
       .fetch(record.channelId)
       .catch(() => null);
-    if (!isReadableChannel(channel)) {
+    if (!isReadableMessageChannel(channel)) {
       await deleteReactionMenu(services, group.guildId, record.messageId);
       deleted += 1;
       continue;

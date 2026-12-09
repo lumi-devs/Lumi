@@ -94,7 +94,7 @@ function inviteUrl(client: Client): string | null {
   }
 }
 
-export interface AboutCardInput {
+interface AboutCardInput {
   readonly title: string;
   readonly subtitle: string;
   readonly footer?: string | undefined;
@@ -160,16 +160,13 @@ export function createAboutCommand(services: AboutServices) {
       let clusterInfo = "";
 
       if (services.clusterRegistry) {
-        try {
-          const aggregated =
-            await services.clusterRegistry.getAggregatedMetrics();
-          if (aggregated.totalClusters > 1) {
-            totalServerCount = aggregated.totalGuilds;
-            totalMemberCount = aggregated.totalMembers;
-            clusterInfo = ` across \`${aggregated.totalClusters}\` clusters (\`${aggregated.totalShards}\` shards)`;
-          }
-        } catch {
-          // Fall back to this process when cluster metrics are unavailable.
+        const aggregated = await services.clusterRegistry
+          .getAggregatedMetrics()
+          .catch(() => null);
+        if (aggregated && aggregated.totalClusters > 1) {
+          totalServerCount = aggregated.totalGuilds;
+          totalMemberCount = aggregated.totalMembers;
+          clusterInfo = ` across \`${aggregated.totalClusters}\` clusters (\`${aggregated.totalShards}\` shards)`;
         }
       }
       const memory = process.memoryUsage();

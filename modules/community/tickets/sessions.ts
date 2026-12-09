@@ -53,6 +53,7 @@ export async function getTicketOpenSession(
   services: ModuleServices,
   token: string,
 ): Promise<TicketOpenSession | null> {
+  pruneMemory();
   const cached = await services.db.cache
     .get<TicketOpenSession>(key(token))
     .catch(() => null);
@@ -70,6 +71,7 @@ export async function updateTicketOpenSession(
   services: ModuleServices,
   session: TicketOpenSession,
 ): Promise<void> {
+  pruneMemory();
   memory.set(session.token, {
     session,
     expiresAt: Date.now() + SessionTtlMs,
@@ -83,6 +85,7 @@ export async function deleteTicketOpenSession(
   services: ModuleServices,
   token: string,
 ): Promise<void> {
+  pruneMemory();
   memory.delete(token);
   await services.db.cache.del(key(token)).catch(() => undefined);
 }

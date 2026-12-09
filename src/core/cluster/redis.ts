@@ -4,12 +4,6 @@ import { redisOptionsFromEnv } from "../redis.js";
 
 let shared: Redis | null = null;
 
-/**
- * Extra client for small, independent coordination paths (command-sync
- * dedupe locks and RPC rate limiting) that are not part of the composition
- * root's cache tree. Both share this one connection and it connects lazily on
- * first use.
- */
 export function getSharedRedisClient(): Redis {
   if (!shared) {
     shared = createRedisClient(redisOptionsFromEnv(process.env));

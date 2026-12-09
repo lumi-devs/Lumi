@@ -103,11 +103,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
 
   client.on("guildCreate", async (guild: Guild) => {
     if (
-      await isGuildBlacklisted(
-        services.prisma,
-        services.db.cache,
-        guild.id,
-      )
+      await isGuildBlacklisted(services.prisma, services.db.cache, guild.id)
     ) {
       await guild.leave().catch(() => undefined);
       return;
@@ -125,7 +121,7 @@ export function registerClientEvents(options: ClientEventsOptions): void {
   client.on("shardError", (error, shardId) => {
     logger.error("Shard error", { shardId, error });
     void errorStore
-      ?.record({ error, source: `shard:${shardId}` })
+      .record({ error, source: `shard:${shardId}` })
       .catch(() => undefined);
   });
 
@@ -170,8 +166,6 @@ export function registerClientEvents(options: ClientEventsOptions): void {
       }
     }
     try {
-      // One batched re-seed (not a per-guild sweep) so guilds that joined
-      // while the bot was offline start enabled.
       await guildSync.seedModuleEnablement(
         moduleLoader.listAll().map((module) => module.manifest),
       );

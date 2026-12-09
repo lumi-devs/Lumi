@@ -12,6 +12,7 @@ import {
 import { handleVoiceStateChange } from "../../modules/utility/tempvc/voice.ts";
 import { createCacheFacade } from "../../packages/db/src/cache.ts";
 import { createUtilityHelpers } from "../../packages/db/src/community/utility.ts";
+import { createInMemoryLockService } from "./fixtures/moduleLocks.ts";
 
 interface Row {
   id: string;
@@ -29,7 +30,10 @@ function matchesWhere(row: Row, where: Record<string, any> = {}): boolean {
   if (where.id?.gt && row.id <= where.id.gt) return false;
   if (where.expiresAt) {
     if (!row.expiresAt) return false;
-    if (where.expiresAt.lte && row.expiresAt.getTime() > where.expiresAt.lte.getTime()) {
+    if (
+      where.expiresAt.lte &&
+      row.expiresAt.getTime() > where.expiresAt.lte.getTime()
+    ) {
       return false;
     }
   }
@@ -40,18 +44,25 @@ function makePrismaMock(initial: Row[] = []) {
   const rows = new Map<string, Row>(initial.map((row) => [row.channelId, row]));
 
   const tempVcChannel = {
-    findUnique: vi.fn(async ({ where }: any) => rows.get(where.channelId) ?? null),
+    findUnique: vi.fn(
+      async ({ where }: any) => rows.get(where.channelId) ?? null,
+    ),
     findMany: vi.fn(async ({ where, orderBy, take }: any = {}) => {
       let values = [...rows.values()].filter((row) => matchesWhere(row, where));
       if (orderBy?.createdAt === "desc") {
-        values = values.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        values = values.sort(
+          (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+        );
       }
       if (orderBy?.id === "asc") {
-        values = values.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        values = values.sort((a, b) =>
+          a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+        );
       }
       if (orderBy?.expiresAt === "asc") {
         values = values.sort(
-          (a, b) => (a.expiresAt?.getTime() ?? 0) - (b.expiresAt?.getTime() ?? 0),
+          (a, b) =>
+            (a.expiresAt?.getTime() ?? 0) - (b.expiresAt?.getTime() ?? 0),
         );
       }
       return typeof take === "number" ? values.slice(0, take) : values;
@@ -98,7 +109,8 @@ function makePrismaMock(initial: Row[] = []) {
       return { count };
     }),
     count: vi.fn(async ({ where }: any = {}) => {
-      return [...rows.values()].filter((row) => matchesWhere(row, where)).length;
+      return [...rows.values()].filter((row) => matchesWhere(row, where))
+        .length;
     }),
   };
 
@@ -161,11 +173,16 @@ function makeVoiceChannel(
     permissionOverwrites: {
       cache: new Map([["everyone", { allow: new Set(), deny: new Set() }]]),
       edit: vi.fn(async (targetId: string, patch: Record<string, unknown>) => {
-        overwrites.set(targetId, { ...(overwrites.get(targetId) ?? {}), ...patch });
+        overwrites.set(targetId, {
+          ...(overwrites.get(targetId) ?? {}),
+          ...patch,
+        });
       }),
     },
     messages: {
-      fetch: vi.fn(async (messageId: string) => messages.get(messageId) ?? null),
+      fetch: vi.fn(
+        async (messageId: string) => messages.get(messageId) ?? null,
+      ),
     },
     send: vi.fn(async () => {
       const id = nextPanelId();
@@ -213,7 +230,11 @@ function makeMember(id: string, displayName = "Tester") {
   return member;
 }
 
-function makeEnv(options: { guildId: string; rows?: Row[]; config?: Record<string, unknown> }) {
+function makeEnv(options: {
+  guildId: string;
+  rows?: Row[];
+  config?: Record<string, unknown>;
+}) {
   const { guildId, rows = [], config = {} } = options;
   const fixture = makeGuildFixture(guildId);
   const prismaMock = makePrismaMock(rows);
@@ -233,13 +254,16 @@ function makeEnv(options: { guildId: string; rows?: Row[]; config?: Record<strin
     scheduler: { scopedName: (name: string) => `0:${name}` },
     client: { guilds: { cache: new Map([[guildId, fixture.guild]]) } },
     db: { utility, cache },
+    locks: createInMemoryLockService(),
     observability: { logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
   };
 
   return { ...fixture, prismaMock, rows: prismaMock.rows, services };
 }
 
-function row(overrides: Partial<Row> & Pick<Row, "channelId" | "ownerId">): Row {
+function row(
+  overrides: Partial<Row> & Pick<Row, "channelId" | "ownerId">,
+): Row {
   return {
     id: overrides.channelId,
     guildId: "guild-1",
@@ -452,14 +476,28 @@ describe("transferOwnership", () => {
     );
 
     const [first, second] = await Promise.all([
-      transferOwnership(env.services, guildId, channel.id, "owner-old", "member-a", {
-        requireOwnerAbsent: true,
-        requireTargetPresent: true,
-      }),
-      transferOwnership(env.services, guildId, channel.id, "owner-old", "member-b", {
-        requireOwnerAbsent: true,
-        requireTargetPresent: true,
-      }),
+      transferOwnership(
+        env.services,
+        guildId,
+        channel.id,
+        "owner-old",
+        "member-a",
+        {
+          requireOwnerAbsent: true,
+          requireTargetPresent: true,
+        },
+      ),
+      transferOwnership(
+        env.services,
+        guildId,
+        channel.id,
+        "owner-old",
+        "member-b",
+        {
+          requireOwnerAbsent: true,
+          requireTargetPresent: true,
+        },
+      ),
     ]);
 
     const outcomes = [first, second];
@@ -636,7 +674,9 @@ describe("reconcile", () => {
     );
     expect(reconcileTask?.cron).toBe("0 * * * *");
     expect(
-      tempvcModule.listeners.some((listener) => listener.event === "guildDelete"),
+      tempvcModule.listeners.some(
+        (listener) => listener.event === "guildDelete",
+      ),
     ).toBe(true);
   });
 

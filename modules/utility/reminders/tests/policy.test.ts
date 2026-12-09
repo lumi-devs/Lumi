@@ -11,7 +11,6 @@ import {
   retryCount,
   retryDelayMs,
   StaleClaimMs,
-  selectDueReminders,
   staleClaimBefore,
 } from "../policy.js";
 
@@ -28,37 +27,6 @@ const reminder = (
 });
 
 describe("due reminder selection", () => {
-  it("selects only active reminders at or before now", () => {
-    const rows = [
-      reminder("past", "pending", -60_000),
-      reminder("now", "pending", 0),
-      reminder("future", "pending", 60_000),
-      reminder("retry", "retry:1", -120_000),
-      reminder("processing", "processing", -180_000),
-      reminder("delivered", "delivered", -240_000),
-      reminder("cancelled", "cancelled", -300_000),
-    ];
-
-    expect(selectDueReminders(rows, now).map((row) => row.id)).toEqual([
-      "retry",
-      "past",
-      "now",
-    ]);
-  });
-
-  it("sorts by remind time and respects the limit", () => {
-    const rows = [
-      reminder("third", "pending", -10_000),
-      reminder("first", "pending", -30_000),
-      reminder("second", "pending", -20_000),
-    ];
-
-    expect(selectDueReminders(rows, now, 2).map((row) => row.id)).toEqual([
-      "first",
-      "second",
-    ]);
-  });
-
   it("treats future reminders as not due", () => {
     expect(isDue(reminder("future", "pending", 1), now)).toBe(false);
   });

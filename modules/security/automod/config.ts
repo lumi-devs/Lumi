@@ -1,5 +1,8 @@
-import type { ModuleServices } from "@lumi/module-kit";
-import { errorMessage } from "@lumi/module-kit";
+import {
+  errorMessage,
+  isSnowflake,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import { z } from "zod";
 import {
   type ModuleConfigResult,
@@ -7,7 +10,9 @@ import {
 } from "../../shared/security.js";
 import { AutomodModuleName } from "./constants.js";
 
-const SnowflakeSchema = z.string().regex(/^\d{17,20}$/);
+const SnowflakeSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
 
 export const AutomodRuleSettingsSchema = z.object({
   enabled: z.boolean().default(true),
@@ -30,7 +35,6 @@ export const AutomodConfigSchema = z.object({
   perAttachment: z.number().int().min(0).max(100).default(0),
   perEmoji: z.number().int().min(0).max(100).default(0),
   perLink: z.number().int().min(0).max(100).default(0),
-  webhookMultiplier: z.number().int().min(1).max(20).default(1),
   decayPerMinute: z.number().int().min(1).max(100).default(10),
   warnThreshold: z.number().int().min(0).max(1000).default(0),
   timeoutThreshold: z.number().int().min(0).max(1000).default(0),
@@ -38,8 +42,6 @@ export const AutomodConfigSchema = z.object({
   timeoutMinutes: z.number().int().min(1).max(40320).default(10),
   multiplierEnabled: z.boolean().default(false),
   multiplierBase: z.number().int().min(2).max(10).default(2),
-  panicRaiderCount: z.number().int().min(0).max(100).default(0),
-  panicWindowSeconds: z.number().int().min(5).max(600).default(30),
   lockdownMentionThreshold: z.number().int().min(0).max(10000).default(0),
   lockdownWindowSeconds: z.number().int().min(5).max(600).default(30),
   lockdownDurationMinutes: z.number().int().min(1).max(1440).default(10),
@@ -57,7 +59,6 @@ export const AutomodConfigSchema = z.object({
   exemptChannelIds: z.array(SnowflakeSchema).max(50).default([]),
   exemptUserIds: z.array(SnowflakeSchema).max(50).default([]),
   rules: z.record(z.string(), AutomodRuleSettingsSchema).default({}),
-  logChannelId: z.string().nullable().default(null),
 });
 
 export type AutomodConfig = z.infer<typeof AutomodConfigSchema>;
@@ -79,7 +80,6 @@ export type AutomodConfigWrite =
   | { readonly ok: true; readonly config: AutomodConfig }
   | { readonly ok: false; readonly error: string };
 
-/** Validates a complete config document before persisting it. */
 export async function saveAutomodConfig(
   services: ModuleServices,
   guildId: string,

@@ -1,7 +1,9 @@
+import { createCacheFacade } from "@lumi/db";
 import { SlashCommandBuilder } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { CommandRegistry } from "../../src/core/modules.ts";
 import { handlePrefixMessage } from "../../src/core/prefix.ts";
+import { createTestErrorStore } from "./fixtures/errorStore.js";
 
 function commandData() {
   return new SlashCommandBuilder()
@@ -68,8 +70,10 @@ describe("prefix dispatch", () => {
       services: {
         configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
+        db: { cache: createCacheFacade(undefined) },
       } as never,
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     });
 
     expect(execute).toHaveBeenCalledTimes(1);

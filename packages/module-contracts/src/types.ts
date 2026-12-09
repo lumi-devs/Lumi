@@ -76,7 +76,6 @@ export interface ModlogCloseCaseInput {
   guildId: string;
   caseId: string;
   reason?: string;
-  /** Refuse to close when the case no longer expires at or before this instant. */
   expiresBefore?: Date;
 }
 
@@ -102,9 +101,7 @@ export interface ModuleModlogService {
   registerCaseType(definition: ModlogCaseTypeDefinition): void | Promise<void>;
   createCase(input: ModlogCreateCaseInput): Promise<ModlogCaseRecord | null>;
   closeCase(input: ModlogCloseCaseInput): Promise<ModlogCaseRecord | null>;
-  listExpiredCases(
-    input: ModlogExpiredCasesInput,
-  ): Promise<ModlogCaseRecord[]>;
+  listExpiredCases(input: ModlogExpiredCasesInput): Promise<ModlogCaseRecord[]>;
 }
 
 export interface ModuleRpcContext {
@@ -130,7 +127,6 @@ export interface ModuleRpcService {
 }
 
 export interface ModuleLockService {
-  readonly distributed: boolean;
   takeLock(key: string, ttlMs: number): Promise<(() => Promise<void>) | null>;
   setNx(key: string, value: string, ttlMs: number): Promise<boolean>;
   getString(key: string): Promise<string | null>;
@@ -145,8 +141,7 @@ export interface ShopPerkPurchase {
 }
 
 export type ShopPerkGrantResult =
-  | { ok: true; detail?: string }
-  | { ok: false; detail: string };
+  { ok: true; detail?: string } | { ok: false; detail: string };
 
 export interface ShopPerkDefinition {
   readonly key: string;

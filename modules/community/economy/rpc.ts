@@ -1,15 +1,20 @@
 import { randomUUID } from "node:crypto";
-import type {
-  ModuleRpcContext,
-  ModuleRpcRoute,
-  ModuleServices,
+import {
+  isSnowflake,
+  type ModuleRpcContext,
+  type ModuleRpcRoute,
+  type ModuleServices,
 } from "@lumi/module-kit";
 import {
   authorizeDashboardActor,
   type DashboardActor,
-  isSnowflakeId,
 } from "../../shared/dashboard-auth.js";
 import { resolveLeaderboardNames } from "../../shared/leaderboard.js";
+import {
+  isoTimestamp,
+  type JsonRecord,
+  readJsonBody,
+} from "../../shared/rpc.js";
 import { type AdjustAction, adjustBalance } from "./adjust.js";
 import { getEconomyConfig } from "./config.js";
 import { LeaderboardPerPage, loadLeaderboardPage } from "./leaderboard.js";
@@ -34,7 +39,6 @@ const AdjustActions: ReadonlySet<string> = new Set<AdjustAction>([
   "set",
 ]);
 
-/** HTTP status per `adjustBalance` rejection so the dashboard can explain it. */
 const AdjustFailureStatus: Record<string, number> = {
   invalid_amount: 400,
   invalid_reason: 400,
@@ -44,30 +48,11 @@ const AdjustFailureStatus: Record<string, number> = {
   operation_conflict: 409,
 };
 
-type Body = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Body {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function iso(timestamp: number | null): string | null {
-  return timestamp === null ? null : new Date(timestamp).toISOString();
-}
-
 function pageParam(value: string | null): number {
   const parsed = Number(value ?? "1");
   return Number.isInteger(parsed) && parsed >= 1
     ? Math.min(parsed, MaxPage)
     : 1;
-}
-
-async function readBody(ctx: ModuleRpcContext): Promise<Body | null> {
-  try {
-    const body = await ctx.readJsonBody();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
 }
 
 async function authorizeRead(
@@ -89,8 +74,8 @@ async function authorizeRead(
 async function authorizeWrite(
   ctx: ModuleRpcContext,
   services: ModuleServices,
-): Promise<{ body: Body; actor: DashboardActor } | null> {
-  const body = await readBody(ctx);
+): Promise<{ body: JsonRecord; actor: DashboardActor } | null> {
+  const body = await readJsonBody(ctx);
   if (!body) {
     ctx.finish(400, { error: "invalid_body" });
     return null;
@@ -113,8 +98,8 @@ function lotteryPoolPayload(pool: LotteryPool) {
     totalTickets: pool.totalTickets,
     pot: pool.pot,
     participants: Object.keys(pool.tickets).length,
-    drawAt: iso(pool.drawAt),
-    createdAt: iso(pool.createdAt),
+    drawAt: isoTimestamp(pool.drawAt),
+    createdAt: isoTimestamp(pool.createdAt),
   };
 }
 
@@ -125,7 +110,7 @@ function lotteryDrawPayload(draw: LotteryDrawRecord) {
     payout: draw.payout,
     burned: draw.burned,
     totalTickets: draw.totalTickets,
-    drawnAt: iso(draw.drawnAt),
+    drawnAt: isoTimestamp(draw.drawnAt),
   };
 }
 
@@ -203,7 +188,7 @@ async function handleAdjust(
     ctx.finish(400, { error: "invalid_action" });
     return;
   }
-  if (!isSnowflakeId(body.targetId)) {
+  if (!isSnowflake(body.targetId)) {
     ctx.finish(400, { error: "invalid_target" });
     return;
   }

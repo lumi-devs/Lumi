@@ -13,9 +13,7 @@
       "label": "Category",
       "type": "channel",
       "description": "Category to create channels in",
-      "channelTypes": [
-        4
-      ],
+      "channelTypes": [4],
       "default": null,
       "category": "Channels"
     },
@@ -84,14 +82,6 @@
       "max": 300000,
       "description": "Wait before creating another channel",
       "default": 10000,
-      "category": "Limits"
-    },
-    {
-      "key": "ownerLeaveDelete",
-      "label": "Delete on Owner Leave",
-      "type": "boolean",
-      "description": "Delete channel when owner leaves",
-      "default": true,
       "category": "Limits"
     },
     {

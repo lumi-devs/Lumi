@@ -9,7 +9,7 @@ import {
 } from "@lumi/ui";
 import type { Guild, GuildMember } from "discord.js";
 import type { z } from "zod";
-import { botMember } from "./roles.js";
+import { botMember, fetchMember } from "./roles.js";
 import {
   getSecurityConfig,
   type SecurityConfig,
@@ -20,17 +20,8 @@ export type SecurityResponse = "log" | "quarantine" | "ban" | "revoke-trust";
 export type JoinAction = "log" | "kick" | "timeout" | "quarantine";
 
 const KeyPrefix = "lumi:security";
-const LocalWindowLimit = 10_000;
 const DegradationNoticeMs = 10 * 60_000;
-const TriggerRetentionDays = 7;
 
-interface LocalWindow {
-  count: number;
-  expiresAt: number;
-}
-
-const localWindows = new Map<string, LocalWindow>();
-const localLatches = new Map<string, number>();
 const degradationNotices = new Map<string, number>();
 let counterStoreHealthy = true;
 
@@ -61,10 +52,7 @@ export async function readModuleConfig<T>(
 ): Promise<ModuleConfigResult<T>> {
   let stored: unknown;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      key,
-    );
+    stored = await services.moduleConfig.read(guildId, key);
   } catch (error) {
     services.observability?.logger?.warn?.(`[${label}] config read failed`, {
       guildId,
@@ -120,37 +108,6 @@ export async function readSecurityBundle<T>(
   return { config: config.data, security: security.data };
 }
 
-function pruneLocalWindows(now: number): void {
-  if (localWindows.size < LocalWindowLimit) return;
-  for (const [key, window] of localWindows) {
-    if (window.expiresAt <= now) localWindows.delete(key);
-  }
-}
-
-function incrementLocalWindow(
-  key: string,
-  amount: number,
-  ttlMs: number,
-): number {
-  const now = Date.now();
-  pruneLocalWindows(now);
-  const existing = localWindows.get(key);
-  if (!existing || existing.expiresAt <= now) {
-    localWindows.set(key, { count: amount, expiresAt: now + ttlMs });
-    return amount;
-  }
-  existing.count += amount;
-  return existing.count;
-}
-
-function claimLocalLatch(key: string, ttlMs: number): boolean {
-  const now = Date.now();
-  const expiresAt = localLatches.get(key);
-  if (expiresAt !== undefined && expiresAt > now) return false;
-  localLatches.set(key, now + ttlMs);
-  return true;
-}
-
 export async function incrementWindow(
   services: ModuleServices,
   key: string,
@@ -159,20 +116,18 @@ export async function incrementWindow(
 ): Promise<number> {
   const ttlMs = Math.max(1, windowSeconds * 1000);
   const cache = services.db.cache;
-  if (cache.distributed) {
-    try {
-      const count = await cache.incrBy(key, amount, ttlMs);
-      counterStoreHealthy = true;
-      return count;
-    } catch (error) {
-      counterStoreHealthy = false;
-      services.observability?.logger?.error?.(
-        "security counter store unavailable, using in-process window",
-        { key, error: errorMessage(error) },
-      );
-    }
+  try {
+    const count = await cache.incrBy(key, amount, ttlMs);
+    counterStoreHealthy = true;
+    return count;
+  } catch (error) {
+    counterStoreHealthy = false;
+    services.observability?.logger?.error?.(
+      "security counter store unavailable",
+      { key, error: errorMessage(error) },
+    );
+    throw error;
   }
-  return incrementLocalWindow(key, amount, ttlMs);
 }
 
 export async function claimTrigger(
@@ -182,25 +137,21 @@ export async function claimTrigger(
 ): Promise<boolean> {
   const ttlMs = Math.max(1, windowSeconds * 1000);
   const cache = services.db.cache;
-  if (cache.distributed) {
-    try {
-      const claimed = await cache.setNx(key, "1", ttlMs);
-      counterStoreHealthy = true;
-      return claimed;
-    } catch (error) {
-      counterStoreHealthy = false;
-      services.observability?.logger?.error?.(
-        "security trigger latch unavailable, using in-process latch",
-        { key, error: errorMessage(error) },
-      );
-    }
+  try {
+    const claimed = await cache.setNx(key, "1", ttlMs);
+    counterStoreHealthy = true;
+    return claimed;
+  } catch (error) {
+    counterStoreHealthy = false;
+    services.observability?.logger?.error?.(
+      "security trigger latch unavailable",
+      { key, error: errorMessage(error) },
+    );
+    throw error;
   }
-  return claimLocalLatch(key, ttlMs);
 }
 
-export function securityCounterStoreHealthy(
-  services: ModuleServices,
-): boolean {
+export function securityCounterStoreHealthy(services: ModuleServices): boolean {
   return services.db.cache.distributed && counterStoreHealthy;
 }
 
@@ -215,7 +166,7 @@ export async function reportSecurityDegradation(
   if (last !== undefined && now - last < DegradationNoticeMs) return;
   degradationNotices.set(key, now);
   services.observability?.logger?.error?.(
-    `[${scope}] distributed counter store unavailable; detection is in-process only`,
+    `[${scope}] distributed counter store unavailable; detection is paused`,
     { guildId },
   );
   await sendSecurityLog(
@@ -234,11 +185,12 @@ export async function reportSecurityDegradation(
             {
               label: "Effect",
               value:
-                "Thresholds count in this process only, so other replicas do not share them.",
+                "Detection pauses until the store returns; no in-process counters are used.",
             },
             {
               label: "Next",
-              value: "Check the Redis connection; detection resumes in full when it returns.",
+              value:
+                "Check the Redis connection; detection resumes when it returns.",
             },
           ],
         },
@@ -316,13 +268,6 @@ export async function sendSecurityLog(
   await channel.send(cardCreateOptions(card)).catch(() => undefined);
 }
 
-export async function fetchMember(
-  guild: Guild,
-  userId: string,
-): Promise<GuildMember | null> {
-  return guild.members.fetch(userId).catch(() => null);
-}
-
 export interface AutomaticCaseInput {
   readonly guildId: string;
   readonly action: string;
@@ -333,7 +278,6 @@ export interface AutomaticCaseInput {
   readonly metadata?: Record<string, unknown>;
 }
 
-/** Records an automatic punishment as a moderation case, best effort. */
 export async function recordAutomaticCase(
   services: ModuleServices,
   input: AutomaticCaseInput,
@@ -417,21 +361,18 @@ async function applyRevokeTrust(
   );
   if (manageable.length === 0) return "failed";
 
-  await setStoredJson(
-    services,
-    securityKey("antinuke", "pre-revoke", guild.id, member.id),
-    { roles: manageable, at: Date.now() },
-    TriggerRetentionDays * 86_400,
-  );
   return member.roles
     .remove(manageable, reason)
     .then(() => "trust-revoked")
     .catch((error: unknown) => {
-      services.observability?.logger?.warn?.("security trust revocation failed", {
-        guildId: guild.id,
-        targetId: member.id,
-        error: errorMessage(error),
-      });
+      services.observability?.logger?.warn?.(
+        "security trust revocation failed",
+        {
+          guildId: guild.id,
+          targetId: member.id,
+          error: errorMessage(error),
+        },
+      );
       return "failed";
     });
 }

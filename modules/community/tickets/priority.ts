@@ -6,6 +6,7 @@ import {
   type TicketRecord,
 } from "./repository.js";
 import { ensureTicketSla } from "./sla.js";
+import { timeOf } from "./time.js";
 
 export const PriorityRank: Record<Priority, number> = {
   urgent: 0,
@@ -14,13 +15,6 @@ export const PriorityRank: Record<Priority, number> = {
   low: 3,
 };
 
-function timeOf(value: Date | string): number {
-  const date = value instanceof Date ? value : new Date(value);
-  const time = date.getTime();
-  return Number.isFinite(time) ? time : 0;
-}
-
-/** Urgent first, then newest first within the same priority. */
 export function sortTicketsByPriority<
   T extends { priority: string; createdAt: Date | string },
 >(tickets: readonly T[]): T[] {

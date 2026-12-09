@@ -14,10 +14,7 @@ const MaxMessageLength = 1_000;
 const MaxStackLength = 8_000;
 
 export interface ErrorRecord {
-  /** Stable fingerprint; also the trace id shown by owner commands. */
   id: string;
-  fingerprint: string;
-  /** Last-seen timestamp; kept as `at` for existing consumers. */
   at: string;
   firstSeen: string;
   lastSeen: string;
@@ -32,17 +29,14 @@ export interface ErrorRecord {
 
 export type ErrorInput = Omit<
   ErrorRecord,
-  "id" | "fingerprint" | "at" | "firstSeen" | "lastSeen" | "count" | "message" | "stack"
+  "id" | "at" | "firstSeen" | "lastSeen" | "count" | "message" | "stack"
 > & {
   error: unknown;
 };
 
 export interface ErrorStoreOptions {
-  /** Optional single webhook for first-seen fingerprints. */
   webhookUrl?: string;
-  /** Per-fingerprint alert cooldown. */
   alertCooldownMs?: number;
-  /** Maximum fingerprints kept in the recent index. */
   maxRecords?: number;
   fetch?: typeof fetch;
 }
@@ -95,7 +89,6 @@ function toRecord(raw: Record<string, string>): ErrorRecord | null {
   const lastSeen = raw.lastSeen ?? new Date(0).toISOString();
   return {
     id,
-    fingerprint: id,
     at: lastSeen,
     firstSeen: raw.firstSeen ?? lastSeen,
     lastSeen,
@@ -117,9 +110,11 @@ export function createErrorStore(
     options.webhookUrl ??
     process.env.ERROR_WEBHOOK_URL ??
     process.env.LUMI_ERROR_WEBHOOK_URL;
-  const alertCooldownMs =
-    options.alertCooldownMs ?? DefaultAlertCooldownMs;
-  const maxRecords = Math.max(1, Math.trunc(options.maxRecords ?? DefaultMaxRecords));
+  const alertCooldownMs = options.alertCooldownMs ?? DefaultAlertCooldownMs;
+  const maxRecords = Math.max(
+    1,
+    Math.trunc(options.maxRecords ?? DefaultMaxRecords),
+  );
   const fetchImpl = options.fetch ?? fetch;
 
   async function alert(record: ErrorRecord): Promise<void> {
@@ -127,7 +122,7 @@ export function createErrorStore(
     let acquired: string | null;
     try {
       acquired = await redis.set(
-        `${AlertKeyPrefix}${record.fingerprint}`,
+        `${AlertKeyPrefix}${record.id}`,
         "1",
         "PX",
         alertCooldownMs,

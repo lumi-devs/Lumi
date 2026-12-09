@@ -17,6 +17,7 @@ import {
   SlashCommandBuilder,
   type SlashCommandSubcommandBuilder,
 } from "discord.js";
+import { clipText } from "../../../shared/markdown.js";
 import {
   createShopItem,
   effectivePrice,
@@ -39,9 +40,6 @@ type ShopScope = "guild" | "global";
 
 const PerPage = 8;
 const HourMs = 60 * 60 * 1000;
-
-const clip = (value: string, max: number): string =>
-  value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
 function scopeOf(interaction: ChatInputCommandInteraction): ShopScope {
   return interaction.options.getString("scope") === "global"
@@ -161,7 +159,9 @@ function withAllOptions(
   );
 }
 
-function priceFrom(interaction: ChatInputCommandInteraction): number | undefined {
+function priceFrom(
+  interaction: ChatInputCommandInteraction,
+): number | undefined {
   const price = interaction.options.getInteger("price");
   return price === null ? undefined : price;
 }
@@ -402,7 +402,10 @@ async function addItem(
           {
             rows: [
               { label: "Item", value: `**${item.name}**` },
-              { label: "Price", value: formatMoney(symbol, effectivePrice(item)) },
+              {
+                label: "Price",
+                value: formatMoney(symbol, effectivePrice(item)),
+              },
               {
                 label: "Where",
                 value: global ? "Every server" : "This server",
@@ -537,7 +540,10 @@ async function editItem(
   if (!existing) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Item not found", "Pick an item from the autocomplete list."),
+        makeErrorCard(
+          "Item not found",
+          "Pick an item from the autocomplete list.",
+        ),
       ),
     );
     return;
@@ -577,9 +583,7 @@ async function editItem(
     if (
       target.some(
         (item) =>
-          item.id !== id &&
-          item.type === "role" &&
-          item.roleId === role.id,
+          item.id !== id && item.type === "role" && item.roleId === role.id,
       )
     ) {
       await interaction.reply(
@@ -595,9 +599,7 @@ async function editItem(
     const manageable = await requireManageableRole(guild, role.id);
     if (!manageable.ok) {
       await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Role not manageable", manageable.reason),
-        ),
+        ephemeralCard(makeErrorCard("Role not manageable", manageable.reason)),
       );
       return;
     }
@@ -630,7 +632,10 @@ async function editItem(
   if (Object.keys(patch).length === 0) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Nothing to change", "Set at least one value to edit the item."),
+        makeErrorCard(
+          "Nothing to change",
+          "Set at least one value to edit the item.",
+        ),
       ),
     );
     return;
@@ -641,7 +646,9 @@ async function editItem(
     patch.salePrice === undefined ? existing.salePrice : patch.salePrice;
   if (nextPrice < 1) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Invalid price", "The price must be at least 1.")),
+      ephemeralCard(
+        makeErrorCard("Invalid price", "The price must be at least 1."),
+      ),
     );
     return;
   }
@@ -714,7 +721,10 @@ async function removeItem(
   if (!removed) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Item not found", "Pick an item from the autocomplete list."),
+        makeErrorCard(
+          "Item not found",
+          "Pick an item from the autocomplete list.",
+        ),
       ),
     );
     return;
@@ -950,7 +960,7 @@ async function listPerks(
             label: "Available perks",
             rows: perks.map(
               (perk) =>
-                `**${perk.name}** · \`${perk.key}\`\n-# ${clip(perk.description, 140)}${perk.defaultPrice ? ` · default price ${perk.defaultPrice}` : ""}${perk.defaultDurationDays ? ` · ${perk.defaultDurationDays} days` : ""}`,
+                `**${perk.name}** · \`${perk.key}\`\n-# ${clipText(perk.description, 140)}${perk.defaultPrice ? ` · default price ${perk.defaultPrice}` : ""}${perk.defaultDurationDays ? ` · ${perk.defaultDurationDays} days` : ""}`,
             ),
           },
         ],

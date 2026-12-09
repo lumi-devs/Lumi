@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  isGraceExpired,
   resolveGraceUntil,
-  selectExpiredSessions,
   selectVoiceRoleMapping,
-  shouldRemoveOnLeave,
   type VoiceRoleMapping,
 } from "../logic.js";
 
@@ -65,27 +62,5 @@ describe("voiceroles grace selection", () => {
 
   it("computes a grace deadline in seconds", () => {
     expect(resolveGraceUntil(1_000, 30)?.getTime()).toBe(31_000);
-  });
-
-  it("detects expired sessions only when a deadline is set", () => {
-    expect(isGraceExpired(null, 1_000)).toBe(false);
-    expect(isGraceExpired(new Date(999), 1_000)).toBe(true);
-    expect(isGraceExpired(new Date(1_001), 1_000)).toBe(false);
-  });
-
-  it("selects expired sessions", () => {
-    const sessions = [
-      { id: "a", graceUntil: new Date(500) },
-      { id: "b", graceUntil: null },
-      { id: "c", graceUntil: new Date(2_000) },
-    ];
-    expect(
-      selectExpiredSessions(sessions, 1_000).map((session) => session.id),
-    ).toEqual(["a"]);
-  });
-
-  it("removes immediately when grace is zero", () => {
-    expect(shouldRemoveOnLeave(0)).toBe(true);
-    expect(shouldRemoveOnLeave(5)).toBe(false);
   });
 });

@@ -1,4 +1,8 @@
 import { ChannelType, OverwriteType } from "discord.js";
+import {
+  defaultReactionSignature,
+  sameForumTags,
+} from "../../shared/backup-store/diff.js";
 import type {
   BackupChannel,
   BackupDiff,
@@ -6,25 +10,15 @@ import type {
   GuildBackupData,
 } from "../../shared/backup-store/index.js";
 
-/**
- * The backup format this module can restore. Anything else is rejected before
- * a single Discord call is made.
- */
 export const SupportedBackupVersion = 1;
 
 export type RestoreStage =
-  | "roles"
-  | "categories"
-  | "channels"
-  | "overwrites"
-  | "positions"
-  | "prune";
+  "roles" | "categories" | "channels" | "overwrites" | "positions" | "prune";
 
 export interface RestorePositionEntry {
   readonly ref: string;
   readonly name: string;
   readonly position: number;
-  /** Live ID when the resource already exists; `null` for resources this plan creates. */
   readonly targetId: string | null;
 }
 
@@ -109,9 +103,7 @@ export interface RestoreCounts {
   readonly positionsChanged: number;
   readonly unchangedRoles: number;
   readonly unchangedChannels: number;
-  /** Live roles that are not part of the backup. Deleted only with `prune`. */
   readonly extraRoles: number;
-  /** Live channels that are not part of the backup. Deleted only with `prune`. */
   readonly extraChannels: number;
 }
 
@@ -124,7 +116,6 @@ export interface RestorePlan {
   readonly warnings: readonly string[];
 }
 
-/** The subset of a stored backup the planner needs. */
 export interface BackupPayload {
   readonly version: number;
   readonly roles: readonly BackupRole[];
@@ -134,11 +125,8 @@ export interface BackupPayload {
 export interface RestorePlanInput {
   readonly guildId: string;
   readonly backup: BackupPayload;
-  /** Structural snapshot of the live guild, from `snapshotGuild`. */
   readonly current: GuildBackupData;
-  /** Delete live roles and channels that the backup does not contain. */
   readonly prune?: boolean | undefined;
-  /** Live channel IDs that must never be deleted. */
   readonly protectedChannelIds?: readonly string[] | undefined;
 }
 
@@ -177,7 +165,6 @@ function byPosition<T extends { position: number; name: string }>(
   );
 }
 
-/** Categories before their children, so parents exist when a child is created. */
 function orderedChannels(channels: readonly BackupChannel[]): BackupChannel[] {
   const categories = byPosition(
     channels.filter((channel) => channel.type === ChannelType.GuildCategory),
@@ -193,7 +180,8 @@ function everyoneRefOf(
   roles: readonly BackupRole[],
 ): string | null {
   const everyone = roles.find(
-    (role) => role.id === guildId || (role.position === 0 && role.name === "@everyone"),
+    (role) =>
+      role.id === guildId || (role.position === 0 && role.name === "@everyone"),
   );
   return everyone?.id ?? null;
 }
@@ -290,35 +278,8 @@ function changedRoleFields(
   return fields;
 }
 
-function forumTagSignature(tag: {
-  name: string;
-  moderated: boolean;
-  emoji: { id: string | null; name: string | null } | null;
-}): string {
-  return `${tag.name}:${tag.moderated ? 1 : 0}:${tag.emoji?.id ?? ""}:${tag.emoji?.name ?? ""}`;
-}
-
-function sameForumTags(
-  left: BackupChannel["availableTags"],
-  right: BackupChannel["availableTags"],
-): boolean {
-  const a = left ?? [];
-  const b = right ?? [];
-  if (a.length !== b.length) return false;
-  const signatures = new Set(a.map(forumTagSignature));
-  return b.every((tag) => signatures.has(forumTagSignature(tag)));
-}
-
-function reactionSignature(
-  emoji: BackupChannel["defaultReactionEmoji"],
-): string {
-  return emoji ? `${emoji.id ?? ""}:${emoji.name ?? ""}` : "";
-}
-
 interface ChannelDiffContext {
-  /** Live parent ID, or `null` when the channel has no parent in the backup. */
   readonly parentId: string | null;
-  /** `false` when the parent is created by this plan, so it must be (re)linked. */
   readonly parentResolved: boolean;
   readonly overwritesDiffer: boolean;
 }
@@ -350,7 +311,9 @@ function changedChannelFields(
   if ((backup.rtcRegion ?? null) !== (current.rtcRegion ?? null)) {
     fields.push("rtcRegion");
   }
-  if ((backup.videoQualityMode ?? null) !== (current.videoQualityMode ?? null)) {
+  if (
+    (backup.videoQualityMode ?? null) !== (current.videoQualityMode ?? null)
+  ) {
     fields.push("videoQuality");
   }
   if (
@@ -373,8 +336,8 @@ function changedChannelFields(
   }
   if (
     backup.defaultReactionEmoji !== undefined &&
-    reactionSignature(backup.defaultReactionEmoji) !==
-      reactionSignature(current.defaultReactionEmoji)
+    defaultReactionSignature(backup.defaultReactionEmoji) !==
+      defaultReactionSignature(current.defaultReactionEmoji)
   ) {
     fields.push("defaultReaction");
   }
@@ -388,7 +351,10 @@ function changedChannelFields(
   ) {
     fields.push("forumLayout");
   }
-  if (context.overwritesDiffer || (backup.permissionsLocked ?? null) !== (current.permissionsLocked ?? null)) {
+  if (
+    context.overwritesDiffer ||
+    (backup.permissionsLocked ?? null) !== (current.permissionsLocked ?? null)
+  ) {
     fields.push("permissions");
   }
   if (
@@ -407,9 +373,7 @@ function overwriteSignature(allow: string, deny: string): string {
 }
 
 interface OverwriteResolution {
-  /** `true` when a referenced role does not exist yet, so equality is unknowable. */
   readonly pending: boolean;
-  /** Live-or-placeholder role ID to permission signature. */
   readonly signatures: ReadonlyMap<string, string>;
   readonly missingRoles: number;
 }
@@ -425,7 +389,10 @@ function resolveOverwrites(
   for (const overwrite of channel.permissionOverwrites) {
     if (overwrite.type === OverwriteType.Member) continue;
     if (overwrite.id === guildId) {
-      signatures.set(guildId, overwriteSignature(overwrite.allow, overwrite.deny));
+      signatures.set(
+        guildId,
+        overwriteSignature(overwrite.allow, overwrite.deny),
+      );
       continue;
     }
     if (!roleTargets.has(overwrite.id)) {
@@ -435,10 +402,16 @@ function resolveOverwrites(
     const targetId = roleTargets.get(overwrite.id) ?? null;
     if (targetId === null) {
       pending = true;
-      signatures.set(`pending:${overwrite.id}`, overwriteSignature(overwrite.allow, overwrite.deny));
+      signatures.set(
+        `pending:${overwrite.id}`,
+        overwriteSignature(overwrite.allow, overwrite.deny),
+      );
       continue;
     }
-    signatures.set(targetId, overwriteSignature(overwrite.allow, overwrite.deny));
+    signatures.set(
+      targetId,
+      overwriteSignature(overwrite.allow, overwrite.deny),
+    );
   }
   return { pending, signatures, missingRoles };
 }
@@ -449,7 +422,10 @@ function currentOverwriteSignatures(
   const signatures = new Map<string, string>();
   for (const overwrite of channel.permissionOverwrites) {
     if (overwrite.type === OverwriteType.Member) continue;
-    signatures.set(overwrite.id, overwriteSignature(overwrite.allow, overwrite.deny));
+    signatures.set(
+      overwrite.id,
+      overwriteSignature(overwrite.allow, overwrite.deny),
+    );
   }
   return signatures;
 }
@@ -476,14 +452,6 @@ function overwritesDiffer(
   );
 }
 
-/**
- * Builds the ordered operation list for a restore. Pure: it only reads the two
- * snapshots, so it can be unit tested and reused by the drill.
- *
- * Order is fixed: roles → categories → channels → overwrites → positions →
- * prune. The planner never emits a delete unless `prune` is set, and never
- * creates a resource when a same-named live resource is ambiguous.
- */
 export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
   const version = backupVersionOf(input.backup);
   const guildId = input.guildId;
@@ -514,16 +482,15 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
   const currentRoles = input.current.roles;
   const everyoneRef = everyoneRefOf(guildId, backupRoles);
 
-  // ref -> live role ID, or null when this plan creates the role.
   const roleTargets = new Map<string, string | null>();
-  // Live roles this plan maps to a backup role, or deliberately leaves alone.
-  // Pruning never deletes anything in this set.
   const keptRoles = new Set<string>();
   if (everyoneRef) roleTargets.set(everyoneRef, guildId);
 
   for (const role of backupRoles) {
     if (everyoneRef && role.id === everyoneRef) {
-      const everyone = currentRoles.find((candidate) => candidate.id === guildId);
+      const everyone = currentRoles.find(
+        (candidate) => candidate.id === guildId,
+      );
       if (!everyone) {
         warnings.push("The backup has no @everyone role to compare against.");
         continue;
@@ -628,7 +595,6 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
       .filter((channel) => channel.type === ChannelType.GuildCategory)
       .map((channel) => channel.id),
   );
-  // ref -> live channel ID, or null when this plan creates the channel.
   const channelTargets = new Map<string, string | null>();
   const keptChannels = new Set<string>();
   const overwriteOps: RestoreOperation[] = [];
@@ -641,7 +607,8 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
     const parentId = channel.parentId
       ? (channelTargets.get(channel.parentId) ?? null)
       : null;
-    const parentResolved = !channel.parentId || categoryRefs.has(channel.parentId);
+    const parentResolved =
+      !channel.parentId || categoryRefs.has(channel.parentId);
 
     const match = matchChannel(channel, currentChannels, keptChannels);
     if (match.kind === "ambiguous") {
@@ -693,8 +660,6 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
     const fields = changedChannelFields(channel, match.entity, {
       parentId,
       parentResolved,
-      // Locked channels mirror their category, so their explicit overwrite
-      // list is re-applied by the parent rather than compared here.
       overwritesDiffer: locked ? false : differs,
     });
     if (fields.includes("type")) {
@@ -717,7 +682,8 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
       fields,
       channel,
     });
-    if (match.entity.position !== channel.position) channelPositionChanged = true;
+    if (match.entity.position !== channel.position)
+      channelPositionChanged = true;
     channelPositionEntries.push({
       ref: channel.id,
       name: channel.name,
@@ -766,7 +732,9 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
     counts.extraChannels += 1;
     if (!prune) continue;
     if (protectedChannels.has(channel.id)) {
-      warnings.push(`Kept #${channel.name} because it is in use by this restore.`);
+      warnings.push(
+        `Kept #${channel.name} because it is in use by this restore.`,
+      );
       continue;
     }
     operations.push({
@@ -778,9 +746,6 @@ export function buildRestorePlan(input: RestorePlanInput): RestorePlan {
     });
   }
 
-  // Deletes were appended after every additive stage, so the array order is
-  // already the apply order: roles → categories → channels → overwrites →
-  // positions → prune.
   counts.rolesDeleted = operations.filter(
     (operation) => operation.kind === "role.delete",
   ).length;
@@ -830,7 +795,10 @@ function pushOverwriteOps(
     }
     return;
   }
-  if (state.differs === true || (state.created && channel.permissionOverwrites.length > 0)) {
+  if (
+    state.differs === true ||
+    (state.created && channel.permissionOverwrites.length > 0)
+  ) {
     target.push({
       kind: "channel.overwrites",
       stage: "overwrites",
@@ -842,7 +810,6 @@ function pushOverwriteOps(
   }
 }
 
-/** Projects the plan onto the dashboard preview shape. */
 export function planDiff(plan: RestorePlan): BackupDiff {
   const roles: BackupDiff["roles"] = [];
   const channels: BackupDiff["channels"] = [];

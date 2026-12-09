@@ -53,7 +53,9 @@ const ModerationDefaults: Omit<ModerationConfig, "restrictionRoles"> = {
   restrictionDefaultMinutes: 1440,
 };
 
-const SnowflakeSchema = z.string().regex(/^\d{16,22}$/);
+const SnowflakeSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
 
 const RestrictionRolesSchema = z
   .record(z.string(), z.array(SnowflakeSchema).max(RestrictionRoleLimit))

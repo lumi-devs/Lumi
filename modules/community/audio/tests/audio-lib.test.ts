@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  calculateTitleSimilarity,
-  normalizeTitle,
-  scaleLogarithmicVolume,
-} from "../lib/dsp.js";
-import { formatDuration, renderProgressBar } from "../lib/format.js";
+import { calculateTitleSimilarity, normalizeTitle } from "../lib/dsp.js";
+import { formatDuration } from "../lib/format.js";
 import { AudioManager } from "../lib/manager.js";
 import { AudioQueue } from "../lib/queue.js";
 import type { AudioTrack } from "../lib/types.js";
@@ -29,15 +25,6 @@ describe("audio formatters", () => {
     expect(formatDuration(3_661_000)).toBe("01:01:01");
     expect(formatDuration(-10)).toBe("00:00");
     expect(formatDuration(Number.NaN)).toBe("00:00");
-  });
-
-  it("renders progress bar with current and total timestamps", () => {
-    const bar = renderProgressBar(60_000, 180_000, 10);
-    expect(bar).toContain("🔘");
-    expect(bar).toContain("[01:00 / 03:00]");
-
-    const liveBar = renderProgressBar(0, 0, 10);
-    expect(liveBar).toContain("[LIVE]");
   });
 });
 
@@ -85,7 +72,6 @@ describe("AudioQueue", () => {
     const next = queue.next();
     expect(next).toEqual(t2);
     expect(queue.currentTrack).toEqual(t2);
-    // t1 was pushed to the end of the queue
     expect(queue.tracks.length).toBe(1);
     expect(queue.tracks[0]).toEqual(t1);
   });
@@ -96,7 +82,7 @@ describe("AudioQueue", () => {
     const t2 = fakeTrack("2");
     queue.enqueue([t1, t2]);
 
-    queue.next(); // Advances to t2, pushes t1 to history
+    queue.next();
     expect(queue.currentTrack).toEqual(t2);
 
     const prev = queue.previous();
@@ -153,20 +139,16 @@ describe("AudioQueue", () => {
       fakeTrack("D", 40_000),
       fakeTrack("E", 50_000),
     ]);
-    // current is A, queue is [B, C, D, E]
     expect(queue.currentTrack?.id).toBe("A");
     expect(queue.tracks.map((t) => t.id)).toEqual(["B", "C", "D", "E"]);
 
-    // Move D (index 2) to front of queue (index 0)
     expect(queue.move(2, 0)).toBe(true);
     expect(queue.tracks.map((t) => t.id)).toEqual(["D", "B", "C", "E"]);
 
-    // Remove multiple indices (0 and 2: D and C)
     const removed = queue.remove([0, 2]);
     expect(removed.map((t) => t.id)).toEqual(["D", "C"]);
     expect(queue.tracks.map((t) => t.id)).toEqual(["B", "E"]);
 
-    // skipto position 2 (E)
     const jumped = queue.skipto(2);
     expect(jumped?.id).toBe("E");
     expect(queue.currentTrack?.id).toBe("E");
@@ -215,14 +197,5 @@ describe("Audio DSP Native Engine", () => {
     ).toBeGreaterThanOrEqual(0.85);
     expect(calculateTitleSimilarity("husn", "maula")).toBeLessThan(0.4);
     expect(calculateTitleSimilarity("", "test")).toBe(0.0);
-  });
-
-  it("scales volume logarithmically for natural loudness curve", () => {
-    expect(scaleLogarithmicVolume(0)).toBe(0);
-    expect(scaleLogarithmicVolume(100)).toBe(100);
-    expect(scaleLogarithmicVolume(50)).toBeLessThan(50); // Logarithmic curve is concave
-    expect(scaleLogarithmicVolume(75)).toBeGreaterThan(
-      scaleLogarithmicVolume(50),
-    );
   });
 });

@@ -1,11 +1,10 @@
 import type { Dirent } from "node:fs";
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import {
-  createScopedDataStore,
-  type Disposer,
-  type ModuleDefinition,
-  type ModuleServices,
+import type {
+  Disposer,
+  ModuleDefinition,
+  ModuleServices,
 } from "@lumi/module-kit";
 import { logger } from "@lumi/observability";
 import { type ModuleManifest, validateManifest } from "./manifest.js";
@@ -54,7 +53,6 @@ export type ModuleSummary = Pick<
 
 export interface ModuleLoaderOptions {
   botVersion: string;
-  /** Hard limit for a module's `onLoad`, in milliseconds. Defaults to 30s. */
   moduleInitTimeoutMs?: number;
 }
 
@@ -107,11 +105,8 @@ export class ModuleLoadError extends Error {
 }
 
 export interface EnablementSeed {
-  /** Module names that are loaded (or discovered) for this process. */
   readonly moduleNames: readonly string[];
-  /** Guild ids known to the bot; anything else is disabled. */
   readonly guildIds: readonly string[];
-  /** Explicit `GuildModule(enabled=false)` rows. */
   readonly disabled: ReadonlyArray<{
     readonly guildId: string;
     readonly module: string;
@@ -209,7 +204,6 @@ export class ModuleLoader {
   private moduleServices = new Map<string, ModuleServices>();
   private moduleDisposers = new Map<string, Disposer[]>();
   private roots: Array<{ path: string; origin: "bundled" | "addon" }> = [];
-  private services: ModuleServices | null = null;
   private dependents = new Map<string, Set<string>>();
   private readonly botVersion: string;
   private readonly moduleInitTimeoutMs: number;
@@ -234,7 +228,10 @@ export class ModuleLoader {
   }
 
   setServicesResolver(
-    resolver: (moduleName: string, origin: "bundled" | "addon") => ModuleServices,
+    resolver: (
+      moduleName: string,
+      origin: "bundled" | "addon",
+    ) => ModuleServices,
   ): void {
     this.servicesResolver = resolver;
   }
@@ -272,32 +269,14 @@ export class ModuleLoader {
 
   private resolveModuleServices(
     name: string,
-    base: ModuleServices,
     origin: "bundled" | "addon",
   ): ModuleServices {
-    if (this.servicesResolver) {
-      return this.servicesResolver(name, origin);
-    }
-    const view: ModuleServices = {
-      ...base,
-      moduleName: name,
-      data: base.db?.moduleData
-        ? createScopedDataStore(base.db.moduleData, name, base)
-        : base.data,
-    };
-    if (origin === "addon") {
-      view.db = { cache: base.db.cache } as ModuleServices["db"];
-    }
-    return view;
-  }
-
-  private requireServices(): ModuleServices {
-    if (!this.services) {
+    if (!this.servicesResolver) {
       throw new Error(
-        "ModuleLoader.loadAll must run before module services are used.",
+        "ModuleLoader requires a services resolver before loading modules.",
       );
     }
-    return this.services;
+    return this.servicesResolver(name, origin);
   }
 
   private addDependent(dependency: string, dependent: string): void {
@@ -394,8 +373,6 @@ export class ModuleLoader {
       const modulePath = join(dir, entry.name);
       const manifest = await this.readManifest(modulePath);
       if (!manifest) {
-        // Bundled modules can be nested in categories up to depth 4 (e.g. category/sub/module).
-        // Addons must be strictly flat direct folders under the addons root directory (no subdir recursion).
         if (origin === "bundled" && depth < 4) {
           await this.discoverDirectory(
             modulePath,
@@ -508,7 +485,6 @@ export class ModuleLoader {
 
   private async loadSingleModule(
     module: LoadedModule,
-    services: ModuleServices,
     available: ReadonlyMap<string, string>,
   ): Promise<LoadedModule> {
     const name = module.manifest.name;
@@ -539,16 +515,10 @@ export class ModuleLoader {
       );
     }
 
-    const moduleServices = this.resolveModuleServices(
-      name,
-      services,
-      module.origin,
-    );
+    const moduleServices = this.resolveModuleServices(name, module.origin);
     let disposers: Disposer[] = [];
     try {
-      const init = Promise.resolve(
-        module.definition.onLoad?.(moduleServices),
-      );
+      const init = Promise.resolve(module.definition.onLoad?.(moduleServices));
       disposers =
         (await withInitTimeout(name, this.moduleInitTimeoutMs, init)) ?? [];
     } catch (error) {
@@ -568,23 +538,15 @@ export class ModuleLoader {
     return module;
   }
 
-  async loadOne(
-    module: LoadedModule,
-    services: ModuleServices,
-  ): Promise<LoadedModule> {
-    this.services = services;
+  async loadOne(module: LoadedModule): Promise<LoadedModule> {
     const available = new Map<string, string>();
     for (const [name, existing] of this.modules) {
       available.set(name, existing.manifest.version);
     }
-    return this.loadSingleModule(module, services, available);
+    return this.loadSingleModule(module, available);
   }
 
-  async loadAll(
-    discovered: LoadedModule[],
-    services: ModuleServices,
-  ): Promise<ModuleLoadResult> {
-    this.services = services;
+  async loadAll(discovered: LoadedModule[]): Promise<ModuleLoadResult> {
     const { ordered, cyclic } = this.sortModules(discovered);
     if (cyclic.length > 0) {
       throw new Error(
@@ -600,7 +562,7 @@ export class ModuleLoader {
     const failed: ModuleLoadFailure[] = [];
     for (const module of ordered) {
       try {
-        await this.loadSingleModule(module, services, available);
+        await this.loadSingleModule(module, available);
         available.set(module.manifest.name, module.manifest.version);
       } catch (error) {
         failed.push({
@@ -667,11 +629,6 @@ export class ModuleLoader {
     return { ordered, cyclic };
   }
 
-  /**
-   * Seeds the enablement projection from `GuildModule` before any module
-   * `onLoad` runs. Guilds without explicit disabled rows default to enabled;
-   * anything not seeded is fail-closed.
-   */
   seedEnablement(seed: EnablementSeed): void {
     this.knownModules = new Set(seed.moduleNames);
     this.knownGuilds = new Set(seed.guildIds);
@@ -682,7 +639,6 @@ export class ModuleLoader {
     );
   }
 
-  /** Replaces the enablement state for one guild from its `GuildModule` rows. */
   applyGuildEnablement(
     guildId: string,
     disabledModules: readonly string[],
@@ -773,11 +729,7 @@ export class ModuleLoader {
 
     const services =
       this.moduleServices.get(moduleName) ??
-      this.resolveModuleServices(
-        moduleName,
-        this.requireServices(),
-        module.origin,
-      );
+      this.resolveModuleServices(moduleName, module.origin);
 
     const previousManifest = module.manifest;
     const previousDefinition = module.definition;
@@ -884,7 +836,9 @@ export class ModuleLoader {
       const mod = this.modules.get(name);
       if (!mod) continue;
       removed.push(mod);
-      const services = this.moduleServices.get(name) ?? this.requireServices();
+      const services =
+        this.moduleServices.get(name) ??
+        this.resolveModuleServices(name, mod.origin);
       try {
         await mod.definition.onUnload?.(services);
       } catch (error) {
@@ -920,8 +874,6 @@ export class ModuleLoader {
   }
 }
 
-export function createModuleLoader(
-  options: ModuleLoaderOptions,
-): ModuleLoader {
+export function createModuleLoader(options: ModuleLoaderOptions): ModuleLoader {
   return new ModuleLoader(options);
 }

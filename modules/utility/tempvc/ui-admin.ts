@@ -10,12 +10,10 @@ import {
   settingsCard,
 } from "@lumi/ui";
 import { ButtonStyle, ChannelType, type Guild } from "discord.js";
+import { clipText } from "../../shared/markdown.js";
 import { TempVcIds } from "./ids.js";
 import type { TempVcConfig, TempVcGenerator } from "./panel.js";
 import { bitrateLabel, limitLabel } from "./ui.js";
-
-const clip = (text: string, max: number): string =>
-  text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 const code = (text: string): string => `\`${text.replace(/`/g, "'")}\``;
 
@@ -46,7 +44,7 @@ export function adminPanelCard(
       const template = generator.templateName ?? config.templateName;
       const limit = generator.userLimit ?? config.defaultUserLimit;
       rows.push({
-        label: clip(generatorName(guild, generator), 80),
+        label: clipText(generatorName(guild, generator), 80),
         value: `<#${generator.channelId}> · ${code(template)} · limit ${limitLabel(limit)}`,
       });
     }
@@ -89,9 +87,9 @@ export function adminPanelCard(
           customId: TempVcIds.adminPick,
           placeholder: "Manage a generator...",
           options: generators.slice(0, 25).map((generator) => ({
-            label: clip(generatorName(guild, generator), 100),
+            label: clipText(generatorName(guild, generator), 100),
             value: generator.channelId,
-            description: clip(
+            description: clipText(
               `Template ${generator.templateName ?? config.templateName} · limit ${limitLabel(generator.userLimit ?? config.defaultUserLimit)}`,
               100,
             ),
@@ -146,7 +144,7 @@ export function generatorManageCard(
   );
 
   return settingsCard(
-    `🔊 ${clip(name, 80)}`,
+    `🔊 ${clipText(name, 80)}`,
     "Generator settings",
     [{ rows }],
     [
@@ -177,7 +175,7 @@ export function generatorManageCard(
       ),
     ],
     {
-      breadcrumbs: ["Temp VC", "Admin", clip(name, 60)],
+      breadcrumbs: ["Temp VC", "Admin", clipText(name, 60)],
       footer: "Settings apply to channels created here",
     },
   );
@@ -191,7 +189,7 @@ export function generatorRemoveCard(
   return confirmCard(
     "Remove generator",
     [
-      `You are about to stop using **${clip(name, 80)}** as a generator.`,
+      `You are about to stop using **${clipText(name, 80)}** as a generator.`,
       "The voice channel is not deleted. Existing temporary channels stay.",
     ],
     {
@@ -267,7 +265,10 @@ export function configPanelCard(
         },
         { label: "Name template", value: code(config.templateName) },
         { label: "Default limit", value: limitLabel(config.defaultUserLimit) },
-        { label: "Default bitrate", value: bitrateLabel(config.defaultBitrate) },
+        {
+          label: "Default bitrate",
+          value: bitrateLabel(config.defaultBitrate),
+        },
       ],
     },
     {

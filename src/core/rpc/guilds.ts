@@ -6,7 +6,10 @@ import type { PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
 import type { ClusterIpc } from "../cluster/ipc.js";
 import type { ClusterRegistry } from "../cluster/registry.js";
-import { deleteGuildModuleState, setGuildModuleEnabled } from "../ModuleManager.js";
+import {
+  deleteGuildModuleState,
+  setGuildModuleEnabled,
+} from "../ModuleManager.js";
 import { permitNodeCatalog } from "../permitNodes.js";
 import { authorizeGuildActor } from "./authz.js";
 import {
@@ -49,9 +52,6 @@ export interface ModuleRouteOptions {
 
 export interface ConfigRouteOptions {
   configCache: { delete(...keys: string[]): Promise<void> };
-  invalidation?: {
-    invalidate(keys: string[]): Promise<void>;
-  };
 }
 
 export function createModuleHandler(
@@ -426,15 +426,13 @@ export function createStatusHandler(
       let clusterCount = 1;
 
       if (options.clusterRegistry) {
-        try {
-          const metrics = await options.clusterRegistry.getAggregatedMetrics();
-          if (metrics.totalClusters > 1) {
-            totalGuilds = metrics.totalGuilds;
-            totalUsers = metrics.totalMembers;
-            clusterCount = metrics.totalClusters;
-          }
-        } catch {
-          // Fallback to local count
+        const metrics = await options.clusterRegistry
+          .getAggregatedMetrics()
+          .catch(() => null);
+        if (metrics && metrics.totalClusters > 1) {
+          totalGuilds = metrics.totalGuilds;
+          totalUsers = metrics.totalMembers;
+          clusterCount = metrics.totalClusters;
         }
       }
 

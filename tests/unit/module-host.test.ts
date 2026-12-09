@@ -1,6 +1,7 @@
 import type { LoadedModule } from "@lumi/module-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { CommandRegistry, ModuleHost } from "../../src/core/modules.ts";
+import { baseBotServices } from "./fixtures/botServices.js";
 
 function definition(
   name: string,
@@ -82,6 +83,7 @@ function fakeLoader(initial: LoadedModule[]) {
     getModule: vi.fn((name: string) => modules.get(name)),
     isEnabled: vi.fn((_guildId: string, name: string) => modules.has(name)),
     setAddonValidator: vi.fn(),
+    setServicesResolver: vi.fn(),
     listAll: vi.fn(() => Array.from(modules.values())),
   };
 }
@@ -105,7 +107,7 @@ function setup(initial: LoadedModule[]) {
     client: client as any,
     loader: loader as any,
     registry,
-    services: {} as never,
+    services: baseBotServices(),
     logger,
     syncCommands,
   });
@@ -159,7 +161,7 @@ describe("ModuleHost", () => {
 
     await host.mount("afk");
 
-    expect(loader.loadOne).toHaveBeenCalledWith(addon, expect.anything());
+    expect(loader.loadOne).toHaveBeenCalledWith(addon);
     expect(registry.get("afk")?.module).toBe("afk");
   });
 
@@ -227,7 +229,7 @@ describe("ModuleHost", () => {
       client: { on: vi.fn(), once: vi.fn(), off: vi.fn() } as any,
       loader: loader as any,
       registry,
-      services: {} as never,
+      services: baseBotServices(),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       syncCommands: vi.fn(async () => {}),
       invalidation,

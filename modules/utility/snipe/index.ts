@@ -5,7 +5,6 @@ import {
   type ModuleServices,
 } from "@lumi/module-kit";
 import {
-  type Client,
   type Guild,
   type GuildBasedChannel,
   type GuildTextBasedChannel,
@@ -15,48 +14,33 @@ import {
   type ReadonlyCollection,
   type Snowflake,
 } from "discord.js";
+import { isGuildOnThisProcess } from "../../shared/guards.js";
 import { SnipePermitNode } from "./access.js";
 import { editsnipeCommand, snipeCommand } from "./commands.js";
-import { clearSnipeConfigCache, readSnipeConfig, SnipeConfigSchema } from "./config.js";
 import {
-  type SnipeAttachment,
-  type SnipeAuthor,
-  snipeStore,
-} from "./store.js";
+  clearSnipeConfigCache,
+  readSnipeConfig,
+  SnipeConfigSchema,
+} from "./config.js";
+import { type SnipeAttachment, type SnipeAuthor, snipeStore } from "./store.js";
 
-function isGuildOnThisProcess(
-  client: Client,
-  guild: { readonly shardId: number },
-): boolean {
-  const ids = client.shard?.ids;
-  if (!ids || ids.length === 0) return true;
-  return ids.includes(guild.shardId);
-}
-
-function botCanReadChannel(
-  guild: Guild,
-  channel: GuildBasedChannel,
-): boolean {
+function botCanReadChannel(guild: Guild, channel: GuildBasedChannel): boolean {
   if (!channel.isTextBased()) return false;
   const me = guild.members.me;
   if (!me) return false;
   const permissions = channel.permissionsFor(me);
   return Boolean(
     permissions?.has(PermissionFlagsBits.ViewChannel) &&
-      permissions.has(PermissionFlagsBits.ReadMessageHistory),
+    permissions.has(PermissionFlagsBits.ReadMessageHistory),
   );
 }
 
-function authorOf(
-  message: Message | PartialMessage,
-): SnipeAuthor | null {
+function authorOf(message: Message | PartialMessage): SnipeAuthor | null {
   const author = message.author;
   return author ? { id: author.id, bot: author.bot } : null;
 }
 
-function attachmentsOf(
-  message: Message | PartialMessage,
-): SnipeAttachment[] {
+function attachmentsOf(message: Message | PartialMessage): SnipeAttachment[] {
   return [...message.attachments.values()].map((attachment) => ({
     name: attachment.name,
     url: attachment.url,
@@ -176,8 +160,7 @@ const snipeModule: ModuleDefinition = defineModule({
   name: "snipe",
   displayName: "Snipe",
   emoji: "🔍",
-  description:
-    "Inspect recently deleted and edited messages in a channel",
+  description: "Inspect recently deleted and edited messages in a channel",
   version: "1.0.0",
   config: SnipeConfigSchema,
   commands: [snipeCommand, editsnipeCommand],

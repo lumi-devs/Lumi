@@ -1,6 +1,8 @@
 import type { ModuleRpcContext, ModuleServices } from "@lumi/module-kit";
-import { authorizeDashboardActor, isSnowflakeId } from "../../shared/dashboard-auth.js";
+import { isSnowflake } from "@lumi/module-kit";
+import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
 import { botMember } from "../../shared/roles.js";
+import { readJsonBody } from "../../shared/rpc.js";
 import { performGroupDelete } from "./commands/groups.js";
 import { getRoleMenusConfig } from "./config.js";
 import {
@@ -14,14 +16,6 @@ import { groupMode } from "./ui.js";
 
 const PathPrefix = "/api/v1/guilds/:guildId/role-menus";
 
-interface Body {
-  readonly [key: string]: unknown;
-}
-
-function isRecord(value: unknown): value is Body {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -33,7 +27,11 @@ function optionalText(value: unknown, max: number): string | null | undefined {
   if (value === null) return null;
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return trimmed.length === 0 ? null : trimmed.length <= max ? trimmed : undefined;
+  return trimmed.length === 0
+    ? null
+    : trimmed.length <= max
+      ? trimmed
+      : undefined;
 }
 
 function boundedInt(
@@ -47,16 +45,11 @@ function boundedInt(
     : undefined;
 }
 
-async function readBody(ctx: ModuleRpcContext): Promise<Body | null> {
-  try {
-    const body = await ctx.readJsonBody();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
-
-async function loadGroup(services: ModuleServices, guildId: string, groupId: string) {
+async function loadGroup(
+  services: ModuleServices,
+  guildId: string,
+  groupId: string,
+) {
   return services.db.roleMenus.findGroupById(guildId, groupId);
 }
 
@@ -64,7 +57,7 @@ async function handleCreate(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -84,10 +77,7 @@ async function handleCreate(
     body.tempDurationSeconds === null || body.tempDurationSeconds === undefined
       ? null
       : boundedInt(body.tempDurationSeconds, 1, 31_536_000);
-  if (
-    maxSelections === undefined ||
-    tempDurationSeconds === undefined
-  ) {
+  if (maxSelections === undefined || tempDurationSeconds === undefined) {
     return ctx.finish(400, { error: "invalid_body" });
   }
 
@@ -114,7 +104,7 @@ async function handleUpdate(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -183,7 +173,7 @@ async function handleDelete(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -201,7 +191,7 @@ async function handleAddOption(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -222,7 +212,7 @@ async function handleAddOption(
   const description = optionalText(body.description, 200);
   const position = boundedInt(body.position ?? 0, 0, 10_000);
   if (
-    !isSnowflakeId(roleId) ||
+    !isSnowflake(roleId) ||
     !label ||
     emoji === undefined ||
     description === undefined ||
@@ -238,7 +228,9 @@ async function handleAddOption(
   const guild = actor.actor.guild;
   const me = await botMember(guild);
   if (!me) return ctx.finish(503, { error: "bot_member_unavailable" });
-  const role = guild.roles.cache.get(roleId) ?? (await guild.roles.fetch(roleId).catch(() => null));
+  const role =
+    guild.roles.cache.get(roleId) ??
+    (await guild.roles.fetch(roleId).catch(() => null));
   if (!role) return ctx.finish(404, { error: "role_not_found" });
   if (role.managed) return ctx.finish(400, { error: "managed_role" });
   if (role.position >= me.roles.highest.position) {
@@ -261,7 +253,7 @@ async function handleDeleteOption(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -292,7 +284,7 @@ async function handlePost(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -302,7 +294,7 @@ async function handlePost(
   const group = await loadGroup(services, guildId, groupId);
   if (!group) return ctx.finish(404, { error: "menu_not_found" });
   const channelId = body.channelId;
-  if (!isSnowflakeId(channelId)) {
+  if (!isSnowflake(channelId)) {
     return ctx.finish(400, { error: "invalid_channel" });
   }
   const style = body.style === "select" ? "select" : "buttons";
@@ -332,7 +324,7 @@ async function handleRefresh(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const body = await readBody(ctx);
+  const body = await readJsonBody(ctx);
   if (!body) return ctx.finish(400, { error: "invalid_body" });
   const guildId = ctx.params.guildId ?? "";
   const actor = await authorizeDashboardActor(services, guildId, body.actorId);
@@ -356,10 +348,16 @@ async function handleRefresh(
     if (outcome === "refreshed") refreshed += 1;
     if (outcome === "deleted") deleted += 1;
   }
-  ctx.finish(200, { refreshed, deleted, skipped: messages.length - refreshed - deleted });
+  ctx.finish(200, {
+    refreshed,
+    deleted,
+    skipped: messages.length - refreshed - deleted,
+  });
 }
 
-export function registerRoleMenuRoutes(services: ModuleServices): Array<() => void> {
+export function registerRoleMenuRoutes(
+  services: ModuleServices,
+): Array<() => void> {
   const register = services.rpc?.registerRoute.bind(services.rpc);
   if (!register) return [];
   return [

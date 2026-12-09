@@ -1,6 +1,6 @@
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { describe, expect, it } from "vitest";
-import { claimCooldown, withTryKeyLock } from "../src/index.js";
+import { claimCooldown, withKeyLock, withTryKeyLock } from "../src/index.js";
 
 describe("createMockModuleServices", () => {
   it("provides working in-memory moduleData with all lifecycle and atomic methods", async () => {
@@ -13,7 +13,6 @@ describe("createMockModuleServices", () => {
     expect(await md.delete("g1", "mock-mod", "u1", "score")).toBe(1);
     expect(await md.get("g1", "mock-mod", "u1", "score")).toBeNull();
 
-    // ScopedDataAccessor backed by moduleData
     const guild = services.data!.guild("g1");
     await guild.set("a", 1);
     await guild.set("b", 2);
@@ -52,10 +51,13 @@ describe("createMockModuleServices", () => {
       modules: { isEnabled: (_g, name) => name === "enabled-mod" },
     });
 
-    // NamespacedCache
     await services.cache!.set("k1", "v1", 5_000);
     expect(
-      await services.cache!.getOrLoad("k1", 5_000, async () => "loaded-from-source"),
+      await services.cache!.getOrLoad(
+        "k1",
+        5_000,
+        async () => "loaded-from-source",
+      ),
     ).toBe("v1");
     expect(
       await services.cache!.getOrLoad("k2", 5_000, async () => "loaded"),
@@ -65,7 +67,6 @@ describe("createMockModuleServices", () => {
       await services.cache!.getOrLoad("k1", 5_000, async () => null),
     ).toBeNull();
 
-    // helpers.cache
     const hc = services.db.cache;
     expect(await hc.setNx("nx", "1", 5_000)).toBe(true);
     expect(await hc.setNx("nx", "2", 5_000)).toBe(false);
@@ -83,11 +84,8 @@ describe("createMockModuleServices", () => {
     await release?.();
     expect(await hc.takeLock("lk", 5_000)).not.toBeNull();
 
-    // moduleConfig, modules, logger, client, lock/cooldown helpers
     await services.moduleConfig.save("g1", "prefix", "!");
-    expect(await services.moduleConfig.read("g1", "prefix")).toBe(
-      "!",
-    );
+    expect(await services.moduleConfig.read("g1", "prefix")).toBe("!");
     expect(services.modules.isEnabled("g1", "enabled-mod")).toBe(true);
     expect(services.modules.isEnabled("g1", "other")).toBe(false);
     expect(services.client.isReady()).toBe(true);
@@ -103,5 +101,35 @@ describe("createMockModuleServices", () => {
     if (lockRes.acquired) {
       expect(lockRes.result.ok).toBe(true);
     }
+  });
+
+  it("implements the distributed lock interface in memory", async () => {
+    const services = createMockModuleServices({ moduleName: "mock-lock" });
+
+    const release = await services.locks.takeLock("lock:key", 5_000);
+    expect(release).not.toBeNull();
+    await expect(
+      services.locks.takeLock("lock:key", 5_000),
+    ).resolves.toBeNull();
+    await release?.();
+    await expect(
+      services.locks.takeLock("lock:key", 5_000),
+    ).resolves.not.toBeNull();
+
+    expect(await services.locks.setNx("cd:key", "1", 5_000)).toBe(true);
+    expect(await services.locks.setNx("cd:key", "2", 5_000)).toBe(false);
+    expect(await services.locks.getString("cd:key")).toBe("1");
+
+    await services.db.cache.setNx("shared:key", "x", 5_000);
+    await expect(services.locks.getString("shared:key")).resolves.toBe("x");
+
+    const held = await services.locks.takeLock("busy", 5_000);
+    await expect(
+      withKeyLock(services, "busy", async () => "ran", {
+        deadlineMs: 5,
+        pollMs: 1,
+      }),
+    ).rejects.toThrow('Failed to acquire distributed lock for "busy"');
+    await held?.();
   });
 });

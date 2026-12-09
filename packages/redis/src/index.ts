@@ -6,11 +6,9 @@ export { Redis } from "ioredis";
 export { InvalidationBus, type InvalidationMessage } from "./invalidation.js";
 export { createKeys, TTL } from "./keys.js";
 export {
-  createLock,
   DistributedLock,
   type LockOptions,
   RELEASE_LOCK_SCRIPT,
-  withLock,
 } from "./locks.js";
 
 export function createRedisClient(options?: RedisOptions): Redis {

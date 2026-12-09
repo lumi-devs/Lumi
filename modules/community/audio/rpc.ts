@@ -1,5 +1,12 @@
-import type { ModuleRpcRoute, ModuleServices } from "@lumi/module-kit";
+import {
+  isSnowflake,
+  type ModuleRpcContext,
+  type ModuleRpcRoute,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import { z } from "zod";
+import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
+import { isJsonRecord } from "../../shared/rpc.js";
 import type { AudioManager } from "./lib/manager.js";
 import type { GuildVoicePlayer } from "./player.js";
 import { type ResolvedQuery, resolveQueryOnline } from "./search.js";
@@ -42,8 +49,6 @@ const AudioControlSchema = z.object({
   removeIndices: z.array(z.number().int().min(0)).optional(),
 });
 
-export type ValidatedAudioControl = z.infer<typeof AudioControlSchema>;
-
 export interface AudioRpcDeps {
   getPlayer(guildId: string): GuildVoicePlayer;
   resolveQuery?(
@@ -52,14 +57,12 @@ export interface AudioRpcDeps {
   ): Promise<ResolvedQuery>;
 }
 
-const GuildSnowflakeRegex = /^\d{17,20}$/;
-
 function validateGuild(
   guildId: string | undefined,
   services: ModuleServices,
 ):
   { ok: true; guildId: string } | { ok: false; status: number; error: string } {
-  if (!guildId || !GuildSnowflakeRegex.test(guildId)) {
+  if (!guildId || !isSnowflake(guildId)) {
     return { ok: false, status: 400, error: "Invalid guild ID" };
   }
   if (!services.client?.guilds?.cache?.has(guildId)) {
@@ -69,6 +72,20 @@ function validateGuild(
 }
 
 const DashboardRequester = { id: "dashboard", tag: "Dashboard User" };
+
+async function authorizeActor(
+  ctx: ModuleRpcContext,
+  services: ModuleServices,
+  guildId: string,
+  actorId: unknown,
+): Promise<boolean> {
+  const result = await authorizeDashboardActor(services, guildId, actorId);
+  if (!result.ok) {
+    ctx.finish(result.status, { error: result.error });
+    return false;
+  }
+  return true;
+}
 
 export function createAudioRpcRoutes(
   audioManager: AudioManager,
@@ -82,12 +99,19 @@ export function createAudioRpcRoutes(
     {
       path: "/api/v1/guilds/:guildId/audio",
       method: "GET",
-      handler(ctx, services) {
+      async handler(ctx, services) {
         const guildCheck = validateGuild(ctx.params.guildId, services);
         if (!guildCheck.ok) {
           ctx.finish(guildCheck.status, { error: guildCheck.error });
           return;
         }
+        const authorized = await authorizeActor(
+          ctx,
+          services,
+          guildCheck.guildId,
+          ctx.url.searchParams.get("actorId"),
+        );
+        if (!authorized) return;
         const queue = audioManager.getQueue(guildCheck.guildId);
         const stats = queue ? queue.getStats() : null;
         ctx.finish(200, { ok: true, stats });
@@ -118,6 +142,14 @@ export function createAudioRpcRoutes(
           }
           return;
         }
+
+        const authorized = await authorizeActor(
+          ctx,
+          services,
+          guildId,
+          isJsonRecord(body) ? body.actorId : undefined,
+        );
+        if (!authorized) return;
 
         const parsed = AudioControlSchema.safeParse(body);
         if (!parsed.success) {

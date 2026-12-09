@@ -1,6 +1,8 @@
+import { createCacheFacade } from "@lumi/db";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { handlePrefixMessage } from "../../src/core/prefix.ts";
+import { createTestErrorStore } from "./fixtures/errorStore.js";
 
 function fakeMessage(content: string) {
   const guild = {
@@ -61,8 +63,10 @@ describe("prefix synthetic interaction", () => {
       services: {
         configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
+        db: { cache: createCacheFacade(undefined) },
       },
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     };
 
     await handlePrefixMessage(message as never, context as never);
@@ -108,8 +112,10 @@ describe("prefix synthetic interaction", () => {
       services: {
         configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
+        db: { cache: createCacheFacade(undefined) },
       },
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     };
 
     await handlePrefixMessage(message as never, context as never);
@@ -150,8 +156,10 @@ describe("prefix synthetic interaction", () => {
       services: {
         configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
+        db: { cache: createCacheFacade(undefined) },
       },
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     };
 
     await handlePrefixMessage(message as never, context as never);
@@ -183,8 +191,10 @@ describe("prefix synthetic interaction", () => {
       services: {
         configService: { get: async () => ",", getAll: async () => ({}) },
         permits: {},
+        db: { cache: createCacheFacade(undefined) },
       },
       logger: { error: vi.fn() },
+      errorStore: createTestErrorStore(),
     };
 
     await handlePrefixMessage(message as never, context as never);

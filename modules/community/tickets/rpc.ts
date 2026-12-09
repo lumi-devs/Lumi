@@ -1,14 +1,20 @@
-import type {
-  ModuleRpcContext,
-  ModuleRpcRoute,
-  ModuleServices,
+import {
+  isSnowflake,
+  type ModuleRpcContext,
+  type ModuleRpcRoute,
+  type ModuleServices,
 } from "@lumi/module-kit";
 import { roleIdsFrom } from "@lumi/permits";
 import {
   authorizeDashboardActor,
   type DashboardActor,
-  isSnowflakeId,
 } from "../../shared/dashboard-auth.js";
+import {
+  isJsonRecord,
+  isoTimestamp,
+  type JsonRecord,
+  readJsonBody,
+} from "../../shared/rpc.js";
 import { type TicketAccess, ticketAccess } from "./access.js";
 import { getTicketsConfig, type TicketsConfig } from "./config.js";
 import { claimingEnabledFor } from "./policy.js";
@@ -26,14 +32,6 @@ const PathPrefix = "/api/v1/guilds/:guildId";
 const QuestionLimit = 5;
 const QuestionLabelLimit = 45;
 
-interface Body {
-  readonly [key: string]: unknown;
-}
-
-function isRecord(value: unknown): value is Body {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -45,13 +43,17 @@ function optionalText(value: unknown, max: number): string | null | undefined {
   if (value === null) return null;
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return trimmed.length === 0 ? null : trimmed.length <= max ? trimmed : undefined;
+  return trimmed.length === 0
+    ? null
+    : trimmed.length <= max
+      ? trimmed
+      : undefined;
 }
 
 function idList(value: unknown, max: number): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) return undefined;
-  const ids = value.filter((entry): entry is string => isSnowflakeId(entry));
+  const ids = value.filter((entry): entry is string => isSnowflake(entry));
   return ids.length === value.length && ids.length <= max ? ids : undefined;
 }
 
@@ -70,15 +72,11 @@ function booleanValue(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-function iso(timestamp: number | null): string | null {
-  return timestamp === null ? null : new Date(timestamp).toISOString();
-}
-
 function questionsValue(value: unknown): unknown[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length > QuestionLimit) return undefined;
   for (const question of value) {
-    if (!isRecord(question)) return undefined;
+    if (!isJsonRecord(question)) return undefined;
     const label = text(question.label, QuestionLabelLimit);
     if (!label) return undefined;
     if (question.type !== "text" && question.type !== "menu") return undefined;
@@ -86,19 +84,10 @@ function questionsValue(value: unknown): unknown[] | undefined {
   return value;
 }
 
-async function readBody(ctx: ModuleRpcContext): Promise<Body | null> {
-  try {
-    const body = await ctx.readJsonBody();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
-
 async function authorize(
   ctx: ModuleRpcContext,
   services: ModuleServices,
-  body: Body | null,
+  body: JsonRecord | null,
 ) {
   if (!body) {
     ctx.finish(400, { error: "invalid_body" });
@@ -116,11 +105,8 @@ async function authorize(
   return { body, actor: result.actor };
 }
 
-async function authorizeBody(
-  ctx: ModuleRpcContext,
-  services: ModuleServices,
-) {
-  return authorize(ctx, services, await readBody(ctx));
+async function authorizeBody(ctx: ModuleRpcContext, services: ModuleServices) {
+  return authorize(ctx, services, await readJsonBody(ctx));
 }
 
 async function authorizeQuery(
@@ -139,9 +125,6 @@ async function authorizeQuery(
   return result.actor;
 }
 
-/**
- * Loads the ticket named by the route and rejects tickets from another guild.
- */
 async function loadTicket(
   ctx: ModuleRpcContext,
   services: ModuleServices,
@@ -155,11 +138,6 @@ async function loadTicket(
   return ticket;
 }
 
-/**
- * Resolves the actor's ticket staff access for one ticket. Bot owners bypass
- * the permit chain; everyone else needs `tickets.admin`, `tickets.manage`, or a
- * staff role of the guild or the ticket's category.
- */
 async function staffAccess(
   ctx: ModuleRpcContext,
   services: ModuleServices,
@@ -194,7 +172,7 @@ async function handleCreateCategory(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorize(ctx, services, await readJsonBody(ctx));
   if (!input) return;
   const { body, actor } = input;
 
@@ -267,12 +245,14 @@ async function handleUpdateCategory(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorize(ctx, services, await readJsonBody(ctx));
   if (!input) return;
   const { body, actor } = input;
 
   const categoryId = ctx.params.categoryId ?? "";
-  const matches = await listCategories(services, actor.guild.id, { ids: [categoryId] });
+  const matches = await listCategories(services, actor.guild.id, {
+    ids: [categoryId],
+  });
   if (matches.length === 0) {
     ctx.finish(404, { error: "category_not_found" });
     return;
@@ -303,7 +283,11 @@ async function handleUpdateCategory(
     }
     update.description = description;
   }
-  for (const key of ["staffRoleIds", "pingRoleIds", "requiredRoleIds"] as const) {
+  for (const key of [
+    "staffRoleIds",
+    "pingRoleIds",
+    "requiredRoleIds",
+  ] as const) {
     if (body[key] !== undefined) {
       const ids = idList(body[key], 50);
       if (!ids) {
@@ -362,7 +346,11 @@ async function handleUpdateCategory(
       update[key] = value;
     }
   }
-  for (const key of ["claimingEnabled", "feedbackEnabled", "enabled"] as const) {
+  for (const key of [
+    "claimingEnabled",
+    "feedbackEnabled",
+    "enabled",
+  ] as const) {
     if (body[key] !== undefined) {
       const value = booleanValue(body[key]);
       if (value === undefined) {
@@ -381,7 +369,7 @@ async function handleDeleteCategory(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorize(ctx, services, await readJsonBody(ctx));
   if (!input) return;
   const { actor } = input;
 
@@ -401,7 +389,7 @@ async function handleCreatePanel(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorize(ctx, services, await readJsonBody(ctx));
   if (!input) return;
   const { body, actor } = input;
 
@@ -410,7 +398,7 @@ async function handleCreatePanel(
   const description = optionalText(body.description, 1000);
   const categoryIds = idList(body.categoryIds ?? [], 50);
   if (
-    !isSnowflakeId(channelId) ||
+    !isSnowflake(channelId) ||
     !title ||
     description === undefined ||
     !categoryIds
@@ -442,7 +430,7 @@ async function handleDeletePanel(
   ctx: ModuleRpcContext,
   services: ModuleServices,
 ): Promise<void> {
-  const input = await authorize(ctx, services, await readBody(ctx));
+  const input = await authorize(ctx, services, await readJsonBody(ctx));
   if (!input) return;
   const { actor } = input;
 
@@ -598,10 +586,6 @@ async function handleClaimTicket(
   ctx.finish(200, { claimedBy: unclaim ? null : actor.userId });
 }
 
-/**
- * Assigns the ticket to another member (or releases it). Only ticket admins may
- * assign to a member without ticket staff access; staff may assign to staff.
- */
 async function handleAssignTicket(
   ctx: ModuleRpcContext,
   services: ModuleServices,
@@ -632,7 +616,7 @@ async function handleAssignTicket(
     ctx.finish(200, { claimedBy: null });
     return;
   }
-  if (!isSnowflakeId(assigneeId)) {
+  if (!isSnowflake(assigneeId)) {
     ctx.finish(400, { error: "invalid_user" });
     return;
   }
@@ -712,11 +696,11 @@ async function handleTicketSla(
     record: record
       ? {
           priority: record.priority,
-          startedAt: iso(record.startedAt),
-          firstResponseDueAt: iso(record.firstResponseDueAt),
-          resolutionDueAt: iso(record.resolutionDueAt),
-          firstResponseBreachedAt: iso(record.firstResponseBreachedAt),
-          resolutionBreachedAt: iso(record.resolutionBreachedAt),
+          startedAt: isoTimestamp(record.startedAt),
+          firstResponseDueAt: isoTimestamp(record.firstResponseDueAt),
+          resolutionDueAt: isoTimestamp(record.resolutionDueAt),
+          firstResponseBreachedAt: isoTimestamp(record.firstResponseBreachedAt),
+          resolutionBreachedAt: isoTimestamp(record.resolutionBreachedAt),
           firstResponseNotified: record.firstResponseNotified,
           resolutionNotified: record.resolutionNotified,
         }

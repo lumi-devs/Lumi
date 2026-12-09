@@ -10,8 +10,27 @@ import type {
   MenuOption,
 } from "../../modules/role-menus/menu/ui.js";
 
+const lockExpiry = new Map<string, number>();
+
 const services = {
   db: { cache: { distributed: false } },
+  locks: {
+    async takeLock(key: string, ttlMs: number) {
+      const now = Date.now();
+      const expiresAt = lockExpiry.get(key);
+      if (expiresAt !== undefined && expiresAt > now) return null;
+      lockExpiry.set(key, now + ttlMs);
+      return async () => {
+        if (lockExpiry.get(key) === now + ttlMs) lockExpiry.delete(key);
+      };
+    },
+    async setNx() {
+      return false;
+    },
+    async getString() {
+      return null;
+    },
+  },
 } as unknown as ModuleServices;
 
 const group = { id: "group-1", guildId: "guild-1" } as MenuGroup;

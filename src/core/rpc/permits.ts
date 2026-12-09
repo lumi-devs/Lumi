@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { PermitRepository, PermitTargetType, Polarity } from "@lumi/permits";
+import { isSnowflake } from "@lumi/module-kit";
+import type {
+  PermitRepository,
+  PermitTargetType,
+  Polarity,
+} from "@lumi/permits";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
-import { authorizeGuildActor, isSnowflake } from "./authz.js";
-import {
-  createResponseFinisher,
-  parseUrl,
-  readJsonBody,
-} from "./shared.js";
+import { authorizeGuildActor } from "./authz.js";
+import { createResponseFinisher, parseUrl, readJsonBody } from "./shared.js";
 
 export interface PermitsRouteOptions {
   readonly client: Client;
@@ -94,7 +95,11 @@ export function createPermitsHandler(
     }
 
     const guildId =
-      createMatch?.[1] ?? permitMatch?.[1] ?? assignMatch?.[1] ?? unassignMatch?.[1] ?? "";
+      createMatch?.[1] ??
+      permitMatch?.[1] ??
+      assignMatch?.[1] ??
+      unassignMatch?.[1] ??
+      "";
     const authorization = await authorizeGuildActor({
       client,
       permits,
@@ -138,9 +143,10 @@ export function createPermitsHandler(
       }
       const name = typeof body.name === "string" ? body.name.trim() : "";
       const nodes = stringList(body.nodes);
-      const whitelistScopes = body.whitelistScopes === undefined
-        ? []
-        : stringList(body.whitelistScopes);
+      const whitelistScopes =
+        body.whitelistScopes === undefined
+          ? []
+          : stringList(body.whitelistScopes);
       const polarity = body.polarity;
       const expiresAt = dateOrNull(body.expiresAt);
       if (
@@ -250,7 +256,9 @@ export function createPermitsHandler(
           return;
         }
         patch.schedule =
-          typeof body.schedule === "string" ? body.schedule.trim() || null : null;
+          typeof body.schedule === "string"
+            ? body.schedule.trim() || null
+            : null;
       }
       if (body.conditions !== undefined) {
         patch.conditions =

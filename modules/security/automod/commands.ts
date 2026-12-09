@@ -16,7 +16,11 @@ import {
 } from "../../shared/security.js";
 import { getSecurityConfig } from "../../shared/security-config.js";
 import { counterStoreLabel } from "../../shared/security-ui.js";
-import { countLabel, durationLabel, windowLabel } from "../../shared/ui-text.js";
+import {
+  countLabel,
+  durationLabel,
+  windowLabel,
+} from "../../shared/ui-text.js";
 import {
   type AutomodConfig,
   readAutomodConfig,
@@ -67,7 +71,11 @@ function configLockKey(guildId: string): string {
 }
 
 type MutationOutcome =
-  | { readonly ok: true; readonly detail: string; readonly config: AutomodConfig }
+  | {
+      readonly ok: true;
+      readonly detail: string;
+      readonly config: AutomodConfig;
+    }
   | { readonly ok: false; readonly error: string };
 
 async function applyMutation(
@@ -88,11 +96,7 @@ async function applyMutation(
       }
       const mutation = mutate(read.config);
       if (!mutation.ok) return { ok: false, error: mutation.error };
-      const saved = await saveAutomodConfig(
-        services,
-        guildId,
-        mutation.config,
-      );
+      const saved = await saveAutomodConfig(services, guildId, mutation.config);
       if (!saved.ok) return { ok: false, error: saved.error };
       return { ok: true, detail: mutation.detail, config: saved.config };
     },
@@ -507,9 +511,7 @@ export const automodCommand: CommandDefinition = {
         const channelId = channel?.id ?? interaction.channelId;
 
         if (target) {
-          const member = await guild.members
-            .fetch(target.id)
-            .catch(() => null);
+          const member = await guild.members.fetch(target.id).catch(() => null);
           if (!member) {
             await interaction.reply(
               ephemeralCard(
@@ -600,7 +602,10 @@ export const automodCommand: CommandDefinition = {
                 {
                   label: "Thresholds",
                   rows: [
-                    { label: "Warn", value: thresholdLabel(config.warnThreshold) },
+                    {
+                      label: "Warn",
+                      value: thresholdLabel(config.warnThreshold),
+                    },
                     {
                       label: "Timeout",
                       value: thresholdLabel(config.timeoutThreshold),
@@ -734,7 +739,10 @@ export const automodCommand: CommandDefinition = {
                           ? `${config.lockdownMentionThreshold} mentions per ${windowLabel(config.lockdownWindowSeconds)} → ${durationLabel(config.lockdownDurationMinutes)} lockdown`
                           : "Off",
                     },
-                    { label: "Counter store", value: counterStoreLabel(healthy) },
+                    {
+                      label: "Counter store",
+                      value: counterStoreLabel(healthy),
+                    },
                   ],
                 },
               ],
@@ -747,7 +755,7 @@ export const automodCommand: CommandDefinition = {
                 thumbnailUrl: guild.iconURL({ size: 256 }) ?? undefined,
                 footer: healthy
                   ? undefined
-                  : "Mention windows are counted in this process only until the counter store returns.",
+                  : "Mention windows are not counted until the counter store returns.",
               },
             ),
           ),

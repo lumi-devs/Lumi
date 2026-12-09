@@ -62,11 +62,7 @@ import {
   type TicketPanelRecord,
   type TicketRecord,
 } from "./repository.js";
-import {
-  parseTicketId,
-  TicketIds,
-  type TicketRouteKey,
-} from "./routing.js";
+import { parseTicketId, TicketIds, type TicketRouteKey } from "./routing.js";
 import {
   createTicketOpenSession,
   deleteTicketOpenSession,
@@ -467,9 +463,6 @@ async function createTicketFromAnswers(
     await thread.members.add(member.id).catch(() => undefined);
   }
 
-  // Private threads are invisible to staff unless they are explicit members
-  // (or hold Manage Threads in the parent channel). Add the configured staff
-  // roles, capped so a large staff team cannot stall the open flow.
   const staffRoleIds = [
     ...new Set([...category.staffRoleIds, ...config.staffRoleIds]),
   ];
@@ -517,7 +510,7 @@ async function createTicketFromAnswers(
     })
     .catch(() => undefined);
 
-  const pingRoles = category.pingRoleIds;
+  const pingRoles = config.mentionStaffOnOpen ? category.pingRoleIds : [];
   const openingCard = ticketOpenedCard(
     ticket,
     category,
@@ -755,7 +748,11 @@ async function handleFeedback(
     "Feedback recorded",
     `**Rating** — ${rating} of 5`,
   ).catch(() => undefined);
-  await replySuccess(interaction, "Feedback recorded", `**Rating** — ${rating} of 5`);
+  await replySuccess(
+    interaction,
+    "Feedback recorded",
+    `**Rating** — ${rating} of 5`,
+  );
 }
 
 async function threadMessage(
@@ -887,11 +884,6 @@ function integerArg(value: string | undefined): number {
   return Number.isInteger(parsed) ? parsed : Number.NaN;
 }
 
-/**
- * The only customId→handler table for the module. Typed as a total
- * `Record<TicketRouteKey, …>` so an emitter added to `TicketIdSpecs` without a
- * handler fails typecheck; the routing test asserts the reverse direction.
- */
 export const TicketRouteHandlers: Record<TicketRouteKey, TicketRouteHandler> = {
   "panel:select": {
     kind: "select",
@@ -941,12 +933,7 @@ export const TicketRouteHandlers: Record<TicketRouteKey, TicketRouteHandler> = {
       const [token, rawIndex] = args;
       const index = integerArg(rawIndex);
       if (!token || !Number.isInteger(index)) return;
-      await handleMenuSelect(
-        interaction as never,
-        services,
-        token,
-        index,
-      );
+      await handleMenuSelect(interaction as never, services, token, index);
     },
   },
   "open:skip": {
@@ -999,12 +986,7 @@ export const TicketRouteHandlers: Record<TicketRouteKey, TicketRouteHandler> = {
       const [ticketId, rawRating] = args;
       const rating = integerArg(rawRating);
       if (!ticketId || !Number.isInteger(rating)) return;
-      await handleFeedback(
-        interaction as never,
-        services,
-        ticketId,
-        rating,
-      );
+      await handleFeedback(interaction as never, services, ticketId, rating);
     },
   },
   "priority:set": {

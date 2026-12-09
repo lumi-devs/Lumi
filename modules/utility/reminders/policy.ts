@@ -48,17 +48,6 @@ export function isDue(reminder: ReminderTiming, now: Date): boolean {
   );
 }
 
-export function selectDueReminders<T extends ReminderTiming>(
-  reminders: readonly T[],
-  now: Date,
-  limit = 100,
-): T[] {
-  return reminders
-    .filter((reminder) => isDue(reminder, now))
-    .sort((left, right) => left.remindAt.getTime() - right.remindAt.getTime())
-    .slice(0, Math.max(0, limit));
-}
-
 export function buildDueWhere(now: Date): DueWhere {
   return {
     remindAt: { lte: now },

@@ -10,7 +10,9 @@ import type { AutomodConfig } from "./config.js";
 import { ruleSettings } from "./rules.js";
 
 const HeatTtlSeconds = 86_400;
+const HeatTtlMs = HeatTtlSeconds * 1000;
 const LastSnippetTtlMs = 600_000;
+const HeatIndexBatchSize = 200;
 
 interface HeatState {
   heat: number;
@@ -25,8 +27,12 @@ function lastMessageKey(guildId: string, userId: string): string {
   return securityKey("automod", "last", guildId, userId);
 }
 
-function heatIndexKey(guildId: string): string {
-  return securityKey("automod", "heat-index", guildId);
+function heatIndexBucket(now = Date.now()): number {
+  return Math.floor(now / HeatTtlMs);
+}
+
+function heatIndexKey(guildId: string, bucket: number): string {
+  return securityKey("automod", "heat-index", guildId, bucket);
 }
 
 function mentionWindowKey(guildId: string): string {
@@ -66,9 +72,59 @@ async function indexHeatMember(
   guildId: string,
   userId: string,
 ): Promise<void> {
-  await services.db.cache
-    .sAdd(heatIndexKey(guildId), userId)
-    .catch(() => 0);
+  const cache = services.db.cache;
+  const bucket = heatIndexBucket();
+  await Promise.all([
+    cache.sAdd(heatIndexKey(guildId, bucket), userId).catch(() => 0),
+    cache.del(heatIndexKey(guildId, bucket - 2)).catch(() => undefined),
+  ]);
+}
+
+async function removeHeatIndexMember(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+): Promise<void> {
+  const cache = services.db.cache;
+  const bucket = heatIndexBucket();
+  await Promise.all([
+    cache.sRem(heatIndexKey(guildId, bucket), userId).catch(() => 0),
+    cache.sRem(heatIndexKey(guildId, bucket - 1), userId).catch(() => 0),
+  ]);
+}
+
+async function readHeatIndex(
+  services: ModuleServices,
+  guildId: string,
+  buckets: readonly number[],
+): Promise<string[]> {
+  const cache = services.db.cache;
+  const members = new Set<string>();
+  for (const bucket of buckets) {
+    const indexKey = heatIndexKey(guildId, bucket);
+    const indexed = await cache.sMembers(indexKey).catch(() => [] as string[]);
+    for (let i = 0; i < indexed.length; i += HeatIndexBatchSize) {
+      const batch = indexed.slice(i, i + HeatIndexBatchSize);
+      const keys = batch.map((id) => heatKey(guildId, id));
+      let stored: Map<string, HeatState | null>;
+      try {
+        stored = await cache.getMany<HeatState>(keys);
+      } catch {
+        for (const memberId of batch) members.add(memberId);
+        continue;
+      }
+      const stale: string[] = [];
+      for (let j = 0; j < batch.length; j += 1) {
+        const memberId = batch[j]!;
+        if (stored.get(keys[j]!)) members.add(memberId);
+        else stale.push(memberId);
+      }
+      if (stale.length > 0) {
+        await cache.sRem(indexKey, stale).catch(() => 0);
+      }
+    }
+  }
+  return [...members];
 }
 
 async function updateHeat(
@@ -83,8 +139,13 @@ async function updateHeat(
   const now = Date.now();
   const previous = computeDecayedHeat(stored, decayPerMinute, now);
   const heat = previous + delta;
-  await setStoredJson(services, key, { heat, at: now }, HeatTtlSeconds);
-  await indexHeatMember(services, guildId, userId);
+  if (heat > 0) {
+    await setStoredJson(services, key, { heat, at: now }, HeatTtlSeconds);
+    await indexHeatMember(services, guildId, userId);
+  } else if (stored) {
+    await deleteStored(services, key);
+    await removeHeatIndexMember(services, guildId, userId);
+  }
   return { heat, previous };
 }
 
@@ -165,10 +226,6 @@ export interface HeatResetResult {
   readonly scope: "guild" | "member";
 }
 
-/**
- * Clears a single member's heat, or every tracked member's heat when no user is
- * given. Guild scope also clears the mention flood window.
- */
 export async function resetAutomodHeat(
   services: ModuleServices,
   guildId: string,
@@ -178,18 +235,20 @@ export async function resetAutomodHeat(
   if (userId) {
     await deleteStored(services, heatKey(guildId, userId));
     await deleteStored(services, lastMessageKey(guildId, userId));
-    await cache.sRem(heatIndexKey(guildId), userId).catch(() => 0);
+    await removeHeatIndexMember(services, guildId, userId);
     return { cleared: 1, scope: "member" };
   }
 
-  const tracked = await cache
-    .sMembers(heatIndexKey(guildId))
-    .catch(() => [] as string[]);
+  const bucket = heatIndexBucket();
+  const buckets = [bucket, bucket - 1];
+  const tracked = await readHeatIndex(services, guildId, buckets);
   for (const memberId of tracked) {
     await deleteStored(services, heatKey(guildId, memberId));
     await deleteStored(services, lastMessageKey(guildId, memberId));
   }
-  await cache.del(heatIndexKey(guildId)).catch(() => undefined);
+  for (const liveBucket of buckets) {
+    await cache.del(heatIndexKey(guildId, liveBucket)).catch(() => undefined);
+  }
   await deleteStored(services, mentionWindowKey(guildId));
   return { cleared: tracked.length, scope: "guild" };
 }

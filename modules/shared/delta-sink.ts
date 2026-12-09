@@ -43,6 +43,10 @@ export function createDeltaSink<Entry>(
   let flushing: Promise<void> | null = null;
   let stopped = false;
 
+  const reportFlushError = (error: unknown): void => {
+    options.logger.warn(`[${options.label}] delta flush crashed`, { error });
+  };
+
   function mergeInto(target: Map<string, Entry>, entry: Entry): void {
     const key = options.keyOf(entry);
     const existing = target.get(key);
@@ -105,7 +109,7 @@ export function createDeltaSink<Entry>(
         pending: buffer.size,
       });
     }
-    if (buffer.size >= maxPending) void flush();
+    if (buffer.size >= maxPending) void flush().catch(reportFlushError);
   }
 
   function discard(predicate: (entry: Entry) => boolean): number {
@@ -121,7 +125,7 @@ export function createDeltaSink<Entry>(
   const timer: ReturnType<typeof setInterval> | null =
     intervalMs > 0
       ? setInterval(() => {
-          void flush();
+          void flush().catch(reportFlushError);
         }, intervalMs)
       : null;
   if (timer && "unref" in timer) timer.unref();

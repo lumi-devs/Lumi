@@ -22,7 +22,7 @@ export interface PrefixContext {
   moduleLoader: Pick<ModuleLoader, "isEnabled">;
   services: BotServices;
   logger: PrefixLogger;
-  errorStore?: ErrorStore;
+  errorStore: ErrorStore;
   resolvedPrefix?: string;
 }
 
@@ -88,7 +88,6 @@ export async function handlePrefixMessage(
       botPermissions,
       hasMember: true,
       prefix: true,
-      silentIfModuleDisabled: false,
       checkDefaultMemberPermissions: true,
       replyError: async (title, body) => {
         await message
@@ -121,7 +120,7 @@ export async function handlePrefixMessage(
       });
     } catch (error) {
       await guard.rollbackCooldown?.().catch(() => undefined);
-      const record = await context.errorStore?.record?.({
+      const record = await context.errorStore.record({
         error,
         source: "command",
         guildId: message.guild.id,

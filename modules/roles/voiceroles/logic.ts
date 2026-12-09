@@ -33,23 +33,3 @@ export function graceUntilMs(value: Date | string | null): number | null {
     value instanceof Date ? value.getTime() : new Date(value).getTime();
   return Number.isFinite(ms) ? ms : null;
 }
-
-export function isGraceExpired(
-  graceUntil: Date | string | null,
-  nowMs: number,
-): boolean {
-  const ms = graceUntilMs(graceUntil);
-  return ms !== null && ms <= nowMs;
-}
-
-export function selectExpiredSessions<
-  T extends { graceUntil: Date | string | null },
->(sessions: readonly T[], nowMs: number): T[] {
-  return sessions.filter((session) =>
-    isGraceExpired(session.graceUntil, nowMs),
-  );
-}
-
-export function shouldRemoveOnLeave(graceSeconds: number): boolean {
-  return graceSeconds <= 0;
-}

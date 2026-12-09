@@ -7,6 +7,12 @@ import {
   type ReadonlyCollection,
   type Snowflake,
 } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
+import {
+  fencedCode,
+  inlineCode,
+  singleLine,
+} from "../../../shared/markdown.js";
 
 import { findAuditEntry } from "../audit.js";
 import {
@@ -17,18 +23,15 @@ import {
 import {
   boundedList,
   channelRef,
-  fencedCode,
   type GuildInfo,
-  inlineCode,
   type LogCardModel,
   logCard,
   renderLogCard,
   row,
-  singleLine,
   userRef,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 const MaxMessageContent = 1024;
 const MaxEditContent = 512;
@@ -198,17 +201,15 @@ export function messageBulkDeleteCard(
     target: row("Channel", channelRef(input.channelId)),
     actorId: input.actorId,
     reason: input.reason,
-    details: [
-      row("Deleted", String(input.count)),
-      ...details,
-    ],
+    details: [row("Deleted", String(input.count)), ...details],
     at: input.at,
   });
 }
 
-function messageAttachments(
-  message: Message | PartialMessage,
-): { names: string[]; count: number } {
+function messageAttachments(message: Message | PartialMessage): {
+  names: string[];
+  count: number;
+} {
   const names = [...message.attachments.values()].map(
     (attachment) => attachment.name,
   );
@@ -328,8 +329,7 @@ export const onMessageDelete = logListener<[Message | PartialMessage]>(
           channelId: message.channelId,
           messageId: message.id,
           authorId: message.author?.id ?? null,
-          content:
-            typeof message.content === "string" ? message.content : null,
+          content: typeof message.content === "string" ? message.content : null,
           attachmentNames: attachments.names,
           attachmentCount: attachments.count,
           avatarUrl: message.author?.displayAvatarURL({ size: 128 }),
@@ -364,9 +364,7 @@ export const onMessageDeleteBulk = logListener<
     return;
   }
   logRuntime.claimMany(
-    [...messages.keys()].map(
-      (id) => `messageDelete:${channel.guild.id}:${id}`,
-    ),
+    [...messages.keys()].map((id) => `messageDelete:${channel.guild.id}:${id}`),
   );
 
   const entry = await findAuditEntry(
@@ -396,4 +394,3 @@ export const onMessageDeleteBulk = logListener<
     ),
   );
 });
-

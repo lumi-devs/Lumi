@@ -10,6 +10,7 @@ import {
   makeInfoCard,
   makeWarningCard,
 } from "@lumi/ui";
+import { fencedCode, inlineCode, singleLine } from "../../shared/markdown.js";
 import type { SnipeEntry, SnipeKind } from "./store.js";
 
 const MaxContentLength = 900;
@@ -17,39 +18,6 @@ const MaxAfterLength = 400;
 const MaxAttachmentLinks = 5;
 
 const ImageExtensions = /\.(?:png|jpe?g|gif|webp|avif)$/i;
-
-function longestBacktickRun(value: string): number {
-  let longest = 0;
-  let current = 0;
-  for (const char of value) {
-    if (char === "`") {
-      current += 1;
-      longest = Math.max(longest, current);
-    } else {
-      current = 0;
-    }
-  }
-  return longest;
-}
-
-export function inlineCode(value: string): string {
-  const fence = "`".repeat(Math.max(1, longestBacktickRun(value) + 1));
-  return `${fence}${value}${fence}`;
-}
-
-export function fencedCode(value: string, maxLength: number): string {
-  if (value.trim().length === 0) return "*No text content*";
-  const text = value.slice(0, maxLength);
-  const fence = "`".repeat(Math.max(3, longestBacktickRun(text) + 1));
-  return `${fence}\n${text}\n${fence}`;
-}
-
-function singleLine(value: string, maxLength: number): string {
-  const collapsed = value.replace(/\s+/g, " ").trim();
-  return collapsed.length > maxLength
-    ? `${collapsed.slice(0, Math.max(0, maxLength - 1))}…`
-    : collapsed;
-}
 
 function safeHttpsUrl(value: string): string | null {
   try {
@@ -133,7 +101,10 @@ export function buildSnipeView(
     },
   ];
   if (entry.author?.bot) {
-    contextRows.push({ label: "Note", value: "This message was sent by a bot." });
+    contextRows.push({
+      label: "Note",
+      value: "This message was sent by a bot.",
+    });
   }
 
   const contentRows: CardRow[] =
@@ -141,17 +112,29 @@ export function buildSnipeView(
       ? [
           {
             label: "Content",
-            value: fencedCode(entry.content, MaxContentLength),
+            value: fencedCode(
+              entry.content,
+              MaxContentLength,
+              "*No text content*",
+            ),
           },
         ]
       : [
           {
             label: "Before",
-            value: fencedCode(entry.content, MaxContentLength),
+            value: fencedCode(
+              entry.content,
+              MaxContentLength,
+              "*No text content*",
+            ),
           },
           {
             label: "After",
-            value: fencedCode(entry.afterContent ?? "", MaxAfterLength),
+            value: fencedCode(
+              entry.afterContent ?? "",
+              MaxAfterLength,
+              "*No text content*",
+            ),
           },
         ];
 
@@ -254,7 +237,8 @@ export function renderSnipeAuditCard(input: SnipeAuditInput): CardReply {
           { label: "Author", value: authorValue(input.entry) },
           {
             label: "Action",
-            value: input.kind === "delete" ? "Deleted message" : "Edited message",
+            value:
+              input.kind === "delete" ? "Deleted message" : "Edited message",
           },
         ],
       },

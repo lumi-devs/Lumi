@@ -2,7 +2,7 @@ import type { ModuleSummary } from "@lumi/module-runtime";
 
 export const ModulesPerPage = 4;
 
-export interface ModuleListItem extends ModuleSummary {
+interface ModuleListItem extends ModuleSummary {
   enabled: boolean;
   category: string;
 }

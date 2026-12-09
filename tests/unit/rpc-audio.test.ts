@@ -1,13 +1,25 @@
 import { Readable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { AudioManager } from "../../modules/community/audio/lib/manager.js";
 import type { AudioTrack } from "../../modules/community/audio/lib/types.js";
 import { createAudioRpcRoutes } from "../../modules/community/audio/rpc.ts";
 import type { ResolvedQuery } from "../../modules/community/audio/search.js";
 import { SlidingWindowRateLimiter } from "../../src/core/rpc/rateLimit.ts";
 import { createRpcRouter, RpcRouteRegistry } from "../../src/core/rpcRouter.ts";
+import {
+  AdminId,
+  callRoute,
+  fakeGuild,
+  fakeMember,
+  findRoute,
+  GuildId,
+  MemberId,
+  OtherGuildId,
+  rpcServices,
+} from "./fixtures/rpc.js";
 
-const TestGuildId = "123456789012345678";
+const AudioPath = "/api/v1/guilds/:guildId/audio";
+const ControlPath = "/api/v1/guilds/:guildId/audio/control";
 
 function track(id: string, durationMs = 180_000): AudioTrack {
   return {
@@ -51,229 +63,305 @@ function createFakePlayer(audioManager: AudioManager, guildId: string) {
   };
 }
 
-function buildAudioRouter(
+function buildRoutes(
   audioManager: AudioManager,
   resolver?: () => ResolvedQuery,
-  token?: string,
 ) {
-  const guildsCache = new Map([[TestGuildId, { id: TestGuildId }]]);
-  const client = {
-    user: { tag: "Lumi" },
-    guilds: { cache: guildsCache },
-    users: { cache: new Map() },
-    isReady: () => true,
-  } as never;
-  const rpcRegistry = new RpcRouteRegistry();
-  const fakePlayer = createFakePlayer(audioManager, TestGuildId);
-  for (const route of createAudioRpcRoutes(audioManager, {
+  const fakePlayer = createFakePlayer(audioManager, GuildId);
+  return createAudioRpcRoutes(audioManager, {
     getPlayer: () => fakePlayer as never,
-    resolveQuery: async () =>
-      resolver?.() ?? { tracks: [], isPlaylist: false },
-  })) {
-    rpcRegistry.register(route, {
-      module: "audio",
-      services: { client } as never,
-    });
-  }
-  return createRpcRouter({
-    client,
-    prisma: {} as never,
-    healthMonitor: {
-      runChecks: async () => ({ healthy: true, results: [] }),
-    } as never,
-    moduleLoader: { listGlobal: () => [], isEnabled: () => true } as never,
-    addons: {} as never,
-    permits: {} as never,
-    logger: {
-      debug: () => {},
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    },
-    token,
-    rateLimiter: new SlidingWindowRateLimiter(),
-    getSyncGuildCommands: () => undefined,
-    configCache: { delete: async () => {} },
-    configService: {
-      get: async () => undefined,
-      set: async () => {},
-      reset: async () => {},
-    },
-    rpcRegistry,
+    resolveQuery: async () => resolver?.() ?? { tracks: [], isPlaylist: false },
   });
 }
 
-function createMockRequest(
-  url: string,
-  method = "GET",
-  body?: unknown,
-  token?: string,
-) {
-  const chunks = body !== undefined ? [Buffer.from(JSON.stringify(body))] : [];
-  const req = Readable.from(chunks) as unknown as {
-    method: string;
-    headers: Record<string, string>;
-    url: string;
-    socket: { remoteAddress: string };
-  };
-  req.method = method;
-  req.headers = token ? { authorization: `Bearer ${token}` } : {};
-  req.url = url;
-  req.socket = { remoteAddress: "127.0.0.1" };
-  return req;
+function services(allow = true) {
+  const guild = fakeGuild({
+    members: [
+      fakeMember(AdminId, { permissions: true }),
+      fakeMember(MemberId, { roleIds: [] }),
+    ],
+  });
+  return rpcServices({ guilds: [guild], permit: () => allow });
 }
 
-function createMockResponse() {
-  const res = {
-    statusCode: 0,
-    body: "",
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-    },
-    end(body: string) {
-      this.body = body;
-    },
-  };
-  return res;
+async function getStats(
+  handler: ReturnType<typeof buildRoutes>,
+  actorId: string,
+) {
+  return callRoute(findRoute(handler, AudioPath, "GET"), services(), {
+    query: { actorId },
+  });
 }
 
 async function postControl(
-  handler: ReturnType<typeof createRpcRouter>,
-  body: unknown,
+  handler: ReturnType<typeof buildRoutes>,
+  body: Record<string, unknown>,
 ) {
-  const req = createMockRequest(
-    `/api/v1/guilds/${TestGuildId}/audio/control`,
-    "POST",
+  return callRoute(findRoute(handler, ControlPath, "POST"), services(), {
     body,
-    "secret",
-  );
-  const res = createMockResponse();
-  await handler(req as never, res as never);
-  return {
-    status: res.statusCode,
-    payload: JSON.parse(res.body) as {
-      ok: boolean;
-      error?: string;
-      stats?: {
-        state: string;
-        volume: number;
-        positionMs: number;
-        currentTrack: { title: string } | null;
-      };
-    },
-  };
+  });
 }
+
+describe("Audio RPC authorization", () => {
+  beforeEach(() => {
+    delete process.env.OWNER_IDS;
+  });
+
+  it("rejects a read without an actor id", async () => {
+    const handler = buildRoutes(new AudioManager());
+
+    const result = await callRoute(
+      findRoute(handler, AudioPath, "GET"),
+      services(),
+      { query: {} },
+    );
+
+    expect(result.status).toBe(400);
+    expect(result.body).toEqual({ error: "invalid_actor" });
+  });
+
+  it("rejects a control without an actor id", async () => {
+    const handler = buildRoutes(new AudioManager());
+
+    const result = await postControl(handler, { action: "pause" });
+
+    expect(result.status).toBe(400);
+    expect(result.body).toEqual({ error: "invalid_actor" });
+  });
+
+  it("rejects an actor that is not a member of the guild", async () => {
+    const handler = buildRoutes(new AudioManager());
+
+    const result = await postControl(handler, {
+      actorId: "823456789012345678",
+      action: "pause",
+    });
+
+    expect(result.status).toBe(403);
+    expect(result.body).toEqual({ error: "not_a_member" });
+  });
+
+  it("rejects a member without Manage Server or the admin permit", async () => {
+    const handler = buildRoutes(new AudioManager());
+
+    const result = await callRoute(
+      findRoute(handler, AudioPath, "GET"),
+      rpcServices({
+        guilds: [
+          fakeGuild({
+            members: [fakeMember(MemberId, { roleIds: [] })],
+          }),
+        ],
+        permit: () => false,
+      }),
+      { query: { actorId: MemberId } },
+    );
+
+    expect(result.status).toBe(403);
+    expect(result.body).toEqual({ error: "forbidden" });
+  });
+
+  it("allows a manager to control playback", async () => {
+    const handler = buildRoutes(new AudioManager(), () => ({
+      tracks: [track("1")],
+      isPlaylist: false,
+    }));
+
+    const result = await postControl(handler, {
+      actorId: AdminId,
+      action: "play",
+      query: "Lofi Beats",
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      ok: true,
+      stats: { state: "playing" },
+    });
+  });
+
+  it("allows a manager to read player stats", async () => {
+    const handler = buildRoutes(new AudioManager());
+
+    const result = await getStats(handler, AdminId);
+
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ ok: true, stats: null });
+  });
+});
 
 describe("Audio RPC Endpoints", () => {
   it("returns null stats when no queue exists for a guild", async () => {
-    const audioManager = new AudioManager();
-    const handler = buildAudioRouter(audioManager);
+    const handler = buildRoutes(new AudioManager());
 
-    const req = createMockRequest(`/api/v1/guilds/${TestGuildId}/audio`, "GET");
-    const res = createMockResponse();
+    const result = await getStats(handler, AdminId);
 
-    await handler(req as never, res as never);
-
-    expect(res.statusCode).toBe(200);
-    const parsed = JSON.parse(res.body) as { ok: boolean; stats: unknown };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.stats).toBe(null);
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ ok: true, stats: null });
   });
 
   it("routes play, pause, volume, and seek through the live player", async () => {
-    const audioManager = new AudioManager();
-    const handler = buildAudioRouter(
-      audioManager,
-      () => ({
-        tracks: [track("1", 200_000)],
-        isPlaylist: false,
-      }),
-      "secret",
-    );
+    const handler = buildRoutes(new AudioManager(), () => ({
+      tracks: [track("1", 200_000)],
+      isPlaylist: false,
+    }));
 
     const play = await postControl(handler, {
+      actorId: AdminId,
       action: "play",
       query: "Lofi Beats",
     });
     expect(play.status).toBe(200);
-    expect(play.payload.stats?.currentTrack?.title).toBe("Track 1");
-    expect(play.payload.stats?.state).toBe("playing");
+    expect(play.body).toMatchObject({
+      stats: { currentTrack: { title: "Track 1" }, state: "playing" },
+    });
 
-    const pause = await postControl(handler, { action: "pause" });
+    const pause = await postControl(handler, {
+      actorId: AdminId,
+      action: "pause",
+    });
     expect(pause.status).toBe(200);
-    expect(pause.payload.stats?.state).toBe("paused");
+    expect(pause.body).toMatchObject({ stats: { state: "paused" } });
 
-    const resume = await postControl(handler, { action: "resume" });
+    const resume = await postControl(handler, {
+      actorId: AdminId,
+      action: "resume",
+    });
     expect(resume.status).toBe(200);
-    expect(resume.payload.stats?.state).toBe("playing");
+    expect(resume.body).toMatchObject({ stats: { state: "playing" } });
 
     const volume = await postControl(handler, {
+      actorId: AdminId,
       action: "volume",
       volume: 45,
     });
     expect(volume.status).toBe(200);
-    expect(volume.payload.stats?.volume).toBe(45);
+    expect(volume.body).toMatchObject({ stats: { volume: 45 } });
 
     const seek = await postControl(handler, {
+      actorId: AdminId,
       action: "seek",
       position: 60_000,
     });
     expect(seek.status).toBe(200);
-    expect(seek.payload.stats?.positionMs).toBe(60_000);
+    expect(seek.body).toMatchObject({ stats: { positionMs: 60_000 } });
   });
 
   it("rejects out-of-range seeks and controls that are not available", async () => {
-    const audioManager = new AudioManager();
-    const handler = buildAudioRouter(
-      audioManager,
-      () => ({ tracks: [track("1", 90_000)], isPlaylist: false }),
-      "secret",
-    );
-    await postControl(handler, { action: "play", query: "Anything" });
+    const handler = buildRoutes(new AudioManager(), () => ({
+      tracks: [track("1", 90_000)],
+      isPlaylist: false,
+    }));
+    await postControl(handler, {
+      actorId: AdminId,
+      action: "play",
+      query: "Anything",
+    });
 
     const outOfRange = await postControl(handler, {
+      actorId: AdminId,
       action: "seek",
       position: 120_000,
     });
     expect(outOfRange.status).toBe(400);
 
-    await postControl(handler, { action: "stop" });
-    const pauseWhenIdle = await postControl(handler, { action: "pause" });
+    await postControl(handler, { actorId: AdminId, action: "stop" });
+    const pauseWhenIdle = await postControl(handler, {
+      actorId: AdminId,
+      action: "pause",
+    });
     expect(pauseWhenIdle.status).toBe(409);
   });
 
+  it("rejects invalid or unknown guild IDs with 400/404", async () => {
+    const handler = buildRoutes(new AudioManager());
+
+    const invalid = await callRoute(
+      findRoute(handler, ControlPath, "POST"),
+      services(),
+      {
+        guildId: "not-a-snowflake",
+        body: { actorId: AdminId, action: "pause" },
+      },
+    );
+    expect(invalid.status).toBe(400);
+
+    const unknown = await callRoute(
+      findRoute(handler, ControlPath, "POST"),
+      services(),
+      { guildId: OtherGuildId, body: { actorId: AdminId, action: "pause" } },
+    );
+    expect(unknown.status).toBe(404);
+  });
+});
+
+describe("Audio RPC bearer token gate", () => {
   it("rejects unauthorized calls when token is required", async () => {
     const audioManager = new AudioManager();
-    const handler = buildAudioRouter(audioManager, undefined, "required-secret");
+    const guildsCache = new Map([[GuildId, { id: GuildId }]]);
+    const client = {
+      user: { tag: "Lumi" },
+      guilds: { cache: guildsCache },
+      users: { cache: new Map() },
+      isReady: () => true,
+    } as never;
+    const rpcRegistry = new RpcRouteRegistry();
+    for (const route of buildRoutes(audioManager)) {
+      rpcRegistry.register(route, {
+        module: "audio",
+        services: { client } as never,
+      });
+    }
+    const handler = createRpcRouter({
+      client,
+      prisma: {} as never,
+      healthMonitor: {
+        runChecks: async () => ({ healthy: true, results: [] }),
+      } as never,
+      moduleLoader: { listGlobal: () => [], isEnabled: () => true } as never,
+      addons: {} as never,
+      permits: {} as never,
+      logger: {
+        debug: () => {},
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+      token: "required-secret",
+      rateLimiter: new SlidingWindowRateLimiter(),
+      getSyncGuildCommands: () => undefined,
+      configCache: { delete: async () => {} },
+      configService: {
+        get: async () => undefined,
+        set: async () => {},
+        reset: async () => {},
+      },
+      rpcRegistry,
+    });
 
-    const req = createMockRequest(`/api/v1/guilds/${TestGuildId}/audio`, "GET");
-    const res = createMockResponse();
+    const req = Readable.from([]) as unknown as {
+      method: string;
+      headers: Record<string, string>;
+      url: string;
+      socket: { remoteAddress: string };
+    };
+    req.method = "GET";
+    req.headers = {};
+    req.url = `/api/v1/guilds/${GuildId}/audio?actorId=${AdminId}`;
+    req.socket = { remoteAddress: "127.0.0.1" };
+    const res = {
+      statusCode: 0,
+      body: "",
+      headers: {} as Record<string, string>,
+      setHeader(name: string, value: string) {
+        this.headers[name] = value;
+      },
+      end(body: string) {
+        this.body = body;
+      },
+    };
 
     await handler(req as never, res as never);
     expect(res.statusCode).toBe(401);
-  });
-
-  it("rejects invalid or unknown guild IDs with 400/404", async () => {
-    const audioManager = new AudioManager();
-    const handler = buildAudioRouter(audioManager);
-
-    const invalidReq = createMockRequest(
-      "/api/v1/guilds/not-a-snowflake/audio/control",
-      "POST",
-      { action: "pause" },
-    );
-    const invalidRes = createMockResponse();
-    await handler(invalidReq as never, invalidRes as never);
-    expect(invalidRes.statusCode).toBe(400);
-
-    const unknownReq = createMockRequest(
-      "/api/v1/guilds/999999999999999999/audio/control",
-      "POST",
-      { action: "pause" },
-    );
-    const unknownRes = createMockResponse();
-    await handler(unknownReq as never, unknownRes as never);
-    expect(unknownRes.statusCode).toBe(404);
   });
 });

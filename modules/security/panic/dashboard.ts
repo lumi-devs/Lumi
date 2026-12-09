@@ -2,13 +2,19 @@ import type { ModuleRpcContext, ModuleServices } from "@lumi/module-kit";
 import { formatTimestamp } from "@lumi/ui";
 import { z } from "zod";
 import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
+import { isJsonRecord } from "../../shared/rpc.js";
 import {
   notifyGuildOwner,
   readModuleConfig,
   securityCard,
   sendSecurityLog,
 } from "../../shared/security.js";
-import { endLockdown, engageLockdown, expireIfDue, readLockdown } from "./state.js";
+import {
+  endLockdown,
+  engageLockdown,
+  expireIfDue,
+  readLockdown,
+} from "./state.js";
 
 const ModuleName = "panic";
 const Path = "/api/v1/guilds/:guildId/security/panic";
@@ -18,10 +24,6 @@ const PanicConfigSchema = z.object({
   notifyOwners: z.boolean().default(true),
   lockedModules: z.array(z.string()).max(20).default(["mod"]),
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export async function handlePanicRead(
   ctx: ModuleRpcContext,
@@ -46,7 +48,7 @@ export async function handlePanicStart(
   services: ModuleServices,
 ): Promise<void> {
   const body = await ctx.readJsonBody().catch(() => null);
-  if (!isRecord(body)) {
+  if (!isJsonRecord(body)) {
     ctx.finish(400, { error: "invalid_body" });
     return;
   }
@@ -136,7 +138,7 @@ export async function handlePanicEnd(
   services: ModuleServices,
 ): Promise<void> {
   const body = await ctx.readJsonBody().catch(() => null);
-  if (!isRecord(body)) {
+  if (!isJsonRecord(body)) {
     ctx.finish(400, { error: "invalid_body" });
     return;
   }

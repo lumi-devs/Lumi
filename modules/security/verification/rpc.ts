@@ -7,16 +7,11 @@ import {
   withKeyLock,
 } from "@lumi/module-kit";
 import type { Guild, GuildMember } from "discord.js";
+import { isJsonRecord } from "../../shared/rpc.js";
 import { readModuleConfig, securityKey } from "../../shared/security.js";
-import {
-  type VerificationConfig,
-  VerificationConfigSchema,
-} from "./config.js";
+import { type VerificationConfig, VerificationConfigSchema } from "./config.js";
 import { clearPending, grantVerified } from "./state.js";
-import {
-  hashVerificationToken,
-  VerificationTokenPattern,
-} from "./token.js";
+import { hashVerificationToken, VerificationTokenPattern } from "./token.js";
 
 const ModuleName = "verification";
 const PathPrefix = "/api/v1/guilds/:guildId/verification";
@@ -29,10 +24,6 @@ interface CaptchaRecord {
 
 type TokenState = "ready" | "used" | "expired" | "invalid";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function captchaKey(nonce: string): string {
   return securityKey(ModuleName, "captcha", nonce);
 }
@@ -44,17 +35,16 @@ function challengeLockKey(nonce: string): string {
 function readConfig(
   services: ModuleServices,
   guildId: string,
-): Promise<
-  | { ok: true; config: VerificationConfig }
-  | { ok: false }
-> {
+): Promise<{ ok: true; config: VerificationConfig } | { ok: false }> {
   return readModuleConfig(
     services,
     guildId,
     ModuleName,
     VerificationConfigSchema,
     ModuleName,
-  ).then((result) => (result.ok ? { ok: true, config: result.config } : { ok: false }));
+  ).then((result) =>
+    result.ok ? { ok: true, config: result.config } : { ok: false },
+  );
 }
 
 async function readToken(
@@ -78,7 +68,10 @@ async function readToken(
   const record = await services.db.verification.findTokenByHash(
     hashVerificationToken(token),
   );
-  if (!record || (expectedGuildId !== null && record.guildId !== expectedGuildId)) {
+  if (
+    !record ||
+    (expectedGuildId !== null && record.guildId !== expectedGuildId)
+  ) {
     return { ok: false, state: "invalid" };
   }
   const state: TokenState =
@@ -189,7 +182,11 @@ async function handleRenderer(
       name: guild.name,
       icon: guild.iconURL({ size: 128 }) ?? null,
     },
-    user: null as null | { id: string; username: string; avatar: string | null },
+    user: null as null | {
+      id: string;
+      username: string;
+      avatar: string | null;
+    },
     roles: null as null | {
       verifiedId: string;
       verifiedName: string;
@@ -200,7 +197,9 @@ async function handleRenderer(
 
   const user =
     services.client.users.cache.get(resolved.record.userId) ??
-    (await services.client.users.fetch(resolved.record.userId).catch(() => null));
+    (await services.client.users
+      .fetch(resolved.record.userId)
+      .catch(() => null));
   if (user) {
     renderer.user = {
       id: user.id,
@@ -260,7 +259,7 @@ async function handleComplete(
   const expectedGuildId = ctx.params.guildId ?? null;
   const token = ctx.params.token ?? "";
   const body = await ctx.readJsonBody().catch(() => null);
-  if (!isRecord(body)) {
+  if (!isJsonRecord(body)) {
     ctx.finish(400, { error: "invalid_body" });
     return;
   }
@@ -355,10 +354,7 @@ async function handleComplete(
     return;
   }
 
-  const roleCheck = await resolveManageableRole(
-    target.guild,
-    verifiedRoleId,
-  );
+  const roleCheck = await resolveManageableRole(target.guild, verifiedRoleId);
   if (!roleCheck.ok) {
     await services.db.verification.releaseToken(resolved.record.id);
     ctx.finish(502, {
@@ -373,8 +369,7 @@ async function handleComplete(
     await services.db.verification.releaseToken(resolved.record.id);
     ctx.finish(502, {
       error: "role_grant_failed",
-      message:
-        "The verified role is missing or sits above my highest role.",
+      message: "The verified role is missing or sits above my highest role.",
     });
     return;
   }

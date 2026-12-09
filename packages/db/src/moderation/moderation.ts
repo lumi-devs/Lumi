@@ -49,13 +49,11 @@ export const AnonymisedUserId = "000000000000000000";
 
 const MaxCaseNumberAttempts = 5;
 
-/** Archived cases live in `metadata.archived`; there is no dedicated column. */
 export type ModerationArchivedFilter = "exclude" | "include" | "only";
 
 export interface ModerationGuildCaseFilters {
   targetId?: string;
   moderatorId?: string;
-  /** Case type such as `ban`, `warn`, or `restrict_attachments`. */
   type?: string;
   active?: boolean;
   archived?: ModerationArchivedFilter;
@@ -64,7 +62,6 @@ export interface ModerationGuildCaseFilters {
 }
 
 export interface ModerationGuildCaseQuery extends ModerationGuildCaseFilters {
-  /** Case number to start after. With `older`, returns lower case numbers. */
   cursor?: number;
   direction?: "older" | "newer";
   limit?: number;
@@ -73,7 +70,6 @@ export interface ModerationGuildCaseQuery extends ModerationGuildCaseFilters {
 export interface ModerationGuildCasePage {
   readonly rows: ModerationCase[];
   readonly hasMore: boolean;
-  /** Boundary case number for the next page in the requested direction. */
   readonly nextCursor: number | null;
 }
 
@@ -105,9 +101,7 @@ function guildCaseWhere(
     guildId,
     ...(filters.targetId ? { targetId: filters.targetId } : {}),
     ...(filters.moderatorId ? { moderatorId: filters.moderatorId } : {}),
-    ...(filters.type
-      ? { type: filters.type.toUpperCase() }
-      : {}),
+    ...(filters.type ? { type: filters.type.toUpperCase() } : {}),
     ...(filters.active !== undefined ? { active: filters.active } : {}),
     ...(filters.createdAfter || filters.createdBefore
       ? {
@@ -125,10 +119,7 @@ function normalizeGuildCaseLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) {
     return DefaultModerationGuildCaseLimit;
   }
-  return Math.min(
-    MaxModerationGuildCaseLimit,
-    Math.max(1, Math.trunc(limit)),
-  );
+  return Math.min(MaxModerationGuildCaseLimit, Math.max(1, Math.trunc(limit)));
 }
 
 export function createModerationHelpers(ctx: DbContext) {
@@ -202,20 +193,6 @@ export function createModerationHelpers(ctx: DbContext) {
         },
         orderBy: { createdAt: "desc" },
       }),
-    close: (id: string) =>
-      prisma.moderationCase.update({
-        where: { id },
-        data: { active: false },
-      }),
-    closeExpiredTimeouts: (now: Date) =>
-      prisma.moderationCase.updateMany({
-        where: {
-          type: moderationCaseType("timeout"),
-          active: true,
-          expiresAt: { lte: now },
-        },
-        data: { active: false },
-      }),
     countForTarget: (guildId: string, targetId: string) =>
       prisma.moderationCase.count({
         where: { guildId, targetId },
@@ -245,15 +222,13 @@ export function createModerationHelpers(ctx: DbContext) {
         skip,
         take,
       }),
-    /**
-     * One bounded, keyset-paginated page of guild cases. Ordering is by case
-     * number, which is unique inside a guild and backed by the
-     * `(guild_id, target_id, type, active)` index for filtered reads.
-     */
     async listForGuild(
       guildId: string,
       filters: ModerationGuildCaseFilters = {},
-      options: Pick<ModerationGuildCaseQuery, "cursor" | "direction" | "limit"> = {},
+      options: Pick<
+        ModerationGuildCaseQuery,
+        "cursor" | "direction" | "limit"
+      > = {},
     ): Promise<ModerationGuildCasePage> {
       const limit = normalizeGuildCaseLimit(options.limit);
       const direction = options.direction === "newer" ? "newer" : "older";

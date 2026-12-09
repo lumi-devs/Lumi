@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  boundedList,
   clipText,
   fencedCode,
   inlineCode,
-  logCard,
-  renderLogCard,
   singleLine,
-  userRef,
-} from "../format.js";
+} from "../../../shared/markdown.js";
+import { boundedList, logCard, renderLogCard, userRef } from "../format.js";
 
 const guild = { id: "guild-1", name: "Test Guild" };
 
@@ -63,13 +60,15 @@ describe("card models", () => {
       target: { label: "Member", value: userRef("1") },
       actorId: null,
       reason: null,
-      details: [null, { label: "Members", value: "" }, { label: "Count", value: "2" }],
+      details: [
+        null,
+        { label: "Members", value: "" },
+        { label: "Count", value: "2" },
+      ],
       at,
     });
 
-    expect(model.context).toEqual([
-      { label: "Member", value: "<@1> (`1`)" },
-    ]);
+    expect(model.context).toEqual([{ label: "Member", value: "<@1> (`1`)" }]);
     expect(model.details).toEqual([{ label: "Count", value: "2" }]);
     expect(model.footer).toContain("<t:");
     expect(JSON.stringify(model)).not.toContain('""');
@@ -94,8 +93,8 @@ describe("card models", () => {
       components: Array<{ type: number }>;
     };
     const types = json.components.map((component) => component.type);
-    expect(types.some((type, index) => type === 14 && types[index + 1] === 14)).toBe(
-      false,
-    );
+    expect(
+      types.some((type, index) => type === 14 && types[index + 1] === 14),
+    ).toBe(false);
   });
 });

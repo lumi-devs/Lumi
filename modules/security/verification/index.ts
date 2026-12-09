@@ -37,8 +37,8 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
+import { fetchMember } from "../../shared/roles.js";
 import {
-  fetchMember,
   getStoredJson,
   isTrusted,
   type ModuleConfigResult,
@@ -52,7 +52,12 @@ import { getSecurityConfig } from "../../shared/security-config.js";
 import { countLabel, durationLabel } from "../../shared/ui-text.js";
 import { type VerificationConfig, VerificationConfigSchema } from "./config.js";
 import { registerVerificationRoutes } from "./rpc.js";
-import { clearPending, grantVerified, pendingKey, pendingSetKey } from "./state.js";
+import {
+  clearPending,
+  grantVerified,
+  pendingKey,
+  pendingSetKey,
+} from "./state.js";
 import {
   buildVerificationUrl,
   generateVerificationToken,
@@ -98,7 +103,10 @@ export function createChallenge(): Challenge {
   if (randomInt(2) === 0) {
     const left = randomInt(11, 90);
     const right = randomInt(11, 90);
-    return { question: `What is ${left} + ${right}?`, answer: String(left + right) };
+    return {
+      question: `What is ${left} + ${right}?`,
+      answer: String(left + right),
+    };
   }
   const word = ChallengeWords[randomInt(ChallengeWords.length)] ?? "anchor";
   return {
@@ -240,7 +248,8 @@ async function postChannelCard(
   config: VerificationConfig,
   card: CardReply,
 ): Promise<boolean> {
-  const channelId = config.verificationChannelId ?? member.guild.systemChannelId;
+  const channelId =
+    config.verificationChannelId ?? member.guild.systemChannelId;
   if (!channelId) return false;
   if (!member.guild.channels.cache.has(channelId)) {
     await member.guild.channels.fetch(channelId).catch(() => null);
@@ -358,7 +367,8 @@ async function sendVerification(
                 },
                 {
                   label: "Next",
-                  value: "Try `/verification send` again, then check database access.",
+                  value:
+                    "Try `/verification send` again, then check database access.",
                 },
               ],
             },
@@ -534,7 +544,8 @@ async function handleVerifyButton(
         makeWarningCard("Not your prompt", [
           {
             label: "Next",
-            value: "Open the verification message sent to you and press Verify there.",
+            value:
+              "Open the verification message sent to you and press Verify there.",
           },
         ]),
       ),
@@ -641,7 +652,8 @@ async function handleVerifyModal(
         makeWarningCard("Not your prompt", [
           {
             label: "Next",
-            value: "Open the verification message sent to you and press Verify there.",
+            value:
+              "Open the verification message sent to you and press Verify there.",
           },
         ]),
       ),
@@ -775,7 +787,8 @@ async function handleVerifyModal(
         return makeErrorCard("The verified role is not ready", [
           {
             label: "Why",
-            value: "The verified role is missing or sits above my highest role.",
+            value:
+              "The verified role is missing or sits above my highest role.",
           },
           {
             label: "Next",
@@ -891,7 +904,10 @@ const verificationSweep: TaskDefinition = {
               if (!deliverable) {
                 if (config.pendingRoleId) {
                   await member.roles
-                    .remove(config.pendingRoleId, "Verification prompt undelivered")
+                    .remove(
+                      config.pendingRoleId,
+                      "Verification prompt undelivered",
+                    )
                     .catch(() => undefined);
                 }
                 await clearPending(services, guild.id, userId);
@@ -1010,12 +1026,12 @@ const verificationCommand: CommandDefinition = {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Server only", [
-          { label: "Why", value: "Verification runs per server." },
-          {
-            label: "Next",
-            value: "Run `/verification status` inside a server.",
-          },
-        ]),
+            { label: "Why", value: "Verification runs per server." },
+            {
+              label: "Next",
+              value: "Run `/verification status` inside a server.",
+            },
+          ]),
         ),
       );
       return;
@@ -1176,7 +1192,8 @@ const verificationCommand: CommandDefinition = {
             : makeErrorCard("The verified role is not ready", [
                 {
                   label: "Why",
-                  value: "The verified role is missing or sits above my highest role.",
+                  value:
+                    "The verified role is missing or sits above my highest role.",
                 },
                 {
                   label: "Next",

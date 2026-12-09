@@ -76,15 +76,26 @@ function setup() {
 }
 
 describe("blacklist cache", () => {
-  it("uses one key per press for both block dimensions", async () => {
+  it("looks up the user and guild block dimensions separately", async () => {
     const { prisma, cache, loaderCalls } = setup();
-    await setUserBlacklisted(prisma, "user", "abuse");
+    await setUserBlacklisted(prisma, cache, "user", "abuse");
 
     await expect(isBlocked(prisma, cache, "guild", "user")).resolves.toBe(true);
-    expect(loaderCalls).toEqual(["blocked:guild:user@60000"]);
+    expect(loaderCalls).toEqual([
+      "blocked:user:user@60000",
+      "blocked:guild:guild@60000",
+    ]);
 
     await isBlocked(prisma, cache, "guild", "user");
-    expect(loaderCalls).toHaveLength(1);
+    expect(loaderCalls).toHaveLength(2);
+  });
+
+  it("skips the guild lookup when there is no guild", async () => {
+    const { prisma, cache, loaderCalls } = setup();
+    await setUserBlacklisted(prisma, cache, "user", "abuse");
+
+    await expect(isBlocked(prisma, cache, null, "user")).resolves.toBe(true);
+    expect(loaderCalls).toEqual(["blocked:user:user@60000"]);
   });
 
   it("shares nothing between guilds or users", async () => {
@@ -117,22 +128,16 @@ describe("blacklist cache", () => {
     );
   });
 
-  it("lets a user block change reach cached presses within the TTL", async () => {
-    const { prisma, cache, values } = setup();
+  it("applies a user block change to cached presses immediately", async () => {
+    const { prisma, cache } = setup();
 
     await expect(isBlocked(prisma, cache, "guild", "user")).resolves.toBe(
       false,
     );
-    await setUserBlacklisted(prisma, "user", "abuse");
-    await expect(isBlocked(prisma, cache, "guild", "user")).resolves.toBe(
-      false,
-    );
-
-    values.delete("blocked:guild:user");
+    await setUserBlacklisted(prisma, cache, "user", "abuse");
     await expect(isBlocked(prisma, cache, "guild", "user")).resolves.toBe(true);
 
-    await clearUserBlacklisted(prisma, "user");
-    values.delete("blocked:guild:user");
+    await clearUserBlacklisted(prisma, cache, "user");
     await expect(isBlocked(prisma, cache, "guild", "user")).resolves.toBe(
       false,
     );

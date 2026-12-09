@@ -4,7 +4,6 @@ import { type AddonRuntime, validateAddon } from "@lumi/downloader";
 import {
   type CommandDefinition,
   type ComponentHandlerDefinition,
-  createLocalLocks,
   createModuleLocks,
   createScopedDataStore,
   type Disposer,
@@ -151,7 +150,7 @@ export class ComponentRegistry {
     }
   }
 
-  match(customId: string): RegisteredComponent | undefined {
+  find(customId: string): RegisteredComponent | undefined {
     for (const entry of this.entries) {
       if (entry.customIdPrefix && customId.startsWith(entry.customIdPrefix)) {
         return entry;
@@ -161,14 +160,6 @@ export class ComponentRegistry {
       }
     }
     return undefined;
-  }
-
-  all(): RegisteredComponent[] {
-    return [...this.entries];
-  }
-
-  get size(): number {
-    return this.entries.length;
   }
 }
 
@@ -287,7 +278,11 @@ async function postModlogCard(
       { guildId, error },
     );
   }
-  if (!channelId || !services.client?.channels?.fetch || !services.ui?.makeCard) {
+  if (
+    !channelId ||
+    !services.client?.channels?.fetch ||
+    !services.ui?.makeCard
+  ) {
     return;
   }
   const channel = await services.client.channels
@@ -484,11 +479,6 @@ function isZodSchema(value: unknown): boolean {
   );
 }
 
-/**
- * A module that publishes config fields must declare the Zod schema that
- * writes are validated against. Without it the settings RPC would have to
- * guess a shape, and two writers could persist different config builds.
- */
 export function assertModuleConfigSchema(
   module: Pick<LoadedModule, "manifest" | "definition">,
 ): void {
@@ -542,9 +532,7 @@ export function servicesForModule(
     observability,
     modules: services.modules,
     db: services.db,
-    locks: services.db?.cache
-      ? createModuleLocks(services.db.cache)
-      : createLocalLocks(),
+    locks: createModuleLocks(services.db.cache),
     discord: services.discord,
     cache,
     paths,
@@ -563,17 +551,11 @@ export function servicesForModule(
   }
 
   if (origin === "addon") {
-    if (services.db) {
-      view.db = { cache: services.db.cache } as ModuleServices["db"];
-    }
+    view.db = { cache: services.db.cache } as ModuleServices["db"];
   }
 
-  if (moduleName && services.db?.moduleData) {
-    view.data = createScopedDataStore(
-      services.db.moduleData,
-      moduleName,
-      view,
-    );
+  if (moduleName) {
+    view.data = createScopedDataStore(services.db.moduleData, moduleName, view);
   }
 
   return view;
@@ -710,16 +692,9 @@ export class ModuleHost implements AddonRuntime {
 
     options.loader.setAddonValidator(validateAddon);
 
-    const loaderWithResolver = options.loader as unknown as {
-      setServicesResolver?: (
-        fn: (name: string, origin: "bundled" | "addon") => ModuleServices,
-      ) => void;
-    };
-    if (typeof loaderWithResolver.setServicesResolver === "function") {
-      loaderWithResolver.setServicesResolver((name, origin) =>
-        this.servicesFor(name, origin),
-      );
-    }
+    options.loader.setServicesResolver((name, origin) =>
+      this.servicesFor(name, origin),
+    );
 
     this.unsubscribeInvalidation = options.invalidation?.subscribe((keys) => {
       for (const key of keys) {
@@ -815,10 +790,7 @@ export class ModuleHost implements AddonRuntime {
   }
 
   async load(discovered: LoadedModule[]): Promise<LoadedModule[]> {
-    const { loaded } = await this.options.loader.loadAll(
-      discovered,
-      this.servicesFor(),
-    );
+    const { loaded } = await this.options.loader.loadAll(discovered);
     for (const module of loaded) {
       await this.attach(module);
     }
@@ -833,12 +805,9 @@ export class ModuleHost implements AddonRuntime {
       throw new Error(`Add-on "${name}" was not discovered.`);
     }
 
-    const loaded = await this.options.loader.loadOne(
-      target,
-      this.servicesFor(),
-    );
+    const loaded = await this.options.loader.loadOne(target);
     await this.attach(loaded);
-    if (this.options.client.isReady?.()) {
+    if (this.options.client.isReady()) {
       await this.invokeOnReady(loaded);
     }
     await this.syncCommandsIfReady();
@@ -849,7 +818,7 @@ export class ModuleHost implements AddonRuntime {
   }
 
   private collectUnloadOrder(rootName: string): string[] {
-    const loaded = this.options.loader.listAll?.() ?? [];
+    const loaded = this.options.loader.listAll();
     if (!loaded.some((mod) => mod.manifest.name === rootName)) {
       return [rootName];
     }
@@ -959,7 +928,7 @@ export class ModuleHost implements AddonRuntime {
     const loaded = this.options.loader.getModule(target.manifest.name);
     if (loaded) {
       await this.attach(loaded);
-      if (this.options.client.isReady?.()) {
+      if (this.options.client.isReady()) {
         await this.invokeOnReady(loaded);
       }
     }
@@ -998,12 +967,6 @@ export class ModuleHost implements AddonRuntime {
     }
 
     const scheduler = this.options.services.scheduler;
-    /**
-     * Task contract: the scheduler runs every due job on every replica and the
-     * job name plus lock are cluster-scoped, so a handler must iterate only the
-     * guilds this process can see (`client.guilds.cache`, its own shard set)
-     * and never assume it is the only replica running the task.
-     */
     for (const task of module.definition.tasks ?? []) {
       const jobName = `${moduleName}:${task.name}`;
       scheduler.register({

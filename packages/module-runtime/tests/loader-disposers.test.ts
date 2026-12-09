@@ -58,8 +58,9 @@ describe("ModuleLoader disposers", () => {
     try {
       await writeModuleFixture(root);
       const loader = createModuleLoader({ botVersion: "2.0.0" });
+      loader.setServicesResolver((name) => ({ moduleName: name }) as never);
       loader.addRoot(root, "bundled");
-      await loader.loadAll(await loader.discover(), {} as never);
+      await loader.loadAll(await loader.discover());
 
       expect(loader.getModule("loader-test-demo")).toBeDefined();
 

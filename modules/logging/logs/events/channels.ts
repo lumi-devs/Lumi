@@ -7,20 +7,20 @@ import {
   type GuildBasedChannel,
   type NonThreadGuildBasedChannel,
 } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
+import { inlineCode, singleLine } from "../../../shared/markdown.js";
 import { findAuditEntry } from "../audit.js";
 import { resolveEventRoute } from "../config.js";
 import {
   channelRef,
   type GuildInfo,
-  inlineCode,
   type LogCardModel,
   logCard,
   renderLogCard,
   row,
-  singleLine,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 export interface ChannelChange {
   readonly label: string;
@@ -127,8 +127,8 @@ function overwriteSummary(
     const previous = before.get(overwrite.id);
     return Boolean(
       previous &&
-        (previous.allow.bitfield !== overwrite.allow.bitfield ||
-          previous.deny.bitfield !== overwrite.deny.bitfield),
+      (previous.allow.bitfield !== overwrite.allow.bitfield ||
+        previous.deny.bitfield !== overwrite.deny.bitfield),
     );
   });
   if (added.length === 0 && removed.length === 0 && changed.length === 0) {
@@ -182,11 +182,7 @@ export const onChannelCreate = logListener<[NonThreadGuildBasedChannel]>(
       channel.id,
     );
     if (entry?.executorId === services.client.user?.id) return;
-    if (
-      !logRuntime.claim(
-        `channelCreate:${channel.guild.id}:${channel.id}`,
-      )
-    ) {
+    if (!logRuntime.claim(`channelCreate:${channel.guild.id}:${channel.id}`)) {
       return;
     }
 
@@ -235,11 +231,7 @@ export const onChannelDelete = logListener<[GuildBasedChannel]>(
       channel.id,
     );
     if (entry?.executorId === services.client.user?.id) return;
-    if (
-      !logRuntime.claim(
-        `channelDelete:${channel.guild.id}:${channel.id}`,
-      )
-    ) {
+    if (!logRuntime.claim(`channelDelete:${channel.guild.id}:${channel.id}`)) {
       return;
     }
 
@@ -394,9 +386,7 @@ export const onThreadCreate = logListener<[AnyThreadChannel, boolean]>(
       thread.id,
     );
     if (entry?.executorId === services.client.user?.id) return;
-    if (
-      !logRuntime.claim(`threadCreate:${thread.guild.id}:${thread.id}`)
-    ) {
+    if (!logRuntime.claim(`threadCreate:${thread.guild.id}:${thread.id}`)) {
       return;
     }
 
@@ -438,9 +428,7 @@ export const onThreadDelete = logListener<[AnyThreadChannel]>(
       thread.id,
     );
     if (entry?.executorId === services.client.user?.id) return;
-    if (
-      !logRuntime.claim(`threadDelete:${thread.guild.id}:${thread.id}`)
-    ) {
+    if (!logRuntime.claim(`threadDelete:${thread.guild.id}:${thread.id}`)) {
       return;
     }
 

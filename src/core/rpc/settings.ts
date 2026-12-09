@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isSnowflake } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
 import type { PermitRepository } from "@lumi/permits";
 import type { Client } from "discord.js";
@@ -6,6 +7,7 @@ import { z } from "zod";
 import { authorizeGuildActor } from "./authz.js";
 import {
   createResponseFinisher,
+  decodePathPart,
   parseUrl,
   readJsonBody,
 } from "./shared.js";
@@ -25,13 +27,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function configKeyFor(moduleLoader: ModuleLoader, moduleName: string): string | null {
+function configKeyFor(
+  moduleLoader: ModuleLoader,
+  moduleName: string,
+): string | null {
   const module = moduleLoader.getModule(moduleName);
   if (!module) return null;
   return module.manifest.configKey ?? module.manifest.name;
 }
 
-const SnowflakeSchema = z.string().regex(/^\d{16,22}$/);
+const SnowflakeSchema = z
+  .string()
+  .refine(isSnowflake, "Expected a Discord snowflake ID.");
 const LogChannelSchema = SnowflakeSchema.optional();
 
 const CoreSettingsSchema = z.object({
@@ -65,9 +72,7 @@ export function createSettingsHandler(
     const route = url.pathname;
     const method = (req.method ?? "GET").toUpperCase();
 
-    const updateMatch = route.match(
-      /^\/api\/v1\/guilds\/([0-9]+)\/settings$/,
-    );
+    const updateMatch = route.match(/^\/api\/v1\/guilds\/([0-9]+)\/settings$/);
     const coreMatch = route.match(
       /^\/api\/v1\/guilds\/([0-9]+)\/settings\/core$/,
     );
@@ -180,7 +185,11 @@ export function createSettingsHandler(
       finish(405, { error: "method_not_allowed" });
       return true;
     }
-    const moduleName = decodeURIComponent(resetMatch?.[2] ?? "");
+    const moduleName = decodePathPart(resetMatch?.[2] ?? "");
+    if (!moduleName) {
+      finish(400, { error: "invalid_path" });
+      return true;
+    }
     const configKey = configKeyFor(moduleLoader, moduleName);
     if (!configKey) {
       finish(404, { error: "module_not_found" });

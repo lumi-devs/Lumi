@@ -1,8 +1,7 @@
+import { isSnowflake } from "@lumi/module-kit";
 import type { PermitRepository } from "@lumi/permits";
 import { hasAdminAccess, isBotOwner, roleIdsFrom } from "@lumi/permits";
 import type { Client, Guild, GuildMember } from "discord.js";
-
-const SnowflakePattern = /^\d{16,22}$/;
 
 export interface GuildActor {
   readonly guild: Guild;
@@ -23,10 +22,6 @@ export interface GuildActorOptions {
   readonly userId: unknown;
 }
 
-export function isSnowflake(value: unknown): value is string {
-  return typeof value === "string" && SnowflakePattern.test(value);
-}
-
 export async function authorizeGuildActor(
   options: GuildActorOptions,
 ): Promise<GuildActorResult> {
@@ -44,9 +39,7 @@ export async function authorizeGuildActor(
     return { ok: false, status: 404, error: "guild_not_found" };
   }
 
-  const member = await guild.members
-    .fetch(options.userId)
-    .catch(() => null);
+  const member = await guild.members.fetch(options.userId).catch(() => null);
   if (!member) {
     return { ok: false, status: 403, error: "not_a_member" };
   }

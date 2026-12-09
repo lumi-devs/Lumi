@@ -68,29 +68,3 @@ export class DistributedLock {
     }
   }
 }
-
-export function createLock(
-  redis: Redis,
-  key: string,
-  options?: LockOptions,
-): DistributedLock {
-  return new DistributedLock(redis, key, options);
-}
-
-export async function withLock<T>(
-  redis: Redis,
-  key: string,
-  fn: () => Promise<T>,
-  options?: LockOptions,
-): Promise<T> {
-  const lock = createLock(redis, key, options);
-  const acquired = await lock.acquire();
-  if (!acquired) {
-    throw new Error(`Failed to acquire lock: ${key}`);
-  }
-  try {
-    return await fn();
-  } finally {
-    await lock.release();
-  }
-}

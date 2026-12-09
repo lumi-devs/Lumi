@@ -6,23 +6,23 @@ import {
   type PartialUser,
   type User,
 } from "discord.js";
+import { isGuildOnThisProcess } from "../../../shared/guards.js";
+import { inlineCode, singleLine } from "../../../shared/markdown.js";
 
 import { findAuditEntry } from "../audit.js";
 import { resolveEventRoute } from "../config.js";
 import {
   boundedList,
   type GuildInfo,
-  inlineCode,
   type LogCardModel,
   logCard,
   renderLogCard,
   roleRef,
   row,
-  singleLine,
   userRef,
 } from "../format.js";
 import { logListener } from "../listeners.js";
-import { isGuildOnThisProcess, logRuntime } from "../runtime.js";
+import { logRuntime } from "../runtime.js";
 
 function guildInfo(member: { guild: { id: string; name: string } }): GuildInfo {
   return { id: member.guild.id, name: member.guild.name };
@@ -46,7 +46,9 @@ export function memberJoinCard(input: MemberJoinInput): LogCardModel {
     target: row("Member", userRef(input.memberId)),
     details: [
       row("Account created", formatTimestamp(input.accountCreatedAt, "R")),
-      input.joinedAt ? row("Joined", formatTimestamp(input.joinedAt, "f")) : null,
+      input.joinedAt
+        ? row("Joined", formatTimestamp(input.joinedAt, "f"))
+        : null,
       input.memberCount !== undefined
         ? row("Members", String(input.memberCount))
         : null,
@@ -76,7 +78,9 @@ export function memberLeaveCard(input: MemberLeaveInput): LogCardModel {
     actorId: input.actorId,
     reason: input.reason,
     details: [
-      input.joinedAt ? row("Joined", formatTimestamp(input.joinedAt, "f")) : null,
+      input.joinedAt
+        ? row("Joined", formatTimestamp(input.joinedAt, "f"))
+        : null,
     ],
     thumbnailUrl: input.avatarUrl ?? undefined,
     at: input.at,
@@ -158,9 +162,7 @@ export function memberTimeoutCard(input: MemberTimeoutInput): LogCardModel {
     : "Removed";
   return logCard({
     accent: input.applied ? "warning" : "info",
-    title: input.applied
-      ? "Member timeout applied"
-      : "Member timeout removed",
+    title: input.applied ? "Member timeout applied" : "Member timeout removed",
     guild: input.guild,
     target: row("Member", userRef(input.memberId)),
     actorId: input.actorId,
@@ -241,57 +243,54 @@ export const onGuildMemberAdd = logListener<[GuildMember]>(
 
 export const onGuildMemberRemove = logListener<
   [GuildMember | PartialGuildMember]
->("guildMemberRemove",
-  async (member, services) => {
-    if (!isGuildOnThisProcess(services.client, member.guild)) return;
-    if (member.id === services.client.user?.id) return;
+>("guildMemberRemove", async (member, services) => {
+  if (!isGuildOnThisProcess(services.client, member.guild)) return;
+  if (member.id === services.client.user?.id) return;
 
-    const route = await resolveEventRoute(
-      services,
-      member.guild.id,
-      "memberLeave",
-    );
-    if (!route) return;
-    if (!logRuntime.claim(`memberRemove:${member.guild.id}:${member.id}`)) {
-      return;
-    }
+  const route = await resolveEventRoute(
+    services,
+    member.guild.id,
+    "memberLeave",
+  );
+  if (!route) return;
+  if (!logRuntime.claim(`memberRemove:${member.guild.id}:${member.id}`)) {
+    return;
+  }
 
-    const entry = await findAuditEntry(
+  const entry = await findAuditEntry(
+    services,
+    member.guild,
+    AuditLogEvent.MemberKick,
+    member.id,
+  );
+  if (!entry) {
+    const ban = await findAuditEntry(
       services,
       member.guild,
-      AuditLogEvent.MemberKick,
+      AuditLogEvent.MemberBanAdd,
       member.id,
     );
-    if (!entry) {
-      const ban = await findAuditEntry(
-        services,
-        member.guild,
-        AuditLogEvent.MemberBanAdd,
-        member.id,
-      );
-      // A ban also removes the member; the moderation card owns that event.
-      if (ban) return;
-    }
-    const kicked = Boolean(entry);
+    if (ban) return;
+  }
+  const kicked = Boolean(entry);
 
-    await logRuntime.send(
-      services,
-      member.guild.id,
-      route.channelId,
-      renderLogCard(
-        memberLeaveCard({
-          guild: guildInfo(member),
-          memberId: member.id,
-          avatarUrl: member.displayAvatarURL({ size: 128 }),
-          joinedAt: member.joinedAt,
-          kicked,
-          actorId: entry?.executorId ?? null,
-          reason: entry?.reason ?? null,
-        }),
-      ),
-    );
-  },
-);
+  await logRuntime.send(
+    services,
+    member.guild.id,
+    route.channelId,
+    renderLogCard(
+      memberLeaveCard({
+        guild: guildInfo(member),
+        memberId: member.id,
+        avatarUrl: member.displayAvatarURL({ size: 128 }),
+        joinedAt: member.joinedAt,
+        kicked,
+        actorId: entry?.executorId ?? null,
+        reason: entry?.reason ?? null,
+      }),
+    ),
+  );
+});
 
 export const onGuildMemberUpdate = logListener<
   [GuildMember | PartialGuildMember, GuildMember]
@@ -308,18 +307,17 @@ export const onGuildMemberUpdate = logListener<
   const removedRoles = [...oldRoles.keys()].filter((id) => !newRoles.has(id));
 
   if (oldMember.nickname !== newMember.nickname) {
-    const route = await resolveEventRoute(
-      services,
-      guildId,
-      "memberNickname",
-    );
+    const route = await resolveEventRoute(services, guildId, "memberNickname");
     if (route) {
       const entry = await findAuditEntry(
         services,
         newMember.guild,
         AuditLogEvent.MemberUpdate,
         newMember.id,
-        { match: (candidate) => candidate.changes.some((change) => change.key === "nick") },
+        {
+          match: (candidate) =>
+            candidate.changes.some((change) => change.key === "nick"),
+        },
       );
       const actorId = entry?.executorId ?? null;
       if (
@@ -359,10 +357,7 @@ export const onGuildMemberUpdate = logListener<
       );
       const actorId = entry?.executorId ?? null;
       const dedupeKey = `memberRoles:${guildId}:${newMember.id}:${[...addedRoles].sort().join(",")}:${[...removedRoles].sort().join(",")}`;
-      if (
-        actorId !== services.client.user?.id &&
-        logRuntime.claim(dedupeKey)
-      ) {
+      if (actorId !== services.client.user?.id && logRuntime.claim(dedupeKey)) {
         await logRuntime.send(
           services,
           guildId,

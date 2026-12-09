@@ -17,11 +17,11 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { requireGuildId } from "../../shared/guards.js";
+import { fetchMember } from "../../shared/roles.js";
 import {
   applyResponse,
   claimTrigger,
   deleteStored,
-  fetchMember,
   incrementWindow,
   isTrusted,
   LockdownCapability,
@@ -36,7 +36,11 @@ import {
   setStoredJson,
 } from "../../shared/security.js";
 import { getSecurityConfig } from "../../shared/security-config.js";
-import { counterStoreLabel, responseLabel, thresholdLabel } from "../../shared/security-ui.js";
+import {
+  counterStoreLabel,
+  responseLabel,
+  thresholdLabel,
+} from "../../shared/security-ui.js";
 import { countLabel, windowLabel } from "../../shared/ui-text.js";
 
 const ModuleName = "antinuke";
@@ -96,7 +100,10 @@ export function trustedVelocityBreach(
   minuteCount: number,
   hourCount: number,
 ): { action: "trusted-minute" | "trusted-hour"; max: number } | null {
-  if (config.trustedMaxPerMinute > 0 && minuteCount > config.trustedMaxPerMinute) {
+  if (
+    config.trustedMaxPerMinute > 0 &&
+    minuteCount > config.trustedMaxPerMinute
+  ) {
     return { action: "trusted-minute", max: config.trustedMaxPerMinute };
   }
   if (config.trustedMaxPerHour > 0 && hourCount > config.trustedMaxPerHour) {
@@ -208,9 +215,8 @@ async function engageLockdown(
   guildId: string,
   reason: string,
 ): Promise<void> {
-  const lockdown = services.capabilities?.get<LockdownCapabilityApi>(
-    LockdownCapability,
-  );
+  const lockdown =
+    services.capabilities?.get<LockdownCapabilityApi>(LockdownCapability);
   if (!lockdown) return;
   await lockdown.engage(guildId, reason).catch((error: unknown) => {
     services.observability?.logger?.warn?.("anti-nuke lockdown failed", {
@@ -565,7 +571,7 @@ const antinukeCommand: CommandDefinition = {
               interaction.guild?.iconURL({ size: 256 }) ?? undefined,
             footer: healthy
               ? undefined
-              : "Windows are not shared between processes until the counter store returns.",
+              : "Thresholds are not evaluated until the counter store returns.",
           },
         ),
       ),
@@ -592,12 +598,12 @@ const antiNukeModule: ModuleDefinition = defineModule({
       health.register({
         name: "antinuke-counter-store",
         check: async () => {
-          const distributed = securityCounterStoreHealthy(services);
+          const healthy = securityCounterStoreHealthy(services);
           return {
-            healthy: distributed,
-            details: distributed
+            healthy,
+            details: healthy
               ? "distributed counters"
-              : "degraded: no distributed counter store, windows are in-process only",
+              : "degraded: no distributed counter store, thresholds are not evaluated",
           };
         },
       });

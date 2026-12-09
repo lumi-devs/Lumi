@@ -1,7 +1,5 @@
 export interface RateLimitPolicy {
-  /** Maximum requests allowed per caller inside one window. */
   readonly max: number;
-  /** Window length in milliseconds. */
   readonly windowMs: number;
 }
 
@@ -14,9 +12,7 @@ export interface RateLimitDecision {
   readonly allowed: boolean;
   readonly limit: number;
   readonly remaining: number;
-  /** Epoch milliseconds at which the caller's window resets. */
   readonly resetAtMs: number;
-  /** Whole seconds a rejected caller must wait; zero when allowed. */
   readonly retryAfterSeconds: number;
 }
 
@@ -46,15 +42,6 @@ export interface RateLimitRedis {
 
 const DefaultMaxCallers = 2_048;
 
-/**
- * In-memory sliding-window limiter. Production uses
- * `RedisFixedWindowRateLimiter`; this implementation is for tests and
- * single-process tooling.
- *
- * Every caller keeps at most `policy.max` timestamps, and the caller table is
- * bounded: expired entries are swept first, then the oldest callers are
- * evicted, so an attacker cannot grow the map without bound.
- */
 export class SlidingWindowRateLimiter implements RateLimiter {
   private readonly windows = new Map<string, number[]>();
 
@@ -169,11 +156,6 @@ export class RedisRateWindowStore implements RateWindowStore {
   }
 }
 
-/**
- * Fixed-window limiter shared by every replica. The window key carries the
- * bucket start so it is naturally bounded to `maxCallers` live keys, and the
- * index sorted set evicts the oldest keys when a deployment exceeds that cap.
- */
 export class RedisFixedWindowRateLimiter implements RateLimiter {
   constructor(
     private readonly store: RateWindowStore,

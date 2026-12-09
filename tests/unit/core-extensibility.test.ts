@@ -8,7 +8,6 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
-import type { BotServices } from "../../src/core/contracts.js";
 import { createDataLifecycleService } from "../../src/core/dataLifecycle.js";
 import { handleInteraction } from "../../src/core/dispatch.js";
 import {
@@ -20,6 +19,7 @@ import {
 } from "../../src/core/modules.js";
 import { SlidingWindowRateLimiter } from "../../src/core/rpc/rateLimit.js";
 import { createRpcRouter, RpcRouteRegistry } from "../../src/core/rpcRouter.js";
+import { baseBotServices } from "./fixtures/botServices.js";
 
 function makeReq(
   method: string,
@@ -56,83 +56,6 @@ function makeRes() {
     json: () => JSON.parse(body),
     status: () => res.statusCode,
   };
-}
-
-function baseBotServices(overrides: Record<string, unknown> = {}): BotServices {
-  return {
-    client: {
-      channels: { fetch: vi.fn(async () => null) },
-      guilds: { cache: new Map() },
-      isReady: () => false,
-    },
-    redis: undefined,
-    prisma: undefined,
-    db: {
-      cache: {
-        incr: vi.fn(async () => 1),
-        takeLock: vi.fn(async () => async () => {}),
-        getOrLoad: vi.fn(async () => false),
-      },
-      moderation: {
-        create: vi.fn(async (input: Record<string, unknown>) => ({
-          id: "case-1",
-          caseNumber: 1,
-          guildId: input.guildId,
-          type: String(input.kind).toUpperCase(),
-          targetId: input.targetId,
-          moderatorId: input.moderatorId,
-          reason: input.reason ?? null,
-          createdAt: new Date("2026-01-01T00:00:00.000Z"),
-        })),
-      },
-      moduleData: {
-        get: vi.fn(async () => null),
-        set: vi.fn(async () => {}),
-        delete: vi.fn(async () => true),
-      },
-    },
-    configService: {
-      getAll: vi.fn(async () => ({})),
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      update: vi.fn(async () => undefined),
-      reset: vi.fn(async () => {}),
-    },
-    permits: {
-      check: vi.fn(async () => ({ allowed: true })),
-    },
-    scheduler: {
-      register: vi.fn(),
-      unregister: vi.fn(),
-    },
-    moduleLoader: {
-      isEnabled: vi.fn(() => true),
-      getModule: vi.fn(),
-    },
-    moduleManager: {},
-    addons: {},
-    moduleConfig: {
-      read: vi.fn(async () => null),
-      save: vi.fn(async () => {}),
-    },
-    modules: { isEnabled: vi.fn(() => true) },
-    ui: {
-      makeCard: vi.fn((_c, title, lines) => ({ title, lines })),
-      cardCreateOptions: vi.fn((card) => card),
-      ephemeralCard: vi.fn((card) => ({ ...card, ephemeral: true })),
-      makeErrorCard: vi.fn((title, body) => ({ title, body })),
-    },
-    discord: { PermissionFlagsBits },
-    observability: {
-      logger: {
-        debug: vi.fn(),
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-      },
-    },
-    ...overrides,
-  } as unknown as BotServices;
 }
 
 describe("RpcRouteRegistry & createRpcRouter", () => {
@@ -343,7 +266,10 @@ describe("modlog case closure", () => {
       activeCase: { id: "case-1" },
     });
 
-    const record = await servicesForModule(services, "my-mod").modlog!.closeCase({
+    const record = await servicesForModule(
+      services,
+      "my-mod",
+    ).modlog!.closeCase({
       guildId: "g1",
       caseId: "case-1",
       reason: "Timeout expired",
@@ -363,7 +289,10 @@ describe("modlog case closure", () => {
   it("does not close a case from another guild", async () => {
     const { services, updateMany } = modlogServices({ activeCase: null });
 
-    const record = await servicesForModule(services, "my-mod").modlog!.closeCase({
+    const record = await servicesForModule(
+      services,
+      "my-mod",
+    ).modlog!.closeCase({
       guildId: "g2",
       caseId: "case-1",
     });
@@ -380,7 +309,10 @@ describe("modlog case closure", () => {
       },
     });
 
-    const record = await servicesForModule(services, "my-mod").modlog!.closeCase({
+    const record = await servicesForModule(
+      services,
+      "my-mod",
+    ).modlog!.closeCase({
       guildId: "g1",
       caseId: "case-1",
       expiresBefore: new Date("2026-01-01T00:00:00.000Z"),
@@ -498,13 +430,17 @@ describe("ModuleHost lifecycle, async disposers, drain, and onReady", () => {
 
     const loader = {
       discover: vi.fn(async () => [mod]),
-      loadAll: vi.fn(async (mods: LoadedModule[]) => ({ loaded: mods, failed: [] })),
+      loadAll: vi.fn(async (mods: LoadedModule[]) => ({
+        loaded: mods,
+        failed: [],
+      })),
       loadOne: vi.fn(async (m: LoadedModule) => m),
       unload: vi.fn(async () => [mod]),
       getModule: vi.fn(() => mod),
       isEnabled: vi.fn(() => true),
       listAll: vi.fn(() => [mod]),
       setAddonValidator: vi.fn(),
+      setServicesResolver: vi.fn(),
     };
 
     const host = new ModuleHost({

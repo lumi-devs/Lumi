@@ -3,12 +3,12 @@ import { errorMessage } from "@lumi/module-kit";
 import { ephemeralCard, makeSuccessCard, makeWarningCard } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { replyError } from "../../../shared/replies.js";
+import { quarantineCacheKey } from "../../../shared/security.js";
 import { getModerationConfig } from "../config.js";
 import {
   applyQuarantine,
   getCaseLink,
   getReason,
-  quarantineCacheKey,
   recordCase,
   resolveModerationTarget,
   restoreRolesAfterQuarantine,
