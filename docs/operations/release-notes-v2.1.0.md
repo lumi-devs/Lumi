@@ -4,7 +4,7 @@ description: "Lumi v2.1.0 release notes: security modules become opt-in, three m
 
 # Lumi v2.1.0 release notes
 
-Lumi v2.1.0 covers the changes tagged `v2.1.0-rc.1` on 2026-12-09. Operators upgrading from v2.0 must
+Lumi v2.1.0 covers the changes tagged `v2.1.0-rc.4` on 2026-12-09. Operators upgrading from v2.0 must
 read the breaking changes: three `202612091*` migrations run automatically, and one earlier migration
 disables seven security modules on existing servers.
 
