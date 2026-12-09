@@ -57,6 +57,8 @@ const AllowedBuiltins = new Set([
   "assert",
 ]);
 
+const AllowedBuiltinSpecs = new Set(["bun:test"]);
+
 const BuiltinNames = new Set([
   ...AllowedBuiltins,
   ..."async_hooks bun child_process cluster console constants dgram diagnostics_channel dns domain ffi fs http http2 https inspector module net os perf_hooks process punycode querystring readline repl string_decoder sys timers tls trace_events tty v8 vm wasi worker_threads zlib".split(
@@ -142,43 +144,44 @@ async function walk(
   root: string,
   findings: Findings,
 ): Promise<string[]> {
-  const files: string[] = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    const rel = relative(root, full);
-    const info = await lstat(full).catch(() => null);
-    if (!info) {
-      findings.advise("path-unreadable", `${rel}: could not be inspected.`);
-      continue;
-    }
+  const entries = await readdir(dir, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map(async (entry): Promise<string[]> => {
+      const full = join(dir, entry.name);
+      const rel = relative(root, full);
+      const info = await lstat(full).catch(() => null);
+      if (!info) {
+        findings.advise("path-unreadable", `${rel}: could not be inspected.`);
+        return [];
+      }
 
-    if (info.isSymbolicLink()) {
-      findings.block(
-        "symlink",
-        `${rel}: symbolic links are not allowed in add-ons.`,
-      );
-      continue;
-    }
+      if (info.isSymbolicLink()) {
+        findings.block(
+          "symlink",
+          `${rel}: symbolic links are not allowed in add-ons.`,
+        );
+        return [];
+      }
 
-    if (info.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
-      files.push(...(await walk(full, root, findings)));
-      continue;
-    }
+      if (info.isDirectory()) {
+        if (entry.name === "node_modules" || entry.name === ".git") return [];
+        return walk(full, root, findings);
+      }
 
-    if (!info.isFile()) {
-      findings.block(
-        "unsupported-file",
-        `${rel}: unsupported file type in add-ons.`,
-      );
-      continue;
-    }
-    if (info.nlink > 1) {
-      findings.advise("hard-link", `${rel}: hard links are not expected.`);
-    }
-    if (isScriptFile(entry.name)) files.push(full);
-  }
-  return files;
+      if (!info.isFile()) {
+        findings.block(
+          "unsupported-file",
+          `${rel}: unsupported file type in add-ons.`,
+        );
+        return [];
+      }
+      if (info.nlink > 1) {
+        findings.advise("hard-link", `${rel}: hard links are not expected.`);
+      }
+      return isScriptFile(entry.name) ? [full] : [];
+    }),
+  );
+  return nested.flat();
 }
 
 function packageName(spec: string): string {
@@ -215,7 +218,10 @@ function checkImport(
   }
 
   if (spec.startsWith("node:") || spec.startsWith("bun:")) {
-    if (!AllowedBuiltins.has(builtinName(spec))) {
+    if (
+      !AllowedBuiltins.has(builtinName(spec)) &&
+      !AllowedBuiltinSpecs.has(spec)
+    ) {
       findings.advise(
         "builtin",
         `${rel}: "${spec}" is outside the add-on builtin guideline (${[...AllowedBuiltins].join(", ")}).`,
@@ -361,8 +367,13 @@ export async function validateAddon(
   }
 
   if (!options.installed) {
-    for (const vendored of VendoredEntries) {
-      if (await pathExists(join(root, vendored))) {
+    const vendoredHits = await Promise.all(
+      VendoredEntries.map(async (vendored) =>
+        (await pathExists(join(root, vendored))) ? vendored : null,
+      ),
+    );
+    for (const vendored of vendoredHits) {
+      if (vendored) {
         findings.block(
           "vendored",
           `${vendored} may not be vendored; declare dependencies in manifest requirements.`,

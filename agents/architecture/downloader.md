@@ -112,7 +112,8 @@ Blocked:
 Advisory:
 
 - builtins outside the guideline allowlist (`crypto`, `path`, `util`, `buffer`,
-  `events`, `stream`, `url`, `assert`) — the checks never sandbox anything;
+  `events`, `stream`, `url`, `assert`, `bun:test`) — the checks never sandbox
+  anything;
 - internal `@lumi/*` imports and requirements;
 - bare imports that are neither a host runtime package nor listed in
   `requirements`;

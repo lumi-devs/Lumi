@@ -309,6 +309,13 @@ describeBun("validateAddon", () => {
     });
   });
 
+  it("accepts bun:test imports without a guideline finding", async () => {
+    const dir = await makeAddon({
+      "index.ts": 'import { describe } from "bun:test";\n',
+    });
+    await expect(check(dir)).resolves.toEqual({ blocked: [], advisory: [] });
+  });
+
   it("reports unlisted @lumi/* imports and requirements as advisory", async () => {
     const dir = await makeAddon({
       "manifest.json": JSON.stringify({

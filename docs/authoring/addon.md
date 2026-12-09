@@ -165,7 +165,7 @@ into two severities.
 
 | Code                   | Cause                                                                                                       |
 | :--------------------- | :---------------------------------------------------------------------------------------------------------- |
-| `builtin`              | Imports a Node/Bun builtin outside `crypto`, `path`, `util`, `buffer`, `events`, `stream`, `url`, `assert`. |
+| `builtin`              | Imports a Node/Bun builtin outside `crypto`, `path`, `util`, `buffer`, `events`, `stream`, `url`, `assert`, `bun:test`. |
 | `internal-package`     | Imports an internal host package other than `@lumi/addon-kit`, `@lumi/module-kit`, and `@lumi/ui`.          |
 | `undeclared-package`   | Imports a package that is not a host runtime package and is not in `requirements`.                          |
 | `computed-import`      | Uses `import()` / `require()` with a non-literal specifier, or `import.meta.require`.                       |
