@@ -408,7 +408,7 @@ async function renderBrowse(
                 disabled: true,
               }
             : {
-                customId: `lumi:addon:install:${name}:${module.name}`,
+                customId: `lumi:addon:install:${name}:${module.name}:${current}`,
                 label: "Install",
                 style: ButtonStyle.Success,
               },

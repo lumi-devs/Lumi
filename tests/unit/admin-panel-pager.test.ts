@@ -228,8 +228,10 @@ describe("admin panel pager custom ids", () => {
     await handleAddonInteraction(next as never, addonServices());
     const nextCard = (next.editReply.mock.calls[0] as unknown as [CardReply])[0];
     const nextIds = customIds(nextCard);
-    expect(nextIds).toContain(`lumi:addon:install:repo:addon-${ModulesPerPage}`);
-    expect(nextIds).not.toContain("lumi:addon:install:repo:addon-0");
+    expect(nextIds).toContain(
+      `lumi:addon:install:repo:addon-${ModulesPerPage}:1`,
+    );
+    expect(nextIds).not.toContain("lumi:addon:install:repo:addon-0:1");
     expect(nextIds).toContain("lumi:addon:browse:repo:prev:0");
 
     const prev = addonInteraction();
@@ -237,9 +239,9 @@ describe("admin panel pager custom ids", () => {
     await handleAddonInteraction(prev as never, addonServices());
     const prevCard = (prev.editReply.mock.calls[0] as unknown as [CardReply])[0];
     const prevIds = customIds(prevCard);
-    expect(prevIds).toContain("lumi:addon:install:repo:addon-0");
+    expect(prevIds).toContain("lumi:addon:install:repo:addon-0:0");
     expect(prevIds).not.toContain(
-      `lumi:addon:install:repo:addon-${ModulesPerPage}`,
+      `lumi:addon:install:repo:addon-${ModulesPerPage}:0`,
     );
     expect(prevIds).toContain("lumi:addon:browse:repo:next:1");
   });

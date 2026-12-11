@@ -1,6 +1,6 @@
 import { errorMessage } from "@lumi/module-kit";
 import { isBotOwner } from "@lumi/permits";
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
+import { ephemeralCard, makeErrorCard, makeInfoCard } from "@lumi/ui";
 import type { BotServices } from "../../core/contracts.js";
 import {
   type AddonView,
@@ -25,6 +25,19 @@ async function show(
 ): Promise<void> {
   await showPanel(interaction, () =>
     renderAddonPanel(interaction, services, view, notice),
+  );
+}
+
+async function showProgress(
+  interaction: PanelInteraction,
+  title: string,
+  body: string,
+): Promise<void> {
+  await interaction.editReply(
+    makeInfoCard(title, [
+      body,
+      "-# This can take a minute. The panel refreshes when it finishes.",
+    ]),
   );
 }
 
@@ -148,11 +161,16 @@ export async function handleAddonInteraction(
       case "update": {
         if (!target) return false;
         await interaction.deferUpdate();
+        await showProgress(
+          interaction,
+          `Updating ${target}`,
+          "Fetching the latest commit and reinstalling installed add-ons.",
+        );
         const report = await services.addons.updateRepo(target);
         const notice = report.failures.length
           ? `Update rolled back: ${report.failures.length} add-ons failed. ${report.failures
               .slice(0, 2)
-              .map((failure) => `${failure.module} — ${failure.error}`)
+              .map((failure) => `${failure.module}: ${failure.error}`)
               .join("; ")}`
           : report.changed
             ? report.updated.length > 0
@@ -187,6 +205,11 @@ export async function handleAddonInteraction(
       case "install": {
         if (!target || !extra) return false;
         await interaction.deferUpdate();
+        await showProgress(
+          interaction,
+          `Installing ${extra}`,
+          "Fetching the add-on, validating its manifest, and installing dependencies.",
+        );
         const report = await services.addons.install(target, extra);
         const notice =
           report.advisory.length === 0
@@ -198,7 +221,7 @@ export async function handleAddonInteraction(
         await show(
           interaction,
           services,
-          { kind: "browse", name: target, page: 0 },
+          { kind: "browse", name: target, page: Number(extra2) || 0 },
           cut(notice, 500),
         );
         return true;
@@ -211,6 +234,11 @@ export async function handleAddonInteraction(
       case "uninstalldo": {
         if (!target) return false;
         await interaction.deferUpdate();
+        await showProgress(
+          interaction,
+          `Uninstalling ${target}`,
+          "Removing the add-on and cleaning up its files.",
+        );
         await services.addons.uninstall(target);
         await show(
           interaction,
