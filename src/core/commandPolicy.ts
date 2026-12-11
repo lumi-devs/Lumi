@@ -531,7 +531,7 @@ function listCard(
     .sort(([left], [right]) => left.localeCompare(right))
     .map(
       ([channelId, entries]) =>
-        `<#${channelId}> — ${entries.map((entry) => `\`${entry}\``).join(", ")}`,
+        `<#${channelId}>: ${entries.map((entry) => `\`${entry}\``).join(", ")}`,
     );
   const stale = unresolvedEntries(registry, commandPolicy.disabled);
 

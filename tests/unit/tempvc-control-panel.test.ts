@@ -149,8 +149,8 @@ describe("tempvc settings cards", () => {
     );
     const serialized = JSON.stringify(card);
 
-    expect(serialized).toContain("**Create cooldown** — 15s");
-    expect(serialized).toContain("**Default bitrate** — 64 kbps");
-    expect(serialized).toContain("**Max channels** — 50");
+    expect(serialized).toContain("**Create cooldown**: 15s");
+    expect(serialized).toContain("**Default bitrate**: 64 kbps");
+    expect(serialized).toContain("**Max channels**: 50");
   });
 });

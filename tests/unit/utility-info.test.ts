@@ -80,7 +80,7 @@ describe("info command", () => {
     expect(container.accent_color).toBeUndefined();
     expect(JSON.stringify(container)).toContain("👤 ReBiz");
     expect(JSON.stringify(container)).toContain("@rebiz");
-    expect(JSON.stringify(container)).toContain("**Username** — rebiz");
+    expect(JSON.stringify(container)).toContain("**Username**: rebiz");
     expect(JSON.stringify(container)).toContain("https://cdn.discordapp.com");
     expect(JSON.stringify(container)).not.toContain("**ID**");
   });

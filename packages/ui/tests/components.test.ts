@@ -134,7 +134,7 @@ describe("formatTimestamp", () => {
   });
 
   it("returns a placeholder for invalid dates", () => {
-    expect(formatTimestamp("not-a-date")).toBe("—");
+    expect(formatTimestamp("not-a-date")).toBe("Unknown");
   });
 });
 

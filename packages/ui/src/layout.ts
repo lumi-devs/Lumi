@@ -99,7 +99,7 @@ export function formatTimestamp(
   style: TimestampStyle = "f",
 ): string {
   const time = value instanceof Date ? value.getTime() : Date.parse(value);
-  if (!Number.isFinite(time)) return "—";
+  if (!Number.isFinite(time)) return "Unknown";
   return `<t:${Math.floor(time / 1000)}:${style}>`;
 }
 

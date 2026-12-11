@@ -92,8 +92,8 @@ describe("permit detail card", () => {
 
     expect(text).toContain("**Settings**");
     expect(text).toContain("**Assignments**");
-    expect(text).toContain("**Polarity** — Grant");
-    expect(text).toContain("**Expires** — Never");
+    expect(text).toContain("**Polarity**: Grant");
+    expect(text).toContain("**Expires**: Never");
     expect(text).not.toContain("not set");
   });
 });

@@ -221,12 +221,12 @@ describe("layout grammar", () => {
     expect(textOf(card)).toContain("more not shown.");
   });
 
-  it("renders labelled rows as bold label, em dash, value", () => {
+  it("renders labelled rows as bold label, colon, value", () => {
     const card = settingsCard("Title", "Context", [
       { label: "Status", rows: [{ label: "State", value: "Online" }] },
     ]);
     expect(textOf(card)).toContain("**Status**");
-    expect(textOf(card)).toContain("**State** — Online");
+    expect(textOf(card)).toContain("**State**: Online");
   });
 });
 
@@ -276,7 +276,7 @@ describe("named builders", () => {
     expect(() => detailCard("Detail", fields)).toThrow(/pageCustomId/);
 
     const card = detailCard("Detail", fields, { pageCustomId: "detail" });
-    expect(textOf(card)).toContain("**Field 4** — Value 4");
+    expect(textOf(card)).toContain("**Field 4**: Value 4");
     expect(textOf(card)).not.toContain("Field 5");
     expect(rowButtons(card).map((button) => button.label)).toEqual([
       "Prev",

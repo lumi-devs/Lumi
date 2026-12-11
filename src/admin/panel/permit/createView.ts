@@ -136,7 +136,7 @@ export async function createCard(
     [
       `**Namespace** ${namespaceLabel(flow.namespace)}`,
       ...(flow.nodes.length === 0
-        ? ["**Nodes** — None"]
+        ? ["**Nodes**: None"]
         : [`**Nodes**\n${formatPermitNodeLines(flow.nodes, 10)}`]),
       `**Polarity** ${flow.polarity}`,
       `**Name** ${

@@ -136,9 +136,9 @@ describe("renderModuleDetail", () => {
     const customIds = ids(card);
 
     expect(text).toContain("**General 1/2**");
-    expect(text).toContain("**Enabled by default** — On");
-    expect(text).toContain("**Log channel** — None");
-    expect(text).toContain("**Limit** — `10`");
+    expect(text).toContain("**Enabled by default**: On");
+    expect(text).toContain("**Log channel**: None");
+    expect(text).toContain("**Limit**: `10`");
     expect(text).not.toContain("Not set");
     expect(text).not.toContain("not set");
 

@@ -121,7 +121,7 @@ const formatRow = (row: string | CardRow): string => {
   if (typeof row === "string") return row;
   const label = row.label ? `**${row.label}**` : "";
   if (!label) return row.value;
-  return row.value.length > 0 ? `${label} — ${row.value}` : label;
+  return row.value.length > 0 ? `${label}: ${row.value}` : label;
 };
 
 const isCardRow = (row: string | CardRow): row is CardRow =>

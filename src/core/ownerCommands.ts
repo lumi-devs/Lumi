@@ -99,7 +99,7 @@ function userDataCard(userId: string, result: UserDataResult): ui.CardReply {
           `${result.failures.length} of ${Object.keys(result.modules).length} modules reported an error.`,
           ...result.failures
             .slice(0, 3)
-            .map((failure) => `${failure.module} — ${failure.error}`),
+            .map((failure) => `${failure.module}: ${failure.error}`),
         ],
       },
     ],
@@ -395,7 +395,7 @@ export function createOwnerCommands(
               .slice(0, 30)
               .map(
                 (guild) =>
-                  `**${guild.name}** — ${guild.memberCount.toLocaleString("en-US")} members · \`${guild.id}\``,
+                  `**${guild.name}**: ${guild.memberCount.toLocaleString("en-US")} members · \`${guild.id}\``,
               );
             await reply(
               "Servers",
@@ -481,7 +481,7 @@ export function createOwnerCommands(
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `\`${row.guildId}\` — ${row.reason ?? "No reason given"}`,
+                    `\`${row.guildId}\`: ${row.reason ?? "No reason given"}`,
                 ),
               ) || "No blocked guilds.",
             );
@@ -513,7 +513,7 @@ export function createOwnerCommands(
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `\`${row.userId}\` — ${row.reason ?? "No reason given"}`,
+                    `\`${row.userId}\`: ${row.reason ?? "No reason given"}`,
                 ),
               ) || "No blocked users.",
             );
@@ -595,7 +595,7 @@ export function createOwnerCommands(
               ui.fitLines(
                 rows.map(
                   (row) =>
-                    `**${row.source}** — ${row.message}\n-# ${formatErrorTimestamp(row.at, "R")} · trace ${row.id}`,
+                    `**${row.source}**: ${row.message}\n-# ${formatErrorTimestamp(row.at, "R")} · trace ${row.id}`,
                 ),
               ) || "No recorded errors.",
             );
@@ -614,11 +614,11 @@ export function createOwnerCommands(
             await reply(
               "Error trace",
               ui.fitLines([
-                `**Source** — ${row.source}`,
-                `**At** — ${formatErrorTimestamp(row.at, "F")}`,
-                `**Guild** — ${row.guildId ?? "Direct message"}`,
-                `**User** — ${row.userId ?? "Unknown"}`,
-                `**Command** — ${row.command ?? "Unknown"}`,
+                `**Source**: ${row.source}`,
+                `**At**: ${formatErrorTimestamp(row.at, "F")}`,
+                `**Guild**: ${row.guildId ?? "Direct message"}`,
+                `**User**: ${row.userId ?? "Unknown"}`,
+                `**Command**: ${row.command ?? "Unknown"}`,
                 "```",
                 row.stack ?? row.message,
                 "```",

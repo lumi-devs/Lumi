@@ -773,6 +773,6 @@ describe("handleTempVcInteraction & configPanelCard", () => {
   it("renders createCooldownMs in configPanelCard", () => {
     const config = TempVcConfigSchema.parse({ createCooldownMs: 15_000 });
     const card = configPanelCard(config);
-    expect(JSON.stringify(card)).toContain("**Create cooldown** — 15s");
+    expect(JSON.stringify(card)).toContain("**Create cooldown**: 15s");
   });
 });

@@ -90,7 +90,7 @@ export async function mainCard(
     const expiry = permit.expiresAt
       ? ` · expires ${formatTimestamp(permit.expiresAt)}`
       : "";
-    return `**#${permit.number} ${permit.name}** — ${formatPermitNodes(permit.nodes, 2)} · ${permit.polarity} · ${assigned} assigned${expiry}${permit.builtin ? " · built-in" : ""}`;
+    return `**#${permit.number} ${permit.name}**: ${formatPermitNodes(permit.nodes, 2)} · ${permit.polarity} · ${assigned} assigned${expiry}${permit.builtin ? " · built-in" : ""}`;
   });
 
   const selectOptions = visible.slice(0, SelectOptionLimit).map((permit) => ({
@@ -174,7 +174,7 @@ export async function reorderCard(
   const reorderable = permits.filter((permit) => !permit.builtin);
 
   const lines = visible.map((permit, index) => {
-    return `**${start + index + 1} · #${permit.number} ${permit.name}** — ${formatPermitNodes(permit.nodes, 2)} · ${permit.polarity}${permit.builtin ? " · built-in" : ""}`;
+    return `**${start + index + 1} · #${permit.number} ${permit.name}**: ${formatPermitNodes(permit.nodes, 2)} · ${permit.polarity}${permit.builtin ? " · built-in" : ""}`;
   });
 
   const permitRows = visible.map((permit) => {

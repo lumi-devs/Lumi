@@ -34,7 +34,7 @@ export function explainCard(): CardReply {
     undefined,
     "Explain permission check",
     [
-      "**Member** — None",
+      "**Member**: None",
       "-# Pick a member to evaluate every permission node at once.",
     ],
     {

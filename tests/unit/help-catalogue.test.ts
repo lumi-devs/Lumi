@@ -146,9 +146,9 @@ describe("renderCatalogue", () => {
     expect(card.components).toHaveLength(2);
 
     const text = textOf(card);
-    expect(text).toContain("**Modules** — 3 enabled of 4");
-    expect(text).toContain("**Categories** — 2");
-    expect(text).toContain("**Prefix** — `,`");
+    expect(text).toContain("**Modules**: 3 enabled of 4");
+    expect(text).toContain("**Categories**: 2");
+    expect(text).toContain("**Prefix**: `,`");
     expect(text).toContain("Core commands");
   });
 
@@ -222,8 +222,8 @@ describe("renderModuleHelp", () => {
     const card = renderModuleHelp(entry("mod", "Moderation", { commands }), 2, 0);
     const text = textOf(card);
 
-    expect(text).toContain("**/cmd-0** — Command 0");
-    expect(text).toContain("**/cmd-4** — Command 4");
+    expect(text).toContain("**/cmd-0**: Command 0");
+    expect(text).toContain("**/cmd-4**: Command 4");
     expect(text).not.toContain("/cmd-5");
     expect(text).toContain("Page 1 of 2 · 6 commands");
     expect(customIds(card)).toContain("help:page:2");

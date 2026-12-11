@@ -42,9 +42,9 @@ describe("allExplanationCard", () => {
     });
     const text = cardText(card);
 
-    expect(text).toContain("**Allowed** — 1");
-    expect(text).toContain("**Denied** — 1");
-    expect(text).toContain("**No explicit permit** — 1");
+    expect(text).toContain("**Allowed**: 1");
+    expect(text).toContain("**Denied**: 1");
+    expect(text).toContain("**No explicit permit**: 1");
     expect(text).toContain("**Denied nodes**");
     expect(text).toContain("`admin.config`");
     expect(text).toContain("**Allowed nodes**");

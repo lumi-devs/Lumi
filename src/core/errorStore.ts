@@ -135,7 +135,7 @@ export function createErrorStore(
     if (acquired !== "OK") return;
 
     const lines = [
-      `**${record.source}** — ${record.message}`,
+      `**${record.source}**: ${record.message}`,
       `Count: ${record.count} · First: ${record.firstSeen} · Last: ${record.lastSeen}`,
       `Trace: ${record.id}`,
       ...(record.guildId ? [`Guild: ${record.guildId}`] : []),
