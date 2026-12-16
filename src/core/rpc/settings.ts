@@ -8,8 +8,9 @@ import { authorizeGuildActor } from "./authz.js";
 import {
   createResponseFinisher,
   decodePathPart,
+  isJsonRecord,
   parseUrl,
-  readJsonBody,
+  readJsonRecord,
 } from "./shared.js";
 
 export interface SettingsRouteOptions {
@@ -21,10 +22,6 @@ export interface SettingsRouteOptions {
     set(guildId: string, key: string, value: unknown): Promise<void>;
     reset(guildId: string, key: string): Promise<void>;
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isZodSchema(value: unknown): value is {
@@ -99,17 +96,12 @@ export function createSettingsHandler(
     const startedAt = performance.now();
     const finish = createResponseFinisher(req, res, route, startedAt);
 
-    let payload: unknown;
-    try {
-      payload = await readJsonBody(req);
-    } catch {
-      finish(400, { error: "invalid_body" });
+    const parsed = await readJsonRecord(req);
+    if (!parsed.ok) {
+      finish(parsed.status, { error: parsed.error });
       return true;
     }
-    if (!isRecord(payload)) {
-      finish(400, { error: "invalid_body" });
-      return true;
-    }
+    const payload = parsed.body;
 
     const guildId = updateMatch?.[1] ?? coreMatch?.[1] ?? resetMatch?.[1] ?? "";
     const actor = await authorizeGuildActor({
@@ -161,7 +153,7 @@ export function createSettingsHandler(
       }
       const moduleName =
         typeof payload.module === "string" ? payload.module.trim() : "";
-      if (!moduleName || !isRecord(payload.patch)) {
+      if (!moduleName || !isJsonRecord(payload.patch)) {
         finish(400, { error: "invalid_body" });
         return true;
       }
@@ -179,7 +171,7 @@ export function createSettingsHandler(
       const configKey = module.manifest.configKey ?? module.manifest.name;
       const current = await configService.get(guildId, configKey);
       const merged = {
-        ...(isRecord(current) ? current : {}),
+        ...(isJsonRecord(current) ? current : {}),
         ...payload.patch,
       };
       const parsed = module.definition.config.safeParse(merged);

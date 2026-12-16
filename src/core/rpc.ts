@@ -46,6 +46,7 @@ export class RpcServer {
     });
     this.server.requestTimeout = 30_000;
     this.server.headersTimeout = 10_000;
+    this.server.keepAliveTimeout = 65_000;
   }
 
   async start(): Promise<void> {
@@ -60,6 +61,7 @@ export class RpcServer {
 
   async stop(): Promise<void> {
     return new Promise((resolve) => {
+      this.server.closeIdleConnections?.();
       this.server.close(() => resolve());
     });
   }

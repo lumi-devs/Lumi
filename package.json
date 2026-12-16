@@ -4,25 +4,24 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*",
-    "apps/*"
+    "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit && bun run dashboard:typecheck",
+    "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome lint --write .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && cd ../.. && vitest run",
-    "test:watch": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && cd ../.. && vitest",
-    "test:coverage": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && cd ../.. && vitest run --coverage",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "load:test": "bun tests/load/load.ts",
     "setup": "bun run scripts/setup.ts",
     "setup:check": "bun run scripts/setup.ts --check",
     "db:studio": "prisma studio",
     "seed": "bun run scripts/seed.ts",
     "build": "bun build src/index.ts --target=bun --external canvas --outdir=dist",
-    "docker:build": "docker build --format docker -t lumi-bot:latest -f Dockerfile . && docker build --format docker -t lumi-dashboard:latest -f apps/dashboard/Dockerfile .",
+    "docker:build": "docker build --format docker -t lumi-bot:latest -f Dockerfile .",
     "addon:create": "bun scripts/create-addon.ts",
     "addon:link": "bun scripts/link-addon.ts",
     "addon:unlink": "bun scripts/link-addon.ts unlink",
@@ -32,10 +31,6 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:verify": "prisma migrate diff --from-config-datasource --to-schema packages/db/prisma/schema.prisma --exit-code",
     "dev:bot": "bun --watch src/index.ts",
-    "dashboard:dev": "cd apps/dashboard && ./node_modules/.bin/vite dev --host 0.0.0.0 --port 4173",
-    "dashboard:sync": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync",
-    "dashboard:build": "cd apps/dashboard && ./node_modules/.bin/vite build",
-    "dashboard:typecheck": "cd apps/dashboard && ./node_modules/.bin/svelte-kit sync && ./node_modules/.bin/svelte-check --tsconfig ./tsconfig.json && ./node_modules/.bin/tsc --noEmit",
     "verify": "bun run typecheck && biome check . && bun run test"
   },
   "dependencies": {
@@ -56,8 +51,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "prettier": "^3.10.2",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2",
-    "prettier-plugin-svelte": "^4.2.0"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "bun": ">=1.4.4"

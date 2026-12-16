@@ -9,14 +9,14 @@
   <a href="https://github.com/lumi-devs/Lumi/pkgs/container/lumi-bot"><img src="https://img.shields.io/badge/image-ghcr.io%2Flumi--devs%2Flumi--bot-2496ED?logo=docker&amp;logoColor=white" alt="Container image on GHCR"></a>
 </p>
 
-Lumi is a self-hosted Discord bot for moderation, security, tickets, role automation, and community features. The bot runs on Bun with PostgreSQL and Redis, and the optional dashboard is SvelteKit. Member data stays in the database you control.
+Lumi is a self-hosted Discord bot for moderation, security, tickets, role automation, and community features. The bot runs on Bun with PostgreSQL and Redis, exposes an internal HTTP RPC API for external dashboards/clients, and exports Prometheus metrics. Member data stays in the database you control.
 
 > [!IMPORTANT]
 > **Lumi v2 is not stable yet.** The rewrite lives on `v2/develop`, and the newest tag is on the [releases page](https://github.com/lumi-devs/Lumi/releases). Database schema or config keys can change between commits, so treat it as pre-1.0 software.
 
 ## What you get
 
-26 first-party modules ship in the repository. Every one is toggled per server from `/lumi` or the dashboard; turning one off hides its commands and stops its listeners for that server.
+26 first-party modules ship in the repository. Every one is toggled per server from `/lumi` (or via the HTTP RPC API); turning one off hides its commands and stops its listeners for that server.
 
 | Area                                 | Modules                                                                               |
 | :----------------------------------- | :------------------------------------------------------------------------------------ |
@@ -52,26 +52,22 @@ Docker Compose is the shortest path. You need Docker with Compose v2 and a Disco
 ```sh
 git clone https://github.com/lumi-devs/Lumi.git && cd Lumi
 cp .env.example .env
-# edit .env: BOT_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, REDIS_PASSWORD,
-# RPC_INTERNAL_TOKEN, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET
+# edit .env: BOT_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, REDIS_PASSWORD, RPC_INTERNAL_TOKEN
 docker compose pull
 docker compose up -d
 docker compose logs -f bot
 ```
 
-Compose waits for PostgreSQL and Redis, applies migrations once, starts the bot, then starts the dashboard. The bot is ready when `curl -fsS http://127.0.0.1:8091/healthz` exits successfully. In Discord, `/ping` answers and `/lumi` opens the server panel.
+Compose waits for PostgreSQL and Redis, applies migrations once, and starts the bot. The bot is ready when `curl -fsS http://127.0.0.1:8091/healthz` exits successfully. In Discord, `/ping` answers and `/lumi` opens the server panel.
 
 Set `LUMI_TAG` in `.env` to the tag from the [releases page](https://github.com/lumi-devs/Lumi/releases) before `docker compose pull`. The release workflow only moves `latest` on stable tags.
 
-[SETUP.md](SETUP.md) covers the Discord app, invite URL, dashboard login, upgrades, backups, and troubleshooting.
+[SETUP.md](SETUP.md) covers the Discord app, invite URL, upgrades, backups, and troubleshooting.
 
-## Dashboard
+## HTTP RPC & Metrics
 
-The dashboard is optional. Compose starts it by default; the bot runs without it.
-
-By default, sign in with Discord OAuth2 at `http://localhost:4173/auth/login` to manage modules, permits, cases, tickets, logs, and server settings. It calls the bot over an internal HTTP RPC endpoint on `:8091` and keeps sessions in Redis.
-
-The Add-ons tab is restricted to bot owners, because installing an add-on runs code from a git repository.
+- **Internal HTTP RPC (`:8091`)**: Authenticated with `RPC_INTERNAL_TOKEN` (`Authorization: Bearer ...`) and rate-limited via Redis. External products (such as a separate dashboard) connect here to manage guilds, modules, permits, settings, and add-ons.
+- **Prometheus Metrics (`:9090`)**: Exposes `/metrics`, `/healthz`, and `/readyz` when `METRICS_ENABLED=true`. Scrape configs and alerting rules live under `monitoring/`.
 
 ## Add-ons
 
@@ -88,10 +84,10 @@ Add-ons come from git repositories. Each add-on directory has a `manifest.json`;
 | Discord app | Server Members, Message Content, and Presence intents              |
 | Data        | PostgreSQL 18+ and Redis 8+; Compose starts both                   |
 | Runtime     | Bun 1.4.4+ only when running from source                           |
-| Memory      | About 1 GB for the single-node bot, database, cache, and dashboard |
+| Memory      | About 512 MB–1 GB for the single-node bot, database, and cache     |
 | Audio       | A reachable NodeLink or Lavalink v4 node for Music & Audio         |
 
-Images are published for `linux/amd64` and `linux/arm64` at `ghcr.io/lumi-devs/lumi-bot` and `ghcr.io/lumi-devs/lumi-dashboard`. Releases are tag-driven; set `LUMI_TAG` in `.env` to pin one. [Deployment](docs/operations/deployment.md) covers health endpoints, metrics, and sharding.
+Images are published for `linux/amd64` and `linux/arm64` at `ghcr.io/lumi-devs/lumi-bot`. Releases are tag-driven; set `LUMI_TAG` in `.env` to pin one. [Deployment](docs/operations/deployment.md) covers health endpoints, metrics, and sharding.
 
 ## Development
 
@@ -115,4 +111,4 @@ Running from source uses `bun run setup`, which writes `.env`, generates secrets
 
 Security fixes land on the latest 2.x release. Report vulnerabilities privately through the advisory flow in [SECURITY.md](SECURITY.md).
 
-Built with [Bun](https://bun.sh), [discord.js](https://discord.js.org), [Prisma](https://www.prisma.io), [PostgreSQL](https://www.postgresql.org), [Redis](https://redis.io), and [SvelteKit](https://svelte.dev/docs/kit).
+Built with [Bun](https://bun.sh), [discord.js](https://discord.js.org), [Prisma](https://www.prisma.io), [PostgreSQL](https://www.postgresql.org), and [Redis](https://redis.io).

@@ -11,7 +11,6 @@ Machine-oriented operating specification for AI agents working in `lumi-v2`.
   - `@lumi/permits`, `@lumi/scheduler`, `@lumi/cron`, `@lumi/ui` (Components V2)
   - `@lumi/module-contracts` (type-only module, manifest and service contracts), `@lumi/module-runtime` (DAG loader, manifest schema), `@lumi/module-kit` (runtime module SDK + `testing`), `@lumi/addon-kit` (add-on SDK), `@lumi/downloader` (addon git/install)
 - `modules/<category>/<module>/`: First-party toggleable modules (`manifest.json`, entry, feature files, optional `components` handlers).
-- `apps/dashboard/`: SvelteKit SSR dashboard (communicates with bot via internal HTTP RPC).
 - `agents/00-index.md`: Internal architecture, domain, convention, and workflow index.
 - `docs/README.md`: Public operator & module-author docs.
 
@@ -108,12 +107,6 @@ Run all checks inside the Nix environment:
 nix develop --command bun run typecheck
 nix develop --command bunx biome check src/ packages/
 nix develop --command bun run test
-```
-
-When touching `apps/dashboard`:
-
-```sh
-nix develop --command bun run dashboard:typecheck
 ```
 
 Database-backed tests require PostgreSQL and Redis; see `agents/conventions/testing.md`.

@@ -50,7 +50,7 @@ data:
             action: replace
             target_label: __address__
             regex: (.+)
-            replacement: ${1}:8082
+            replacement: ${1}:9090
 
       # PostgreSQL
       - job_name: 'postgresql'

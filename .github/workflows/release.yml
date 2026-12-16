@@ -90,66 +90,11 @@ jobs:
           provenance: true
           sbom: true
 
-  publish-dashboard:
-    name: Publish Dashboard Image
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    needs: verify
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      version: ${{ steps.meta.outputs.version }}
-      digest: ${{ steps.build.outputs.digest }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-      - name: Login to Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-dashboard
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
-
-      - name: Build and push
-        id: build
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
-        with:
-          context: .
-          file: apps/dashboard/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
-          sbom: true
-
   github-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [publish-bot, publish-dashboard]
+    needs: [publish-bot]
     permissions:
       contents: write
       packages: read
@@ -174,12 +119,10 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs['publish-bot'].outputs.version }}
           BOT_DIGEST: ${{ needs['publish-bot'].outputs.digest }}
-          DASHBOARD_DIGEST: ${{ needs['publish-dashboard'].outputs.digest }}
           REPOSITORY: ${{ github.repository }}
         run: |
           image_root="$(echo "ghcr.io/$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           bot_image="$image_root-bot"
-          dashboard_image="$image_root-dashboard"
 
           cp CHANGELOG.md release-notes.md
           {
@@ -189,13 +132,11 @@ jobs:
             echo "| Image | Tag | Digest |"
             echo "| :--- | :--- | :--- |"
             echo "| \`$bot_image\` | \`$VERSION\` | \`$BOT_DIGEST\` |"
-            echo "| \`$dashboard_image\` | \`$VERSION\` | \`$DASHBOARD_DIGEST\` |"
             echo
             echo "Images are built for \`linux/amd64\` and \`linux/arm64\`."
             echo
             echo '```sh'
             echo "docker pull $bot_image:$VERSION"
-            echo "docker pull $dashboard_image:$VERSION"
             echo '```'
           } >> release-notes.md
 
@@ -203,8 +144,7 @@ jobs:
             --arg tag "$TAG" \
             --arg version "$VERSION" \
             --arg bot "$bot_image:$VERSION@$BOT_DIGEST" \
-            --arg dashboard "$dashboard_image:$VERSION@$DASHBOARD_DIGEST" \
-            '{tag: $tag, version: $version, platforms: ["linux/amd64", "linux/arm64"], images: {bot: $bot, dashboard: $dashboard}}' \
+            '{tag: $tag, version: $version, platforms: ["linux/amd64", "linux/arm64"], images: {bot: $bot}}' \
             > release-manifest.json
 
       - name: Export image SBOMs
@@ -218,7 +158,6 @@ jobs:
           image_root="$(echo "ghcr.io/$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_ACTOR" --password-stdin
           docker buildx imagetools inspect "$image_root-bot:$VERSION" --format '{{ json .SBOM }}' > bot-sbom.json
-          docker buildx imagetools inspect "$image_root-dashboard:$VERSION" --format '{{ json .SBOM }}' > dashboard-sbom.json
 
       - name: Create release
         env:
@@ -227,7 +166,7 @@ jobs:
           PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
           assets=(CHANGELOG.md release-manifest.json)
-          for file in bot-sbom.json dashboard-sbom.json; do
+          for file in bot-sbom.json; do
             if [ -f "$file" ]; then assets+=("$file"); fi
           done
           args=(--title "$TAG" --notes-file release-notes.md --verify-tag)

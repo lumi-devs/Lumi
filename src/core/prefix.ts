@@ -1,6 +1,6 @@
 import { DefaultPrefix } from "@lumi/module-kit";
 import type { ModuleLoader } from "@lumi/module-runtime";
-import { commandsExecuted } from "@lumi/observability";
+import { commandDurationSeconds, commandsExecuted } from "@lumi/observability";
 import { roleIdsFrom } from "@lumi/permits";
 import { cardMessage, ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { Client, Message } from "discord.js";
@@ -116,6 +116,7 @@ export async function handlePrefixMessage(
       args,
       prefix,
     );
+    const startedAt = performance.now();
     try {
       if (command.module === null) {
         await command.execute(syntheticInteraction, context.services);
@@ -127,11 +128,16 @@ export async function handlePrefixMessage(
           servicesForModule(context.services, command.module, origin),
         );
       }
-      commandsExecuted.inc({
+      const labels = {
         command: command.data.name,
         module: command.module ?? "builtin",
         status: "ok",
-      });
+      };
+      commandsExecuted.inc(labels);
+      commandDurationSeconds.observe(
+        labels,
+        (performance.now() - startedAt) / 1000,
+      );
     } catch (error) {
       await guard.rollbackCooldown?.().catch(() => undefined);
       const record = await context.errorStore
@@ -154,11 +160,16 @@ export async function handlePrefixMessage(
         traceId: record?.id,
         error,
       });
-      commandsExecuted.inc({
+      const labels = {
         command: command.data.name,
         module: command.module ?? "builtin",
         status: "error",
-      });
+      };
+      commandsExecuted.inc(labels);
+      commandDurationSeconds.observe(
+        labels,
+        (performance.now() - startedAt) / 1000,
+      );
       await message
         .reply(cardMessage(commandErrorCard(error, record?.id)))
         .catch(() => undefined);

@@ -25,18 +25,18 @@ groups:
           severity: warning
           component: sharding
         annotations:
-          summary: "Shards offline: {{ $value }} of {{ $labels.lumi_shards_total }}"
-          description: "Some shards are not online. Check worker logs and Discord gateway status."
+          summary: "Shards offline on {{ $labels.instance }}"
+          description: "Only {{ $value }} shard(s) online. Check worker logs and Discord gateway status."
 
-      - alert: LumiHighShardLatency
-        expr: histogram_quantile(0.95, rate(lumi_shard_latency_seconds_bucket[5m])) > 1
+      - alert: LumiHighGatewayLatency
+        expr: lumi_gateway_latency_seconds > 1
         for: 5m
         labels:
           severity: warning
           component: sharding
         annotations:
-          summary: "High shard latency on {{ $labels.instance }}"
-          description: "P95 shard latency exceeds 1 second. May indicate Discord gateway issues or overload."
+          summary: "High gateway latency on {{ $labels.instance }}"
+          description: "Discord gateway ping exceeds 1 second ({{ $value }}s)."
 
       # Resource Usage
       - alert: LumiHighMemoryUsage
@@ -164,7 +164,7 @@ groups:
           description: "Lost more than 10 guilds in the last hour. Check for bot kicks or API issues."
 
       - alert: LumiCommandErrorRate
-        expr: rate(lumi_commands_failed_total[5m]) / rate(lumi_commands_executed_total[5m]) > 0.1
+        expr: sum(rate(lumi_commands_executed_total{status="error"}[5m])) / sum(rate(lumi_commands_executed_total[5m])) > 0.1
         for: 2m
         labels:
           severity: warning
@@ -174,7 +174,7 @@ groups:
           description: "More than 10% of commands failing. Check command handlers and permissions."
 
       - alert: LumiCacheHitRateLow
-        expr: rate(lumi_cache_hits_total[5m]) / (rate(lumi_cache_hits_total[5m]) + rate(lumi_cache_misses_total[5m])) < 0.5
+        expr: (sum(rate(lumi_cache_l1_hits_total[5m])) + sum(rate(lumi_cache_l2_hits_total[5m]))) / (sum(rate(lumi_cache_l1_hits_total[5m])) + sum(rate(lumi_cache_l2_hits_total[5m])) + sum(rate(lumi_cache_misses_total[5m]))) < 0.5
         for: 10m
         labels:
           severity: warning
@@ -218,9 +218,9 @@ groups:
       - alert: LumiSLOCommandSuccessBreach
         expr: |
           (
-            sum(rate(lumi_commands_executed_total[5m])) 
-            / 
-            sum(rate(lumi_commands_executed_total[5m]) + rate(lumi_commands_failed_total[5m]))
+            sum(rate(lumi_commands_executed_total{status="ok"}[5m]))
+            /
+            sum(rate(lumi_commands_executed_total[5m]))
           ) < 0.99
         for: 5m
         labels:

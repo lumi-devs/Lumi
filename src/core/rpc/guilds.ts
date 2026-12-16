@@ -17,7 +17,7 @@ import {
   decodePathPart,
   isAuthorized,
   parseUrl,
-  readJsonBody,
+  readJsonRecord,
   resolveGuild,
 } from "./shared.js";
 
@@ -105,14 +105,12 @@ export function createModuleHandler(
         finish(400, { error: "invalid_path" });
         return;
       }
-      let payload: unknown;
-      try {
-        payload = await readJsonBody(req);
-      } catch {
-        finish(400, { error: "invalid_body" });
+      const parsed = await readJsonRecord(req);
+      if (!parsed.ok) {
+        finish(parsed.status, { error: parsed.error });
         return;
       }
-      const actorId = (payload as { actorId?: unknown } | null)?.actorId;
+      const actorId = parsed.body.actorId;
       if (!options.client || !options.permits || !options.config) {
         finish(503, { error: "authorization_unavailable" });
         return;
@@ -160,20 +158,19 @@ export function createModuleHandler(
       return;
     }
 
-    let payload: unknown;
-    try {
-      payload = await readJsonBody(req);
-    } catch {
-      finish(400, { error: "invalid_body" });
+    const parsed = await readJsonRecord(req);
+    if (!parsed.ok) {
+      finish(parsed.status, { error: parsed.error });
       return;
     }
-    const enabled = (payload as { enabled?: unknown } | null)?.enabled;
+    const payload = parsed.body;
+    const enabled = payload.enabled;
     if (typeof enabled !== "boolean") {
       finish(400, { error: "invalid_body" });
       return;
     }
 
-    const actorId = (payload as { actorId?: unknown } | null)?.actorId;
+    const actorId = payload.actorId;
     if (!options.client || !options.permits || !options.config) {
       finish(503, { error: "authorization_unavailable" });
       return;

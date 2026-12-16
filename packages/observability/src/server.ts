@@ -4,6 +4,7 @@ import { registry } from "./metrics.js";
 export interface MetricsServerOptions {
   isLive?: () => boolean;
   isDraining?: () => boolean;
+  onScrape?: () => void | Promise<void>;
 }
 
 export interface MetricsServer {
@@ -28,6 +29,7 @@ export function startMetricsServer(
     fetch: async (request) => {
       const url = new URL(request.url);
       if (url.pathname === "/metrics") {
+        await options?.onScrape?.();
         return new Response(await registry.metrics(), {
           headers: { "content-type": registry.contentType },
         });

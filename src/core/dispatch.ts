@@ -1,5 +1,5 @@
 import type { ModuleLoader } from "@lumi/module-runtime";
-import { commandsExecuted } from "@lumi/observability";
+import { commandDurationSeconds, commandsExecuted } from "@lumi/observability";
 import { hasAdminAccess, isBotOwner, roleIdsFrom } from "@lumi/permits";
 import * as ui from "@lumi/ui";
 import {
@@ -186,17 +186,23 @@ async function handleChatInput(
         )
       : undefined;
 
+  const startedAt = performance.now();
   try {
     if (command.module === null) {
       await command.execute(interaction, context.services);
     } else {
       await command.execute(interaction, moduleServices!);
     }
-    commandsExecuted.inc({
+    const labels = {
       command: interaction.commandName,
       module: command.module ?? "builtin",
       status: "ok",
-    });
+    };
+    commandsExecuted.inc(labels);
+    commandDurationSeconds.observe(
+      labels,
+      (performance.now() - startedAt) / 1000,
+    );
   } catch (error) {
     await rollbackCooldown?.().catch(() => undefined);
     if (command.module !== null && loadedModule?.definition.onCommandError) {
@@ -215,11 +221,16 @@ async function handleChatInput(
         });
       }
       if (handled) {
-        commandsExecuted.inc({
+        const labels = {
           command: interaction.commandName,
           module: command.module,
           status: "error",
-        });
+        };
+        commandsExecuted.inc(labels);
+        commandDurationSeconds.observe(
+          labels,
+          (performance.now() - startedAt) / 1000,
+        );
         return;
       }
     }
@@ -244,11 +255,16 @@ async function handleChatInput(
       traceId: record?.id,
       error,
     });
-    commandsExecuted.inc({
+    const labels = {
       command: interaction.commandName,
       module: command.module ?? "builtin",
       status: "error",
-    });
+    };
+    commandsExecuted.inc(labels);
+    commandDurationSeconds.observe(
+      labels,
+      (performance.now() - startedAt) / 1000,
+    );
     await deliverErrorCard(interaction, error, record?.id, context.logger);
   } finally {
     await release?.();

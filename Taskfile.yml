@@ -7,7 +7,7 @@ vars:
 tasks:
   # Stack Management
   up:
-    desc: "Start full stack (postgres, redis, bot, dashboard)"
+    desc: "Start full stack (postgres, redis, bot)"
     cmds:
       - "{{.COMPOSE}} up -d"
 
@@ -32,11 +32,6 @@ tasks:
     cmds:
       - "{{.COMPOSE}} logs -f bot"
 
-  logs-dashboard:
-    desc: "Follow dashboard logs"
-    cmds:
-      - "{{.COMPOSE}} logs -f dashboard"
-
   # Database
   migrate:
     desc: "Run pending migrations"
@@ -58,11 +53,6 @@ tasks:
     desc: "Start bot in watch mode"
     cmds:
       - "{{.BUN}} run dev:bot"
-
-  dev-dashboard:
-    desc: "Start dashboard in watch mode"
-    cmds:
-      - "{{.BUN}} run dashboard:dev"
 
   # Quality Gates
   lint:
@@ -124,7 +114,6 @@ tasks:
       - "{{.BUN}} run format:check"
       - "{{.BUN}} run typecheck"
       - "{{.BUN}} run test:coverage"
-      - "{{.BUN}} run dashboard:build"
 
   audit:
     desc: "Run dependency audit (high+)"

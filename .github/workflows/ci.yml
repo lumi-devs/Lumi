@@ -37,9 +37,6 @@ jobs:
       - name: Run typecheck
         run: bun run typecheck
 
-      - name: Build dashboard
-        run: bun run dashboard:build
-
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest

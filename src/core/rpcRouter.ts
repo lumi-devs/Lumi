@@ -190,7 +190,17 @@ export class RpcRouteRegistry {
 
     if (!pathMatched) return false;
 
-    const finish = createResponseFinisher(req, res, pathname, startedAt);
+    const firstMatchedPattern = this.routes.find(
+      (entry) => matchPathPattern(entry.route.path, pathname) !== null,
+    )?.route.path;
+    const metricRoute =
+      typeof matchedEntry?.route.path === "string"
+        ? matchedEntry.route.path
+        : typeof firstMatchedPattern === "string"
+          ? firstMatchedPattern
+          : pathname;
+
+    const finish = createResponseFinisher(req, res, metricRoute, startedAt);
     if (!matchedEntry) {
       if (!matchedAuthFalse && !isAuthorized(req, options.token)) {
         finish(401, { error: "unauthorized" });
@@ -340,31 +350,42 @@ export function createRpcRouter(
     }
 
     const startedAt = performance.now();
-    const authorized = isAuthorized(req, token);
-    const decision = await limiter.take(rateLimitCaller(req, authorized));
-    for (const [name, value] of Object.entries(rateLimitHeaders(decision))) {
-      res.setHeader(name, value);
-    }
-
-    const finish = createResponseFinisher(req, res, url.pathname, startedAt);
-
-    if (!decision.allowed) {
-      res.setHeader("retry-after", String(decision.retryAfterSeconds));
-      finish(429, { error: "rate_limited" });
-      return;
-    }
-
-    // Every route except the unauthenticated liveness/readiness probes and
-    // module routes with auth: false is gated here; handlers only handle their payload.
     const isProbe =
       url.pathname === "/healthz" ||
       url.pathname === "/ready" ||
       url.pathname === "/readyz";
+
+    if (isProbe) {
+      await statusHandler(req, res);
+      return;
+    }
+
+    const authorized = isAuthorized(req, token);
+    const finish = createResponseFinisher(req, res, url.pathname, startedAt);
+
+    try {
+      const decision = await limiter.take(rateLimitCaller(req, authorized));
+      for (const [name, value] of Object.entries(rateLimitHeaders(decision))) {
+        res.setHeader(name, value);
+      }
+
+      if (!decision.allowed) {
+        res.setHeader("retry-after", String(decision.retryAfterSeconds));
+        finish(429, { error: "rate_limited" });
+        return;
+      }
+    } catch (error) {
+      logger.warn("RPC rate limiter unavailable; failing open", {
+        pathname: url.pathname,
+        error,
+      });
+    }
+
+    // Every route except the unauthenticated liveness/readiness probes and
+    // module routes with auth: false is gated here; handlers only handle their payload.
     const isPublicModuleRoute =
-      !isProbe &&
-      !authorized &&
-      Boolean(rpcRegistry?.allowsUnauthenticated(url.pathname));
-    if (!isProbe && !authorized && !isPublicModuleRoute) {
+      !authorized && Boolean(rpcRegistry?.allowsUnauthenticated(url.pathname));
+    if (!authorized && !isPublicModuleRoute) {
       finish(401, { error: "unauthorized" });
       return;
     }

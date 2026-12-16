@@ -44,5 +44,4 @@ else
   echo "Services:"
   echo "  Bot:      http://localhost:8091"
   echo "  Metrics:  http://localhost:9090"
-  echo "  Dashboard: http://localhost:4173"
 fi

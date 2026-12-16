@@ -4,12 +4,6 @@ x-lumi-image: &lumi-image
     context: .
     dockerfile: Dockerfile
 
-x-dashboard-image: &dashboard-image
-  image: ghcr.io/lumi-devs/lumi-dashboard:${LUMI_TAG:-latest}
-  build:
-    context: .
-    dockerfile: apps/dashboard/Dockerfile
-
 x-hardening: &hardening
   init: true
   security_opt:
@@ -37,7 +31,7 @@ x-cluster-environment: &cluster-environment
   GIT_TOKEN: ${GIT_TOKEN:-}
   GIT_USERNAME: ${GIT_USERNAME:-x-access-token}
   CONFESSIONS_PEPPER: ${CONFESSIONS_PEPPER:-}
-  WEB_BASE_URL: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
+  WEB_BASE_URL: ${WEB_BASE_URL:-}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   METRICS_ENABLED: "true"
   SHUTDOWN_TIMEOUT_MS: "20s"
@@ -167,7 +161,7 @@ services:
       GIT_TOKEN: ${GIT_TOKEN:-}
       GIT_USERNAME: ${GIT_USERNAME:-x-access-token}
       CONFESSIONS_PEPPER: ${CONFESSIONS_PEPPER:-}
-      WEB_BASE_URL: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
+      WEB_BASE_URL: ${WEB_BASE_URL:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       METRICS_ENABLED: "true"
       METRICS_PORT: "9090"
@@ -290,46 +284,6 @@ services:
       - "127.0.0.1:8095:8095"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9094/healthz || exit 1"]
-
-  dashboard:
-    <<: [*dashboard-image, *hardening]
-    container_name: lumi-dashboard
-    environment:
-      RPC_URL: http://bot:8091
-      RPC_INTERNAL_TOKEN: ${RPC_INTERNAL_TOKEN:?set RPC_INTERNAL_TOKEN in .env}
-      ORIGIN: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
-      WEB_BASE_URL: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
-      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?set DISCORD_CLIENT_ID in .env}
-      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:?set DISCORD_CLIENT_SECRET in .env}
-      DISCORD_OAUTH_REDIRECT_URI: ${DISCORD_OAUTH_REDIRECT_URI:-${WEB_BASE_URL}/auth/callback}
-      DATABASE_URL: postgresql://lumi:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/lumi
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
-      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
-      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-604800}
-      SESSION_MAX_AGE_SECONDS: ${SESSION_MAX_AGE_SECONDS:-2592000}
-      DASHBOARD_INSECURE_COOKIES: ${DASHBOARD_INSECURE_COOKIES:-0}
-      OWNER_IDS: ${OWNER_IDS:-}
-      NODE_ENV: production
-      PORT: "4173"
-    depends_on:
-      bot:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:4173/healthz || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-    ports:
-      - "127.0.0.1:4173:4173"
-    tmpfs:
-      - /tmp:exec,size=256M
 
 volumes:
   postgres_data:

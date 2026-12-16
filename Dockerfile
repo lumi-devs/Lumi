@@ -13,7 +13,6 @@ RUN apk add --no-cache \
     librsvg-dev
 
 COPY package.json bun.lock bunfig.toml prisma.config.ts ./
-COPY apps/dashboard/package.json ./apps/dashboard/
 COPY packages/ ./packages/
 COPY scripts/sync-prisma.ts ./scripts/
 RUN bun install --frozen-lockfile --production
@@ -45,7 +44,6 @@ COPY --from=build --chown=1000:1000 /app/tsconfig.json ./tsconfig.json
 COPY --from=build --chown=1000:1000 /app/package.json ./package.json
 COPY --from=build --chown=1000:1000 /app/bunfig.toml ./bunfig.toml
 COPY --from=build --chown=1000:1000 /app/prisma.config.ts ./prisma.config.ts
-COPY --from=build --chown=1000:1000 /app/apps/dashboard/package.json ./apps/dashboard/package.json
 
 RUN mkdir -p /app/data/addons && chown -R 1000:1000 /app/data
 

@@ -8,8 +8,14 @@ import { AddonManager } from "@lumi/downloader";
 import { errorMessage } from "@lumi/module-kit";
 import { createModuleLoader } from "@lumi/module-runtime";
 import {
+  gatewayGuilds,
+  gatewayLatencySeconds,
   logger,
   type MetricsServer,
+  modulesLoaded,
+  schedulerJobsRunning,
+  shardsOnline,
+  shardsTotal,
   startMetricsServer,
 } from "@lumi/observability";
 import { createRedisClient } from "@lumi/redis";
@@ -349,6 +355,24 @@ async function main(): Promise<void> {
       metricsPort,
       () => client.isReady(),
       logger,
+      {
+        onScrape: () => {
+          gatewayGuilds.set(client.guilds.cache.size);
+          const pingMs = client.ws.ping;
+          if (Number.isFinite(pingMs) && pingMs >= 0) {
+            gatewayLatencySeconds.set(pingMs / 1000);
+          }
+          const shardMap = client.ws.shards;
+          shardsTotal.set(shardMap.size);
+          let online = 0;
+          for (const shard of shardMap.values()) {
+            if (shard.status === 0) online += 1;
+          }
+          shardsOnline.set(online);
+          modulesLoaded.set(moduleLoader.listAll().length);
+          schedulerJobsRunning.set(scheduler.status().running);
+        },
+      },
     );
     shutdownCoordinator.add({
       name: "metrics",

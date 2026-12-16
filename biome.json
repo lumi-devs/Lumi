@@ -12,7 +12,6 @@
       "packages/**/*.ts",
       "scripts/**/*.ts",
       "tests/**/*.ts",
-      "apps/dashboard/src/**/*.ts",
       "data/addons/**/*.ts"
     ]
   },

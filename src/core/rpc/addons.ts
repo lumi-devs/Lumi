@@ -5,7 +5,8 @@ import {
   createResponseFinisher,
   decodePathPart,
   parseUrl,
-  readJsonBody,
+  RpcBodyError,
+  readJsonRecord,
 } from "./shared.js";
 
 export interface AddonRouteOptions {
@@ -54,13 +55,13 @@ export function createAddonHandler(
           finish(405, { error: "method_not_allowed" });
           return;
         }
-        const body = (await readJsonBody(req)) as {
-          name?: unknown;
-          url?: unknown;
-          branch?: unknown;
-        } | null;
+        const parsed = await readJsonRecord(req);
+        if (!parsed.ok) {
+          finish(parsed.status, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body;
         if (
-          !body ||
           typeof body.name !== "string" ||
           typeof body.url !== "string" ||
           (body.branch !== undefined && typeof body.branch !== "string")
@@ -116,12 +117,13 @@ export function createAddonHandler(
           finish(405, { error: "method_not_allowed" });
           return;
         }
-        const body = (await readJsonBody(req)) as {
-          repo?: unknown;
-          module?: unknown;
-        } | null;
+        const parsed = await readJsonRecord(req);
+        if (!parsed.ok) {
+          finish(parsed.status, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body;
         if (
-          !body ||
           typeof body.repo !== "string" ||
           typeof body.module !== "string"
         ) {
@@ -161,8 +163,13 @@ export function createAddonHandler(
           finish(405, { error: "method_not_allowed" });
           return;
         }
-        const body = (await readJsonBody(req)) as { pinned?: unknown } | null;
-        if (!body || typeof body.pinned !== "boolean") {
+        const parsed = await readJsonRecord(req);
+        if (!parsed.ok) {
+          finish(parsed.status, { error: parsed.error });
+          return;
+        }
+        const body = parsed.body;
+        if (typeof body.pinned !== "boolean") {
           finish(400, { error: "invalid_body" });
           return;
         }
@@ -173,6 +180,10 @@ export function createAddonHandler(
 
       finish(404, { error: "not found" });
     } catch (error) {
+      if (error instanceof RpcBodyError) {
+        finish(error.status, { error: error.code });
+        return;
+      }
       options.logger?.error("Add-on RPC request failed", {
         route,
         method,

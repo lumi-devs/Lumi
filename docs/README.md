@@ -5,16 +5,15 @@ description: "Index of Lumi documentation for operators and module authors, cove
 # Lumi documentation
 
 Lumi is a self-hosted Discord bot for moderation, security, tickets, role automation, and community
-features. The bot runs on Bun with PostgreSQL and Redis, an optional SvelteKit dashboard provides server
-management outside Discord, and the pages below are grouped by task.
+features. The bot runs on Bun with PostgreSQL and Redis, exposes an internal HTTP RPC bridge for
+external clients/dashboards, and the pages below are grouped by task.
 
 ## Start here
 
-- [Setup](../SETUP.md): install with Docker, fill in `.env`, sign in to the dashboard, and fix common
-  problems.
+- [Setup](../SETUP.md): install with Docker, fill in `.env`, and fix common problems.
 - [Feature and shop setup](./guides/economy-shop.md): enable modules, open `/lumi`, and sell roles,
   timed rentals, and perks.
-- [Architecture overview](./architecture/overview.md): how the bot, dashboard, and packages fit
+- [Architecture overview](./architecture/overview.md): how the bot, RPC API, and packages fit
   together.
 
 ## Modules

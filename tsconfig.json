@@ -56,5 +56,5 @@
     "tests/**/*.ts",
     "prisma.config.ts"
   ],
-  "exclude": ["node_modules", "dist", "build", "apps/dashboard", "data", ".lumi-audio"]
+  "exclude": ["node_modules", "dist", "build", "data", ".lumi-audio"]
 }

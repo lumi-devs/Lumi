@@ -15,8 +15,7 @@ export default defineConfig({
     include: [
       "tests/**/*.test.ts",
       "packages/*/tests/**/*.test.ts",
-      "modules/**/tests/**/*.test.ts",
-      "apps/*/tests/**/*.test.ts",
+      "modules/**/tests/**/*.test.ts"
     ],
     exclude: ["data/repos/**/tests/**/*.test.ts"],
     coverage: {

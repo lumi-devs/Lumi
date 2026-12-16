@@ -8,7 +8,11 @@ import type {
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Client } from "discord.js";
 import { authorizeGuildActor } from "./authz.js";
-import { createResponseFinisher, parseUrl, readJsonBody } from "./shared.js";
+import {
+  createResponseFinisher,
+  parseUrl,
+  readJsonRecord,
+} from "./shared.js";
 
 export interface PermitsRouteOptions {
   readonly client: Client;
@@ -30,10 +34,6 @@ interface PermitPatch {
   conditions?: Prisma.InputJsonValue | null;
   whitelistScopes?: readonly string[];
   privileged?: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringList(value: unknown): string[] | null {
@@ -82,17 +82,12 @@ export function createPermitsHandler(
     const startedAt = performance.now();
     const finish = createResponseFinisher(req, res, route, startedAt);
 
-    let payload: unknown;
-    try {
-      payload = await readJsonBody(req);
-    } catch {
-      finish(400, { error: "invalid_body" });
+    const parsed = await readJsonRecord(req);
+    if (!parsed.ok) {
+      finish(parsed.status, { error: parsed.error });
       return true;
     }
-    if (!isRecord(payload)) {
-      finish(400, { error: "invalid_body" });
-      return true;
-    }
+    const payload = parsed.body;
 
     const guildId =
       createMatch?.[1] ??

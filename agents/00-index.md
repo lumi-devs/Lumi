@@ -52,8 +52,7 @@ convention, workflow, and research note that is still current is indexed here.
 | [permissions.md](./architecture/permissions.md)                                 | Permit chains, node hierarchy, wildcard resolution, and evaluation.                                              |
 | [downloader.md](./architecture/downloader.md)                                   | Add-on git manager, SSRF guard, directory layout, static validation, and manifest checks.                        |
 | [cron.md](./architecture/cron.md)                                               | Five-field cron parser, timezone evaluator, and durable scheduled-job leases (`@lumi/cron`, `@lumi/scheduler`).  |
-| [dashboard.md](./architecture/dashboard.md)                                     | SvelteKit SSR dashboard, OAuth sessions, and RPC calls.                                                          |
-| [rpc-and-dashboard-contracts.md](./architecture/rpc-and-dashboard-contracts.md) | Endpoint-by-endpoint RPC contract and cache invalidation flow.                                                   |
+| [rpc-and-dashboard-contracts.md](./architecture/rpc-and-dashboard-contracts.md) | Endpoint-by-endpoint RPC contract and cache invalidation flow (dashboard ships separately).                       |
 
 ---
 

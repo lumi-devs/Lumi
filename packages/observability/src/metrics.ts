@@ -1,6 +1,7 @@
 import {
   Counter,
   collectDefaultMetrics,
+  Gauge,
   Histogram,
   Registry,
 } from "prom-client";
@@ -68,8 +69,52 @@ export const cacheStaleWrites = new Counter({
 
 export const commandsExecuted = new Counter({
   name: "lumi_commands_executed_total",
-  help: "Slash commands executed.",
+  help: "Slash and prefix commands executed.",
   labelNames: ["command", "module", "status"] as const,
+  registers: [registry],
+});
+
+export const commandDurationSeconds = new Histogram({
+  name: "lumi_command_duration_seconds",
+  help: "Command execution duration in seconds.",
+  labelNames: ["command", "module", "status"] as const,
+  buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+  registers: [registry],
+});
+
+export const gatewayGuilds = new Gauge({
+  name: "lumi_guilds_total",
+  help: "Cached guilds on this cluster.",
+  registers: [registry],
+});
+
+export const gatewayLatencySeconds = new Gauge({
+  name: "lumi_gateway_latency_seconds",
+  help: "Discord WebSocket gateway ping in seconds.",
+  registers: [registry],
+});
+
+export const shardsTotal = new Gauge({
+  name: "lumi_shards_total",
+  help: "Shards assigned to this cluster.",
+  registers: [registry],
+});
+
+export const shardsOnline = new Gauge({
+  name: "lumi_shards_online",
+  help: "Shards currently ready on this cluster.",
+  registers: [registry],
+});
+
+export const modulesLoaded = new Gauge({
+  name: "lumi_modules_loaded",
+  help: "Loaded modules in this process.",
+  registers: [registry],
+});
+
+export const schedulerJobsRunning = new Gauge({
+  name: "lumi_scheduler_jobs_running",
+  help: "Currently running scheduler jobs.",
   registers: [registry],
 });
 

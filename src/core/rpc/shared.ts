@@ -7,6 +7,23 @@ const BodyReadTimeoutMs = 10_000;
 const BodySizeLimitBytes = 128_000;
 const LoopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
+export class RpcBodyError extends Error {
+  constructor(
+    public readonly status: 400 | 408 | 413,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RpcBodyError";
+  }
+}
+
+export function isJsonRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export async function readJsonBody(
   req: IncomingMessage,
   timeoutMs = BodyReadTimeoutMs,
@@ -18,25 +35,53 @@ export async function readJsonBody(
     for await (const chunk of req) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buffer.length;
-      if (size > BodySizeLimitBytes) throw new Error("Body too large");
+      if (size > BodySizeLimitBytes) {
+        req.destroy();
+        throw new RpcBodyError(413, "payload_too_large", "Body too large");
+      }
       chunks.push(buffer);
     }
     if (chunks.length === 0) return null;
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      throw new RpcBodyError(400, "invalid_body", "Invalid JSON body");
+    }
   };
   try {
     return await Promise.race([
       readAll(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("Body read timeout")),
-          timeoutMs,
-        );
+        timer = setTimeout(() => {
+          req.destroy();
+          reject(new RpcBodyError(408, "body_timeout", "Body read timeout"));
+        }, timeoutMs);
         timer.unref();
       }),
     ]);
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+export async function readJsonRecord(
+  req: IncomingMessage,
+  timeoutMs = BodyReadTimeoutMs,
+): Promise<
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; status: number; error: string }
+> {
+  try {
+    const body = await readJsonBody(req, timeoutMs);
+    if (!isJsonRecord(body)) {
+      return { ok: false, status: 400, error: "invalid_body" };
+    }
+    return { ok: true, body };
+  } catch (error) {
+    if (error instanceof RpcBodyError) {
+      return { ok: false, status: error.status, error: error.code };
+    }
+    return { ok: false, status: 400, error: "invalid_body" };
   }
 }
 
@@ -72,10 +117,31 @@ export function isAuthorized(
 }
 
 function normalizeRoute(pathname: string): string {
-  return pathname
+  const segments = pathname
     .split("/")
-    .map((segment) => (/^\d{16,20}$/.test(segment) ? ":id" : segment))
-    .join("/");
+    .map((segment) => (/^\d+$/.test(segment) ? ":id" : segment));
+
+  // Collapse known dynamic name segments so Prometheus route labels stay bounded.
+  if (
+    segments[1] === "api" &&
+    segments[2] === "v1" &&
+    segments[3] === "addons" &&
+    (segments[4] === "repos" || segments[4] === "modules") &&
+    segments[5]
+  ) {
+    segments[5] = ":name";
+  } else if (
+    segments[1] === "api" &&
+    segments[2] === "v1" &&
+    segments[3] === "guilds" &&
+    segments[4] === ":id" &&
+    (segments[5] === "modules" || segments[5] === "settings") &&
+    segments[6]
+  ) {
+    segments[6] = ":module";
+  }
+
+  return segments.join("/");
 }
 
 export function createResponseFinisher(
@@ -87,6 +153,7 @@ export function createResponseFinisher(
   const method = req.method ?? "GET";
   const label = normalizeRoute(route);
   return (status: number, body: unknown): void => {
+    if (res.writableEnded) return;
     const seconds = (performance.now() - startedAt) / 1000;
     httpRequests.inc({ method, route: label, status: String(status) });
     httpRequestDuration.observe(

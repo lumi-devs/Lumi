@@ -6,7 +6,7 @@ description: "Deploy Lumi with Docker Compose or Bun: required environment varia
 
 Production Lumi runs on Docker Compose or from source, and both paths share the same environment
 variables. For a first local install, see [Setup](../../SETUP.md), which covers the Discord application
-and dashboard login.
+setup.
 
 ## Deployment prerequisites
 
@@ -16,12 +16,10 @@ and dashboard login.
 - **Presence** is optional. The bot drops the Presence intent and uses smaller caches when
   `LEAN_MEMORY` is true, which is the default. Set `LEAN_MEMORY=false` if you need presence data, and
   enable the Presence intent in the developer portal.
-- A Discord OAuth2 client ID and secret for the dashboard, with the redirect URI registered in the
-  Discord developer portal. The default is `${WEB_BASE_URL}/auth/callback`.
 - PostgreSQL 18 and Redis 8, matching the images Compose uses. A single Redis endpoint is enough.
 - Docker with Compose v2, or Bun 1.4.4 or newer for a source install.
-- A host that can reach `discord.com` and the audio node, with free ports `4173` (dashboard), `8091`
-  (bot RPC), and `9090` (metrics).
+- A host that can reach `discord.com` and the audio node, with free ports `8091` (bot RPC) and `9090`
+  (metrics).
 
 ## Docker Compose
 
@@ -30,18 +28,14 @@ starts any service, so all of these must be set even when you only start the bot
 
 - `BOT_TOKEN`
 - `POSTGRES_PASSWORD`, `REDIS_PASSWORD`
-- `RPC_INTERNAL_TOKEN`, the shared secret the dashboard uses to call the bot
-- `WEB_BASE_URL`
-- `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`
-- `SESSION_SECRET`
+- `RPC_INTERNAL_TOKEN`, the shared secret external RPC clients use to call the bot
 
 `OWNER_IDS` is optional. The [environment reference](../../SETUP.md#environment-reference) lists the
-runtime knobs, audio settings, and session options.
+runtime knobs and audio settings.
 
 Pin `LUMI_TAG` to a release instead of `latest`, so a restart cannot change the version under you.
 `latest` is the newest stable release; a version such as `2.1.0`, a branch build such as `v2-develop`,
-a CI build such as `build-1234`, or a commit SHA also works. The bot and dashboard images use the same
-tag.
+a CI build such as `build-1234`, or a commit SHA also works.
 
 ```sh
 docker compose pull
@@ -50,7 +44,7 @@ docker compose logs -f bot
 ```
 
 Startup order is handled for you: PostgreSQL and Redis first, then the one-shot `migrate` service, then
-the bot once migrations exit cleanly, then the dashboard. The bot image contains the compiled bot and
+the bot once migrations exit cleanly. The bot image contains the compiled bot and
 keeps the Prisma CLI and native `canvas` bindings for migrations and image rendering.
 
 ## Updating the deployment
@@ -63,8 +57,7 @@ docker compose up -d
 docker compose logs migrate
 ```
 
-Migrations run before the bot restarts. Keep the dashboard on the same tag as the bot. To run
-migrations without restarting anything:
+Migrations run before the bot restarts. To run migrations without restarting anything:
 
 ```sh
 docker compose run --rm migrate
@@ -138,18 +131,6 @@ Cron jobs run on every replica for the guilds its shards own. Durable one-off jo
 `scheduled_jobs`, so exactly one replica runs each one. A replica that is down leaves its slice without
 scheduled work; there is no automatic shard takeover.
 
-## Dashboard service
-
-The dashboard is a separate service that reads the same PostgreSQL database and Redis, and calls the
-bot API for anything that changes state. It needs `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`,
-`DISCORD_OAUTH_REDIRECT_URI`, `DATABASE_URL`, `REDIS_URL`, `SESSION_SECRET`, `RPC_URL`, and
-`RPC_INTERNAL_TOKEN`. Copy `apps/dashboard/.env.example` for a source install.
-
-Set `ORIGIN` when running the built server behind a proxy, or set both `PROTOCOL_HEADER` and
-`HOST_HEADER`. Run the dashboard and bot on the same release tag. The dashboard sets a content
-security policy, signs sessions, uses `httpOnly` cookies with `sameSite: lax`, adds CSRF tokens to
-forms, and checks `Origin` and `Sec-Fetch-Site` on state-changing requests.
-
 ## Building and checking a release
 
 ```sh
@@ -157,11 +138,9 @@ bun run typecheck
 bun run lint
 bun run test:coverage
 bun run build
-bun run dashboard:build
 ```
 
-`bun run build` writes the bot bundle to `dist/`. `bun run dashboard:build` writes the dashboard server
-to `apps/dashboard/build/`. `bun run typecheck` already includes the dashboard type check.
+`bun run build` writes the bot bundle to `dist/`.
 
 ## Deploy and rollback
 
@@ -188,9 +167,8 @@ Releases are tag-driven. Pushing a tag that starts with `v`, for example `v2.1.0
 workflow, which:
 
 1. Runs the typecheck and test suite against the tagged commit.
-2. Builds and pushes `ghcr.io/lumi-devs/lumi-bot` and `ghcr.io/lumi-devs/lumi-dashboard` for
-   `linux/amd64` and `linux/arm64`, tagged with the version, the major and minor pair, and `latest` for
-   stable tags.
+2. Builds and pushes `ghcr.io/lumi-devs/lumi-bot` for `linux/amd64` and `linux/arm64`, tagged with
+   the version, the major and minor pair, and `latest` for stable tags.
 3. Creates a GitHub release with generated notes. A tag containing a hyphen, such as `v2.1.0-rc.1`, is
    published as a prerelease and does not move `latest`.
 
