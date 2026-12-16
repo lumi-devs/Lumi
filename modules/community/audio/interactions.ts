@@ -21,13 +21,13 @@ import { AudioCustomIds, AudioModuleName } from "./constants.js";
 import { type FilterPresetName, FilterPresets } from "./lib/filters.js";
 import type { AudioQueue } from "./lib/queue.js";
 import { fetchLyrics } from "./lyrics.js";
+import { deliverLyricsPanel } from "./lyricsPanel.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import type { GuildVoicePlayer } from "./player.js";
 import { getRecommendedTracks } from "./search.js";
 import { getGuildQueue, getVoicePlayer, saveGuildConfig } from "./service.js";
 import {
   createFilterSelectCard,
-  createLyricsCard,
   createNowPlayingCard,
   createQueueCard,
 } from "./ui.js";
@@ -127,8 +127,12 @@ async function handleLyricsAction(
 
   const result = await fetchLyrics(track.title, track.author);
   if (result?.lyrics) {
-    await interaction.editReply(
-      createLyricsCard(result.title, result.artist, result.lyrics),
+    await deliverLyricsPanel(
+      interaction,
+      services,
+      interaction.guildId!,
+      result,
+      true,
     );
     return;
   }

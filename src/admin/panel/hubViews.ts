@@ -15,6 +15,7 @@ import {
   type MessageActionRowComponentBuilder,
 } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
+import { getOwnerPolicy } from "../../core/ownerPolicy.js";
 import { formatPermitNodes } from "../../core/permitNodes.js";
 import { renderAddonPanel } from "./addonViews.js";
 import {
@@ -86,7 +87,10 @@ export async function renderSettings(
 ): Promise<CardReply> {
   const guildId = interaction.guildId!;
   const settings = await services.configService.getAll(guildId);
-  const prefix = currentPrefix(settings);
+  const policy = await getOwnerPolicy(services.db);
+  const prefix = policy.allowCustomPrefix
+    ? currentPrefix(settings)
+    : DefaultPrefix;
   const enforcePermits = settings.enforcePermits === true;
   const otherKeys = Object.keys(settings).filter(
     (key) => key !== "prefix" && key !== "enforcePermits",
@@ -96,13 +100,31 @@ export async function renderSettings(
     settingRow(
       [
         `💻 **Command Prefix** - \`${prefix}\``,
-        "-# Prefix commands run alongside slash commands.",
+        policy.allowCustomPrefix
+          ? "-# Prefix commands run alongside slash commands."
+          : "-# Custom prefixes are disabled by the bot owner.",
       ],
       {
         customId: "lumi:setprefix",
         label: "Edit",
         emoji: "✏️",
         style: ButtonStyle.Primary,
+        disabled: !policy.allowCustomPrefix,
+      },
+    ),
+    settingRow(
+      [
+        `🎨 **Server Branding** - ${policy.allowServerBranding ? "Available" : "Disabled"}`,
+        policy.allowServerBranding
+          ? "-# Customize the bot's avatar, banner, and bio for this server."
+          : "-# Server branding is disabled by the bot owner.",
+      ],
+      {
+        customId: "lumi:branding:open",
+        label: "Customize",
+        emoji: "🎨",
+        style: ButtonStyle.Primary,
+        disabled: !policy.allowServerBranding,
       },
     ),
     settingRow(

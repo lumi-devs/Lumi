@@ -1,0 +1,39 @@
+{
+  "apiVersion": 3,
+  "name": "sticky",
+  "displayName": "Sticky Messages",
+  "emoji": "📌",
+  "description": "Pin persistent messages that automatically re-post at the bottom of a channel",
+  "version": "1.0.0",
+  "category": "Utility",
+  "entry": "index.ts",
+  "configKey": "sticky",
+  "minBotVersion": ">=2.0.0",
+  "configFields": [
+    {
+      "key": "defaultThreshold",
+      "label": "Messages Before Re-post",
+      "type": "number",
+      "description": "Number of user messages sent before the sticky message re-posts at the bottom",
+      "min": 1,
+      "max": 20,
+      "integer": true,
+      "default": 2,
+      "category": "Behavior"
+    },
+    {
+      "key": "maxPerGuild",
+      "label": "Max Stickies Per Server",
+      "type": "number",
+      "description": "Maximum number of channels with an active sticky message per server",
+      "min": 1,
+      "max": 20,
+      "integer": true,
+      "default": 6,
+      "category": "Limits"
+    }
+  ],
+  "dependencies": {},
+  "requirements": [],
+  "conflicts": []
+}

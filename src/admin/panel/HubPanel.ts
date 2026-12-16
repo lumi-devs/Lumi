@@ -5,7 +5,9 @@ import {
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { ModalSubmitInteraction } from "discord.js";
 import type { BotServices } from "../../core/contracts.js";
+import { getOwnerPolicy } from "../../core/ownerPolicy.js";
 import { handleAddonInteraction } from "./addons.js";
+import { handleBrandingAction, handleBrandingModal } from "./branding.js";
 import {
   type MessageModalSubmit,
   type PanelInteraction,
@@ -126,7 +128,23 @@ export async function handleHubInteraction(
       await panel.render();
       return true;
     }
+    case "branding": {
+      await handleBrandingAction(interaction, services, target ?? "open", extra);
+      return true;
+    }
     case "setprefix": {
+      const policy = await getOwnerPolicy(services.db);
+      if (!policy.allowCustomPrefix) {
+        await interaction.reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Custom prefixes disabled",
+              "The bot owner has disabled custom prefixes.",
+            ),
+          ),
+        );
+        return true;
+      }
       await interaction.showModal(prefixModal());
       return true;
     }
@@ -173,15 +191,33 @@ export async function handleHubInteraction(
   }
 }
 
-async function handleHubModal(
-  interaction: ModalSubmitInteraction,
-  services: BotServices,
-  guildId: string,
-): Promise<void> {
-  const parts = interaction.customId.split(":");
-  const action = parts[1];
-
-  if (action === "setprefixmodal") {
+const ModalHandlers: Record<
+  string,
+  (
+    interaction: ModalSubmitInteraction,
+    services: BotServices,
+    guildId: string,
+    parts: string[],
+  ) => Promise<void>
+> = {
+  branding: async (interaction, services, _guildId, parts) => {
+    if (parts[2] === "modal" && parts[3]) {
+      await handleBrandingModal(interaction, services, parts[3]);
+    }
+  },
+  setprefixmodal: async (interaction, services, guildId) => {
+    const policy = await getOwnerPolicy(services.db);
+    if (!policy.allowCustomPrefix) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Custom prefixes disabled",
+            "The bot owner has disabled custom prefixes.",
+          ),
+        ),
+      );
+      return;
+    }
     const prefix = interaction.fields.getTextInputValue("prefix").trim();
     if (!prefix || /\s/.test(prefix)) {
       await interaction.reply(
@@ -201,10 +237,8 @@ async function handleHubModal(
     } else {
       await interaction.reply(ephemeralCard(card));
     }
-    return;
-  }
-
-  if (action === "modinput") {
+  },
+  modinput: async (interaction, services, guildId, parts) => {
     const [, , moduleName, fieldKey, pageIndex] = parts;
     await handleModuleModal(
       interaction,
@@ -214,10 +248,8 @@ async function handleHubModal(
       fieldKey,
       pageIndex,
     );
-    return;
-  }
-
-  if (action === "escsave") {
+  },
+  escsave: async (interaction, services, guildId, parts) => {
     const [, , moduleName, fieldKey, pageIndex, original] = parts;
     await handleEscalationSave(
       interaction,
@@ -228,10 +260,8 @@ async function handleHubModal(
       pageIndex,
       original,
     );
-    return;
-  }
-
-  if (action === "escremove") {
+  },
+  escremove: async (interaction, services, guildId, parts) => {
     const [, , moduleName, fieldKey, pageIndex] = parts;
     await handleEscalationRemove(
       interaction,
@@ -241,5 +271,18 @@ async function handleHubModal(
       fieldKey,
       pageIndex,
     );
+  },
+};
+
+async function handleHubModal(
+  interaction: ModalSubmitInteraction,
+  services: BotServices,
+  guildId: string,
+): Promise<void> {
+  const parts = interaction.customId.split(":");
+  const action = parts[1];
+  const handler = action ? ModalHandlers[action] : undefined;
+  if (handler) {
+    await handler(interaction, services, guildId, parts);
   }
 }

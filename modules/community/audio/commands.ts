@@ -22,6 +22,7 @@ import type { FilterPresetName } from "./lib/filters.js";
 import { formatDuration, parseSeekPosition } from "./lib/format.js";
 import type { LoopMode } from "./lib/types.js";
 import { fetchLyrics } from "./lyrics.js";
+import { deliverLyricsPanel } from "./lyricsPanel.js";
 import { canControlAudio, validateVoiceAccess } from "./permissions.js";
 import { resolveQueryOnline } from "./search.js";
 import {
@@ -32,7 +33,6 @@ import {
 } from "./service.js";
 import {
   createBitratePromptCard,
-  createLyricsCard,
   createNowPlayingCard,
   createPlaylistEnqueuedCard,
   createQueueCard,
@@ -1244,9 +1244,7 @@ export const lyricsCommand: CommandDefinition = {
       return;
     }
 
-    await interaction.editReply(
-      createLyricsCard(res.title, res.artist, res.lyrics),
-    );
+    await deliverLyricsPanel(interaction, services, guildId, res, !query);
   },
 };
 

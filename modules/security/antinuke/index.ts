@@ -67,6 +67,7 @@ export const AntiNukeConfigSchema = z.object({
   responseQuarantineBypass: ResponseSchema.default("quarantine"),
   maxTotal: z.number().int().min(1).max(100).default(5),
   responseTotal: ResponseSchema.default("quarantine"),
+  betrayalGuardEnabled: z.boolean().default(true),
   trustedMaxPerMinute: z.number().int().min(0).max(200).default(8),
   trustedMaxPerHour: z.number().int().min(0).max(2000).default(40),
   responseTrustedAbuse: ResponseSchema.default("revoke-trust"),
@@ -316,23 +317,38 @@ const onAuditLogListener: ListenerDefinition = {
         config.windowSeconds,
       );
       if (count > guard.max) triggered = guard;
-    }
-
-    if (!triggered && trusted) {
+    } else if (!triggered && trusted && config.betrayalGuardEnabled) {
+      // Betrayal Guard: track trusted-role velocity per action type over 1m and 1h windows.
       const minuteCount = await incrementWindow(
         services,
-        securityKey("antinuke", "trusted-minute", guild.id, executorId),
+        securityKey(
+          "antinuke",
+          "betrayal-minute",
+          guard.action,
+          guild.id,
+          executorId,
+        ),
         60,
       );
       const hourCount = await incrementWindow(
         services,
-        securityKey("antinuke", "trusted-hour", guild.id, executorId),
+        securityKey(
+          "antinuke",
+          "betrayal-hour",
+          guard.action,
+          guild.id,
+          executorId,
+        ),
         3600,
       );
       const breach = trustedVelocityBreach(config, minuteCount, hourCount);
       if (breach) {
         count = breach.action === "trusted-minute" ? minuteCount : hourCount;
-        triggered = { ...breach, response: config.responseTrustedAbuse };
+        triggered = {
+          action: `${guard.action}:${breach.action}`,
+          max: breach.max,
+          response: config.responseTrustedAbuse,
+        };
       }
     }
     if (!triggered) return;
@@ -467,10 +483,11 @@ const antinukeCommand: CommandDefinition = {
     if (config.trustedMaxPerHour > 0) {
       velocityParts.push(`${config.trustedMaxPerHour}/hour`);
     }
-    const velocity =
-      velocityParts.length === 0
+    const velocity = !config.betrayalGuardEnabled
+      ? "Off"
+      : velocityParts.length === 0
         ? "Off"
-        : `${velocityParts.join(" · ")} → ${responseLabel(config.responseTrustedAbuse)}`;
+        : `${velocityParts.join(" · ")} per action → ${responseLabel(config.responseTrustedAbuse)}`;
 
     await interaction.reply(
       ephemeralCard(
@@ -578,7 +595,7 @@ const antinukeCommand: CommandDefinition = {
                     responseLabel(config.responseQuarantineBypass),
                   ),
                 },
-                { label: "Trusted velocity", value: velocity },
+                { label: "Betrayal guard", value: velocity },
               ],
             },
           ],

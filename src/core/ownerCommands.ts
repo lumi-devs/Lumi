@@ -19,6 +19,7 @@ import type { ConfigService, GuildSettings } from "./ConfigService.js";
 import type { DataLifecycleService } from "./dataLifecycle.js";
 import type { ErrorStore } from "./errorStore.js";
 import type { BuiltinCommandDefinition } from "./modules.js";
+import { getOwnerPolicy, setOwnerPolicy } from "./ownerPolicy.js";
 
 export interface OwnerCommandOptions {
   client: Client;
@@ -311,6 +312,23 @@ export function createOwnerCommands(
             .setDescription("Show a recorded error trace")
             .addStringOption((option) =>
               option.setName("id").setDescription("Trace ID").setRequired(true),
+            ),
+        )
+        .addSubcommand((command) =>
+          command
+            .setName("policy")
+            .setDescription("View or update global prefix and branding policies")
+            .addBooleanOption((option) =>
+              option
+                .setName("allow_custom_prefix")
+                .setDescription("Allow servers to set custom prefixes")
+                .setRequired(false),
+            )
+            .addBooleanOption((option) =>
+              option
+                .setName("allow_server_branding")
+                .setDescription("Allow servers to customize bot avatar, banner, and bio")
+                .setRequired(false),
             ),
         ),
       async autocomplete(interaction): Promise<void> {
@@ -660,6 +678,88 @@ export function createOwnerCommands(
                 ),
               );
             }
+            return;
+          }
+          case "policy": {
+            const allowCustomPrefix = interaction.options.getBoolean(
+              "allow_custom_prefix",
+            );
+            const allowServerBranding = interaction.options.getBoolean(
+              "allow_server_branding",
+            );
+            const dbPolicyStore = {
+              cache: options.cache,
+              moduleData: options.prisma
+                ? ({
+                    get: async (
+                      guildId: string | null,
+                      moduleName: string,
+                      targetId: string,
+                      key: string,
+                    ) => {
+                      const row = await options.prisma.moduleData.findFirst({
+                        where: {
+                          scope: "global",
+                          guildId,
+                          moduleName,
+                          targetId,
+                          key,
+                        },
+                      });
+                      return row?.value ?? null;
+                    },
+                    set: async (
+                      guildId: string | null,
+                      moduleName: string,
+                      targetId: string,
+                      key: string,
+                      value: unknown,
+                    ) => {
+                      const existing = await options.prisma.moduleData.findFirst({
+                        where: {
+                          scope: "global",
+                          guildId,
+                          moduleName,
+                          targetId,
+                          key,
+                        },
+                      });
+                      if (existing) {
+                        return options.prisma.moduleData.update({
+                          where: { id: existing.id },
+                          data: { value: value as never },
+                        });
+                      }
+                      return options.prisma.moduleData.create({
+                        data: {
+                          scope: "global",
+                          guildId,
+                          moduleName,
+                          targetId,
+                          key,
+                          value: value as never,
+                        },
+                      });
+                    },
+                  } as never)
+                : (undefined as never),
+            };
+            const policy =
+              allowCustomPrefix !== null || allowServerBranding !== null
+                ? await setOwnerPolicy(dbPolicyStore, {
+                    ...(allowCustomPrefix !== null ? { allowCustomPrefix } : {}),
+                    ...(allowServerBranding !== null
+                      ? { allowServerBranding }
+                      : {}),
+                  })
+                : await getOwnerPolicy(dbPolicyStore);
+            await reply(
+              "Owner policy",
+              [
+                `Custom prefixes: **${policy.allowCustomPrefix ? "Allowed" : "Disabled"}**`,
+                `Server branding: **${policy.allowServerBranding ? "Allowed" : "Disabled"}**`,
+              ].join("\n"),
+            );
             return;
           }
           default:

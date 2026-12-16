@@ -10,6 +10,7 @@ import type { BotServices } from "./contracts.js";
 import type { ErrorStore } from "./errorStore.js";
 import { commandErrorCard } from "./errors.js";
 import { type CommandRegistry, servicesForModule } from "./modules.js";
+import { getOwnerPolicy } from "./ownerPolicy.js";
 import { createSyntheticInteraction } from "./syntheticInteraction.js";
 
 export interface PrefixLogger {
@@ -48,6 +49,12 @@ export async function resolvePrefix(
     if (mention) return mention[0];
   }
   if (!message.guild) return null;
+  const policy = services.db?.moduleData
+    ? await getOwnerPolicy(services.db).catch(() => null)
+    : null;
+  if (policy && !policy.allowCustomPrefix) {
+    return message.content.startsWith(DefaultPrefix) ? DefaultPrefix : null;
+  }
   const stored = await services.configService.get(message.guild.id, "prefix");
   const prefix =
     typeof stored === "string" && stored.length > 0 ? stored : DefaultPrefix;

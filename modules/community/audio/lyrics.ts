@@ -2,10 +2,65 @@
  * Clean Lyrics Resolver using LRCLIB API and Lavalink client integration.
  */
 
-interface LyricsResult {
+export interface SyncedLyricLine {
+  readonly timeMs: number;
+  readonly text: string;
+}
+
+export interface LyricsResult {
   title: string;
   artist: string;
   lyrics: string;
+  syncedLyrics?: SyncedLyricLine[];
+}
+
+const LrcLineRegex = /^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/;
+
+export function parseSyncedLyrics(raw: string): SyncedLyricLine[] {
+  const lines: SyncedLyricLine[] = [];
+  for (const row of raw.split(/\r?\n/)) {
+    const match = LrcLineRegex.exec(row.trim());
+    if (!match) continue;
+    const minutes = Number(match[1]);
+    const seconds = Number(match[2]);
+    const fracRaw = match[3] ?? "0";
+    const ms = Number(fracRaw.padEnd(3, "0").slice(0, 3));
+    const text = (match[4] ?? "").trim();
+    if (!text) continue;
+    lines.push({
+      timeMs: minutes * 60_000 + seconds * 1000 + ms,
+      text,
+    });
+  }
+  return lines.sort((a, b) => a.timeMs - b.timeMs);
+}
+
+export function renderSyncedLyricsWindow(
+  lines: readonly SyncedLyricLine[],
+  positionMs: number,
+  windowSize = 9,
+): string {
+  if (lines.length === 0) return "";
+  let activeIdx = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.timeMs <= positionMs) {
+      activeIdx = i;
+    } else {
+      break;
+    }
+  }
+  const half = Math.floor(windowSize / 2);
+  const start = Math.max(
+    0,
+    Math.min(activeIdx - half, Math.max(0, lines.length - windowSize)),
+  );
+  const end = Math.min(lines.length, start + windowSize);
+  return lines
+    .slice(start, end)
+    .map((line, offset) =>
+      start + offset === activeIdx ? `▶ **${line.text}**` : line.text,
+    )
+    .join("\n");
 }
 
 /** Cache entry with timestamp for TTL validation */
@@ -101,14 +156,23 @@ export async function fetchLyrics(
       if (res.ok) {
         const data = (await res.json()) as {
           plainLyrics?: string;
+          syncedLyrics?: string;
           trackName?: string;
           artistName?: string;
         };
-        if (data.plainLyrics?.trim()) {
+        const parsedSynced = data.syncedLyrics
+          ? parseSyncedLyrics(data.syncedLyrics)
+          : undefined;
+        const plain =
+          data.plainLyrics?.trim() ||
+          parsedSynced?.map((l) => l.text).join("\n") ||
+          "";
+        if (plain) {
           const result: LyricsResult = {
             title: data.trackName ?? cleanedTitle,
             artist: data.artistName ?? cleanedArtist,
-            lyrics: data.plainLyrics.trim(),
+            lyrics: plain,
+            ...(parsedSynced?.length ? { syncedLyrics: parsedSynced } : {}),
           };
           lyricsCache.set(cleanedTitle, cleanedArtist, result);
           return result;
@@ -125,15 +189,24 @@ export async function fetchLyrics(
     if (searchRes.ok) {
       const items = (await searchRes.json()) as Array<{
         plainLyrics?: string;
+        syncedLyrics?: string;
         trackName?: string;
         artistName?: string;
       }>;
       for (const item of items) {
-        if (item.plainLyrics?.trim()) {
+        const parsedSynced = item.syncedLyrics
+          ? parseSyncedLyrics(item.syncedLyrics)
+          : undefined;
+        const plain =
+          item.plainLyrics?.trim() ||
+          parsedSynced?.map((l) => l.text).join("\n") ||
+          "";
+        if (plain) {
           const result: LyricsResult = {
             title: item.trackName ?? cleanedTitle,
             artist: item.artistName ?? cleanedArtist,
-            lyrics: item.plainLyrics.trim(),
+            lyrics: plain,
+            ...(parsedSynced?.length ? { syncedLyrics: parsedSynced } : {}),
           };
           lyricsCache.set(cleanedTitle, cleanedArtist, result);
           return result;

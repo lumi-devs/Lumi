@@ -388,6 +388,7 @@ export function createLyricsCard(
   title: string,
   artist: string,
   lyrics: string,
+  options?: { synced?: boolean; stopCustomId?: string },
 ): AudioCardPayload {
   const container = new ContainerBuilder();
   const maxLen = 3500;
@@ -396,11 +397,27 @@ export function createLyricsCard(
       ? `${lyrics.slice(0, maxLen)}...\n\n*(lyrics truncated)*`
       : lyrics;
 
+  const heading = options?.synced
+    ? `## 📜 Synced Lyrics · ${title}`
+    : `## 📜 Lyrics · ${title}`;
+
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      `## 📜 Lyrics · ${title}\nby \`${artist}\`\n\n${body}`,
+      `${heading}\nby \`${artist}\`\n\n${body}`,
     ),
   );
+
+  if (options?.stopCustomId) {
+    container.addActionRowComponents(
+      row(
+        createActionButton({
+          customId: options.stopCustomId,
+          label: "Stop",
+          style: ButtonStyle.Danger,
+        }),
+      ),
+    );
+  }
 
   return wrapContainer(container);
 }

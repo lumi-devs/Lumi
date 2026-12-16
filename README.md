@@ -32,7 +32,7 @@ The seven Security modules start disabled. Enable them after you set up the role
 
 Moderation stores cases with a duration, reason, and an optional appeal thread. Tickets are private threads with claims, priorities, notes, tags, transcripts, and feedback. Automod scores messages with heat and 13 filters. Each `manifest.json` lists the module's category, config keys, dependencies, and defaults.
 
-Music & Audio needs a reachable NodeLink or Lavalink v4 node to play. Set the `AUDIO_*` values in `.env` for your node.
+Music & Audio needs a reachable Lavalink v4 node to play. Set the `LAVALINK_*` (or `AUDIO_NODES`) values in `.env`.
 
 ## How it is put together
 
@@ -79,7 +79,7 @@ Add-ons come from git repositories. Each add-on directory has a `manifest.json`;
 | Data        | PostgreSQL 18+ and Redis 8+; Compose starts both               |
 | Runtime     | Bun 1.4.4+ only when running from source                       |
 | Memory      | About 512 MB–1 GB for the single-node bot, database, and cache |
-| Audio       | A reachable NodeLink or Lavalink v4 node for Music & Audio     |
+| Audio       | A reachable Lavalink v4 node for Music & Audio                 |
 
 Images are published for `linux/amd64` and `linux/arm64` at `ghcr.io/lumi-devs/lumi-bot`. [Deployment](docs/operations/deployment.md) covers health endpoints, Prometheus metrics, and sharding.
 

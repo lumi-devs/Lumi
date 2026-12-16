@@ -43,6 +43,14 @@
       "category": "Aggregate Guard"
     },
     {
+      "key": "betrayalGuardEnabled",
+      "label": "Betrayal Guard Enabled",
+      "type": "boolean",
+      "description": "Enforce per-action minute and hour limits on trusted role holders",
+      "default": true,
+      "category": "Trusted"
+    },
+    {
       "key": "trustedMaxPerMinute",
       "label": "Trusted Actions Per Minute",
       "type": "number",

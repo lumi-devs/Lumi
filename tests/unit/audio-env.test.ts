@@ -2,15 +2,12 @@ import { describe, expect, it } from "vitest";
 import { resolveAudioEnv } from "../../modules/community/audio/lib/env.js";
 
 describe("audio environment configuration", () => {
-  it("defaults AUDIO_ENGINE to nodelink", () => {
+  it("defaults to primary Lavalink node on localhost:2333", () => {
     expect(resolveAudioEnv({})).toEqual({
-      engine: "nodelink",
-      managed: false,
       host: "127.0.0.1",
       port: 2333,
       password: "youshallnotpass",
       secure: false,
-      nodelinkCluster: false,
       nodes: [
         {
           name: "primary-node",
@@ -23,25 +20,19 @@ describe("audio environment configuration", () => {
     });
   });
 
-  it("selects lavalink and managed mode when explicitly configured", () => {
+  it("reads explicit Lavalink host, port, password, and TLS settings", () => {
     const cfg = resolveAudioEnv({
-      AUDIO_ENGINE: "lavalink",
-      AUTO_START_LOCAL_AUDIO_SERVER: "1",
       LAVALINK_HOST: "10.0.0.5",
       LAVALINK_PORT: "2444",
       LAVALINK_PASSWORD: "secret",
       LAVALINK_SECURE: "true",
-      NODELINK_CLUSTER: "true",
     });
 
     expect(cfg).toEqual({
-      engine: "lavalink",
-      managed: true,
       host: "10.0.0.5",
       port: 2444,
       password: "secret",
       secure: true,
-      nodelinkCluster: true,
       nodes: [
         {
           name: "primary-node",
@@ -76,11 +67,5 @@ describe("audio environment configuration", () => {
         secure: true,
       },
     ]);
-  });
-
-  it("falls back to nodelink for unknown engine values", () => {
-    expect(resolveAudioEnv({ AUDIO_ENGINE: "unknown" }).engine).toBe(
-      "nodelink",
-    );
   });
 });

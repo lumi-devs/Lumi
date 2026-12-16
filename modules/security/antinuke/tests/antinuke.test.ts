@@ -295,4 +295,47 @@ describe("trusted executor velocity", () => {
       trustedVelocityBreach(config({ trustedMaxPerHour: 0 }), 3, 9999),
     ).toBeNull();
   });
+
+  it("tracks trusted velocity independently per action type", async () => {
+    const trustedRole = "123456789012345678";
+    const remove = vi.fn(async () => ({}));
+    const { guild, services } = harness({
+      config: {
+        maxTotal: 10,
+        betrayalGuardEnabled: true,
+        trustedMaxPerMinute: 2,
+        trustedMaxPerHour: 40,
+        responseTrustedAbuse: "revoke-trust",
+      },
+      security: { trustedRoleIds: [trustedRole] },
+      executor: {
+        id: "trusted-user",
+        roles: {
+          cache: new Map([[trustedRole, { id: trustedRole }]]),
+          has: (id: string) => id === trustedRole,
+          remove,
+        },
+        permissions: { has: () => false },
+      },
+      guild: {
+        roles: {
+          cache: new Map([[trustedRole, { id: trustedRole, editable: true }]]),
+        },
+      },
+    });
+
+    // 2 bans + 2 channel deletes = 4 total actions (< maxTotal=10), and <= 2 per action type
+    await run(entry(AuditLogEvent.MemberBanAdd, "trusted-user"), guild, services);
+    await run(entry(AuditLogEvent.MemberBanAdd, "trusted-user"), guild, services);
+    await run(entry(AuditLogEvent.ChannelDelete, "trusted-user"), guild, services);
+    await run(entry(AuditLogEvent.ChannelDelete, "trusted-user"), guild, services);
+    expect(remove).not.toHaveBeenCalled();
+
+    // 3rd ban exceeds trustedMaxPerMinute (2) for the ban action type
+    await run(entry(AuditLogEvent.MemberBanAdd, "trusted-user"), guild, services);
+    expect(remove).toHaveBeenCalledWith(
+      [trustedRole],
+      expect.stringContaining("Anti-nuke"),
+    );
+  });
 });
