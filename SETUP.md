@@ -153,7 +153,7 @@ Compose names volumes after the folder you cloned into. A folder named `Lumi` pr
 
 ## Update the stack
 
-Set `LUMI_TAG` in `.env` to the release you want, then run:
+Pull the latest images and recreate the containers:
 
 ```sh
 docker compose pull
@@ -401,7 +401,7 @@ These live in `apps/dashboard/.env` for a source install. Compose passes them fr
 | `PORT`                                                   | no                          | `3000`                          | Port read by the Node adapter. Compose sets `4173`.                           |
 | `NODE_ENV`                                               | no                          | none                            | Enables secure cookies and production checks.                                 |
 
-Compose also reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `LUMI_TAG`, `WEB_BASE_URL`, `RPC_INTERNAL_TOKEN`, and the dashboard OAuth values directly from `.env`.
+Compose also reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `WEB_BASE_URL`, and `RPC_INTERNAL_TOKEN` directly from `.env`.
 
 ## Health endpoints
 

@@ -99,32 +99,6 @@ convention, workflow, and research note that is still current is indexed here.
 
 ---
 
-## 5. Research (`agents/research/`)
-
-Every file in this directory is a point-in-time study, not a current
-specification. Read it for context and comparisons; verify any claim against the
-code before relying on it.
-
-| Document                                                                        | Topic                                                                |
-| :------------------------------------------------------------------------------ | :------------------------------------------------------------------- |
-| [reference-bots-reconnaissance.md](./research/reference-bots-reconnaissance.md) | Comparative architecture of YAGPDB, Discord-Bot, and Red-DiscordBot. |
-| [reference-bots-deep-dive.md](./research/reference-bots-deep-dive.md)           | Deep dive on each reference bot and what Lumi v2 borrowed.           |
-| [001-caching-patterns.md](./research/001-caching-patterns.md)                   | Caching patterns, latency budgets, and single-flight coalescing.     |
-| [002-yagpdb-deep-dive.md](./research/002-yagpdb-deep-dive.md)                   | YAGPDB: shard orchestration, event pipeline, and Redis pub/sub.      |
-| [003-skyra-deep-dive.md](./research/003-skyra-deep-dive.md)                     | Skyra: framework, worker pools, and per-guild locks.                 |
-| [004-redbot-deep-dive.md](./research/004-redbot-deep-dive.md)                   | Red-DiscordBot: cog lifecycle, drivers, and JSON-RPC daemon.         |
-| [cache-audit.md](./research/cache-audit.md)                                     | Cache implementation gaps and desynchronization vectors.             |
-| [dashboard-data-flow-audit.md](./research/dashboard-data-flow-audit.md)         | Dashboard data flow and RPC synchronization.                         |
-| [LumiDevExAudit.md](./research/LumiDevExAudit.md)                               | Developer experience, Nix/Bun reproducibility, and Docker readiness. |
-| [redbot-architecture-audit.md](./research/redbot-architecture-audit.md)         | Red-DiscordBot architecture audit.                                   |
-| [skyra-deep-audit.md](./research/skyra-deep-audit.md)                           | Skyra architecture audit.                                            |
-| [yagpdb_audit.md](./research/yagpdb_audit.md)                                   | YAGPDB architecture audit.                                           |
-
----
-
 ## Archive
 
-Current audit notes: [audits.md](./audits.md). Point-in-time scouts are archived
-outside the public tree; the 2026-12 review, its findings, and the original
-scout reports are under `.planning/audit-2026-12/` (see
-`.planning/audit-2026-12/archive/`). They are history, not current contracts.
+Point-in-time scouts and audit reports are archived under `.planning/audit-2026-12/`. They are history, not current contracts.

@@ -51,7 +51,6 @@ See `.env.example`.
 | `CLUSTER_ID`            | Replica number (`0`–`1000000`). Scopes scheduler job names, locks, and the cluster heartbeat.                                       |
 | `CLUSTER_PORT_OFFSET`   | Strict boolean; when `true` (default) adds `CLUSTER_ID` to `RPC_HTTP_PORT` and `METRICS_PORT`.                                      |
 | `LEAN_MEMORY`           | Strict boolean; set `false` to keep full caches. Default `true`.                                                                    |
-| `LUMI_TAG`              | Container image tag used by Compose. Default `latest`.                                                                              |
 | `GIT_TOKEN`             | Optional token for private addon repos over HTTPS.                                                                                  |
 | `GIT_USERNAME`          | Token username; default `x-access-token`.                                                                                           |
 

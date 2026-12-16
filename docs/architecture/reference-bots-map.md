@@ -1,6 +1,6 @@
 # Reference bot architectures
 
-Lumi v2 borrows specific patterns from three mature Discord bots: YAGPDB (Go), CorwinDev/Discord-Bot (Node.js), and Red-DiscordBot (Python), with additional notes on Skyra and the Sapphire framework. The comparison is design-level; the notes behind it live in `agents/research/`, and the Lumi column is verifiable in this repository.
+Lumi v2 borrows specific patterns from three mature Discord bots: YAGPDB (Go), CorwinDev/Discord-Bot (Node.js), and Red-DiscordBot (Python), with additional notes on Skyra and the Sapphire framework. The comparison is design-level, and the Lumi column is verifiable in this repository.
 
 ## What each reference contributed
 
@@ -26,13 +26,3 @@ The table above names ideas; these are the concrete implementations.
 - **Declarative command preconditions.** `src/core/commandGuards.ts` runs the same checks for slash and prefix commands: module enablement, command policy, panic and module locks, permits, admin access, Discord permissions, cooldowns, and concurrency. CorwinDev's permission helpers and Red's command checks cover the same ground with less shared code.
 - **Untrusted extension handling.** `packages/downloader/` validates the manifest, entry path, imports, symlinks, and vendored files; installs only registry dependencies with lifecycle scripts disabled; stages each install; and swaps directories atomically with rollback. Red's downloader is the origin of the git-and-pin model.
 - **Scoped configuration.** `ConfigService` holds guild settings behind one cache namespace, and `ScopedDataStore` gives each module typed access to guild, user, member, channel, role, global, or custom scopes. Red's `Config` categories are the inspiration; Lumi keeps enablement in `GuildModule` instead of in config.
-- **Dashboard request hardening.** `apps/dashboard/src/hooks.server.ts` rejects cross-origin mutating requests by checking `Origin` and then `Sec-Fetch-Site`, on top of per-form CSRF tokens. YAGPDB's web panel uses the same layered check.
-
-## Where the research notes live
-
-- `agents/research/002-yagpdb-deep-dive.md` covers YAGPDB's cache tiers, pub/sub, shard handling, and web process.
-- `agents/research/003-skyra-deep-dive.md` covers Sapphire stores, container usage, workers, and scheduling.
-- `agents/research/004-redbot-deep-dive.md` covers config scopes, cog loading, the downloader, and RPC.
-- `agents/research/reference-bots-deep-dive.md` and `agents/research/reference-bots-reconnaissance.md` compare the three bots side by side.
-
-Those notes describe external repositories that are not vendored in this workspace. The Lumi behaviour they influenced is tested in this repository, so the tests and source are the authority when a note and the code disagree.

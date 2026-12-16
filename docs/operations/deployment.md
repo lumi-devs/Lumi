@@ -33,10 +33,6 @@ starts any service, so all of these must be set even when you only start the bot
 `OWNER_IDS` is optional. The [environment reference](../../SETUP.md#environment-reference) lists the
 runtime knobs and audio settings.
 
-Pin `LUMI_TAG` to a release instead of `latest`, so a restart cannot change the version under you.
-`latest` is the newest stable release; a version such as `2.1.0`, a branch build such as `v2-develop`,
-a CI build such as `build-1234`, or a commit SHA also works.
-
 ```sh
 docker compose pull
 docker compose up -d
@@ -49,7 +45,7 @@ keeps the Prisma CLI and native `canvas` bindings for migrations and image rende
 
 ## Updating the deployment
 
-Set `LUMI_TAG` in `.env`, then pull and recreate:
+Pull and recreate the stack:
 
 ```sh
 docker compose pull
@@ -145,9 +141,7 @@ bun run build
 ## Deploy and rollback
 
 Use the drill in [deploy and rollback](./deploy-rollback.md): pre-flight evidence, build or pull, migrate,
-per-slice smoke checks, and a timed rollback. The short version is to pin `LUMI_TAG`, run
-`docker compose run --rm migrate`, roll one cluster at a time, and check `/healthz`, `/readyz`, the RPC
-health route, the audio check, the scheduler, and the shard heartbeat before moving to the next slice.
+per-slice smoke checks, and a timed rollback. The short version is to run `docker compose run --rm migrate`, roll one cluster at a time, and check `/healthz`, `/readyz`, the RPC health route, the audio check, the scheduler, and the shard heartbeat before moving to the next slice.
 
 ## Load testing
 

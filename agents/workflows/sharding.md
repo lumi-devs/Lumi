@@ -187,7 +187,7 @@ events. Guild sync and the module-enablement projection run once on
 Migrations are expand/contract: the old and new images must both work against
 the new schema for the duration of the roll.
 
-1. Pin the new tag in `.env` (`LUMI_TAG=2.1.0`).
+1. Pull the updated bot image (`docker compose pull`).
 2. `docker compose pull` while the old version is still running.
 3. Run migrations once: `docker compose run --rm migrate`.
 4. Roll one cluster at a time, highest `CLUSTER_ID` first:

@@ -13,7 +13,7 @@ for Compose details.
 
 - Shell access to the Docker host and a checkout of this repository. The examples use `/srv/lumi`; use
   your own path.
-- A filled `.env` on the host, including `LUMI_TAG`, `BOT_TOKEN`, `RPC_INTERNAL_TOKEN`, and the database
+- A filled `.env` on the host, including `BOT_TOKEN`, `RPC_INTERNAL_TOKEN`, and the database
   and Redis passwords.
 - Docker with Compose v2, `curl`, and `psql` available through the Postgres container.
 - A database backup command you have run before. [Setup](../../SETUP.md#back-up-and-restore) has the
@@ -29,14 +29,11 @@ Record the current state before changing anything:
 cd /srv/lumi
 docker compose ps
 docker compose images
-grep ^LUMI_TAG .env
-docker image inspect "ghcr.io/lumi-devs/lumi-bot:$(grep ^LUMI_TAG .env | cut -d= -f2)" \
+docker image inspect ghcr.io/lumi-devs/lumi-bot:latest \
   --format '{{index .RepoDigests 0}}'
 ```
 
-- Current tag: `________________`
 - Current bot digest: `________________`
-- Current dashboard digest: `________________`
 - Database backup: `________________`
 
 Also check disk space, database reachability, and the running bot's liveness:
@@ -71,14 +68,11 @@ docker image inspect "ghcr.io/lumi-devs/lumi-bot:$TAG" \
   --format '{{index .RepoDigests 0}}'
 ```
 
-`--format docker` is required so the image `HEALTHCHECK` survives. Pin `LUMI_TAG` in `.env`; never
-deploy `latest` and then try to roll back to "the one before".
+`--format docker` is required so the image `HEALTHCHECK` survives.
 
-If the image comes from the registry:
+If pulling from the registry:
 
 ```sh
-# .env
-LUMI_TAG=v2.1.0
 docker compose pull
 ```
 
@@ -153,13 +147,7 @@ identify ramp described in [the identify budget](../../agents/workflows/sharding
 Trigger rollback when the smoke checklist fails and the cause is the release, not the host. Target:
 back on the previous image in under 10 minutes.
 
-1. Freeze writes by stopping the dashboard.
-   ```sh
-   docker compose stop dashboard
-   ```
-2. Set `LUMI_TAG` in `.env` to the recorded previous tag. For a locally built image, the tag still
-   exists; for a registry tag, run `docker compose pull`.
-3. Revert the bot:
+1. Revert the bot image (pull or re-tag the recorded previous digest) and restart:
    ```sh
    docker compose up -d --no-deps bot
    ```
