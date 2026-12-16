@@ -29,5 +29,6 @@
   ],
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "endUserDataStatement": "Stores encrypted/structured guild configuration snapshots (roles, channels, permissions, and settings) in PostgreSQL for manual or scheduled restore."
 }

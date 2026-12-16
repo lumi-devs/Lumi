@@ -4,11 +4,11 @@
   "displayName": "Main Roles",
   "emoji": "🛡️",
   "description": "Protect critical server roles from dangerous permission escalation and mention spam",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "category": "Security",
   "entry": "index.ts",
   "configKey": "main-roles",
-  "minBotVersion": ">=2.0.0",
+  "minBotVersion": ">=2.1.0",
   "configFields": [
     {
       "key": "maxRoles",
@@ -40,5 +40,6 @@
   ],
   "dependencies": {},
   "requirements": [],
-  "conflicts": []
+  "conflicts": [],
+  "endUserDataStatement": "Stores protected Main Role IDs and baseline permission flags per guild; does not store user messages or personal user data."
 }

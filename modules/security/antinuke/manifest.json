@@ -3,8 +3,8 @@
   "name": "antinuke",
   "displayName": "Anti-Nuke",
   "emoji": "☢️",
-  "description": "Anti-nuke detection with per-action and aggregate windows, quarantine/ban/trust-revocation responses, and trusted role exemptions",
-  "version": "2.0.0",
+  "description": "Anti-nuke detection with Betrayal Guard, per-action and aggregate windows, quarantine/ban/trust-revocation responses, and trusted role exemptions",
+  "version": "2.1.0",
   "category": "Security",
   "entry": "index.ts",
   "configFields": [
@@ -282,5 +282,7 @@
   },
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "minBotVersion": ">=2.1.0",
+  "endUserDataStatement": "Tracks short-lived action rate counters in Redis/memory to detect destructive guild actions and trusted-role abuse, and records enforcement actions in the moderation log."
 }

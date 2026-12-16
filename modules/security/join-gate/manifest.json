@@ -202,5 +202,6 @@
   ],
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "endUserDataStatement": "Evaluates joining accounts against configured age, avatar, and raid thresholds transiently and logs enforcement actions to configured channels."
 }

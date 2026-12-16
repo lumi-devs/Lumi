@@ -20,5 +20,6 @@
       "max": 86400,
       "category": "General"
     }
-  ]
+  ],
+  "endUserDataStatement": "Stores per-guild voice channel to role mappings in PostgreSQL; grants and removes roles transiently based on live voice state."
 }

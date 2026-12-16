@@ -22,9 +22,9 @@ stay anonymous.
 
 In scope:
 
-- The bot, its HTTP endpoints, and the dashboard.
+- The bot and its internal HTTP RPC / metrics endpoints.
 - Add-on installation, manifest validation, and path handling.
-- Authentication and authorization in the dashboard and RPC API.
+- Authentication and authorization in the HTTP RPC API.
 - Permission and role-hierarchy enforcement in commands and components.
 
 Out of scope:

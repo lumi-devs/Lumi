@@ -333,5 +333,6 @@
   },
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "endUserDataStatement": "Evaluates incoming messages transiently against configured filters and maintains short-lived heat-score counters and exemption lists in Redis and PostgreSQL."
 }

@@ -35,5 +35,6 @@
       "default": [],
       "category": "Tracking"
     }
-  ]
+  ],
+  "endUserDataStatement": "Stores aggregated per-guild and per-user message, voice, and channel activity counters and daily snapshots in PostgreSQL according to configured retention."
 }

@@ -118,5 +118,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Stores moderation cases, warnings, bans, mutes, quarantine records, appeals, and moderator/target user IDs in PostgreSQL and Redis."
 }

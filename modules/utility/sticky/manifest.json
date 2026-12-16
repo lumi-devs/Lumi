@@ -4,11 +4,11 @@
   "displayName": "Sticky Messages",
   "emoji": "📌",
   "description": "Pin persistent messages that automatically re-post at the bottom of a channel",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "category": "Utility",
   "entry": "index.ts",
   "configKey": "sticky",
-  "minBotVersion": ">=2.0.0",
+  "minBotVersion": ">=2.1.0",
   "configFields": [
     {
       "key": "defaultThreshold",
@@ -35,5 +35,6 @@
   ],
   "dependencies": {},
   "requirements": [],
-  "conflicts": []
+  "conflicts": [],
+  "endUserDataStatement": "Stores configured sticky message content, target channel IDs, active message IDs, and message-count thresholds per guild."
 }

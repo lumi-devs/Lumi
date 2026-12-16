@@ -85,10 +85,9 @@ Container images can be built locally using `bun run docker:build`:
 bun run docker:build
 # or manually with docker/podman:
 docker build --format docker -t lumi-bot:latest -f Dockerfile .
-docker build --format docker -t lumi-dashboard:latest -f apps/dashboard/Dockerfile .
 ```
 
-Always use `--format docker` (or Docker Buildx) so `HEALTHCHECK` directives are preserved in the image metadata. The dashboard build uses `--ignore-scripts` to avoid unnecessary native compilation of bot-only assets like `canvas`.
+Always use `--format docker` (or Docker Buildx) so `HEALTHCHECK` directives are preserved in the image metadata.
 
 ## Database
 

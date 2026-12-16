@@ -241,8 +241,8 @@ equivalent. Routes then apply their own staff or permit check.
    `src/core/rpc/` and wire it in `src/core/rpcRouter.ts`.
 2. Authorize the actor in the bot: `authorizeDashboardActor` for module routes,
    `authorizeGuildActor` for core routes.
-3. Add a typed client function in `apps/dashboard/src/lib/server/rpc.ts`.
-4. Call it from the route's `+page.server.ts`; do not write Prisma.
+3. Add a typed client function in the external `lumi-dashboard` repository's RPC client.
+4. Call it from the dashboard route; do not write Prisma directly from the dashboard.
 5. Update this file and, if auth or deployment changes, `operations.md`.
 
 ## Invariants

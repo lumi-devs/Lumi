@@ -62,8 +62,6 @@ Prefer a CI tag. If you must build on the host:
 ```sh
 TAG="drill-$(date -u +%Y%m%d-%H%M)"
 docker build --format docker -t "ghcr.io/lumi-devs/lumi-bot:$TAG" -f Dockerfile .
-docker build --format docker \
-  -t "ghcr.io/lumi-devs/lumi-dashboard:$TAG" -f apps/dashboard/Dockerfile .
 docker image inspect "ghcr.io/lumi-devs/lumi-bot:$TAG" \
   --format '{{index .RepoDigests 0}}'
 ```

@@ -266,33 +266,14 @@ To validate the configuration and connectivity without writing files or running 
 bun run setup:check
 ```
 
-## Run the bot and dashboard from source
+## Run the bot from source
 
 ```sh
 bun run dev:bot
 ```
 
 `bun run dev:bot` starts Bun in watch mode, so the bot restarts when a source file changes. The
-dashboard needs a reachable PostgreSQL and Redis plus its own environment file:
-
-```sh
-cp apps/dashboard/.env.example apps/dashboard/.env
-# set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET,
-# DATABASE_URL, REDIS_URL, RPC_URL=http://127.0.0.1:8091, RPC_INTERNAL_TOKEN
-bun run dashboard:dev
-```
-
-The redirect URI in the Discord developer portal must match `WEB_BASE_URL` from `apps/dashboard/.env`; both default to `http://localhost:4173`.
-
-A production build of the dashboard:
-
-```sh
-bun run dashboard:build
-cd apps/dashboard
-PORT=4173 ORIGIN=https://lumi.example.com WEB_BASE_URL=https://lumi.example.com NODE_ENV=production bun run start
-```
-
-`ORIGIN` tells the Node adapter its public origin. Behind a proxy that sets forwarding headers, set `PROTOCOL_HEADER` and `HOST_HEADER` instead. The dashboard refuses to start in production when neither form is configured.
+external dashboard lives in the separate [`lumi-dashboard`](https://github.com/lumi-devs/lumi-dashboard) repository and connects to the bot's HTTP RPC server (`RPC_URL=http://127.0.0.1:8091`) using `RPC_INTERNAL_TOKEN`.
 
 ## Run the bot as a systemd service
 
@@ -368,40 +349,12 @@ Every variable the bot and dashboard read is listed below. Values marked "yes" s
 | `WEB_BASE_URL`                                                           | no                | none                                            | Public dashboard URL used in verification links.                                                                          |
 | `GIT_TOKEN`, `GIT_USERNAME`                                              | no                | none, `x-access-token`                          | Credentials for private add-on repositories.                                                                              |
 | `ERROR_WEBHOOK_URL`                                                      | no                | none                                            | Webhook that receives error-store alerts. `LUMI_ERROR_WEBHOOK_URL` is accepted as a fallback.                             |
-| `AUDIO_ENGINE`                                                           | no                | `nodelink`                                      | Audio backend: `nodelink` or `lavalink`.                                                                                  |
-| `AUTO_START_LOCAL_AUDIO_SERVER`                                          | no                | `false`                                         | Start a local audio server with the bot.                                                                                  |
-| `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SECURE` | no                | `127.0.0.1`, `2333`, `youshallnotpass`, `false` | Audio server connection.                                                                                                  |
-| `AUDIO_NODES`                                                            | no                | none                                            | Extra audio nodes as `name@host:port:password:secure,...`.                                                                |
-| `NODELINK_CLUSTER`                                                       | no                | `false`                                         | Enable NodeLink cluster mode.                                                                                             |
+| `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SECURE` | no                | `127.0.0.1`, `2333`, `youshallnotpass`, `false` | Lavalink v4 audio server connection.                                                                                      |
+| `AUDIO_NODES`                                                            | no                | none                                            | Extra Lavalink v4 nodes as `name@host:port:password:secure,...`.                                                          |
 | `CONFESSIONS_PEPPER`                                                     | no                | none                                            | Optional pepper read by the confessions add-on.                                                                           |
 | `TEST_DATABASE_URL`                                                      | no                | none                                            | Database used by integration tests. Those tests skip without it.                                                          |
 
-## Dashboard environment variables
-
-These live in `apps/dashboard/.env` for a source install. Compose passes them from the root `.env`.
-
-| Variable                                                 | Required                    | Default                         | What it does                                                                  |
-| :------------------------------------------------------- | :-------------------------- | :------------------------------ | :---------------------------------------------------------------------------- |
-| `DISCORD_CLIENT_ID`                                      | yes                         | none                            | OAuth2 client ID.                                                             |
-| `DISCORD_CLIENT_SECRET`                                  | yes                         | none                            | OAuth2 client secret.                                                         |
-| `SESSION_SECRET`                                         | yes, at least 16 characters | none                            | Signs session cookies and derives Redis session keys.                         |
-| `DATABASE_URL`                                           | yes                         | none                            | PostgreSQL connection string.                                                 |
-| `WEB_BASE_URL`                                           | yes in production           | `http://localhost:4173`         | Public URL; used for CSRF checks, HSTS, and the default redirect URI.         |
-| `DISCORD_OAUTH_REDIRECT_URI`                             | no                          | `${WEB_BASE_URL}/auth/callback` | OAuth2 redirect URL. It must match the developer portal exactly.              |
-| `RPC_URL`                                                | yes for live data           | none                            | Bot API address, for example `http://127.0.0.1:8091`.                         |
-| `RPC_INTERNAL_TOKEN`                                     | yes                         | none                            | Must match the bot.                                                           |
-| `REDIS_URL`                                              | one of                      | none                            | Redis connection string.                                                      |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB` | if no `REDIS_URL`           | `localhost`, `6379`, none, `0`  | Redis connection parts.                                                       |
-| `SESSION_TTL_SECONDS`                                    | no                          | `604800`                        | Idle session lifetime. Values at or below 60 are replaced by the default.     |
-| `SESSION_MAX_AGE_SECONDS`                                | no                          | `2592000`                       | Absolute session lifetime. Values at or below 60 are replaced by the default. |
-| `DASHBOARD_INSECURE_COOKIES`                             | no                          | `0`                             | Set to `1` only for plain-HTTP production tests.                              |
-| `OWNER_IDS`                                              | no                          | none                            | Bot owner IDs for add-on management and wildcard permits. Must match the bot. |
-| `ORIGIN`                                                 | yes in production           | none                            | Public origin for the Node adapter.                                           |
-| `PROTOCOL_HEADER`, `HOST_HEADER`                         | alternative to `ORIGIN`     | none                            | Used when a proxy sets the origin headers.                                    |
-| `PORT`                                                   | no                          | `3000`                          | Port read by the Node adapter. Compose sets `4173`.                           |
-| `NODE_ENV`                                               | no                          | none                            | Enables secure cookies and production checks.                                 |
-
-Compose also reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `WEB_BASE_URL`, and `RPC_INTERNAL_TOKEN` directly from `.env`.
+Compose reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and `RPC_INTERNAL_TOKEN` directly from `.env`.
 
 ## Health endpoints
 
@@ -412,7 +365,6 @@ Compose also reads `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `WEB_BASE_URL`, and `R
 | `http://127.0.0.1:9090/healthz` | Metrics server liveness.                                                                                                          |
 | `http://127.0.0.1:9090/readyz`  | Metrics server readiness; `503` while draining.                                                                                   |
 | `http://127.0.0.1:9090/metrics` | Prometheus metrics.                                                                                                               |
-| `http://127.0.0.1:4173/healthz` | Dashboard, plus its Redis and PostgreSQL connections.                                                                             |
 
 The metrics server binds to `METRICS_HOST` (`127.0.0.1` by default). Change it only if something else needs to scrape the metrics from another host.
 
@@ -422,7 +374,7 @@ The metrics server binds to `METRICS_HOST` (`127.0.0.1` by default). Change it o
 
 | Message                                                                       | What it means                                                                                   | Fix                                                                                                                                                                                      |
 | :---------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `required variable POSTGRES_PASSWORD is missing a value`                      | A required value in `.env` is empty.                                                            | Fill in the named variable. The same applies to `REDIS_PASSWORD`, `RPC_INTERNAL_TOKEN`, `WEB_BASE_URL`, `BOT_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `SESSION_SECRET`. |
+| `required variable POSTGRES_PASSWORD is missing a value`                      | A required value in `.env` is empty.                                                            | Fill in the named variable. The same applies to `REDIS_PASSWORD`, `RPC_INTERNAL_TOKEN`, and `BOT_TOKEN`. |
 | `dependency failed to start: container lumi-migrate exited (1)`               | Migrations failed, so the bot did not start.                                                    | Run `docker compose logs migrate` to see the database error.                                                                                                                             |
 | `Error: P1001: Can't reach database server at postgres:5432`                  | PostgreSQL is not running, or the password does not match.                                      | Check `docker compose ps postgres` and `docker compose logs postgres`.                                                                                                                   |
 | `Error: connect ECONNREFUSED 127.0.0.1:6379`                                  | Redis is not running.                                                                           | Start it with `docker compose up -d redis`.                                                                                                                                              |
@@ -433,13 +385,8 @@ The metrics server binds to `METRICS_HOST` (`127.0.0.1` by default). Change it o
 | `An invalid token was provided.`                                              | `BOT_TOKEN` is wrong, empty, or has `Bot ` in front.                                            | Paste the token exactly as Discord shows it.                                                                                                                                             |
 | Gateway close code `4004`                                                     | Discord rejected the token.                                                                     | Reset the token in the developer portal and update `.env`.                                                                                                                               |
 | `Used disallowed intents`                                                     | A privileged intent is off.                                                                     | Enable Server Members and Message Content; enable Presence only when `LEAN_MEMORY=false`.                                                                                                |
-| `address already in use 127.0.0.1:8091`                                       | Another process is using the dashboard API port.                                                | Stop it or change `RPC_HTTP_PORT`.                                                                                                                                                       |
+| `address already in use 127.0.0.1:8091`                                       | Another process is using the HTTP RPC port.                                                     | Stop it or change `RPC_HTTP_PORT`.                                                                                                                                                       |
 | `RPC_INTERNAL_TOKEN is required when RPC_HTTP_HOST is not a loopback address` | The API is exposed without a secret.                                                            | Set `RPC_INTERNAL_TOKEN`, or bind to `127.0.0.1`.                                                                                                                                        |
 | `HTTP 429` with `{"error":"rate_limited"}`                                    | One caller exceeded `RPC_RATE_LIMIT_MAX` in `RPC_RATE_LIMIT_WINDOW`.                            | Raise the limits if the traffic is legitimate, or find the caller repeating requests.                                                                                                    |
 | `Failed to load 1 module(s)`                                                  | A module failed validation or could not start.                                                  | The message names the module and the reason. Fix or remove it.                                                                                                                           |
 | `Add-on "x" failed validation`                                                | An installed add-on failed the loader checks.                                                   | Run `bun run addon:validate data/addons/x` and fix the reported issues.                                                                                                                  |
-| `Missing required environment variable SESSION_SECRET`                        | The dashboard environment is incomplete.                                                        | Copy `apps/dashboard/.env.example` and fill in every required value.                                                                                                                     |
-| `SESSION_SECRET must be at least 16 characters.`                              | The session secret is too short.                                                                | Generate a longer value.                                                                                                                                                                 |
-| `The dashboard cannot determine its public origin.`                           | Production mode without an origin.                                                              | Set `ORIGIN`, or both `PROTOCOL_HEADER` and `HOST_HEADER`.                                                                                                                               |
-| `Invalid OAuth2 redirect_uri`                                                 | The redirect URL does not match the developer portal.                                           | Make them identical, including scheme and port.                                                                                                                                          |
-| Dashboard is empty or shows no servers                                        | The dashboard cannot reach the bot, or your Discord account lacks Manage Server on that server. | Check `RPC_URL`, `RPC_INTERNAL_TOKEN`, and `curl http://127.0.0.1:8091/readyz`.                                                                                                          |

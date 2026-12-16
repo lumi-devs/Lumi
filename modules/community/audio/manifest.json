@@ -3,8 +3,8 @@
   "name": "audio",
   "displayName": "Music & Audio",
   "emoji": "🎵",
-  "description": "High-fidelity audio playback, queue management, and interactive controls",
-  "version": "2.0.0",
+  "description": "High-fidelity Lavalink v4 audio playback, queue management, synced lyrics, and interactive controls",
+  "version": "2.1.0",
   "category": "Community",
   "entry": "index.ts",
   "configKey": "audio",
@@ -41,5 +41,7 @@
       "max": 1800,
       "category": "Lifecycle"
     }
-  ]
+  ],
+  "minBotVersion": ">=2.1.0",
+  "endUserDataStatement": "Stores per-guild audio settings, saved playlists, DJ role configuration, and active queue metadata in PostgreSQL and Redis. Track requests and synced lyrics lookups are transient and not persisted after playback."
 }

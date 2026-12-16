@@ -69,5 +69,6 @@
       "max": 25,
       "category": "Limits"
     }
-  ]
+  ],
+  "endUserDataStatement": "Stores role menu definitions, option mappings, temporary role expiration timers, and reaction-role metadata in PostgreSQL."
 }

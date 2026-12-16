@@ -1,7 +1,7 @@
 # Web verification
 
 Module: `modules/security/verification/` (`verification`).
-Dashboard route: `apps/dashboard/src/routes/verify/[token]/`.
+External dashboard route (`lumi-dashboard`): `/verify/[token]/` (submits to the bot's RPC verification endpoint).
 
 ## Flow
 

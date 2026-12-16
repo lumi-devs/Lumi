@@ -15,7 +15,10 @@
       "type": "channel",
       "description": "Joins, leaves, nicknames, roles, timeouts, and profile changes",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "messageLogChannel",
@@ -23,7 +26,10 @@
       "type": "channel",
       "description": "Message events; edits and deletes can be overridden below",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "editLogChannel",
@@ -31,7 +37,10 @@
       "type": "channel",
       "description": "Overrides the message log channel for edited messages",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "deleteLogChannel",
@@ -39,7 +48,10 @@
       "type": "channel",
       "description": "Overrides the message log channel for deleted messages and bulk deletes",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "rolesLogChannel",
@@ -47,7 +59,10 @@
       "type": "channel",
       "description": "Role create, delete, and update events",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "channelsLogChannel",
@@ -55,7 +70,10 @@
       "type": "channel",
       "description": "Channel and thread create, delete, and update events",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "voiceLogChannel",
@@ -63,7 +81,10 @@
       "type": "channel",
       "description": "Voice join, leave, move, mute, deafen, stream, and camera events",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "serverLogChannel",
@@ -71,7 +92,10 @@
       "type": "channel",
       "description": "Server name, icon, owner, and verification level changes",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "moderationLogChannel",
@@ -79,7 +103,10 @@
       "type": "channel",
       "description": "Bans and unbans with executor and reason",
       "category": "Channels",
-      "channelTypes": [0, 5]
+      "channelTypes": [
+        0,
+        5
+      ]
     },
     {
       "key": "logMemberJoins",
@@ -242,5 +269,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Forwards server audit, member, message, and moderation events to configured Discord log channels; stores only per-guild logging channel and filter configuration."
 }

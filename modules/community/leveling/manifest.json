@@ -182,5 +182,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Stores per-guild user XP, levels, message/voice activity counters, and reward role configuration in PostgreSQL."
 }

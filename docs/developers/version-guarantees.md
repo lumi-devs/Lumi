@@ -38,13 +38,13 @@ A manifest may declare semver bounds:
 
 Dependencies, conflicts, and `onLoad` failures are enforced the same way. `loadAll()` collects failures and throws `ModuleLoadError`; the bot logs `Failed to load N module(s): …` and exits. There is no partial boot and no silent skip. A duplicate module name is logged and the later copy is skipped during discovery, before this stage.
 
-## Dashboard and bot coupling
+## External dashboard and bot coupling
 
-`apps/dashboard` and the bot share the PostgreSQL schema and the `/api/v1/*` RPC contract. Deploy both from the same release tag. A dashboard newer than the bot can call routes the bot does not serve, and an older dashboard can miss fields the bot now returns.
+External dashboard deployments (`lumi-dashboard`) communicate with the bot over the `/api/v1/*` HTTP RPC contract. Deploy compatible versions of both so the dashboard does not call routes the bot does not serve or miss fields the bot returns.
 
-Database migrations run before the new bot starts in Compose: the one-shot `migrate` service must exit `0`, and `bot` depends on it with `condition: service_completed_successfully`. Outside Compose, run `bun run db:migrate:deploy` before starting updated bot or dashboard replicas.
+Database migrations run before the new bot starts in Compose: the one-shot `migrate` service must exit `0`, and `bot` depends on it with `condition: service_completed_successfully`. Outside Compose, run `bun run db:migrate:deploy` before starting updated bot replicas.
 
-Web verification requires the bot to hold Manage Roles and a role above the verified and pending roles. See `agents/architecture/dashboard.md` for the token and role flow.
+Web verification requires the bot to hold Manage Roles and a role above the verified and pending roles. See `agents/domains/verification-web.md` for the token and role flow.
 
 ## Compatibility shims
 

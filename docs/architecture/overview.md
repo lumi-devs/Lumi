@@ -1,6 +1,6 @@
 # System architecture
 
-Lumi v2 is a Bun workspace monorepo: one bot daemon in `src/`, shared infrastructure in `packages/*`, toggleable feature modules in `modules/*`, installable add-ons in `data/addons/`, and a SvelteKit dashboard in `apps/dashboard`. The bot owns Discord state and every write; the dashboard renders data and sends mutations through the bot's internal HTTP API.
+Lumi v2 is a Bun workspace monorepo: one bot daemon in `src/`, shared infrastructure in `packages/*`, toggleable feature modules in `modules/*`, and installable add-ons in `data/addons/`. The bot owns Discord state and every write; external dashboards such as [`lumi-dashboard`](https://github.com/lumi-devs/lumi-dashboard) render data and send mutations through the bot's internal HTTP RPC API.
 
 ## Runtime topology
 
@@ -12,9 +12,7 @@ flowchart LR
   L1 --> PG["PostgreSQL: Prisma, guild settings, module data"]
   Bot --> Metrics["Metrics server :9090"]
   Bot --> RPC["Internal RPC :8091"]
-  Dash["SvelteKit dashboard"] -->|"Bearer /api/v1/*"| RPC
-  Dash -->|"Reads and sessions"| PG
-  Dash --> Redis
+  Dash["External dashboard (lumi-dashboard)"] -->|"Bearer /api/v1/*"| RPC
 ```
 
 Every replica connects to the same PostgreSQL database and the same Redis endpoint. There is no Redis Cluster or Sentinel support: one endpoint serves cache, locks, pub/sub, cluster heartbeat, command-sync locks, and dashboard sessions. Multi-replica consistency comes from exact-key invalidation over the `lumi:invalidation` pub/sub channel.
@@ -38,7 +36,6 @@ Every replica connects to the same PostgreSQL database and the same Redis endpoi
 | `packages/ui`               | Components V2 card builders and helpers.                                                                                                                                                                                       |
 | `packages/observability`    | pino logger, Prometheus registry, health monitor, metrics and probe server.                                                                                                                                                    |
 | `modules/`                  | First-party modules in `community`, `logging`, `moderation`, `role-menus`, `roles`, `security`, and `utility`.                                                                                                                 |
-| `apps/dashboard`            | SvelteKit SSR dashboard with Discord OAuth2 and PKCE, HMAC-signed sessions in Redis, CSRF and origin checks, and an RPC client.                                                                                                |
 
 ## Service composition
 

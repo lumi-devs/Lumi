@@ -58,7 +58,10 @@
       "type": "channel",
       "description": "Channel that receives a summary card after each restore",
       "default": null,
-      "channelTypes": [0, 5],
+      "channelTypes": [
+        0,
+        5
+      ],
       "category": "Logging"
     },
     {
@@ -69,5 +72,6 @@
       "default": true,
       "category": "Logging"
     }
-  ]
+  ],
+  "endUserDataStatement": "Stores role IDs previously held by members who leave a server so those roles can be restored if they rejoin."
 }

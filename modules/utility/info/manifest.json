@@ -9,5 +9,6 @@
   "entry": "index.ts",
   "configFields": [],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Reads live Discord API user, role, channel, and server metadata on demand; does not persist end-user data."
 }

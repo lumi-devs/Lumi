@@ -82,5 +82,6 @@
       "default": true,
       "category": "Text"
     }
-  ]
+  ],
+  "endUserDataStatement": "Renders quote images on demand from the referenced message content and author avatar; does not persist message content or user profiles."
 }

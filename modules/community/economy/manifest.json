@@ -219,5 +219,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Stores per-user wallet and bank balances, transaction logs, inventory items, active shop perks, lottery tickets, and per-guild economy configuration in PostgreSQL and Redis."
 }

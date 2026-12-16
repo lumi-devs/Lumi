@@ -82,5 +82,6 @@
   ],
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "endUserDataStatement": "Stores verification challenges, attempts, verified user records, and per-guild verification configuration in PostgreSQL and Redis."
 }

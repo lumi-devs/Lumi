@@ -23,7 +23,9 @@
       "label": "Locked Modules",
       "type": "multi-string",
       "description": "Modules whose commands are blocked during lockdown",
-      "default": ["mod"],
+      "default": [
+        "mod"
+      ],
       "category": "Response"
     },
     {
@@ -37,5 +39,6 @@
   ],
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "endUserDataStatement": "Stores active server lockdown/panic state and snapshots of modified channel permissions in Redis/PostgreSQL until panic mode is lifted."
 }

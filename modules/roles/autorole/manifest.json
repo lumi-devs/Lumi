@@ -75,5 +75,6 @@
       "default": false,
       "category": "Queue"
     }
-  ]
+  ],
+  "endUserDataStatement": "Stores per-guild auto-role assignment rules (target role IDs and join/bot triggers) in PostgreSQL; does not store member profiles."
 }

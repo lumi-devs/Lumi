@@ -202,7 +202,7 @@ Declare these in `manifest.json` `configFields`; they are not part of
 Numeric fields set `min`; add `max` when there is a hard upper bound (omit it
 only when `0` means unlimited). Decimals set `integer: false`; integers default
 to `integer: true`. Defaults must satisfy the declared bounds.
-`apps/dashboard/tests/module-config.test.ts` checks every module manifest's
+`validateManifest` checks every module manifest's
 numeric defaults and rejects below-min, above-max, and decimal values for
 integer fields.
 

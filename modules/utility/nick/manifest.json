@@ -27,5 +27,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Updates member nicknames on command and records moderation-log entries if configured; does not store nickname history."
 }

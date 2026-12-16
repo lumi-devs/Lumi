@@ -28,7 +28,6 @@ packages/cron/            standalone 5-field cron parser, schedule validation, t
 packages/ui/              card builders, palette, layout helpers
 packages/observability/   pino logger, Prometheus registry, metrics, /metrics + /healthz
 packages/scheduler/       per-replica cron with cluster-scoped Redis locks and durable one-off leases
-apps/dashboard/           SvelteKit SSR dashboard and verify page
 ```
 
 ## Three workspace roots, three responsibilities
@@ -61,18 +60,19 @@ independently.
 - `community-*` — `leveling` (XP, ranks, voice XP, role rewards, leaderboards),
   `economy` (currency, banking, rewards, shop), `stats` (message/voice/member
   tracking and cards), `tickets` (private-thread ticket panels), `audio`
-  (NodeLink/Lavalink music), `quote` (message quotes)
+  (Lavalink v4 music + LRCLIB synced lyrics), `quote` (message quotes)
 - `logs` — message, edit, delete, voice, moderation logging
 - `mod` — case-backed ban, kick, timeout, warn, purge, notes,
   lockdown, quarantine, softban, voice mute
 - `role-menus` — button/select/reaction role menus
 - `roles-*` — `autorole`, `bulkrole`, `voiceroles`, `stickyroles`
-- `security-*` — `antinuke`, `automod`,
-  `autorecovery`, `backups`, `join-gate`, `panic`, `verification`
+- `security-*` — `antinuke` (with Betrayal Guard), `automod`,
+  `autorecovery`, `backups`, `join-gate`, `main-roles`, `panic`, `verification`
 - `utility-*` — `afk` (AFK status + mention replies), `nick` (nickname changes
   with hierarchy checks), `tempvc` (join-to-create voice channels), `info`
   (avatar, banner, whois, serverinfo, `/info user|channel|role|emoji`),
-  `reminders`, `snipe` (deleted/edited message cache)
+  `reminders`, `snipe` (deleted/edited message cache), `sticky` (auto-reposting
+  channel sticky messages)
 
 ## Dependency direction
 
@@ -166,14 +166,14 @@ in-flight loads stale. No process-local assumption is required for correctness.
 - Error records are deduplicated by fingerprint (name + normalized message + top
   frame), capped by an LRU index, and optionally alerted once per fingerprint
   cooldown through `ERROR_WEBHOOK_URL`.
-- There is no manager process; deployment tooling (Compose, systemd, Kubernetes)
+- There is no manager process; deployment tooling (Docker Compose or systemd)
   is responsible for starting, restarting, and rolling replicas.
 
-## Dashboard ↔ Bot Communication (RPC)
+## External Dashboard ↔ Bot Communication (RPC)
 
-The web dashboard (`apps/dashboard`) is a **separate SvelteKit process** that does not
-connect to Discord and does not query the database for live data. It communicates
-exclusively through the bot's **internal RPC control server** (default `127.0.0.1:8091`).
+The web dashboard (`lumi-dashboard`) is a **separate repository/process** that does not
+connect to Discord. It communicates
+through the bot's **internal RPC control server** (default `127.0.0.1:8091`).
 
 ### Why RPC instead of direct DB access
 

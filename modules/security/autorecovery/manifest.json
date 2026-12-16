@@ -28,5 +28,6 @@
   },
   "conflicts": [],
   "requirements": [],
-  "defaultEnabled": false
+  "defaultEnabled": false,
+  "endUserDataStatement": "Uses stored server structure snapshots and audit-log checks to restore deleted channels or roles; stores only per-guild recovery configuration."
 }

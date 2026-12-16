@@ -41,5 +41,6 @@
     }
   ],
   "conflicts": [],
-  "requirements": []
+  "requirements": [],
+  "endUserDataStatement": "Stores per-guild user AFK status messages, timestamps, and mention notifications in PostgreSQL until the user returns."
 }

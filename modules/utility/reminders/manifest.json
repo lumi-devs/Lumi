@@ -44,5 +44,6 @@
       "default": false,
       "category": "General"
     }
-  ]
+  ],
+  "endUserDataStatement": "Stores user-created reminder text, target channel/DM delivery preference, and scheduled trigger timestamps in PostgreSQL until delivered or deleted."
 }

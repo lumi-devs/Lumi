@@ -1,6 +1,6 @@
 # Audio & Music Subsystem (`modules/community/audio`)
 
-High-performance, distributed audio streaming engine built on NodeLink / Lavalink v4 (`shoukaku`) and Discord Components v2 Container architecture.
+High-performance, distributed audio streaming engine built on Lavalink v4 (`shoukaku`) and Discord Components v2 Container architecture.
 
 ---
 
@@ -15,17 +15,15 @@ High-performance, distributed audio streaming engine built on NodeLink / Lavalin
        ├── modules/community/audio/
        │     ├── commands.ts (slash & prefix commands)
        │     ├── ui.ts (@lumi/ui builder cards)
-       │     ├── lyrics.ts (LRCLIB & NodeLink/Lavalink lyrics engine)
+       │     ├── lyrics.ts (LRCLIB synced lyrics engine with Lavalink fallback)
+       │     ├── lyricsPanel.ts (Live synced lyrics Discord panel)
        │     ├── search.ts (Node search with ytmsearch: / URLs)
        │     ├── player.ts (GuildVoicePlayer decoupled voice manager)
-       │     ├── server-manager.ts (Managed local NodeLink under Node.js 24+ or Lavalink)
        │     └── lavalink.ts (Shoukaku node management & auto-reconnect)
        │
        ▼ (Discord Gateway Voice State Op 4)
-[NodeLink (Node.js 24+) / Lavalink v4 Server (127.0.0.1:2333)]
+[Lavalink v4 Server (127.0.0.1:2333)]
        │
-       ├── NodeLink runs under Node.js 24+ (`--dns-result-order=ipv4first --experimental-strip-types`, `useBunServer: false`)
-       │   (Bun lacks full Node.js UDP/worker_threads support required for stable voice RTP streaming)
        ├── DSP Audio Filters (Equalizer, Timescale, 8D Rotation, Bassboost)
        └── Native Opus Encoder + DAVE E2EE
        │
@@ -49,10 +47,9 @@ High-performance, distributed audio streaming engine built on NodeLink / Lavalin
 - **No legacy embeds**: the library returns `CardReply` with `MessageFlags.IsComponentsV2` and `allowedMentions: { parse: [] }`.
 - Artwork is passed as `thumbnailUrl` (album art, with `DefaultAlbumArtwork` as the fallback); no text is rendered into an image.
 
-### C. Managed Audio Server (`modules/community/audio/server-manager.ts`)
+### C. Lavalink Node Connection (`modules/community/audio/lavalink.ts`)
 
-- When `AUTO_START_LOCAL_AUDIO_SERVER=true`, `AudioServerManager` installs into `data/audio/` (`nodelink/` or `lavalink/`) and spawns the server before calling `connectAudioNodes()`.
-- **NodeLink** (`AUDIO_ENGINE=nodelink`, default): cloned from `PerformanC/NodeLink` and launched via `node --dns-result-order=ipv4first --experimental-strip-types src/index.ts` with `useBunServer: false` in `config.ts`.
+- Connects to configured Lavalink v4 nodes (`LAVALINK_HOST` / `LAVALINK_PORT` / `LAVALINK_PASSWORD` / `LAVALINK_SECURE`, or multi-node `AUDIO_NODES`).
 - **Shoukaku Reconnect (`lavalink.ts`)**: `disconnect` events schedule a background reconnect (`scheduleReconnect`, 15s) while the module is loaded so node restarts self-heal automatically.
 
 ### D. Search & Recommendations (`modules/community/audio/search.ts`)
