@@ -156,13 +156,13 @@ behaviour with [the sharding runbook](../../agents/workflows/sharding.md).
 
 ## Publishing a release
 
-Releases are tag-driven. Pushing a tag that starts with `v`, for example `v2.1.0`, runs the Release
+Releases are tag-driven. Pushing a tag that starts with `v`, for example `v2.2.0`, runs the Release
 workflow, which:
 
 1. Runs the typecheck and test suite against the tagged commit.
 2. Builds and pushes `ghcr.io/lumi-devs/lumi-bot` for `linux/amd64` and `linux/arm64`, tagged with
    the version, the major and minor pair, and `latest` for stable tags.
-3. Creates a GitHub release with generated notes. A tag containing a hyphen, such as `v2.1.0-rc.1`, is
+3. Creates a GitHub release with generated notes. A tag containing a hyphen, such as `v2.2.0-rc.1`, is
    published as a prerelease and does not move `latest`.
 
 Pull requests never push images. Pushes to `main`, `v2/develop`, `develop`, and `release/*` publish

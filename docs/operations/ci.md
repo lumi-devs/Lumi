@@ -62,5 +62,5 @@ the recorded 1k and 10k results.
 
 `release.yml` runs only on `v*` tags. It verifies the tagged commit with the typecheck and test suite,
 publishes both images to GHCR for `linux/amd64` and `linux/arm64`, and creates the GitHub release.
-Prerelease tags contain a hyphen, such as `v2.1.0-rc.1`, and do not move `latest`. The tag scheme is in
+Prerelease tags contain a hyphen, such as `v2.2.0-rc.1`, and do not move `latest`. The tag scheme is in
 [deployment](./deployment.md#publishing-a-release).
