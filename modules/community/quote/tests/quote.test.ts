@@ -4,6 +4,7 @@ import { validateManifest } from "@lumi/module-runtime";
 import type { Guild, Message } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { QuoteConfigSchema } from "../config.js";
+import { QUOTE_REMOVE_PREFIX } from "../constants.js";
 import {
   extractQuoteText,
   parseMessageReference,
@@ -14,7 +15,6 @@ import type { QuoteRenderer } from "../render.js";
 import {
   executeQuote,
   type PrefixAwareInteraction,
-  QUOTE_REMOVE_PREFIX,
   quoteRemoveListener,
 } from "../service.js";
 

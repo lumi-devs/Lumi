@@ -17,6 +17,7 @@ import {
 } from "../appeals.js";
 import { caseTypeLabel } from "../cases.js";
 import { getModerationConfig } from "../config.js";
+import { ModIds } from "../ids.js";
 
 const MaxListedAppeals = 25;
 
@@ -96,7 +97,7 @@ async function listAppealOptions(
           actionRows: [
             row(
               createStringSelectMenu({
-                customId: "mod:appeal:open",
+                customId: ModIds.appealOpen,
                 placeholder: "Choose a case to appeal",
                 options,
               }),

@@ -3,6 +3,7 @@ import type {
   ChatInputCommandInteraction,
   MessageComponentInteraction,
 } from "discord.js";
+import { AudioCustomIds } from "./constants.js";
 import { type LyricsResult, renderSyncedLyricsWindow } from "./lyrics.js";
 import { getGuildQueue, getVoicePlayer } from "./service.js";
 import { createLyricsCard } from "./ui.js";
@@ -25,7 +26,7 @@ export async function deliverLyricsPanel(
     return;
   }
 
-  const stopCustomId = `audio:lyrics:stop:${interaction.id}`;
+  const stopCustomId = `${AudioCustomIds.LyricsStopPrefix}${interaction.id}`;
   const trackTitle = queue.currentTrack?.title;
   const initialPos = voicePlayer.getPosition();
   const reply = await interaction.editReply(

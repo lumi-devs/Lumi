@@ -87,4 +87,8 @@ export interface PersistentJobResult {
 
 export type PersistentJobHandler<T = unknown> = (
   job: PersistentJobContext<T>,
-) => unknown;
+) =>
+  | void
+  | PersistentJobResult
+  | Promise<void>
+  | Promise<PersistentJobResult>;

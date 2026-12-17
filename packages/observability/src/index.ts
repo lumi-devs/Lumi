@@ -18,6 +18,7 @@ export {
   httpRequests,
   modulesLoaded,
   prometheusCacheMetrics,
+  readCounterTotal,
   registry,
   schedulerJobsRunning,
   shardsOnline,

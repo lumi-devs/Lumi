@@ -191,7 +191,8 @@ export function buildChannelsPayload(data: ViewData): StatsCardPayload {
 export function buildStatusPayload(data: ViewData): StatsCardPayload {
   const { guild, lookback, view } = data;
   const snapshot = requireSnapshot(data);
-  const latest = snapshot.latest;  const boxes: StatBox[] = [
+  const latest = snapshot.latest;
+  const boxes: StatBox[] = [
     {
       title: "Members",
       icon: "◆",

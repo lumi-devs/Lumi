@@ -389,6 +389,7 @@ const joinGateModule: ModuleDefinition = defineModule({
   config: JoinGateConfigSchema,
   commands: [joinGateCommand],
   listeners: [onMemberAddListener],
+  permitNodes: ["admin.config"],
   tasks: [],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);

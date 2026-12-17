@@ -15,6 +15,7 @@ import {
   readJsonBody,
 } from "../../shared/rpc.js";
 import {
+  defaultLoggingConfig,
   getLoggingConfig,
   type LoggingConfig,
   LoggingConfigKey,
@@ -24,39 +25,17 @@ import {
 const PathPrefix = "/api/v1/guilds/:guildId/logs/config";
 const MaxIgnoredChannels = 100;
 
-const ChannelKeys = [
-  "membersLogChannel",
-  "messageLogChannel",
-  "editLogChannel",
-  "deleteLogChannel",
-  "rolesLogChannel",
-  "channelsLogChannel",
-  "voiceLogChannel",
-  "serverLogChannel",
-  "moderationLogChannel",
-] as const;
+const ConfigKeys = Object.keys(defaultLoggingConfig) as Array<
+  keyof LoggingConfig
+>;
 
-const ToggleKeys = [
-  "logMemberJoins",
-  "logMemberLeaves",
-  "logMemberNicknames",
-  "logMemberRoles",
-  "logMemberTimeouts",
-  "logMemberProfiles",
-  "logMessageCreates",
-  "logMessageEdits",
-  "logMessageDeletes",
-  "logMessageBulkDeletes",
-  "logRoleChanges",
-  "logChannelChanges",
-  "logThreadChanges",
-  "logVoiceJoins",
-  "logVoiceLeaves",
-  "logVoiceMoves",
-  "logVoiceStates",
-  "logServerChanges",
-  "logModerationActions",
-] as const;
+const ChannelKeys = ConfigKeys.filter(
+  (key) => defaultLoggingConfig[key] === null,
+);
+
+const ToggleKeys = ConfigKeys.filter(
+  (key) => typeof defaultLoggingConfig[key] === "boolean",
+);
 
 const ChannelKeySet: ReadonlySet<string> = new Set(ChannelKeys);
 const ToggleKeySet: ReadonlySet<string> = new Set(ToggleKeys);

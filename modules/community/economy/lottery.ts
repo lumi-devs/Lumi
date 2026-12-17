@@ -2,9 +2,7 @@ import { randomInt } from "node:crypto";
 import type { ModuleServices } from "@lumi/module-kit";
 import { withKeyLock } from "@lumi/module-kit";
 import type { EconomyConfig } from "./config.js";
-
-export const LotteryPoolKey = "lottery:pool";
-export const LotteryLastDrawKey = "lottery:last";
+import { LotteryLastDrawKey, LotteryPoolKey } from "./constants.js";
 
 export interface LotteryPool {
   drawId: string;

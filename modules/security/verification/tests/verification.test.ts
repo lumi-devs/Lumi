@@ -80,7 +80,30 @@ function harness(options: { mode?: string; dmFails?: boolean; channel?: boolean 
       cache: new Map<string, unknown>(),
       fetch: vi.fn(async () => channel),
     },
-    members: { fetch: vi.fn(async () => memberValue.value) },
+    roles: {
+      cache: new Map([
+        [
+          config.verifiedRoleId,
+          {
+            id: config.verifiedRoleId,
+            name: "Verified",
+            position: 1,
+            managed: false,
+          },
+        ],
+      ]),
+      fetch: vi.fn(async () => null),
+    },
+    members: {
+      me: {
+        id: "888888888888888888",
+        roles: {
+          highest: { position: 100, comparePositionTo: () => 1 },
+        },
+        permissions: { has: () => true },
+      },
+      fetch: vi.fn(async () => memberValue.value),
+    },
   } as never;
   const memberValue = member({ dmFails: options.dmFails });
   memberValue.value.guild = guild;

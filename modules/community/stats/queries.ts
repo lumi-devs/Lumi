@@ -134,13 +134,6 @@ function totalsByWindows(values: readonly number[]): TotalsByLookback {
   return totals;
 }
 
-function asNumber(value: unknown): number {
-  if (typeof value === "bigint") return Number(value);
-  if (typeof value === "number") return value;
-  if (typeof value === "string") return Number(value);
-  return 0;
-}
-
 function seriesFromRows(
   rows: ReadonlyArray<{ bucketStart: number; value: number }>,
   startMs: number,
@@ -249,11 +242,21 @@ export async function loadSnapshotStats(
     ),
   ]);
 
-  const series = (key: string): number[] =>
+  type SnapshotMetricKey =
+    | "memberCount"
+    | "onlineCount"
+    | "idleCount"
+    | "dndCount"
+    | "offlineCount"
+    | "voiceCount"
+    | "channelCount"
+    | "boostCount";
+
+  const series = (key: SnapshotMetricKey): number[] =>
     aggregateAverageSeries(
-      rows.map((row: Record<string, unknown>) => ({
-        bucketStart: new Date(row.capturedAt as Date).getTime(),
-        value: asNumber(row[key]),
+      rows.map((row) => ({
+        bucketStart: new Date(row.capturedAt).getTime(),
+        value: row[key],
       })),
       start.getTime(),
       nowMs,

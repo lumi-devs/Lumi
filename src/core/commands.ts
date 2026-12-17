@@ -1,5 +1,10 @@
 import { totalmem } from "node:os";
-import { cacheL1Hits, cacheL2Hits, cacheMisses } from "@lumi/observability";
+import {
+  cacheL1Hits,
+  cacheL2Hits,
+  cacheMisses,
+  readCounterTotal,
+} from "@lumi/observability";
 import {
   type CardReply,
   createActionButton,
@@ -31,22 +36,14 @@ function formatUptime(ms: number): string {
   return parts.join(" ");
 }
 
-interface CounterSnapshot {
-  values: Array<{ value: number }>;
-}
-
-function sumCounter(metric: CounterSnapshot): number {
-  return metric.values.reduce((total, entry) => total + entry.value, 0);
-}
-
 async function getCacheHitRatio(): Promise<number> {
   const [l1, l2, misses] = await Promise.all([
-    cacheL1Hits.get(),
-    cacheL2Hits.get(),
-    cacheMisses.get(),
+    readCounterTotal(cacheL1Hits),
+    readCounterTotal(cacheL2Hits),
+    readCounterTotal(cacheMisses),
   ]);
-  const hitCount = sumCounter(l1) + sumCounter(l2);
-  const total = hitCount + sumCounter(misses);
+  const hitCount = l1 + l2;
+  const total = hitCount + misses;
   return total > 0 ? (hitCount / total) * 100 : 0;
 }
 

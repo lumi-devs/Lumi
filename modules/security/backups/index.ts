@@ -44,6 +44,7 @@ import { authorizeDashboardActor } from "../../shared/dashboard-auth.js";
 import { botMember } from "../../shared/roles.js";
 import { isJsonRecord } from "../../shared/rpc.js";
 import {
+  backupRestoreLockKey,
   readModuleConfig,
   securityCard,
   securityKey,
@@ -279,7 +280,7 @@ async function runRestore(input: RestoreRunInput): Promise<RestoreRun> {
   let acquired = false;
   const result = await withKeyLock(
     services,
-    securityKey("backups", "restore-lock", guild.id),
+    backupRestoreLockKey(guild.id),
     async (): Promise<RestoreRun> => {
       acquired = true;
       const snapshot = await createSafetySnapshot(services, guild, backup.id);
@@ -977,6 +978,7 @@ const backupsModule: ModuleDefinition = defineModule({
   config: BackupsConfigSchema,
   commands: [backupCommand],
   listeners: [restoreButtonListener],
+  permitNodes: ["admin.config"],
   tasks: [backupTask],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);

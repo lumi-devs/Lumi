@@ -11,7 +11,10 @@ import {
 import { ButtonStyle, type Guild, type ThreadChannel } from "discord.js";
 import { isTicketStaff } from "./access.js";
 import { getTicketsConfig } from "./config.js";
-import { TicketsModuleName } from "./constants.js";
+import {
+  TicketReopenLockPrefix,
+  TicketsModuleName,
+} from "./constants.js";
 import { decideInactivityAction } from "./inactivity.js";
 import { feedbackEnabledFor } from "./policy.js";
 import {
@@ -337,7 +340,10 @@ export async function reopenTicket(
   ticket: TicketRecord,
   now = new Date(),
 ): Promise<TicketRecord | null> {
-  return withKeyLock(services, `tickets:reopen:${ticket.id}`, async () => {
+  return withKeyLock(
+    services,
+    `${TicketReopenLockPrefix}${ticket.id}`,
+    async () => {
     const current = await findTicketById(services, ticket.id);
     if (current?.status !== "closed") return null;
 

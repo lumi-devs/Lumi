@@ -1,5 +1,6 @@
 import { type ModerationCase, Prisma } from "@prisma/client";
 import type { DbContext } from "../context.js";
+import { isPrismaErrorCode } from "../errors.js";
 
 export const ModerationCaseTypes = {
   ban: "BAN",
@@ -156,9 +157,7 @@ export function createModerationHelpers(ctx: DbContext) {
             },
           });
         } catch (error) {
-          const conflict =
-            error instanceof Prisma.PrismaClientKnownRequestError &&
-            error.code === "P2002";
+          const conflict = isPrismaErrorCode(error, "P2002");
           if (!conflict || attempt === MaxCaseNumberAttempts - 1) throw error;
         }
       }
@@ -274,23 +273,25 @@ export function createModerationHelpers(ctx: DbContext) {
       };
     },
     async anonymiseUser(guildId: string, userId: string) {
-      const [asTarget, asModerator] = await Promise.all([
-        prisma.moderationCase.updateMany({
-          where: { guildId, targetId: userId },
-          data: {
-            targetId: AnonymisedUserId,
-            reason: null,
-            metadata: Prisma.DbNull,
-          },
-        }),
-        prisma.moderationCase.updateMany({
-          where: { guildId, moderatorId: userId },
-          data: {
-            moderatorId: AnonymisedUserId,
-          },
-        }),
-      ]);
-      return asTarget.count + asModerator.count;
+      return prisma.$transaction(async (tx) => {
+        const [asTarget, asModerator] = await Promise.all([
+          tx.moderationCase.updateMany({
+            where: { guildId, targetId: userId },
+            data: {
+              targetId: AnonymisedUserId,
+              reason: null,
+              metadata: Prisma.DbNull,
+            },
+          }),
+          tx.moderationCase.updateMany({
+            where: { guildId, moderatorId: userId },
+            data: {
+              moderatorId: AnonymisedUserId,
+            },
+          }),
+        ]);
+        return asTarget.count + asModerator.count;
+      });
     },
   };
 }

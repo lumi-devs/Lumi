@@ -18,7 +18,7 @@ import {
 import { clearTicketChannelCache } from "./repository.js";
 import { ticketRpcRoutes } from "./rpc.js";
 import { clearTicketSessions } from "./sessions.js";
-import { sweepTicketSla } from "./sla.js";
+import { slaKey, sweepTicketSla } from "./sla.js";
 import {
   sweepExpiredClosedTickets,
   sweepInactiveTickets,
@@ -81,7 +81,7 @@ const ticketsModule: ModuleDefinition = defineModule({
       );
       if (tickets.length > 0) {
         const store = services.data.guild(guildId);
-        await Promise.all(tickets.map((t) => store.delete(`sla:${t.id}`)));
+        await Promise.all(tickets.map((t) => store.delete(slaKey(t.id))));
       }
       return result;
     },

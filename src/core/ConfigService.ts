@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 export type GuildSettings = Record<string, unknown>;
 
 const MaxConfigAttempts = 5;
-const ModlogChannelSection = "security";
+export const ModlogChannelSection = "security";
 
 const asSettings = (value: unknown): GuildSettings =>
   value && typeof value === "object" && !Array.isArray(value)

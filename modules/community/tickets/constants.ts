@@ -14,4 +14,11 @@ export const PriorityEmoji: Record<Priority, string> = {
   urgent: "🔴",
 };
 
+export const TicketChannelCachePrefix = "lumi:tickets:ch:";
+export const TicketOpenSessionPrefix = "tickets:open-session:";
+export const TicketAssignLockPrefix = "tickets:assign:";
+export const TicketSlaLockPrefix = "tickets:sla:";
+export const TicketReopenLockPrefix = "tickets:reopen:";
+export const TicketCreateLockPrefix = "tickets:create:";
+
 

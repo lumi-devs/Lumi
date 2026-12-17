@@ -44,16 +44,18 @@ export function createSecurityHelpers(ctx: DbContext) {
     },
     async pruneBackups(guildId: string, keepCount: number) {
       const limit = Math.max(0, Math.floor(keepCount));
-      const keep = await model.findMany({
-        where: { guildId },
-        orderBy: { createdAt: "desc" },
-        take: limit,
-        select: { id: true },
+      return ctx.prisma.$transaction(async (tx) => {
+        const keep = await tx.securityBackup.findMany({
+          where: { guildId },
+          orderBy: { createdAt: "desc" },
+          take: limit,
+          select: { id: true },
+        });
+        const result = await tx.securityBackup.deleteMany({
+          where: { guildId, id: { notIn: keep.map((entry) => entry.id) } },
+        });
+        return result.count;
       });
-      const result = await model.deleteMany({
-        where: { guildId, id: { notIn: keep.map((entry) => entry.id) } },
-      });
-      return result.count;
     },
   };
 }

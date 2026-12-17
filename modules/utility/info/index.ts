@@ -27,6 +27,12 @@ import { z } from "zod";
 
 const UtilityConfigSchema = z.object({});
 
+const InfoIds = {
+  prefix: "utility:",
+  avatarView: (userId: string) => `utility:avatar:view:${userId}`,
+  bannerView: (userId: string) => `utility:banner:view:${userId}`,
+} as const;
+
 interface AvatarCardOptions {
   displayName: string;
   userId: string;
@@ -59,7 +65,7 @@ const buildAvatarCard = ({
         actionRows: [
           row(
             createActionButton({
-              customId: `utility:avatar:view:${userId}`,
+              customId: InfoIds.avatarView(userId),
               label: "View avatar",
               style: ButtonStyle.Primary,
             }),
@@ -97,7 +103,7 @@ const buildBannerCard = ({
         actionRows: [
           row(
             createActionButton({
-              customId: `utility:banner:view:${userId}`,
+              customId: InfoIds.bannerView(userId),
               label: "View banner",
               style: ButtonStyle.Primary,
             }),
@@ -215,7 +221,7 @@ const bannerDef: CommandDefinition = {
 };
 
 const utilityViewComponent: ComponentHandlerDefinition = {
-  customIdPrefix: "utility:",
+  customIdPrefix: InfoIds.prefix,
   async handler(interaction) {
     if (!interaction.isButton()) return;
     const parts = interaction.customId.split(":");

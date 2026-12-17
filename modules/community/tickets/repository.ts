@@ -1,5 +1,6 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { normalizeQuestions, type TicketQuestion } from "./config.js";
+import { TicketChannelCachePrefix } from "./constants.js";
 import { escapeHtml } from "./html.js";
 
 export interface TicketCategoryRecord {
@@ -110,7 +111,7 @@ export function attachmentMetadata(attachments: unknown): AttachmentMetadata[] {
     }));
 }
 
-const ChannelCachePrefix = "lumi:tickets:ch:";
+const ChannelCachePrefix = TicketChannelCachePrefix;
 const ChannelL1TtlMs = 5_000;
 const ChannelPositiveTtlMs = 60_000;
 const ChannelNegativeTtlMs = 30_000;

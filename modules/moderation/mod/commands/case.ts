@@ -35,6 +35,7 @@ import {
   summarizeCases,
   withCaseArchiveFlag,
 } from "../cases.js";
+import { ModIds } from "../ids.js";
 
 const CaseSearchSessionTtlMs = 15 * 60_000;
 const CaseHistoryLimit = 20;
@@ -310,7 +311,7 @@ async function buildSearchCard(
       page.totalPages > 1
         ? [
             createPaginationRow({
-              customIdPrefix: `mod:casesearch:${session.token}`,
+              customIdPrefix: ModIds.caseSearch(session.token),
               currentPage: page.page - 1,
               totalPages: page.totalPages,
             }),
@@ -653,7 +654,7 @@ async function buildCasesCard(
       page.totalPages > 1
         ? [
             createPaginationRow({
-              customIdPrefix: `mod:cases:${targetId}:${viewerId}`,
+              customIdPrefix: ModIds.cases(targetId, viewerId),
               currentPage: page.page - 1,
               totalPages: page.totalPages,
             }),
@@ -702,7 +703,7 @@ export const casesDef: CommandDefinition = {
 };
 
 export const casesPaginationComponent: ComponentHandlerDefinition = {
-  customIdPrefix: "mod:cases:",
+  customIdPrefix: ModIds.casesPrefix,
   guildOnly: true,
   requiredPermit: "mod.case",
   async handler(interaction, services) {
@@ -752,7 +753,7 @@ export const casesPaginationComponent: ComponentHandlerDefinition = {
 };
 
 export const caseSearchPaginationComponent: ComponentHandlerDefinition = {
-  customIdPrefix: "mod:casesearch:",
+  customIdPrefix: ModIds.caseSearchPrefix,
   guildOnly: true,
   requiredPermit: "mod.case",
   async handler(interaction, services) {

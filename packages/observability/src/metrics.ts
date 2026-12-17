@@ -164,3 +164,10 @@ export const prometheusCacheMetrics: CacheMetrics = {
   recordStaleWrite: (namespace) =>
     void cacheStaleWrites.inc({ cache: namespace }),
 };
+
+export async function readCounterTotal(counter: {
+  get(): Promise<{ values: ReadonlyArray<{ value: number }> }>;
+}): Promise<number> {
+  const snapshot = await counter.get();
+  return snapshot.values.reduce((total, entry) => total + entry.value, 0);
+}

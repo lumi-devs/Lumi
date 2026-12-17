@@ -383,12 +383,14 @@ export async function handleAudioInteraction(
 
   if (
     interaction.isButton() &&
-    (interaction.customId.startsWith("audio:queue_prev_") ||
-      interaction.customId.startsWith("audio:queue_next_"))
+    (interaction.customId.startsWith(AudioCustomIds.QueuePrevPrefix) ||
+      interaction.customId.startsWith(AudioCustomIds.QueueNextPrefix))
   ) {
-    const suffix = interaction.customId.startsWith("audio:queue_prev_")
-      ? interaction.customId.slice("audio:queue_prev_".length)
-      : interaction.customId.slice("audio:queue_next_".length);
+    const suffix = interaction.customId.startsWith(
+      AudioCustomIds.QueuePrevPrefix,
+    )
+      ? interaction.customId.slice(AudioCustomIds.QueuePrevPrefix.length)
+      : interaction.customId.slice(AudioCustomIds.QueueNextPrefix.length);
     const [pagePart, ownerId] = suffix.split(":");
     if (ownerId && isSnowflake(ownerId) && interaction.user.id !== ownerId) {
       await replyError(

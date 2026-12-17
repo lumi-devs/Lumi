@@ -25,7 +25,13 @@ export interface DueWhere {
 
 export interface RetentionWhere {
   readonly guildId?: string;
-  readonly OR: ReadonlyArray<Record<string, unknown>>;
+  readonly OR: ReadonlyArray<
+    | { readonly status: string; readonly deliveredAt: { readonly lte: Date } }
+    | {
+        readonly status: { readonly in: string[] };
+        readonly createdAt: { readonly lte: Date };
+      }
+  >;
 }
 
 export function isTerminalStatus(status: string): boolean {

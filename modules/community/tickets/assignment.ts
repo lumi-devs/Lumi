@@ -3,7 +3,10 @@ import { withKeyLock } from "@lumi/module-kit";
 import type { Guild } from "discord.js";
 import { resolveStaffThreadMemberIds } from "./access.js";
 import type { TicketsConfig } from "./config.js";
-import type { AssignmentMode } from "./constants.js";
+import {
+  type AssignmentMode,
+  TicketAssignLockPrefix,
+} from "./constants.js";
 import {
   invalidateTicketChannelCache,
   type TicketRecord,
@@ -57,7 +60,7 @@ export async function autoAssignTicket(
 
   return withKeyLock(
     services,
-    `tickets:assign:${ticket.guildId}`,
+    `${TicketAssignLockPrefix}${ticket.guildId}`,
     async (): Promise<string | null> => {
       const store = services.data.guild(ticket.guildId);
       const cursor = await store.get<string>(AssignmentCursorKey);

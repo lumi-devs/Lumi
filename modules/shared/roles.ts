@@ -1,12 +1,23 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { isSnowflake } from "@lumi/module-kit";
-import type {
-  APIInteractionGuildMember,
-  Guild,
-  GuildMember,
-  Role,
+import {
+  type APIInteractionGuildMember,
+  type Guild,
+  type GuildMember,
+  PermissionFlagsBits,
+  type Role,
 } from "discord.js";
 import type { z } from "zod";
+
+export const DangerousPermissions =
+  PermissionFlagsBits.Administrator |
+  PermissionFlagsBits.ManageGuild |
+  PermissionFlagsBits.ManageRoles |
+  PermissionFlagsBits.ManageChannels |
+  PermissionFlagsBits.ManageWebhooks |
+  PermissionFlagsBits.BanMembers |
+  PermissionFlagsBits.KickMembers |
+  PermissionFlagsBits.ModerateMembers;
 
 export function roleIdsOf(
   member: GuildMember | APIInteractionGuildMember | null | undefined,
@@ -68,9 +79,9 @@ export async function saveConfig<T>(
   key: string,
   value: T,
 ): Promise<boolean> {
-  if (typeof services.config.set !== "function") return false;
+  if (typeof services.moduleConfig?.save !== "function") return false;
   try {
-    await services.config.set(guildId, key, value);
+    await services.moduleConfig.save(guildId, key, value);
     return true;
   } catch (error) {
     services.observability?.logger?.warn?.("[roles] config save failed", {

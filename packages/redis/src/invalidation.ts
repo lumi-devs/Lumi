@@ -97,6 +97,8 @@ export class InvalidationBus {
   }
 
   async invalidate(keys: string[]): Promise<void> {
+    if (keys.length === 0) return;
+
     const message: InvalidationMessage = {
       keys,
       timestamp: Date.now(),

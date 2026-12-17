@@ -1308,6 +1308,7 @@ const verificationModule: ModuleDefinition = defineModule({
     onMemberRemoveListener,
     onInteractionListener,
   ],
+  permitNodes: ["admin.config"],
   tasks: [verificationSweep, verificationTokenCleanup],
   async onLoad(services) {
     services.modlog?.registerCaseType({

@@ -103,9 +103,15 @@ function makePrismaMock(initialRows: Record<string, any> = {}) {
     }),
   };
 
+  const prisma: any = {
+    tempVcChannel,
+    $transaction: async (fn: (tx: { tempVcChannel: typeof tempVcChannel }) => Promise<unknown>) =>
+      fn({ tempVcChannel }),
+  };
+
   return {
     rows,
-    prisma: { tempVcChannel } as any,
+    prisma,
     tempVcChannel,
   };
 }

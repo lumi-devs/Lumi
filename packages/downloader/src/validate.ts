@@ -1,8 +1,11 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { errorMessage } from "@lumi/module-kit";
-import type { ModuleManifest } from "@lumi/module-runtime";
-import { validateManifest } from "@lumi/module-runtime";
+import {
+  type ModuleManifest,
+  ScriptFileRe,
+  validateManifest,
+} from "@lumi/module-runtime";
 import { pathExists } from "./fs.js";
 
 /**
@@ -128,7 +131,7 @@ class Findings {
 }
 
 function isScriptFile(name: string): boolean {
-  return /\.(?:[cm]?[jt]sx?)$/i.test(name);
+  return ScriptFileRe.test(name);
 }
 
 function hasUnscannableCall(source: string, pattern: RegExp): boolean {

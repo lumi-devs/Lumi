@@ -2,15 +2,7 @@ import { logger } from "@lumi/observability";
 import type { AfkEntry, Prisma } from "@prisma/client";
 import { createTieredRecordCache } from "../cache.js";
 import type { DbContext } from "../context.js";
-
-function isPrismaErrorCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === code
-  );
-}
+import { isPrismaErrorCode } from "../errors.js";
 
 const TerminalReminderStatuses = ["delivered", "cancelled", "failed"] as const;
 
@@ -32,6 +24,19 @@ interface TempVcRow {
   panelMessageId: string | null;
   expiresAt: Date | null;
 }
+
+type ReadonlyReminderWhereInput = Omit<
+  Prisma.ReminderWhereInput,
+  "AND" | "OR" | "NOT"
+> & {
+  readonly AND?:
+    | ReadonlyReminderWhereInput
+    | readonly ReadonlyReminderWhereInput[];
+  readonly OR?: readonly ReadonlyReminderWhereInput[];
+  readonly NOT?:
+    | ReadonlyReminderWhereInput
+    | readonly ReadonlyReminderWhereInput[];
+};
 
 const TempVcSweepPageSize = 200;
 
@@ -68,6 +73,23 @@ export function createUtilityHelpers(ctx: DbContext) {
     negativeTtlMs: TempVcChannelNegativeTtlMs,
     maxEntries: 5_000,
   });
+
+  const deleteTempVcByWhere = async (
+    where: Prisma.TempVcChannelWhereInput,
+  ) => {
+    const { owned, result } = await prisma.$transaction(async (tx) => {
+      const owned = await tx.tempVcChannel.findMany({
+        where,
+        select: { channelId: true },
+      });
+      const result = await tx.tempVcChannel.deleteMany({ where });
+      return { owned, result };
+    });
+    await Promise.all(
+      owned.map((item) => tempVcCache.set(item.channelId, null)),
+    );
+    return result;
+  };
 
   return {
     afk: {
@@ -267,7 +289,7 @@ export function createUtilityHelpers(ctx: DbContext) {
           },
           data: { status: "pending", claimedAt: null },
         }),
-      findDue: (where: unknown, limit = 100) =>
+      findDue: (where: ReadonlyReminderWhereInput, limit = 100) =>
         prisma.reminder.findMany({
           where: where as Prisma.ReminderWhereInput,
           orderBy: { remindAt: "asc" },
@@ -308,7 +330,7 @@ export function createUtilityHelpers(ctx: DbContext) {
           where: { id, status: "processing" },
           data: { ...data, claimedAt: null },
         }),
-      deleteRetention: (where: unknown) =>
+      deleteRetention: (where: ReadonlyReminderWhereInput) =>
         prisma.reminder.deleteMany({
           where: where as Prisma.ReminderWhereInput,
         }),
@@ -347,11 +369,11 @@ export function createUtilityHelpers(ctx: DbContext) {
           throw error;
         }
       },
-      update: async (channelId: string, data: Record<string, unknown>) => {
+      update: async (channelId: string, data: Prisma.TempVcChannelUpdateInput) => {
         try {
           const row = await prisma.tempVcChannel.update({
             where: { channelId },
-            data: data as Prisma.TempVcChannelUpdateInput,
+            data,
           });
           await tempVcCache.set(channelId, toCachedTempVcRecord(row));
           return true;
@@ -397,32 +419,9 @@ export function createUtilityHelpers(ctx: DbContext) {
           throw error;
         }
       },
-      deleteByOwner: async (guildId: string, ownerId: string) => {
-        const owned = await prisma.tempVcChannel.findMany({
-          where: { guildId, ownerId },
-          select: { channelId: true },
-        });
-        const result = await prisma.tempVcChannel.deleteMany({
-          where: { guildId, ownerId },
-        });
-        await Promise.all(
-          owned.map((item) => tempVcCache.set(item.channelId, null)),
-        );
-        return result;
-      },
-      deleteByGuild: async (guildId: string) => {
-        const owned = await prisma.tempVcChannel.findMany({
-          where: { guildId },
-          select: { channelId: true },
-        });
-        const result = await prisma.tempVcChannel.deleteMany({
-          where: { guildId },
-        });
-        await Promise.all(
-          owned.map((item) => tempVcCache.set(item.channelId, null)),
-        );
-        return result;
-      },
+      deleteByOwner: async (guildId: string, ownerId: string) =>
+        deleteTempVcByWhere({ guildId, ownerId }),
+      deleteByGuild: async (guildId: string) => deleteTempVcByWhere({ guildId }),
       count: (where: Prisma.TempVcChannelWhereInput) =>
         prisma.tempVcChannel.count({ where }),
       listExpired: () =>

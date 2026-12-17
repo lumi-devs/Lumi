@@ -43,6 +43,7 @@ import {
 } from "./cases.js";
 import { getModerationConfig } from "./config.js";
 import { recordCase, restoreRolesAfterQuarantine } from "./helpers.js";
+import { ModIds } from "./ids.js";
 
 export const AppealKeyPrefix = "appeal:";
 const AppealCooldownKeyPrefix = "appeal-cooldown:";
@@ -362,17 +363,17 @@ function appealSummaryCard(
       actionRows: [
         actionRow(
           createActionButton({
-            customId: `mod:appeal:decide:${modCase.caseNumber}:uphold`,
+            customId: ModIds.appealDecide(modCase.caseNumber, "uphold"),
             label: "Uphold",
             style: ButtonStyle.Secondary,
           }),
           createActionButton({
-            customId: `mod:appeal:decide:${modCase.caseNumber}:reduce`,
+            customId: ModIds.appealDecide(modCase.caseNumber, "reduce"),
             label: "Reduce",
             style: ButtonStyle.Primary,
           }),
           createActionButton({
-            customId: `mod:appeal:decide:${modCase.caseNumber}:revoke`,
+            customId: ModIds.appealDecide(modCase.caseNumber, "revoke"),
             label: "Revoke",
             style: ButtonStyle.Danger,
           }),
@@ -830,7 +831,7 @@ export async function showAppealModal(
   caseNumber: number,
 ): Promise<void> {
   const modal = new ModalBuilder()
-    .setCustomId(`mod:appeal:reason:${caseNumber}`)
+    .setCustomId(ModIds.appealReason(caseNumber))
     .setTitle(`Appeal case #${caseNumber}`.slice(0, 45))
     .addComponents(
       new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(
@@ -846,7 +847,7 @@ export async function showAppealModal(
 }
 
 export const appealOpenComponent: ComponentHandlerDefinition = {
-  customIdPrefix: "mod:appeal:open",
+  customIdPrefix: ModIds.appealOpen,
   guildOnly: true,
   async handler(interaction, services) {
     if (!interaction.isStringSelectMenu()) return;
@@ -875,7 +876,7 @@ export const appealOpenComponent: ComponentHandlerDefinition = {
 };
 
 export const appealReasonComponent: ComponentHandlerDefinition = {
-  customIdPrefix: "mod:appeal:reason:",
+  customIdPrefix: ModIds.appealReasonPrefix,
   guildOnly: true,
   async handler(interaction, services) {
     if (!interaction.isModalSubmit()) return;
@@ -922,7 +923,7 @@ export const appealReasonComponent: ComponentHandlerDefinition = {
 };
 
 export const appealDecisionComponent: ComponentHandlerDefinition = {
-  customIdPrefix: "mod:appeal:decide:",
+  customIdPrefix: ModIds.appealDecidePrefix,
   guildOnly: true,
   requiredPermit: "mod.case",
   async handler(interaction, services) {

@@ -338,6 +338,7 @@ async function main(): Promise<void> {
       rpcRegistry,
       clusterRegistry,
       clusterIpc,
+      redis,
     }),
   });
   await rpc.start();

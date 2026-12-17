@@ -43,7 +43,11 @@ import {
   LevelingConfigSchema,
   rolesEarnXp,
 } from "./config.js";
-import { LevelingModuleName } from "./constants.js";
+import {
+  LevelingLeaderboardPrefix,
+  LevelingModuleName,
+  LevelingXpCooldownPrefix,
+} from "./constants.js";
 import { levelForTotalXp, levelProgress } from "./formulas.js";
 import {
   applyRewardRoles,
@@ -51,7 +55,11 @@ import {
   grantXp,
   stopXpSink,
 } from "./level-up.js";
-import { registerXpBoosts, xpBoostMultiplier } from "./shopPerks.js";
+import {
+  BoostKey,
+  registerXpBoosts,
+  xpBoostMultiplier,
+} from "./shopPerks.js";
 import {
   clearVoiceSessions,
   flushSoloChannelSession,
@@ -163,9 +171,10 @@ const rankDef: CommandDefinition = {
             },
           ];
 
+    const rewardsSection: CardSection = { label: "Rewards", rows: rewardRows };
     const sections: CardSection[] = [
       { label: "Progress", rows: progressRows },
-      { label: "Rewards", rows: rewardRows },
+      rewardsSection,
       {
         label: "Earning",
         rows: [
@@ -212,7 +221,7 @@ const rankDef: CommandDefinition = {
 
     if (rendered) {
       await interaction.editReply({
-        ...mediaCard("Rank", [sections[1]!], rendered.reference, [], {
+        ...mediaCard("Rank", [rewardsSection], rendered.reference, [], {
           ...options,
           accent: "purple",
         }),
@@ -299,7 +308,7 @@ async function renderLeaderboard(
     page,
     totalPages,
     total,
-    customIdPrefix: `leveling:lb:${boardType}:${ownerId}`,
+    customIdPrefix: `${LevelingLeaderboardPrefix}${boardType}:${ownerId}`,
   });
 }
 
@@ -351,7 +360,7 @@ const leaderboardListener: ListenerDefinition = {
   async handler(interaction: Interaction, services: ModuleServices) {
     if (
       !interaction.isButton() ||
-      !interaction.customId.startsWith("leveling:lb:")
+      !interaction.customId.startsWith(LevelingLeaderboardPrefix)
     )
       return;
 
@@ -468,7 +477,7 @@ const onMessageListener: ListenerDefinition = {
 
     const claim = await claimCooldown(
       services,
-      `leveling:xp:${guildId}:${message.author.id}`,
+      `${LevelingXpCooldownPrefix}${guildId}:${message.author.id}`,
       config.cooldownSeconds * 1000,
     );
     if (!claim.ok) return;
@@ -586,7 +595,7 @@ const levelingModule: ModuleDefinition = defineModule({
     async exportUserData(services, guildId, userId) {
       const [user, xpBoost] = await Promise.all([
         services.db.leveling.findUser(guildId, userId),
-        services.data.member(guildId, userId).get("shop:xp-boost"),
+        services.data.member(guildId, userId).get(BoostKey),
       ]);
       if (!user && !xpBoost) return null;
       return {

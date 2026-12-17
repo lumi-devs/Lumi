@@ -37,9 +37,11 @@ import {
 } from "../../shared/backup-store/index.js";
 import { requireGuildId } from "../../shared/guards.js";
 import {
+  backupRestoreLockKey,
   deleteStored,
   getStoredJson,
   readModuleConfig,
+  recoveryKey,
   securityCard,
   securityKey,
   sendSecurityLog,
@@ -73,10 +75,6 @@ type RecoveryOutcome =
   | { readonly kind: "busy" }
   | { readonly kind: "server" }
   | { readonly kind: "no-backup" };
-
-function recoveryKey(guildId: string): string {
-  return securityKey("recovery", guildId);
-}
 
 function allowed(config: AutoRecoveryConfig, reason: string): boolean {
   if (reason === "panic") return config.triggerOnPanic;
@@ -148,7 +146,7 @@ async function recover(
   let acquired = false;
   const locked = await withKeyLock(
     services,
-    securityKey("backups", "restore-lock", guildId),
+    backupRestoreLockKey(guildId),
     async (): Promise<RecoveryOutcome> => {
       acquired = true;
       const guild = services.client.guilds.cache.get(guildId);
@@ -568,6 +566,7 @@ const autoRecoveryModule: ModuleDefinition = defineModule({
   config: AutoRecoveryConfigSchema,
   commands: [recoveryCommand],
   listeners: [confirmListener],
+  permitNodes: ["admin.config"],
   tasks: [recoveryTask],
   async onLoad(services) {
     services.observability.logger.info(`[${ModuleName}] Module loaded`);

@@ -27,7 +27,7 @@ import {
 } from "discord.js";
 import { replyError } from "../../shared/replies.js";
 import { getQuoteConfig, type QuoteConfig } from "./config.js";
-import { QuoteModuleName } from "./constants.js";
+import { QUOTE_REMOVE_PREFIX, QuoteModuleName } from "./constants.js";
 import {
   extractQuoteText,
   parseMessageReference,
@@ -49,8 +49,6 @@ export interface PrefixAwareInteraction extends ChatInputCommandInteraction {
 
 type QuoteRequest =
   { ok: true; input: QuoteInput } | { ok: false; title: string; body: string };
-
-export const QUOTE_REMOVE_PREFIX = "quote:rm:" as const;
 
 function renderOptions(config: QuoteConfig): QuoteRenderOptions {
   return {

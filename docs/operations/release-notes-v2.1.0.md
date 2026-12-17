@@ -14,7 +14,7 @@ disables seven security modules on existing servers.
 sets `enabled = false` for `antinuke`, `automod`, `autorecovery`, `backups`, `join-gate`, `panic`, and
 `verification` on every guild row that predates the change. New guilds start with them off because each
 manifest sets `defaultEnabled: false`. Re-enable the ones you use from `/lumi` → Modules, then review
-each module's configuration. See [Automod](../modules/automod.md) and [Backups](../modules/backups.md).
+each module's configuration. See the Automod and Backups guides in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 
 **Custom command tables are dropped.** Migration `20261209100000_reconcile_schema` drops
 `custom_commands`, `custom_command_groups`, `custom_command_kv`, and `custom_command_schedules`. No
@@ -24,7 +24,7 @@ the migration; the upgrade deletes them and there is no replacement feature in t
 **The audio DJ role is removed.** Migration `20261209130000_drop_audio_dj_role` drops
 `audio_configs.dj_role_id`. A configured DJ role no longer grants playback control. Administrators and
 members with Manage Server always control playback; other members need the `audio.control` permit when
-permit enforcement is on. See [Music and audio](../modules/audio.md).
+permit enforcement is on. See the Music and audio guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 
 **A new durable job table is created.** Migration `20261209120000_scale_scheduler_and_indexes` creates
 `scheduled_jobs` and adds an index on `moderation_cases(guild_id, target_id, type, active)`. The migrate
@@ -44,7 +44,7 @@ Upgrade order:
 
 - Members can appeal an active ban, kick, timeout, quarantine, voice mute, or softban with `/appeal`.
   Appeals open a private thread, and staff uphold, reduce, or revoke from the thread card. See
-  [Moderation](../modules/moderation.md).
+  the Moderation guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - `/case search` filters by moderator, type, active state, date, and archive state. `/case archive`,
   `/case unarchive`, and `/case history` complete the case workflow.
 - Restriction roles deny attachments, embeds, emoji, voice, or threads for a set duration.
@@ -54,18 +54,18 @@ Upgrade order:
   drift without changing cases. Enable it with `reconcileEnabled`.
 - Automod can delete, alert, log, and punish per rule. `/automod preview` explains a dry run, and
   `/automod rules` reports each rule's limits. Heat thresholds and filters are documented in
-  [Automod](../modules/automod.md).
+  [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - Backups can verify a snapshot without changing the server, preview a per-resource diff, and apply a
-  restore that stores a pre-restore snapshot first. Pruning is opt-in. See
-  [Backups](../modules/backups.md) and the [restore runbook](./backup-restore.md).
+  restore that stores a pre-restore snapshot first. Pruning is opt-in. See the Backups guide in
+  [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs) and the [restore runbook](./backup-restore.md).
 - The new Snipe module shows recently deleted and edited messages with a Manage Messages or
-  `utility.snipe` check. See [Snipe](../modules/snipe.md).
+  `utility.snipe` check. See the Snipe guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 
 ## Logging
 
 - Logging is rebuilt around per-category channels for members, messages, roles, channels and threads,
   voice, server changes, and moderation. Each event has a toggle, and bans and unbans share the
-  moderation toggle. See [Logging](../modules/logging.md).
+  moderation toggle. See the Logging guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - `ignoredChannels` excludes channels from message logging only, so a busy bot channel stays out of the
   audit trail without disabling other events.
 - Repeated gateway events and audit-log echoes are deduplicated for 10 seconds. A destination that
@@ -80,7 +80,7 @@ Upgrade order:
 - Audio nodes reconnect after the audio engine restarts, instead of staying disconnected until a bot
   restart.
 - The player card exposes play, pause, skip, stop, loop, shuffle, volume, seek, save, filter, and
-  autoplay controls. See [Music and audio](../modules/audio.md).
+  autoplay controls. See the Music and audio guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - `/filter` applies 12 DSP presets plus `clear`. `/lyrics`, `/history`, `/save`, and `/saved` add lyrics
   search, server history, and a per-member saved-track library.
 - The dashboard Music page can play, pause, resume, skip, stop, change volume, and queue a track.
@@ -117,13 +117,13 @@ Upgrade order:
 - `/command-policy` lets server managers disable commands, ignore channels, and auto-delete replies
   without editing module code.
 - The economy shop sells roles, timed rentals, stock-limited items, sales, and module perks. The
-  walkthrough is in [Feature and shop setup](../guides/economy-shop.md).
+  walkthrough is in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - Tickets gain priorities, SLAs, round-robin or least-open auto-assignment, and reopen-on-reply. See
-  [Tickets](../modules/tickets.md).
+  the Tickets guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - Role menus can bind a group to emoji reactions, and the new Sticky Roles module restores a member's
   roles when they rejoin.
 - Economy adds the lottery and daily role bonuses, and `/economy adjust` becomes retry-safe with
-  `operation_id`. See [Economy](../modules/economy.md).
+  `operation_id`. See the Economy guide in [lumi-devs/Lumi-docs](https://github.com/lumi-devs/Lumi-docs).
 - TempVC's control panel is compacted and includes a stats section.
 
 ## CI

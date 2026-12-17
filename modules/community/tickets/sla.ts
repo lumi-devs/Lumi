@@ -13,7 +13,12 @@ import {
   resolveSlaTarget,
   type TicketsConfig,
 } from "./config.js";
-import { type Priority, PriorityEmoji, TicketsModuleName } from "./constants.js";
+import {
+  type Priority,
+  PriorityEmoji,
+  TicketSlaLockPrefix,
+  TicketsModuleName,
+} from "./constants.js";
 import type { TicketRecord } from "./repository.js";
 
 export type SlaBreachType = "first_response" | "resolution";
@@ -243,7 +248,7 @@ export async function sweepTicketSla(
 
       await withKeyLock(
         services,
-        `tickets:sla:${ticket.id}`,
+        `${TicketSlaLockPrefix}${ticket.id}`,
         async () => {
           const current = await store.get<SlaRecord>(slaKey(ticket.id));
           if (!current) return;

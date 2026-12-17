@@ -3,6 +3,7 @@ import { cp, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { errorMessage } from "@lumi/module-kit";
 import type { ModuleManifest } from "@lumi/module-runtime";
+import { ModuleNameRe } from "@lumi/module-runtime";
 import { RELEASE_LOCK_SCRIPT } from "@lumi/redis";
 import type { PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
@@ -11,7 +12,7 @@ import { isMissingPath, pathExists } from "./fs.js";
 import { checkout, clone, fetch, head, originUrl } from "./git.js";
 import { assertSafeRepoUrl } from "./network.js";
 import { repoNameFromUrl } from "./repoName.js";
-import { AddonStorage, NameRe } from "./storage.js";
+import { AddonStorage } from "./storage.js";
 import type {
   AddonFindingSummary,
   AddonInstallReport,
@@ -80,7 +81,7 @@ export interface AddonManagerOptions {
 }
 
 function assertModuleName(name: string): void {
-  if (!NameRe.test(name)) {
+  if (!ModuleNameRe.test(name)) {
     throw new Error(`Invalid add-on name "${name}".`);
   }
 }
@@ -160,7 +161,7 @@ export class AddonManager {
   ): Promise<RepoRecord> {
     assertSafeRepoUrl(url);
     const repoName = name.trim() || repoNameFromUrl(url);
-    if (!NameRe.test(repoName)) {
+    if (!ModuleNameRe.test(repoName)) {
       throw new Error(
         "Repository names must be lowercase letters, digits, and dashes.",
       );
@@ -683,11 +684,11 @@ export class AddonManager {
             version: trackedModule.version,
             commit: trackedModule.commit,
           });
+          await this.runtime.reload(trackedModule.name);
           await this.prisma.downloaderModule.update({
             where: { name: trackedModule.name },
             data: { version: manifest.version, commit: newCommit },
           });
-          await this.runtime.reload(trackedModule.name);
         } catch (error) {
           failures.push({
             module: trackedModule.name,

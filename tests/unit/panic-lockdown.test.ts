@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   endLockdown,
   engageLockdown,
-  panicKey,
   readLockdown,
 } from "../../modules/security/panic/state.ts";
-import { securityKey } from "../../modules/shared/security.ts";
+import { panicKey, securityKey } from "../../modules/shared/security.ts";
 import { runCommandGuards } from "../../src/core/commandGuards.ts";
 
 const keys = createKeys();

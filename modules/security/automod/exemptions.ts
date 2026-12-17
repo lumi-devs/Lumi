@@ -61,6 +61,6 @@ export async function isAutomodExempt(check: ExemptionCheck): Promise<boolean> {
       "automod.bypass",
       { memberPermissions: member.permissions },
     );
-  const key = securityKey("automod", "bypass", guild.id, member.id);
+  const key = securityKey("automod", "bypass", guild.id, channelId, member.id);
   return (await cache.getOrLoad<boolean>(key, 60_000, load)) === true;
 }

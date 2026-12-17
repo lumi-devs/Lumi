@@ -12,12 +12,11 @@ import {
   AuditLogEvent,
   type Guild,
   type GuildAuditLogsEntry,
-  PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
 import { requireGuildId } from "../../shared/guards.js";
-import { fetchMember } from "../../shared/roles.js";
+import { DangerousPermissions, fetchMember } from "../../shared/roles.js";
 import {
   applyResponse,
   claimTrigger,
@@ -27,6 +26,7 @@ import {
   LockdownCapability,
   type LockdownCapabilityApi,
   readModuleConfig,
+  recoveryKey,
   reportSecurityDegradation,
   type SecurityResponse,
   securityCard,
@@ -74,16 +74,6 @@ export const AntiNukeConfigSchema = z.object({
 });
 
 type AntiNukeConfig = z.infer<typeof AntiNukeConfigSchema>;
-
-const DangerousPermissions =
-  PermissionFlagsBits.Administrator |
-  PermissionFlagsBits.ManageGuild |
-  PermissionFlagsBits.ManageRoles |
-  PermissionFlagsBits.ManageChannels |
-  PermissionFlagsBits.ManageWebhooks |
-  PermissionFlagsBits.BanMembers |
-  PermissionFlagsBits.KickMembers |
-  PermissionFlagsBits.ModerateMembers;
 
 function parsePermissionBits(value: unknown): bigint {
   if (typeof value === "bigint") return value;
@@ -383,7 +373,7 @@ const onAuditLogListener: ListenerDefinition = {
     } else if (outcome === "banned" || outcome === "quarantined") {
       await setStoredJson(
         services,
-        securityKey("recovery", guild.id),
+        recoveryKey(guild.id),
         { reason: "nuke", at: Date.now() },
         config.windowSeconds * 10,
       );
@@ -623,7 +613,7 @@ const antiNukeModule: ModuleDefinition = defineModule({
   emoji: "☢️",
   description:
     "Anti-nuke detection with per-action and aggregate windows, quarantine/ban/trust-revocation responses, and trusted role exemptions",
-  version: "2.0.0",
+  version: "2.1.0",
   config: AntiNukeConfigSchema,
   commands: [antinukeCommand],
   listeners: [onAuditLogListener],

@@ -16,10 +16,9 @@ import {
   resolveLeaderboardNames,
 } from "../../../shared/leaderboard.js";
 import { getEconomyConfig } from "../config.js";
+import { BaltopPrefix } from "../constants.js";
 import { formatMoney, requireGuild } from "../format.js";
 import { loadLeaderboardPage } from "../leaderboard.js";
-
-export const BaltopPrefix = "economy:baltop";
 
 export async function renderBaltop(
   services: Parameters<CommandDefinition["execute"]>[1],

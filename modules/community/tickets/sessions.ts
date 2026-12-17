@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ModuleServices } from "@lumi/module-kit";
+import { TicketOpenSessionPrefix } from "./constants.js";
 
 const SessionTtlMs = 15 * 60_000;
 
@@ -19,7 +20,7 @@ const memory = new Map<
 >();
 
 function key(token: string): string {
-  return `tickets:open-session:${token}`;
+  return `${TicketOpenSessionPrefix}${token}`;
 }
 
 function pruneMemory(now = Date.now()): void {

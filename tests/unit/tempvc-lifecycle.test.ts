@@ -114,7 +114,12 @@ function makePrismaMock(initial: Row[] = []) {
     }),
   };
 
-  return { rows, prisma: { tempVcChannel } as any, tempVcChannel };
+  const prisma: any = {
+    tempVcChannel,
+    $transaction: async (fn: (tx: { tempVcChannel: typeof tempVcChannel }) => Promise<unknown>) =>
+      fn({ tempVcChannel }),
+  };
+  return { rows, prisma, tempVcChannel };
 }
 
 function makeGuildFixture(guildId: string) {

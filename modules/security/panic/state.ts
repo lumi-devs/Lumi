@@ -1,7 +1,7 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { errorMessage } from "@lumi/module-kit";
 import { z } from "zod";
-import { securityKey } from "../../shared/security.js";
+import { panicKey } from "../../shared/security.js";
 
 const ModuleNamePattern = /^[a-z][a-z0-9-]*$/;
 
@@ -37,10 +37,6 @@ const localStates = new Map<string, LockdownState>();
 
 export function clearLocalLockdownStates(): void {
   localStates.clear();
-}
-
-export function panicKey(guildId: string): string {
-  return securityKey("panic", guildId);
 }
 
 function moduleLockKey(guildId: string, moduleName: string): string {

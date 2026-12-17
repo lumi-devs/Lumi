@@ -29,6 +29,18 @@ export function securityKey(...parts: Array<string | number>): string {
   return [KeyPrefix, ...parts].join(":");
 }
 
+export function panicKey(guildId: string): string {
+  return securityKey("panic", guildId);
+}
+
+export function recoveryKey(guildId: string): string {
+  return securityKey("recovery", guildId);
+}
+
+export function backupRestoreLockKey(guildId: string): string {
+  return securityKey("backups", "restore-lock", guildId);
+}
+
 export function quarantineCacheKey(guildId: string, userId: string): string {
   return `lumi:mod:${guildId}:quarantine:${userId}`;
 }

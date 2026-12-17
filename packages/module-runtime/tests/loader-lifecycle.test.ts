@@ -283,6 +283,50 @@ describe("ModuleLoader lifecycle", () => {
     ).rejects.toThrow(/too-new/);
   });
 
+  it.skipIf(typeof Bun === "undefined")(
+    "reload busts relative submodule caches across multi-file modules",
+    async () => {
+    const root = await mkdtemp(join(tmpdir(), "lumi-multifile-reload-"));
+    roots.push(root);
+    const dir = await writeModuleDir(root, "multifile", {
+      version: "1.0.0",
+      code: 'import { label } from "./nested/helper.js"; export default { name: "multifile", description: label, commands: [], listeners: [] };\n',
+    });
+    await mkdir(join(dir, "nested"), { recursive: true });
+    await writeFile(join(dir, "config.ts"), 'export const BaseName = "v1";\n');
+    await writeFile(
+      join(dir, "nested", "helper.ts"),
+      'import { BaseName } from "../config.js"; export const label = BaseName;\n',
+    );
+
+    const loader = testLoader();
+    loader.addRoot(root, "bundled");
+    const discovered = await loader.discover();
+    const mod = discovered.find((entry) => entry.manifest.name === "multifile");
+    await loader.loadOne(mod!);
+    expect(loader.getModule("multifile")?.definition.description).toBe("v1");
+
+    await writeFile(
+      join(dir, "config.ts"),
+      'export const BaseName = "v2"; export const ModPermitNode = "mod.multifile";\n',
+    );
+    await writeFile(
+      join(dir, "nested", "helper.ts"),
+      'import { BaseName, ModPermitNode } from "../config.js"; export const label = [BaseName, ModPermitNode].join(":");\n',
+    );
+    await writeModuleDir(root, "multifile", {
+      version: "2.0.0",
+      code: 'import { ModPermitNode } from "./config.js"; import { label } from "./nested/helper.js"; export default { name: "multifile", description: label, permitNodes: [ModPermitNode], commands: [], listeners: [] };\n',
+    });
+
+    await loader.reload("multifile");
+    const reloaded = loader.getModule("multifile");
+    expect(reloaded?.manifest.version).toBe("2.0.0");
+    expect(reloaded?.definition.description).toBe("v2:mod.multifile");
+    expect(reloaded?.definition.permitNodes).toEqual(["mod.multifile"]);
+    },
+  );
+
   it("refuses to construct without a bot version", () => {
     expect(() => new ModuleLoader({} as never)).toThrow(/bot version/);
   });

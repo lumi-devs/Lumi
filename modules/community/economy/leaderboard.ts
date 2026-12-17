@@ -1,10 +1,10 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import type { Guild } from "discord.js";
 import { leaderboardPage } from "../../shared/leaderboard.js";
+import { LeaderboardCachePrefix } from "./constants.js";
 
 export const LeaderboardPerPage = 10;
 export const LeaderboardCacheTtlMs = 15_000;
-export const LeaderboardCachePrefix = "economy:baltop";
 
 export interface LeaderboardEntry {
   userId: string;

@@ -49,9 +49,11 @@ export function registerCoreHealthChecks(options: CoreHealthOptions): void {
     name: "redis",
     check: async () => {
       try {
+        const pong = await redis.ping();
         return {
-          healthy: redis.status === "ready",
-          details: redis.status,
+          healthy: redis.status === "ready" && pong === "PONG",
+          details:
+            pong === "PONG" ? redis.status : `${redis.status} (ping=${pong})`,
         };
       } catch (error) {
         return {
@@ -84,16 +86,20 @@ export function registerCoreHealthChecks(options: CoreHealthOptions): void {
     check: async () => {
       const key = `probe:${clusterId}`;
       const value = `${Date.now()}`;
-      await cacheRoot.set(key, value, TTL.cacheL1);
-      const readBack = await cacheRoot.getOrLoad<string>(
-        key,
-        TTL.cacheL1,
-        async () => null,
-      );
-      return {
-        healthy: readBack === value,
-        details: readBack === value ? "ok" : "mismatch",
-      };
+      try {
+        await cacheRoot.set(key, value, TTL.cacheL1);
+        const readBack = await cacheRoot.getOrLoad<string>(
+          key,
+          TTL.cacheL1,
+          async () => null,
+        );
+        return {
+          healthy: readBack === value,
+          details: readBack === value ? "ok" : "mismatch",
+        };
+      } finally {
+        await cacheRoot.delete(key).catch(() => {});
+      }
     },
   });
 

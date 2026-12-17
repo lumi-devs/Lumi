@@ -7,11 +7,11 @@ import { cardMessage, makeWarningCard } from "@lumi/ui";
 import type { GuildMember, Message } from "discord.js";
 import { warnInvalidRegexPatterns } from "../../shared/regex-warnings.js";
 import {
-  deleteStored,
   getStoredJson,
   incrementWindow,
   LockdownCapability,
   type LockdownCapabilityApi,
+  panicKey,
   readSecurityBundle,
   securityCard,
   securityKey,
@@ -27,7 +27,7 @@ import {
   selectHeatPunishment,
 } from "./detect.js";
 import { isAutomodExempt } from "./exemptions.js";
-import { heatKey, processUserHeat } from "./heat.js";
+import { clearUserHeat, processUserHeat } from "./heat.js";
 import { executeAutomodPunishment } from "./punish.js";
 
 function countMessageMentions(message: Message): number {
@@ -142,7 +142,7 @@ export const onMessageListener: ListenerDefinition = {
 
     const panicState = await getStoredJson<{ until?: number }>(
       services,
-      securityKey("panic", guild.id),
+      panicKey(guild.id),
     );
     const panicActive = Boolean(
       panicState &&
@@ -292,7 +292,7 @@ export const onMessageListener: ListenerDefinition = {
       await sendWarningCard(message, total, config, deleted);
     }
     if (result.heatCleared) {
-      await deleteStored(services, heatKey(guild.id, member.id));
+      await clearUserHeat(services, guild.id, member.id);
     }
     await sendSecurityLog(
       services,

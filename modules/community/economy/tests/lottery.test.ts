@@ -1,12 +1,11 @@
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { describe, expect, it, vi } from "vitest";
 import { EconomyConfigSchema } from "../config.js";
+import { LotteryLastDrawKey, LotteryPoolKey } from "../constants.js";
 import {
   buyLotteryTickets,
   drawLottery,
-  LotteryLastDrawKey,
   type LotteryPool,
-  LotteryPoolKey,
   lotteryPayout,
   selectLotteryWinner,
 } from "../lottery.js";

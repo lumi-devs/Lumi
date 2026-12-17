@@ -26,6 +26,7 @@ import type {
   Client,
   RESTPostAPIApplicationCommandsJSONBody,
 } from "discord.js";
+import { ModlogChannelSection } from "./ConfigService.js";
 import type { BotServices } from "./contracts.js";
 import type { RpcRouteRegistry } from "./rpcRouter.js";
 
@@ -232,8 +233,6 @@ function createModuleLogger(baseLogger: Logger, moduleName: string): Logger {
     },
   };
 }
-
-const ModlogChannelSection = "security";
 
 async function resolveGuildModlogChannelId(
   services: BotServices,
@@ -466,7 +465,13 @@ function createModuleModlog(
   };
 }
 
-function isZodSchema(value: unknown): boolean {
+export function isZodSchema(value: unknown): value is {
+  safeParse(input: unknown): {
+    success: boolean;
+    data?: unknown;
+    error?: { issues: Array<{ path: PropertyKey[]; message: string }> };
+  };
+} {
   return (
     typeof value === "object" &&
     value !== null &&

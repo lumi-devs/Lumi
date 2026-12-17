@@ -1,4 +1,8 @@
-import { errorMessage, type ModuleServices } from "@lumi/module-kit";
+import {
+  errorMessage,
+  type ModuleServices,
+  resolveManageableRole,
+} from "@lumi/module-kit";
 import type { GuildMember } from "discord.js";
 import { deleteStored, securityKey } from "../../shared/security.js";
 import type { VerificationConfig } from "./config.js";
@@ -30,6 +34,19 @@ export async function grantVerified(
   config: VerificationConfig,
 ): Promise<boolean> {
   if (!config.verifiedRoleId) return false;
+  const roleCheck = await resolveManageableRole(
+    member.guild,
+    config.verifiedRoleId,
+  );
+  if (!roleCheck.ok) {
+    services.observability?.logger?.warn?.("verification role unmanageable", {
+      guildId: member.guild.id,
+      userId: member.id,
+      roleId: config.verifiedRoleId,
+      reason: roleCheck.reason,
+    });
+    return false;
+  }
   return member.roles
     .add(config.verifiedRoleId, "Verification complete")
     .then(async () => {

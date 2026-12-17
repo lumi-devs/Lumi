@@ -1,6 +1,23 @@
-import type { ModuleManifest } from "@lumi/module-contracts/manifest";
+import type {
+  ConfigFieldType,
+  ModuleManifest,
+} from "@lumi/module-contracts/manifest";
 import { z } from "zod";
 import { isValidRange } from "./semver.js";
+
+const ConfigFieldTypes = [
+  "boolean",
+  "number",
+  "string",
+  "channel",
+  "role",
+  "multi-channel",
+  "multi-role",
+  "json",
+  "select",
+  "multi-string",
+  "escalation",
+] as const satisfies readonly [ConfigFieldType, ...ConfigFieldType[]];
 
 export type { ConfigField, ModuleManifest } from "@lumi/module-contracts/manifest";
 
@@ -10,10 +27,9 @@ const ConfigKeySchema = z
   .max(64)
   .regex(/^[A-Za-z][A-Za-z0-9_.-]*$/);
 
-const ModuleNameSchema = z
-  .string()
-  .max(64)
-  .regex(/^[a-z][a-z0-9-]*$/);
+export const ModuleNameRe = /^[a-z][a-z0-9-]*$/;
+
+const ModuleNameSchema = z.string().max(64).regex(ModuleNameRe);
 
 const RangeSchema = z
   .string()
@@ -25,19 +41,7 @@ const ConfigFieldSchema = z
   .object({
     key: ConfigKeySchema,
     label: z.string(),
-    type: z.enum([
-      "boolean",
-      "number",
-      "string",
-      "channel",
-      "role",
-      "multi-channel",
-      "multi-role",
-      "json",
-      "select",
-      "multi-string",
-      "escalation",
-    ]),
+    type: z.enum(ConfigFieldTypes),
     description: z.string().optional(),
     required: z.boolean().optional(),
     default: z.unknown().optional(),
@@ -50,6 +54,8 @@ const ConfigFieldSchema = z
   })
   .strict();
 
+export const ScriptFileRe = /\.(?:[cm]?[jt]sx?)$/i;
+
 const EntryPathSchema = z
   .string()
   .min(1)
@@ -60,7 +66,7 @@ const EntryPathSchema = z
       !value.startsWith("\\") &&
       !/^[A-Za-z]:[\\/]/.test(value) &&
       !value.split(/[\\/]/).includes("..") &&
-      /\.(?:[cm]?[jt]sx?)$/i.test(value),
+      ScriptFileRe.test(value),
     {
       message:
         "entry must be a relative JS/TS path inside the module directory",

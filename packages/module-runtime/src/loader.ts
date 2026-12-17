@@ -1,6 +1,6 @@
-import type { Dirent } from "node:fs";
+import { type Dirent, realpathSync } from "node:fs";
 import { readdir, readFile, realpath } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type {
   Disposer,
   ModuleDefinition,
@@ -118,16 +118,62 @@ function enablementKey(guildId: string, moduleName: string): string {
 }
 
 export function isMissingPath(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
   const code = (error as NodeJS.ErrnoException).code;
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-function importKey(entryPath: string): string {
-  importGeneration += 1;
-  return `${entryPath}?v=${importGeneration}`;
+let importGeneration = 0;
+const moduleGenerations = new Map<string, number>();
+let reloadPluginRegistered = false;
+let resolvingGenerationImport = false;
+
+function findModuleGeneration(
+  importerPath: string,
+): { root: string; generation: number } | null {
+  let match: { root: string; generation: number } | null = null;
+  for (const [root, generation] of moduleGenerations) {
+    if (
+      importerPath.startsWith(root + sep) &&
+      (!match || root.length > match.root.length)
+    ) {
+      match = { root, generation };
+    }
+  }
+  return match;
 }
 
-let importGeneration = 0;
+function ensureReloadPlugin(): void {
+  if (reloadPluginRegistered || typeof Bun === "undefined") return;
+  reloadPluginRegistered = true;
+  Bun.plugin({
+    name: "lumi-module-reload",
+    setup(build) {
+      build.onResolve({ filter: /^\./ }, (args) => {
+        if (resolvingGenerationImport || !args.importer) return undefined;
+
+        const q = args.importer.indexOf("?");
+        const importer = q === -1 ? args.importer : args.importer.slice(0, q);
+        const match = findModuleGeneration(importer);
+        if (!match) return undefined;
+
+        resolvingGenerationImport = true;
+        try {
+          const resolved = Bun.resolveSync(args.path, dirname(importer));
+          const realResolved = realpathSync(resolved);
+          if (!realResolved.startsWith(match.root + sep)) {
+            return undefined;
+          }
+          return { path: `${realResolved}?v=${match.generation}` };
+        } catch {
+          return undefined;
+        } finally {
+          resolvingGenerationImport = false;
+        }
+      });
+    },
+  });
+}
 
 function normalizeVersionBound(
   bound: string,
@@ -430,18 +476,28 @@ export class ModuleLoader {
       );
     }
 
+    let realRoot: string | undefined;
+    let previousGeneration: number | undefined;
     try {
-      const [realRoot, realEntry] = await Promise.all([
+      const resolved = await Promise.all([
         realpath(resolve(dir)),
         realpath(entryPath),
       ]);
+      realRoot = resolved[0];
+      const realEntry = resolved[1];
       if (!realEntry.startsWith(realRoot + sep)) {
         throw new Error(
           `Module ${manifest.name} entry "${manifest.entry}" resolves outside the module directory.`,
         );
       }
 
-      const mod = (await import(importKey(realEntry))) as {
+      ensureReloadPlugin();
+      importGeneration += 1;
+      const generation = importGeneration;
+      previousGeneration = moduleGenerations.get(realRoot);
+      moduleGenerations.set(realRoot, generation);
+
+      const mod = (await import(`${realEntry}?v=${generation}`)) as {
         default?: ModuleDefinition;
       };
       const definition = mod.default;
@@ -455,6 +511,13 @@ export class ModuleLoader {
       }
       return definition;
     } catch (error) {
+      if (realRoot !== undefined) {
+        if (previousGeneration === undefined) {
+          moduleGenerations.delete(realRoot);
+        } else {
+          moduleGenerations.set(realRoot, previousGeneration);
+        }
+      }
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(`Failed to load module ${manifest.name}: ${detail}`, {
         cause: error,
@@ -851,6 +914,11 @@ export class ModuleLoader {
       }
       await this.runDisposers(name);
       this.removeModuleState(name);
+      try {
+        moduleGenerations.delete(realpathSync(resolve(mod.path)));
+      } catch {
+        // Directory may already be removed during uninstall
+      }
     }
 
     return removed;

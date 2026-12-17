@@ -587,6 +587,7 @@ const panicModule: ModuleDefinition = defineModule({
   config: PanicConfigSchema,
   commands: [panicCommand],
   listeners: [confirmListener],
+  permitNodes: ["admin.config"],
   tasks: [panicExpiryTask],
   async onLoad(services) {
     const disposers: Disposer[] = [];

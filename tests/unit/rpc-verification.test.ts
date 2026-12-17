@@ -55,7 +55,7 @@ function services(overrides: Record<string, unknown> = {}) {
       },
       fetch: async () => ({
         id: UserId,
-        guild: { id: GuildId },
+        guild,
         roles: {
           add: vi.fn(async () => {}),
           remove: vi.fn(async () => {}),

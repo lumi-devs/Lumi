@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { type ModuleManifest, validateManifest } from "@lumi/module-runtime";
+import {
+  type ModuleManifest,
+  ModuleNameRe,
+  validateManifest,
+} from "@lumi/module-runtime";
 import { isMissingPath } from "./fs.js";
 import { RequirementRe } from "./validate.js";
 
 const InstallTimeoutMs = 120_000;
-export const NameRe = /^[a-z][a-z0-9-]*$/;
 
 export class AddonStorage {
   readonly reposDir: string;
@@ -21,7 +24,7 @@ export class AddonStorage {
   }
 
   private namePath(root: string, name: string): string {
-    if (!NameRe.test(name)) {
+    if (!ModuleNameRe.test(name)) {
       throw new Error(`Invalid storage name "${name}".`);
     }
     return join(root, name);

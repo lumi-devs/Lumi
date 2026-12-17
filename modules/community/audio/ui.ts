@@ -366,13 +366,13 @@ export function createQueueCard(
     container.addActionRowComponents(
       row(
         createActionButton({
-          customId: `audio:queue_prev_${currentPage - 1}${userSuffix}`,
+          customId: `${AudioCustomIds.QueuePrevPrefix}${currentPage - 1}${userSuffix}`,
           label: "◀ Previous",
           style: ButtonStyle.Secondary,
           disabled: currentPage <= 1,
         }),
         createActionButton({
-          customId: `audio:queue_next_${currentPage + 1}${userSuffix}`,
+          customId: `${AudioCustomIds.QueueNextPrefix}${currentPage + 1}${userSuffix}`,
           label: "Next ▶",
           style: ButtonStyle.Secondary,
           disabled: currentPage >= totalPages,

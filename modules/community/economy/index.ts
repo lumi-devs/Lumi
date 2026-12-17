@@ -11,6 +11,11 @@ import { shopAdminDef } from "./commands/shopAdmin.js";
 import { transferDef } from "./commands/transfer.js";
 import { EconomyConfigSchema } from "./config.js";
 import { EconomyModuleName } from "./constants.js";
+import {
+  leaseUserPrefix,
+  perkUserPrefix,
+  purchaseCountUserPrefix,
+} from "./purchase.js";
 import { economyRpcRoutes } from "./rpc.js";
 import { lotteryDrawSweep, shopLeaseSweep } from "./tasks.js";
 
@@ -29,9 +34,9 @@ const economyModule: ModuleDefinition = defineModule({
         .list({ limit: 100 });
       const store = services.data.guild(guildId);
       const [leases, perks, purchaseCounts] = await Promise.all([
-        store.list({ prefix: `lease:${userId}:`, limit: 100 }),
-        store.list({ prefix: `perk:${userId}:`, limit: 100 }),
-        store.list({ prefix: `shop-count:${userId}:`, limit: 100 }),
+        store.list({ prefix: leaseUserPrefix(userId), limit: 100 }),
+        store.list({ prefix: perkUserPrefix(userId), limit: 100 }),
+        store.list({ prefix: purchaseCountUserPrefix(userId), limit: 100 }),
       ]);
       return {
         ...(dbData as Record<string, unknown>),
@@ -54,9 +59,9 @@ const economyModule: ModuleDefinition = defineModule({
       const store = services.data.guild(guildId);
       let storeDeleted = 0;
       for (const prefix of [
-        `lease:${userId}:`,
-        `perk:${userId}:`,
-        `shop-count:${userId}:`,
+        leaseUserPrefix(userId),
+        perkUserPrefix(userId),
+        purchaseCountUserPrefix(userId),
       ]) {
         let after: string | undefined;
         do {

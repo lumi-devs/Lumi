@@ -57,6 +57,7 @@ interface LoadFlight<T> {
 }
 
 function applyJitter(ttlMs: number): number {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) return 0;
   const factor = 0.9 + Math.random() * 0.2;
   return Math.max(1, Math.round(ttlMs * factor));
 }
@@ -230,6 +231,9 @@ class CacheCore<T> {
     value: T | null,
     ttlMs: number,
   ): void {
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) return;
+    const effectiveTtlMs = Math.min(ttlMs, this.l1TtlMs);
+    if (!Number.isFinite(effectiveTtlMs) || effectiveTtlMs <= 0) return;
     if (this.l1.has(fullKey)) this.l1.delete(fullKey);
     while (this.l1.size >= this.l1MaxSize) {
       const oldestKey = this.l1.keys().next().value;
@@ -239,7 +243,7 @@ class CacheCore<T> {
     }
     this.l1.set(fullKey, {
       value,
-      expiresAt: Date.now() + Math.min(ttlMs, this.l1TtlMs),
+      expiresAt: Date.now() + effectiveTtlMs,
     });
   }
 
@@ -322,8 +326,11 @@ class CacheCore<T> {
           }
           this.metrics?.recordL2Hit(label);
           return decoded;
-        } catch {
-          // ignore corrupted Redis value and proceed to reload
+        } catch (error) {
+          logger.warn("cache decode failed; reloading from source", {
+            key: fullKey,
+            error,
+          });
         }
       }
 
@@ -334,28 +341,31 @@ class CacheCore<T> {
         return value;
       }
 
-      const encoded =
-        value === null ? this.codec.encodeNull() : this.codec.encode(value);
       const writeTtlMs = value === null ? negativeTtlMs : ttlMs;
-      await this.circuitBreaker.execute(
-        "set",
-        () => this.redis.set(fullKey, encoded, "PX", applyJitter(writeTtlMs)),
-        undefined,
-      );
+      const jitteredTtlMs = applyJitter(writeTtlMs);
+      if (jitteredTtlMs > 0) {
+        const encoded =
+          value === null ? this.codec.encodeNull() : this.codec.encode(value);
+        await this.circuitBreaker.execute(
+          "set",
+          () => this.redis.set(fullKey, encoded, "PX", jitteredTtlMs),
+          undefined,
+        );
 
-      if ((this.loadGenerations.get(fullKey) ?? 0) !== generation) {
-        this.metrics?.recordStaleWrite(label);
-        await this.dropIfStill(fullKey, encoded).catch((error: unknown) => {
-          logger.error("cache stale write cleanup failed", {
-            key: fullKey,
-            error,
+        if ((this.loadGenerations.get(fullKey) ?? 0) !== generation) {
+          this.metrics?.recordStaleWrite(label);
+          await this.dropIfStill(fullKey, encoded).catch((error: unknown) => {
+            logger.error("cache stale write cleanup failed", {
+              key: fullKey,
+              error,
+            });
           });
-        });
-        return value;
-      }
+          return value;
+        }
 
-      this.setL1(label, fullKey, value, writeTtlMs);
-      if (value !== null) this.metrics?.recordWrite(label);
+        this.setL1(label, fullKey, value, writeTtlMs);
+        if (value !== null) this.metrics?.recordWrite(label);
+      }
       this.metrics?.recordFillDuration(label, Date.now() - startedAt);
       return value;
     } finally {
@@ -376,6 +386,12 @@ class CacheCore<T> {
     value: T,
     ttlMs: number,
   ): Promise<void> {
+    const jitteredTtlMs = applyJitter(ttlMs);
+    if (jitteredTtlMs <= 0) {
+      await this.delete(prefix, label, key);
+      return;
+    }
+
     const fullKey = `${prefix}${key}`;
 
     this.discardKey(fullKey);
@@ -383,7 +399,7 @@ class CacheCore<T> {
     const encoded = this.codec.encode(value);
     await this.circuitBreaker.execute(
       "set",
-      () => this.redis.set(fullKey, encoded, "PX", applyJitter(ttlMs)),
+      () => this.redis.set(fullKey, encoded, "PX", jitteredTtlMs),
       undefined,
     );
     const shouldHydrateL1 = this.epoch(prefix) === epoch;

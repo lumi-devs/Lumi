@@ -23,6 +23,9 @@ export const AudioCustomIds = {
   More: "audio:more",
   BitrateBoostPrefix: "audio:boost_bitrate:",
   BitrateDismiss: "audio:dismiss_bitrate",
+  QueuePrevPrefix: "audio:queue_prev_",
+  QueueNextPrefix: "audio:queue_next_",
+  LyricsStopPrefix: "audio:lyrics:stop:",
 } as const;
 
 export const DefaultAlbumArtwork =

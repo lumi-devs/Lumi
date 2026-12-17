@@ -19,7 +19,6 @@ interface ConfigServices {
   moduleConfig: {
     read(guildId: string, moduleName: string, key?: string): Promise<unknown>;
   };
-  moduleName?: string;
 }
 
 export async function getStatsConfig(

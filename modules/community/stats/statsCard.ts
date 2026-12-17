@@ -286,7 +286,7 @@ function drawHeader(
     fillRoundRect(
       ctx,
       x,
-      index === 0 ? 20 : 20,
+      20,
       badgeWidth,
       badgeHeight,
       10,

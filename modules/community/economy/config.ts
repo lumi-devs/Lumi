@@ -132,12 +132,9 @@ export function transferFee(amount: bigint, taxRate: number): bigint {
 }
 
 interface ConfigServices {
-  config: {
-    get(guildId: string, key: string): Promise<unknown>;
-    set(guildId: string, key: string, value: unknown): Promise<void>;
-  };
   moduleConfig: {
     read(guildId: string, moduleName: string, key?: string): Promise<unknown>;
+    save(guildId: string, key: string, value: unknown): Promise<void>;
   };
   observability?: {
     logger?: {
@@ -171,7 +168,7 @@ export async function saveEconomyConfig(
   guildId: string,
   config: EconomyConfig,
 ): Promise<void> {
-  await services.config.set(
+  await services.moduleConfig.save(
     guildId,
     EconomyConfigKey,
     EconomyConfigSchema.parse(config),

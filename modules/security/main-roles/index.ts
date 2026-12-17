@@ -19,6 +19,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { z } from "zod";
+import { DangerousPermissions } from "../../shared/roles.js";
 import {
   isTrusted,
   readModuleConfig,
@@ -35,16 +36,6 @@ export const MainRolesConfigSchema = z.object({
   stripEveryoneDangerousPerms: z.boolean().default(true),
   blockMainRoleMentions: z.boolean().default(true),
 });
-
-export const DangerousPermissions =
-  PermissionFlagsBits.Administrator |
-  PermissionFlagsBits.ManageGuild |
-  PermissionFlagsBits.ManageRoles |
-  PermissionFlagsBits.ManageChannels |
-  PermissionFlagsBits.ManageWebhooks |
-  PermissionFlagsBits.BanMembers |
-  PermissionFlagsBits.KickMembers |
-  PermissionFlagsBits.ModerateMembers;
 
 export async function getMainRoleIds(
   services: ModuleServices,
@@ -260,17 +251,20 @@ const onRoleUpdate: ListenerDefinition = {
     if (addedDangerous === 0n) return;
 
     const strippedBits = newRole.permissions.bitfield & ~addedDangerous;
-    await newRole
+    const stripped = await newRole
       .setPermissions(
         strippedBits,
         "Main Roles protection: stripped dangerous permissions",
       )
+      .then(() => true)
       .catch((error: unknown) => {
         services.observability?.logger?.warn?.(
           "[main-roles] failed to strip dangerous permissions",
           { guildId: guild.id, roleId: newRole.id, error },
         );
+        return false;
       });
+    if (!stripped) return;
 
     await sendSecurityLog(
       services,
@@ -342,7 +336,11 @@ const onMessageCreate: ListenerDefinition = {
       if (allowed) return;
     }
 
-    await message.delete().catch(() => undefined);
+    const deleted = await message
+      .delete()
+      .then(() => true)
+      .catch(() => false);
+    if (!deleted) return;
     await sendSecurityLog(
       services,
       guild.id,
@@ -372,7 +370,7 @@ const mainRolesModule: ModuleDefinition = defineModule({
   emoji: "🛡️",
   description:
     "Protect critical server roles from dangerous permission escalation and mention spam",
-  version: "1.0.0",
+  version: "2.1.0",
   config: MainRolesConfigSchema,
   commands: [mainRoleCommand],
   listeners: [onRoleUpdate, onMessageCreate],

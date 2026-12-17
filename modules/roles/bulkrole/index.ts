@@ -5,7 +5,6 @@ import {
   type ModuleDefinition,
   type ModuleServices,
 } from "@lumi/module-kit";
-import { hasPermitAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
   type CardAccent,
   type CardReply,
@@ -283,38 +282,7 @@ const bulkRoleCommand: CommandDefinition = {
   requiredPermit: PermitNode,
   async execute(interaction, services) {
     const guild = interaction.guild;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server only", [
-            { label: "Why", value: "Bulk role works per server." },
-            { label: "Next", value: "Run `/bulkrole status` inside a server." },
-          ]),
-        ),
-      );
-      return;
-    }
-    if (
-      !(await hasPermitAccess(
-        services,
-        permitActorFromInteraction(interaction),
-        PermitNode,
-        { memberPermissions: interaction.memberPermissions ?? null },
-      ))
-    ) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("You cannot run bulk roles", [
-            {
-              label: "Why",
-              value: "You need **Manage Server** or the `roles.bulkrole` permit.",
-            },
-            { label: "Next", value: "Ask an admin for access." },
-          ]),
-        ),
-      );
-      return;
-    }
+    if (!guild) return;
 
     const subcommand = interaction.options.getSubcommand();
 

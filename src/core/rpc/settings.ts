@@ -4,6 +4,7 @@ import type { ModuleLoader } from "@lumi/module-runtime";
 import type { PermitRepository } from "@lumi/permits";
 import type { Client } from "discord.js";
 import { z } from "zod";
+import { isZodSchema } from "../modules.js";
 import { authorizeGuildActor } from "./authz.js";
 import {
   createResponseFinisher,
@@ -24,21 +25,6 @@ export interface SettingsRouteOptions {
   };
 }
 
-function isZodSchema(value: unknown): value is {
-  safeParse(input: unknown): {
-    success: boolean;
-    data?: unknown;
-    error?: { issues: Array<{ path: PropertyKey[]; message: string }> };
-  };
-} {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { safeParse?: unknown }).safeParse === "function" &&
-    typeof (value as { parse?: unknown }).parse === "function"
-  );
-}
-
 function configKeyFor(
   moduleLoader: ModuleLoader,
   moduleName: string,
@@ -51,7 +37,7 @@ function configKeyFor(
 const SnowflakeSchema = z
   .string()
   .refine(isSnowflake, "Expected a Discord snowflake ID.");
-const LogChannelSchema = SnowflakeSchema.optional();
+const LogChannelSchema = SnowflakeSchema.nullable().optional();
 
 const CoreSettingsSchema = z.object({
   prefix: z

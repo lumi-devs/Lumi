@@ -1,6 +1,7 @@
 export const QuoteModuleName = "quote";
 export const QuoteConfigKey = "quote";
 export const QuoteDefaultWatermark = "Make it a Quote";
+export const QUOTE_REMOVE_PREFIX = "quote:rm:" as const;
 
 export const QuoteThemes = ["dark", "color"] as const;
 

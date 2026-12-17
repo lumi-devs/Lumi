@@ -45,6 +45,7 @@ import {
   type TicketsConfig,
   type TicketTextQuestion,
 } from "./config.js";
+import { TicketCreateLockPrefix } from "./constants.js";
 import { escapeHtml } from "./html.js";
 import { ticketThreadName } from "./naming.js";
 import { ticketInfoCard, ticketOpenedCard } from "./panel.js";
@@ -386,7 +387,7 @@ async function createTicketFromAnswers(
   let acquired = false;
   const created = await withKeyLock(
     services,
-    `tickets:create:${guildId}`,
+    `${TicketCreateLockPrefix}${guildId}`,
     async () => {
       acquired = true;
       const number = (await countGuildTickets(services, guildId)) + 1;

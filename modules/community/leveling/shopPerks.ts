@@ -4,7 +4,7 @@ import type {
   ShopPerkPurchase,
 } from "@lumi/module-kit";
 
-const BoostKey = "shop:xp-boost";
+export const BoostKey = "shop:xp-boost";
 
 interface BoostStack {
   multiplier: number;
@@ -129,9 +129,10 @@ function boostHandler(
 }
 
 export function registerXpBoosts(services: ModuleServices): (() => void)[] {
-  if (!services.shop) return [];
+  const shop = services.shop;
+  if (!shop) return [];
   return Boosts.map((boost) =>
-    services.shop!.register({
+    shop.register({
       key: boost.key,
       name: boost.name,
       description: boost.description,

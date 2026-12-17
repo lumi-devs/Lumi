@@ -56,20 +56,36 @@ const PendingTtlMs = 15 * 60_000;
 const PurchaseLockTtlMs = 20_000;
 const DayMs = 24 * 60 * 60 * 1000;
 
+export const LeasePrefix = "lease:";
+export const PerkPrefix = "perk:";
+export const PurchaseCountPrefix = "shop-count:";
+
 export function pendingKey(itemId: string): string {
   return `shop-pending:${itemId}`;
 }
 
+export function purchaseCountUserPrefix(userId: string): string {
+  return `${PurchaseCountPrefix}${userId}:`;
+}
+
 export function purchaseCountKey(userId: string, itemId: string): string {
-  return `shop-count:${userId}:${itemId}`;
+  return `${purchaseCountUserPrefix(userId)}${itemId}`;
+}
+
+export function leaseUserPrefix(userId: string): string {
+  return `${LeasePrefix}${userId}:`;
 }
 
 export function leaseKey(userId: string, roleId: string): string {
-  return `lease:${userId}:${roleId}`;
+  return `${leaseUserPrefix(userId)}${roleId}`;
+}
+
+export function perkUserPrefix(userId: string): string {
+  return `${PerkPrefix}${userId}:`;
 }
 
 export function perkRecordKey(userId: string, purchaseId: string): string {
-  return `perk:${userId}:${purchaseId}`;
+  return `${perkUserPrefix(userId)}${purchaseId}`;
 }
 
 export function stockKey(itemId: string): string {
@@ -424,8 +440,8 @@ export async function sweepShopLeases(
   guild: Guild,
 ): Promise<number> {
   if (!services.modules.isEnabled(guild.id, EconomyModuleName)) return 0;
-  const roles = await sweepPrefix(services, guild, "lease:");
-  const perks = await sweepPrefix(services, guild, "perk:");
+  const roles = await sweepPrefix(services, guild, LeasePrefix);
+  const perks = await sweepPrefix(services, guild, PerkPrefix);
   return roles + perks;
 }
 

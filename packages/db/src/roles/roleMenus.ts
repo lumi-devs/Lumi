@@ -44,10 +44,10 @@ export function createRoleMenuHelpers(ctx: DbContext) {
       }),
     createGroup: (data: Prisma.RoleMenuGroupUncheckedCreateInput) =>
       prisma.roleMenuGroup.create({ data }),
-    updateGroup: (id: string, data: Record<string, unknown>) =>
+    updateGroup: (id: string, data: Prisma.RoleMenuGroupUncheckedUpdateInput) =>
       prisma.roleMenuGroup.update({
         where: { id },
-        data: data as Prisma.RoleMenuGroupUncheckedUpdateInput,
+        data,
       }),
     deleteGroup: (id: string) => prisma.roleMenuGroup.delete({ where: { id } }),
 
