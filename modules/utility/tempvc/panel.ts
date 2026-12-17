@@ -24,7 +24,7 @@ export const TempVcGeneratorSchema = z.object({
 
 export const TempVcConfigSchema = z.object({
   categoryId: z.string().nullable().optional(),
-  templateName: z.string().default("{user}"),
+  templateName: z.string().default("{user}'s Channel"),
   defaultBitrate: z.number().int().min(8000).max(384000).default(64000),
   defaultUserLimit: z.number().int().min(0).max(99).default(0),
   maxChannels: z.number().int().min(1).max(200).default(50),

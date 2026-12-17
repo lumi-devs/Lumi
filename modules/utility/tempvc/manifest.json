@@ -24,7 +24,7 @@
       "label": "Channel Name Template",
       "type": "string",
       "description": "Use {user} for username",
-      "default": "{user}",
+      "default": "{user}'s Channel",
       "category": "Channels"
     },
     {
