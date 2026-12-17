@@ -7,7 +7,7 @@ import { applyPlayerFilter } from "../lavalink.js";
 import { createBitratePromptCard } from "../ui.js";
 
 describe("applyPlayerFilter", () => {
-  it("clears all DSP filters with explicit reset values", async () => {
+  it("clears all DSP filters via player.clearFilters()", async () => {
     const setFilters = vi.fn(async () => undefined);
     const clearFilters = vi.fn(async () => undefined);
     const player = {
@@ -17,20 +17,11 @@ describe("applyPlayerFilter", () => {
 
     await applyPlayerFilter(player, "clear");
 
-    expect(clearFilters).not.toHaveBeenCalled();
-    expect(setFilters).toHaveBeenCalledTimes(1);
-    expect(setFilters).toHaveBeenCalledWith(
-      expect.objectContaining({
-        timescale: { speed: 1.0, pitch: 1.0, rate: 1.0 },
-        rotation: { rotationHz: 0 },
-        tremolo: { frequency: 0, depth: 0 },
-        vibrato: { frequency: 0, depth: 0 },
-        karaoke: { level: 0, monoLevel: 0, filterBand: 220, filterWidth: 100 },
-      }),
-    );
+    expect(clearFilters).toHaveBeenCalledTimes(1);
+    expect(setFilters).not.toHaveBeenCalled();
   });
 
-  it("resets previous filter fields when switching to another preset", async () => {
+  it("applies preset filter fields without invalid zero-frequency tremolo/vibrato", async () => {
     const setFilters = vi.fn(async () => undefined);
     const player = {
       setFilters,
@@ -40,9 +31,12 @@ describe("applyPlayerFilter", () => {
 
     expect(setFilters).toHaveBeenCalledWith(
       expect.objectContaining({
-        timescale: { speed: 1.0, pitch: 1.0, rate: 1.0 },
-        rotation: { rotationHz: 0 },
         equalizer: expect.any(Array),
+      }),
+    );
+    expect(setFilters).toHaveBeenCalledWith(
+      expect.not.objectContaining({
+        tremolo: { frequency: 0, depth: 0 },
       }),
     );
   });

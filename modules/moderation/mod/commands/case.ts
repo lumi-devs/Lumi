@@ -441,7 +441,7 @@ async function caseHistory(
 export const caseDef: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("case")
-    .setDescription("View, edit, search, or archive moderation cases")
+    .setDescription("View, list, edit, search, or archive moderation cases")
     .addSubcommand((sub) =>
       sub
         .setName("view")
@@ -452,6 +452,24 @@ export const caseDef: CommandDefinition = {
             .setDescription("Case ID")
             .setMinValue(1)
             .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("list")
+        .setDescription("List moderation cases for a user")
+        .addUserOption((o) =>
+          o
+            .setName("user")
+            .setDescription("User to view cases for")
+            .setRequired(true),
+        )
+        .addIntegerOption((o) =>
+          o
+            .setName("page")
+            .setDescription("Page number")
+            .setMinValue(1)
+            .setRequired(false),
         ),
     )
     .addSubcommand((sub) =>
@@ -583,6 +601,9 @@ export const caseDef: CommandDefinition = {
         case "view":
           await viewCase(interaction, services);
           return;
+        case "list":
+          await listCases(interaction, services);
+          return;
         case "edit":
           await editCase(interaction, services);
           return;
@@ -602,7 +623,7 @@ export const caseDef: CommandDefinition = {
           await replyError(
             interaction,
             "Usage",
-            "Use `/case view`, `edit`, `search`, `archive`, `unarchive`, or `history`.",
+            "Use `/case view`, `list`, `edit`, `search`, `archive`, `unarchive`, or `history`.",
           );
       }
     } catch (e) {
@@ -664,43 +685,22 @@ async function buildCasesCard(
   });
 }
 
-export const casesDef: CommandDefinition = {
-  data: new SlashCommandBuilder()
-    .setName("cases")
-    .setDescription("List moderation cases for a user")
-    .addUserOption((o) =>
-      o
-        .setName("user")
-        .setDescription("User to view cases for")
-        .setRequired(true),
-    )
-    .addIntegerOption((o) =>
-      o
-        .setName("page")
-        .setDescription("Page number")
-        .setMinValue(1)
-        .setRequired(false),
-    ),
-  requiredPermit: "mod.case",
-  guildOnly: true,
-  async execute(interaction, services) {
-    const target = interaction.options.getUser("user", true);
-    const page = interaction.options.getInteger("page") ?? 1;
-    try {
-      const card = await buildCasesCard(
-        services,
-        interaction.guildId!,
-        target.id,
-        target.tag,
-        page - 1,
-        interaction.user.id,
-      );
-      await interaction.reply(ephemeralCard(card));
-    } catch (e) {
-      await replyError(interaction, "Cases lookup failed", errorMessage(e));
-    }
-  },
-};
+async function listCases(
+  interaction: Parameters<CommandDefinition["execute"]>[0],
+  services: ModuleServices,
+): Promise<void> {
+  const target = interaction.options.getUser("user", true);
+  const page = interaction.options.getInteger("page") ?? 1;
+  const card = await buildCasesCard(
+    services,
+    interaction.guildId!,
+    target.id,
+    target.tag,
+    page - 1,
+    interaction.user.id,
+  );
+  await interaction.reply(ephemeralCard(card));
+}
 
 export const casesPaginationComponent: ComponentHandlerDefinition = {
   customIdPrefix: ModIds.casesPrefix,

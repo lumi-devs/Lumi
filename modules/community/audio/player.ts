@@ -1,6 +1,10 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { clamp } from "@lumi/module-kit";
-import type { Message, VoiceBasedChannel } from "discord.js";
+import {
+  type Message,
+  PermissionFlagsBits,
+  type VoiceBasedChannel,
+} from "discord.js";
 import type { Player } from "shoukaku";
 import { AudioModuleName } from "./constants.js";
 import {
@@ -23,12 +27,14 @@ const SessionKey = "activeSession";
 const SessionTtlMs = 2 * 60 * 60 * 1000;
 const VolumeKey = "volume";
 const VolumeTtlMs = 7 * 24 * 60 * 60 * 1000;
+const SetVoiceChannelStatusBit = 1n << 48n;
+const MaxVoiceStatusLength = 500;
 const DefaultAutoDisconnectMs = 60_000;
 const AutoplayPrefetchLeadMs = 20_000;
 const SessionSaveIntervalMs = 60_000;
 
 function toLavalinkVolume(volume: number): number {
-  return Math.round(clamp(volume, 0, 100) * 10);
+  return Math.round(clamp(volume, 0, 100));
 }
 
 interface PersistedAudioSession {
@@ -79,6 +85,7 @@ export class GuildVoicePlayer {
   private readonly listeningPlayers = new WeakSet<Player>();
   private readonly recentTitles: string[] = [];
   private servicesGetter?: () => ModuleServices;
+  private voiceStatusChannelId: string | null = null;
 
   constructor(guildId: string, getQueueFn: () => AudioQueue | undefined) {
     this.guildId = guildId;
@@ -341,6 +348,10 @@ export class GuildVoicePlayer {
     this.trackStartedAt = Date.now();
     const queue = this.getQueueFn();
     if (announce && queue) void this.announceTrack(queue);
+    const voiceStatus = track.author
+      ? `**♪ ${track.title} · ${track.author} ♫**`
+      : `**♪ ${track.title} ♫**`;
+    void this.setVoiceStatus(this.activeChannelId, voiceStatus);
     this.scheduleAutoplayPrefetch(track);
     void this.saveSession(track).catch((error) =>
       this.reportSessionFailure("save", error),
@@ -538,6 +549,7 @@ export class GuildVoicePlayer {
       this.reportSessionFailure("clear", error),
     );
     this.scheduleDisconnect();
+    void this.clearVoiceStatus();
   }
 
   async skip(count = 1): Promise<AudioTrack | null> {
@@ -576,6 +588,76 @@ export class GuildVoicePlayer {
     }
     this.activeChannelId = null;
     voicePlayers.delete(this.guildId);
+    void this.clearVoiceStatus();
+  }
+
+  private async setVoiceStatus(
+    channelId: string | null,
+    status: string,
+  ): Promise<void> {
+    if (!channelId) return;
+    const services = this.servicesGetter?.();
+    const client = services?.client;
+    if (!client?.rest) return;
+
+    const guild = client.guilds?.cache?.get(this.guildId);
+    const channel = guild?.channels?.cache?.get(channelId);
+    const me = guild?.members?.me;
+    if (
+      channel &&
+      me &&
+      "permissionsFor" in channel &&
+      typeof channel.permissionsFor === "function"
+    ) {
+      const perms = channel.permissionsFor(me);
+      if (
+        perms &&
+        !perms.has(SetVoiceChannelStatusBit) &&
+        !perms.has(PermissionFlagsBits.ManageChannels)
+      ) {
+        return;
+      }
+    }
+
+    const trimmed = status.slice(0, MaxVoiceStatusLength);
+    try {
+      await client.rest.put(`/channels/${channelId}/voice-status`, {
+        body: { status: trimmed },
+      });
+      this.voiceStatusChannelId = trimmed.length > 0 ? channelId : null;
+    } catch {
+      // Missing voice status permission or transient REST error; ignore.
+    }
+  }
+
+  private async clearVoiceStatus(): Promise<void> {
+    const channelId = this.voiceStatusChannelId;
+    if (!channelId) return;
+    this.voiceStatusChannelId = null;
+    await this.setVoiceStatus(channelId, "");
+  }
+
+  async leave(): Promise<void> {
+    const channelId = this.activeChannelId ?? this.voiceStatusChannelId;
+    const shoukakuPlayer = getShoukakuPlayer(this.guildId);
+    this.getQueueFn()?.stop();
+    if (shoukakuPlayer) {
+      await shoukakuPlayer.stopTrack().catch(() => undefined);
+    }
+    const shoukaku = getShoukaku();
+    if (shoukaku) {
+      await shoukaku.leaveVoiceChannel(this.guildId).catch((error: unknown) => {
+        this.log("warn", "failed to leave voice channel", { error });
+      });
+    }
+    const guild = this.servicesGetter?.().client.guilds?.cache?.get(this.guildId);
+    if (guild?.members?.me?.voice?.channelId) {
+      await guild.members.me.voice.disconnect().catch(() => undefined);
+    }
+    this.destroy();
+    if (channelId) {
+      await this.setVoiceStatus(channelId, "");
+    }
   }
 
   private async tryAutoplay(queue: AudioQueue): Promise<boolean> {
@@ -625,6 +707,7 @@ export class GuildVoicePlayer {
 
     if (await this.tryAutoplay(queue)) return;
     this.scheduleDisconnect();
+    void this.clearVoiceStatus();
   }
 
   private async playGuarded(track: AudioTrack): Promise<void> {
@@ -653,6 +736,7 @@ export class GuildVoicePlayer {
       }
     }
     this.scheduleDisconnect();
+    void this.clearVoiceStatus();
   }
 
   private scheduleAutoplayPrefetch(track: AudioTrack | null): void {

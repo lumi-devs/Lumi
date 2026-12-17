@@ -141,7 +141,7 @@ export async function generateShopCard(data: ShopCardData): Promise<Buffer> {
   ctx.font = "12px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText(
-    "Use /buy <item> to purchase",
+    "Use /shop buy <item> to purchase",
     CARD_WIDTH / 2,
     CARD_HEIGHT - 20,
   );

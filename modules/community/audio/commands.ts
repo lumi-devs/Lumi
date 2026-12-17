@@ -7,6 +7,7 @@ import {
   makeInfoCard,
   makeListCard,
   makeSuccessCard,
+  makeWarningCard,
 } from "@lumi/ui";
 import {
   type ChatInputCommandInteraction,
@@ -382,6 +383,38 @@ export const stopCommand: CommandDefinition = {
   },
 };
 
+export const leaveCommand: CommandDefinition = {
+  guildOnly: true,
+  data: new SlashCommandBuilder()
+    .setName("leave")
+    .setDescription("Leave the voice channel and clear the queue"),
+  aliases: ["disconnect", "dc"],
+  async execute(interaction, services) {
+    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
+    if (!botVoiceId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeWarningCard(
+            "Not Connected",
+            "I am not connected to a voice channel.",
+          ),
+        ),
+      );
+      return;
+    }
+    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
+    if (!ctx) return;
+
+    await getVoicePlayer(ctx.guildId, services).leave();
+    await interaction.reply(
+      makeSuccessCard(
+        "Left Voice Channel",
+        "Disconnected from voice and cleared the queue.",
+      ),
+    );
+  },
+};
+
 export const nowPlayingCommand: CommandDefinition = {
   guildOnly: true,
   data: new SlashCommandBuilder()
@@ -412,40 +445,304 @@ export const nowPlayingCommand: CommandDefinition = {
   },
 };
 
+async function handleQueueView(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) return;
+
+  const queue = getGuildQueue(guildId, services);
+  if (!queue) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "No queue",
+          "There is no active music queue in this server.",
+        ),
+      ),
+    );
+    return;
+  }
+
+  const page = interaction.options.getInteger("page") ?? 1;
+  await interaction.reply(
+    createQueueCard(queue.getStats(), page, interaction.user.id),
+  );
+}
+
+async function handleQueueClear(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const botVoiceId = interaction.guild?.members.me?.voice.channelId;
+  const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
+  if (!ctx) return;
+
+  const queue = getGuildQueue(ctx.guildId, services);
+  if (!queue || queue.tracks.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("Queue empty", "There are no upcoming songs to clear."),
+      ),
+    );
+    return;
+  }
+
+  const clearedCount = queue.tracks.length;
+  queue.clear();
+  await interaction.reply(
+    makeSuccessCard(
+      "Queue cleared",
+      `Removed ${clearedCount} songs from the queue.`,
+    ),
+  );
+}
+
+async function handleQueueSkipto(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const botVoiceId = interaction.guild?.members.me?.voice.channelId;
+  const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
+  if (!ctx) return;
+
+  const queue = getGuildQueue(ctx.guildId, services);
+  if (!queue || queue.tracks.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("Queue empty", "There are no upcoming songs in the queue."),
+      ),
+    );
+    return;
+  }
+
+  const position = interaction.options.getInteger("position", true);
+  if (position < 1 || position > queue.tracks.length) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Invalid position",
+          `Please specify a position between 1 and ${queue.tracks.length}.`,
+        ),
+      ),
+    );
+    return;
+  }
+
+  const nextTrack = queue.skipto(position);
+  const voicePlayer = getVoicePlayer(ctx.guildId, services);
+  if (nextTrack) {
+    await voicePlayer.playTrack(nextTrack);
+  } else {
+    await voicePlayer.stop();
+  }
+  await interaction.reply(
+    makeSuccessCard(
+      "Skipped to track",
+      nextTrack
+        ? `Now playing **${nextTrack.title}** by ${nextTrack.author}`
+        : "Queue ended.",
+      {
+        subtitle: `Jumped to slot #${position}`,
+      },
+    ),
+  );
+}
+
+async function handleQueueMove(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const botVoiceId = interaction.guild?.members.me?.voice.channelId;
+  const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
+  if (!ctx) return;
+
+  const queue = getGuildQueue(ctx.guildId, services);
+  if (!queue || queue.tracks.length < 2) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Queue too short",
+          "Need at least 2 songs in queue to move.",
+        ),
+      ),
+    );
+    return;
+  }
+
+  const from = interaction.options.getInteger("from", true);
+  const to = interaction.options.getInteger("to", true);
+
+  if (
+    from < 1 ||
+    from > queue.tracks.length ||
+    to < 1 ||
+    to > queue.tracks.length ||
+    from === to
+  ) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Invalid move positions",
+          `Provide distinct positions between 1 and ${queue.tracks.length}.`,
+        ),
+      ),
+    );
+    return;
+  }
+
+  const success = queue.move(from - 1, to - 1);
+  if (success) {
+    const movedTrack = queue.tracks[to - 1];
+    await interaction.reply(
+      makeSuccessCard(
+        "Song moved",
+        `Moved **${movedTrack?.title ?? "song"}** from #${from} to #${to}.`,
+      ),
+    );
+  } else {
+    await interaction.reply(
+      ephemeralCard(makeErrorCard("Move failed", "Could not reorder queue.")),
+    );
+  }
+}
+
+async function handleQueueRemove(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const botVoiceId = interaction.guild?.members.me?.voice.channelId;
+  const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
+  if (!ctx) return;
+
+  const queue = getGuildQueue(ctx.guildId, services);
+  if (!queue || queue.tracks.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Queue empty",
+          "There are no songs in the queue to remove.",
+        ),
+      ),
+    );
+    return;
+  }
+
+  const input = interaction.options.getString("position", true);
+  const parsedSlots = input
+    .split(/[, ]+/)
+    .map((s) => Number.parseInt(s.trim(), 10))
+    .filter((n) => !Number.isNaN(n) && n >= 1 && n <= queue.tracks.length);
+
+  if (parsedSlots.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Invalid slots",
+          `Please specify valid slot numbers between 1 and ${queue.tracks.length}.`,
+        ),
+      ),
+    );
+    return;
+  }
+
+  const zeroIndices = parsedSlots.map((s) => s - 1);
+  const removed = queue.remove(zeroIndices);
+
+  await interaction.reply(
+    makeSuccessCard(
+      "Songs removed",
+      removed.length === 1
+        ? `Removed **${removed[0]?.title}** from the queue.`
+        : `Removed **${removed.length} songs** from the queue.`,
+    ),
+  );
+}
+
 export const queueCommand: CommandDefinition = {
   guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("queue")
-    .setDescription("View the current queue of upcoming songs")
-    .addIntegerOption((opt) =>
-      opt
-        .setName("page")
-        .setDescription("Page number")
-        .setMinValue(1)
-        .setRequired(false),
+    .setDescription("Manage and view the music queue")
+    .addSubcommand((sub) =>
+      sub
+        .setName("view")
+        .setDescription("View the current queue of upcoming songs")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("page")
+            .setDescription("Page number")
+            .setMinValue(1)
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("clear")
+        .setDescription("Clear all upcoming songs from the queue"),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("skipto")
+        .setDescription("Skip directly to a specific song number in the queue")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("position")
+            .setDescription("Queue position number (1-based)")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("move")
+        .setDescription("Move a song to a different position in the queue")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("from")
+            .setDescription("Song position to move (1-based)")
+            .setMinValue(1)
+            .setRequired(true),
+        )
+        .addIntegerOption((opt) =>
+          opt
+            .setName("to")
+            .setDescription("Target position in queue (1-based)")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("remove")
+        .setDescription(
+          "Remove one or multiple songs from the queue (e.g. 1 or 1, 3, 5)",
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("position")
+            .setDescription(
+              "Song number or comma-separated numbers (e.g. 2 or 1, 3, 5)",
+            )
+            .setRequired(true),
+        ),
     ),
   aliases: ["list"],
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) return;
-
-    const queue = getGuildQueue(guildId, services);
-    if (!queue) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "No queue",
-            "There is no active music queue in this server.",
-          ),
-        ),
-      );
-      return;
+    const sub = interaction.options.getSubcommand(false) ?? "view";
+    switch (sub) {
+      case "view":
+        return handleQueueView(interaction, services);
+      case "clear":
+        return handleQueueClear(interaction, services);
+      case "skipto":
+        return handleQueueSkipto(interaction, services);
+      case "move":
+        return handleQueueMove(interaction, services);
+      case "remove":
+        return handleQueueRemove(interaction, services);
     }
-
-    const page = interaction.options.getInteger("page") ?? 1;
-    await interaction.reply(
-      createQueueCard(queue.getStats(), page, interaction.user.id),
-    );
   },
 };
 
@@ -519,242 +816,6 @@ export const shuffleCommand: CommandDefinition = {
       makeSuccessCard(
         "Queue shuffled",
         `Shuffled ${queue.tracks.length} tracks.`,
-      ),
-    );
-  },
-};
-
-export const clearCommand: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("clearqueue")
-    .setDescription("Clear all upcoming songs from the queue"),
-  aliases: ["clear"],
-  async execute(interaction, services) {
-    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-    if (!ctx) return;
-
-    const queue = getGuildQueue(ctx.guildId, services);
-    if (!queue || queue.tracks.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Queue empty", "There are no upcoming songs to clear."),
-        ),
-      );
-      return;
-    }
-
-    const clearedCount = queue.tracks.length;
-    queue.clear();
-    await interaction.reply(
-      makeSuccessCard(
-        "Queue cleared",
-        `Removed ${clearedCount} songs from the queue.`,
-      ),
-    );
-  },
-};
-
-export const skiptoCommand: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("skipto")
-    .setDescription("Skip directly to a specific song number in the queue")
-    .addIntegerOption((opt) =>
-      opt
-        .setName("position")
-        .setDescription("Queue position number (1-based)")
-        .setMinValue(1)
-        .setRequired(true),
-    ),
-  async execute(interaction, services) {
-    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-    if (!ctx) return;
-
-    const queue = getGuildQueue(ctx.guildId, services);
-    if (!queue || queue.tracks.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Queue empty",
-            "There are no upcoming songs in the queue.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const position = interaction.options.getInteger("position", true);
-    if (position < 1 || position > queue.tracks.length) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Invalid position",
-            `Please specify a position between 1 and ${queue.tracks.length}.`,
-          ),
-        ),
-      );
-      return;
-    }
-
-    const nextTrack = queue.skipto(position);
-    const voicePlayer = getVoicePlayer(ctx.guildId, services);
-    if (nextTrack) {
-      await voicePlayer.playTrack(nextTrack);
-    } else {
-      await voicePlayer.stop();
-    }
-    await interaction.reply(
-      makeSuccessCard(
-        "Skipped to track",
-        nextTrack
-          ? `Now playing **${nextTrack.title}** by ${nextTrack.author}`
-          : "Queue ended.",
-        {
-          subtitle: `Jumped to slot #${position}`,
-        },
-      ),
-    );
-  },
-};
-
-export const moveCommand: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("move")
-    .setDescription("Move a song to a different position in the queue")
-    .addIntegerOption((opt) =>
-      opt
-        .setName("from")
-        .setDescription("Song position to move (1-based)")
-        .setMinValue(1)
-        .setRequired(true),
-    )
-    .addIntegerOption((opt) =>
-      opt
-        .setName("to")
-        .setDescription("Target position in queue (1-based)")
-        .setMinValue(1)
-        .setRequired(true),
-    ),
-  async execute(interaction, services) {
-    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-    if (!ctx) return;
-
-    const queue = getGuildQueue(ctx.guildId, services);
-    if (!queue || queue.tracks.length < 2) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Queue too short",
-            "Need at least 2 songs in queue to move.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const from = interaction.options.getInteger("from", true);
-    const to = interaction.options.getInteger("to", true);
-
-    if (
-      from < 1 ||
-      from > queue.tracks.length ||
-      to < 1 ||
-      to > queue.tracks.length ||
-      from === to
-    ) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Invalid move positions",
-            `Provide distinct positions between 1 and ${queue.tracks.length}.`,
-          ),
-        ),
-      );
-      return;
-    }
-
-    const success = queue.move(from - 1, to - 1);
-    if (success) {
-      const movedTrack = queue.tracks[to - 1];
-      await interaction.reply(
-        makeSuccessCard(
-          "Song moved",
-          `Moved **${movedTrack?.title ?? "song"}** from #${from} to #${to}.`,
-        ),
-      );
-    } else {
-      await interaction.reply(
-        ephemeralCard(makeErrorCard("Move failed", "Could not reorder queue.")),
-      );
-    }
-  },
-};
-
-export const removeCommand: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("remove")
-    .setDescription(
-      "Remove one or multiple songs from the queue (e.g. 1 or 1, 3, 5)",
-    )
-    .addStringOption((opt) =>
-      opt
-        .setName("position")
-        .setDescription(
-          "Song number or comma-separated numbers (e.g. 2 or 1, 3, 5)",
-        )
-        .setRequired(true),
-    ),
-  async execute(interaction, services) {
-    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-    if (!ctx) return;
-
-    const queue = getGuildQueue(ctx.guildId, services);
-    if (!queue || queue.tracks.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Queue empty",
-            "There are no songs in the queue to remove.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const input = interaction.options.getString("position", true);
-    const parsedSlots = input
-      .split(/[, ]+/)
-      .map((s) => Number.parseInt(s.trim(), 10))
-      .filter((n) => !Number.isNaN(n) && n >= 1 && n <= queue.tracks.length);
-
-    if (parsedSlots.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Invalid slots",
-            `Please specify valid slot numbers between 1 and ${queue.tracks.length}.`,
-          ),
-        ),
-      );
-      return;
-    }
-
-    const zeroIndices = parsedSlots.map((s) => s - 1);
-    const removed = queue.remove(zeroIndices);
-
-    await interaction.reply(
-      makeSuccessCard(
-        "Songs removed",
-        removed.length === 1
-          ? `Removed **${removed[0]?.title}** from the queue.`
-          : `Removed **${removed.length} songs** from the queue.`,
       ),
     );
   },
@@ -1023,172 +1084,194 @@ export const previousCommand: CommandDefinition = {
   },
 };
 
-export const saveCommand: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("save")
-    .setDescription("Save the currently playing song to your personal library"),
-  aliases: ["fav", "like"],
-  async execute(interaction, services) {
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) return;
+async function handleSavedSave(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) return;
 
-    const queue = getGuildQueue(guildId, services);
-    if (!queue?.currentTrack) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Not playing", "No song is currently playing to save."),
+  const queue = getGuildQueue(guildId, services);
+  if (!queue?.currentTrack) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("Not playing", "No song is currently playing to save."),
+      ),
+    );
+    return;
+  }
+
+  const current = queue.currentTrack;
+  if (services.db.audio) {
+    await services.db.audio.saveTrack(interaction.user.id, current);
+  }
+
+  await interaction.reply({
+    content: `❤️ Saved **[${current.title}](${current.uri})** by \`${current.author}\` to your favorites! Use \`/saved list\` to view and replay anytime.`,
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
+async function handleSavedList(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  if (!services.db.audio) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Unavailable",
+          "Saved tracks database not initialized.",
         ),
-      );
-      return;
+      ),
+    );
+    return;
+  }
+
+  const shouldPlay = interaction.options.getBoolean("play") ?? false;
+  const saved = await services.db.audio.getSavedTracks(interaction.user.id, 25);
+
+  if (saved.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeInfoCard(
+          "Saved tracks",
+          "You have no saved tracks yet.\nUse `/saved save` while a song is playing!",
+        ),
+      ),
+    );
+    return;
+  }
+
+  if (shouldPlay) {
+    const botVoiceId = interaction.guild?.members.me?.voice.channelId;
+    const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
+    if (!ctx) return;
+
+    const queue = await getOrCreateGuildQueue(ctx.guildId, services);
+    const voicePlayer = getVoicePlayer(ctx.guildId, services);
+    if (ctx.member.voice.channel) {
+      await voicePlayer.connect(ctx.member.voice.channel);
     }
 
-    const current = queue.currentTrack;
-    if (services.db.audio) {
-      await services.db.audio.saveTrack(interaction.user.id, current);
+    const wasIdle = queue.state === "idle" && !queue.currentTrack;
+    for (const t of saved) {
+      queue.enqueue({
+        id: t.id,
+        title: t.title,
+        author: t.author,
+        durationMs: t.durationMs,
+        uri: t.uri,
+        artworkUrl: t.artworkUrl ?? undefined,
+        requesterId: interaction.user.id,
+        requesterTag: interaction.user.tag,
+      });
     }
 
-    await interaction.reply({
-      content: `❤️ Saved **[${current.title}](${current.uri})** by \`${current.author}\` to your favorites! Use \`/saved\` to view and replay anytime.`,
-      flags: MessageFlags.Ephemeral,
-    });
-  },
-};
+    const player = getShoukakuPlayer(ctx.guildId);
+    const isActuallyPlaying = Boolean(player?.track);
+    if ((wasIdle || !isActuallyPlaying) && queue.currentTrack) {
+      await voicePlayer.playTrack(queue.currentTrack);
+    }
+
+    await interaction.reply(
+      makeSuccessCard(
+        "Queueing favorites",
+        `Enqueued **${saved.length} tracks** from your saved library.`,
+      ),
+    );
+    return;
+  }
+
+  const items = saved.map(
+    (
+      t: { title: string; uri: string; author: string; durationMs: number },
+      i: number,
+    ) =>
+      `\`${i + 1}.\` **[${t.title}](${t.uri})** by \`${t.author}\` (\`${formatDuration(t.durationMs)}\`)`,
+  );
+
+  await interaction.reply(
+    makeListCard(`❤️ ${interaction.user.username}'s saved tracks`, items, {
+      subtitle: "Queue them all with `/saved list play:true`",
+      footer: `${saved.length} saved track${saved.length === 1 ? "" : "s"}`,
+    }),
+  );
+}
+
+async function handleSavedHistory(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) return;
+
+  if (!services.db.audio) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("Unavailable", "History database not initialized."),
+      ),
+    );
+    return;
+  }
+
+  const history = await services.db.audio.getHistory(guildId, 15);
+  if (history.length === 0) {
+    await interaction.reply(
+      ephemeralCard(
+        makeInfoCard("Audio history", "No tracks have been played yet."),
+      ),
+    );
+    return;
+  }
+
+  const items = history.map(
+    (h, i) =>
+      `\`${i + 1}.\` **[${h.title}](${h.uri})** by \`${h.author}\` • <t:${Math.floor(h.playedAt.getTime() / 1000)}:R>`,
+  );
+
+  await interaction.reply(makeListCard("📜 Recently played tracks", items));
+}
 
 export const savedCommand: CommandDefinition = {
   guildOnly: true,
   data: new SlashCommandBuilder()
     .setName("saved")
-    .setDescription("View or play your saved favorite tracks")
-    .addBooleanOption((opt) =>
-      opt
-        .setName("play")
-        .setDescription("Instantly enqueue all your saved tracks")
-        .setRequired(false),
+    .setDescription("Manage your saved tracks and view playback history")
+    .addSubcommand((sub) =>
+      sub
+        .setName("list")
+        .setDescription("View or play your saved favorite tracks")
+        .addBooleanOption((opt) =>
+          opt
+            .setName("play")
+            .setDescription("Instantly enqueue all your saved tracks")
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("save")
+        .setDescription(
+          "Save the currently playing song to your personal library",
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("history")
+        .setDescription("View the recently played tracks in this server"),
     ),
   aliases: ["favorites", "likes"],
   async execute(interaction, services) {
-    if (!services.db.audio) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Unavailable",
-            "Saved tracks database not initialized.",
-          ),
-        ),
-      );
-      return;
+    const sub = interaction.options.getSubcommand(false) ?? "list";
+    switch (sub) {
+      case "list":
+        return handleSavedList(interaction, services);
+      case "save":
+        return handleSavedSave(interaction, services);
+      case "history":
+        return handleSavedHistory(interaction, services);
     }
-
-    const shouldPlay = interaction.options.getBoolean("play") ?? false;
-    const saved = await services.db.audio.getSavedTracks(
-      interaction.user.id,
-      25,
-    );
-
-    if (saved.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeInfoCard(
-            "Saved tracks",
-            "You have no saved tracks yet.\nUse `/save` while a song is playing!",
-          ),
-        ),
-      );
-      return;
-    }
-
-    if (shouldPlay) {
-      const botVoiceId = interaction.guild?.members.me?.voice.channelId;
-      const ctx = await getMemberAndVoice(interaction, services, botVoiceId);
-      if (!ctx) return;
-
-      const queue = await getOrCreateGuildQueue(ctx.guildId, services);
-      const voicePlayer = getVoicePlayer(ctx.guildId, services);
-      if (ctx.member.voice.channel) {
-        await voicePlayer.connect(ctx.member.voice.channel);
-      }
-
-      const wasIdle = queue.state === "idle" && !queue.currentTrack;
-      for (const t of saved) {
-        queue.enqueue({
-          id: t.id,
-          title: t.title,
-          author: t.author,
-          durationMs: t.durationMs,
-          uri: t.uri,
-          artworkUrl: t.artworkUrl ?? undefined,
-          requesterId: interaction.user.id,
-          requesterTag: interaction.user.tag,
-        });
-      }
-
-      const player = getShoukakuPlayer(ctx.guildId);
-      const isActuallyPlaying = Boolean(player?.track);
-      if ((wasIdle || !isActuallyPlaying) && queue.currentTrack) {
-        await voicePlayer.playTrack(queue.currentTrack);
-      }
-
-      await interaction.reply(
-        makeSuccessCard(
-          "Queueing favorites",
-          `Enqueued **${saved.length} tracks** from your saved library.`,
-        ),
-      );
-      return;
-    }
-
-    const items = saved.map(
-      (
-        t: { title: string; uri: string; author: string; durationMs: number },
-        i: number,
-      ) =>
-        `\`${i + 1}.\` **[${t.title}](${t.uri})** by \`${t.author}\` (\`${formatDuration(t.durationMs)}\`)`,
-    );
-
-    await interaction.reply(
-      makeListCard(`❤️ ${interaction.user.username}'s saved tracks`, items, {
-        subtitle: "Queue them all with `/saved play:true`",
-        footer: `${saved.length} saved track${saved.length === 1 ? "" : "s"}`,
-      }),
-    );
-  },
-};
-
-export const historyCommand: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("history")
-    .setDescription("View the recently played tracks in this server"),
-  async execute(interaction, services) {
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) return;
-
-    if (!services.db.audio) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Unavailable", "History database not initialized."),
-        ),
-      );
-      return;
-    }
-
-    const history = await services.db.audio.getHistory(guildId, 15);
-    if (history.length === 0) {
-      await interaction.reply(
-        ephemeralCard(
-          makeInfoCard("Audio history", "No tracks have been played yet."),
-        ),
-      );
-      return;
-    }
-
-    const items = history.map(
-      (h, i) =>
-        `\`${i + 1}.\` **[${h.title}](${h.uri})** by \`${h.author}\` • <t:${Math.floor(h.playedAt.getTime() / 1000)}:R>`,
-    );
-
-    await interaction.reply(makeListCard("📜 Recently played tracks", items));
   },
 };
 export const lyricsCommand: CommandDefinition = {
@@ -1254,21 +1337,16 @@ export const audioCommands = [
   resumeCommand,
   skipCommand,
   stopCommand,
+  leaveCommand,
   nowPlayingCommand,
   queueCommand,
   loopCommand,
   shuffleCommand,
-  clearCommand,
-  skiptoCommand,
-  moveCommand,
-  removeCommand,
   filterCommand,
   volumeCommand,
   seekCommand,
   previousCommand,
   autoplayCommand,
-  saveCommand,
   savedCommand,
-  historyCommand,
   lyricsCommand,
 ];

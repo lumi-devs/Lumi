@@ -1,7 +1,7 @@
 import {
-  type CommandDefinition,
   type ComponentHandlerDefinition,
   isSnowflake,
+  type ModuleServices,
 } from "@lumi/module-kit";
 import {
   type CardReply,
@@ -9,7 +9,7 @@ import {
   makeEmptyCard,
   makeErrorCard,
 } from "@lumi/ui";
-import { type Guild, SlashCommandBuilder } from "discord.js";
+import type { ChatInputCommandInteraction, Guild } from "discord.js";
 import {
   buildLeaderboardCard,
   parseLeaderboardButton,
@@ -21,7 +21,7 @@ import { formatMoney, requireGuild } from "../format.js";
 import { loadLeaderboardPage } from "../leaderboard.js";
 
 export async function renderBaltop(
-  services: Parameters<CommandDefinition["execute"]>[1],
+  services: ModuleServices,
   guild: Guild,
   requestedPage: number,
   ownerId?: string,
@@ -38,7 +38,7 @@ export async function renderBaltop(
     return makeEmptyCard(
       "Leaderboard is empty",
       "Nobody has earned currency in this server yet.",
-      "Run `/daily` or `/work` to start the board.",
+      "Run `/earn daily` or `/earn work` to start the board.",
     );
   }
 
@@ -65,32 +65,22 @@ export async function renderBaltop(
   });
 }
 
-export const leaderboardDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("baltop")
-    .setDescription("View the richest users")
-    .addIntegerOption((option) =>
-      option
-        .setName("page")
-        .setDescription("Page number")
-        .setMinValue(1)
-        .setRequired(false),
-    ),
-  async execute(interaction, services) {
-    const guild = await requireGuild(interaction);
-    if (!guild) return;
+export async function executeLeaderboard(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const guild = await requireGuild(interaction);
+  if (!guild) return;
 
-    const requestedPage = interaction.options.getInteger("page") ?? 1;
-    const card = await renderBaltop(
-      services,
-      guild,
-      requestedPage,
-      interaction.user.id,
-    );
-    await interaction.reply(ephemeralCard(card));
-  },
-};
+  const requestedPage = interaction.options.getInteger("page") ?? 1;
+  const card = await renderBaltop(
+    services,
+    guild,
+    requestedPage,
+    interaction.user.id,
+  );
+  await interaction.reply(ephemeralCard(card));
+}
 
 export const baltopComponent: ComponentHandlerDefinition = {
   customIdPrefix: BaltopPrefix,
@@ -113,7 +103,7 @@ export const baltopComponent: ComponentHandlerDefinition = {
         ephemeralCard(
           makeErrorCard(
             "Not your panel",
-            "This leaderboard belongs to another member. Run `/baltop` to open your own.",
+            "This leaderboard belongs to another member. Run `/bank top` to open your own.",
           ),
         ),
       );

@@ -227,7 +227,7 @@ describe("volume control", () => {
     const applied = await player.setVolume(42);
     expect(applied).toBe(42);
     const live = audio.players.get(guildId);
-    expect(live?.volume).toBe(420);
+    expect(live?.volume).toBe(42);
     expect(await services.data.guild(guildId).get("volume")).toBe(42);
 
     clearAllVoicePlayers();
@@ -240,7 +240,7 @@ describe("volume control", () => {
     await restoredPlayer.connect(fakeChannel() as never);
 
     expect(restoredQueue.volume).toBe(42);
-    expect(audio.players.get(guildId)?.volume).toBe(420);
+    expect(audio.players.get(guildId)?.volume).toBe(42);
   });
 });
 
@@ -383,7 +383,7 @@ describe("session restore", () => {
     expect(queue?.volume).toBe(42);
     const live = audio.players.get(guildId);
     expect(live?.calls.seek).toContain(45_000);
-    expect(live?.calls.volume.at(-1)).toBe(420);
+    expect(live?.calls.volume.at(-1)).toBe(42);
   });
 });
 

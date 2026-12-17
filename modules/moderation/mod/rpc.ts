@@ -28,17 +28,8 @@ import {
   parseDateBoundary,
   withCaseArchiveFlag,
 } from "./cases.js";
-import { getModerationConfig, type ModerationConfig } from "./config.js";
-import { ModerationModuleName, RestrictionStateKey } from "./constants.js";
+import { getModerationConfig } from "./config.js";
 import { readReconcileReport } from "./reconciliation.js";
-import {
-  activeRestrictions,
-  normalizeRestrictionState,
-  RestrictionDefinitions,
-  type RestrictionRecord,
-  type RestrictionState,
-  readRestrictionState,
-} from "./restrictions.js";
 
 const PathPrefix = "/api/v1/guilds/:guildId/moderation";
 const CaseListPageSize = 20;
@@ -47,8 +38,6 @@ const AppealsPageSize = 20;
 const AppealsPageSizeMax = 50;
 const AppealsScanPageSize = 100;
 const AppealsScanLimit = 500;
-const RestrictionsPageSize = 50;
-const RestrictionsPageSizeMax = 100;
 const MaxTypeLength = 50;
 const MaxReasonLength = 512;
 const MetadataDepthLimit = 4;
@@ -583,98 +572,6 @@ async function handleReconciliationLatest(
   ctx.finish(200, { report });
 }
 
-function restrictionPayload(userId: string, record: RestrictionRecord) {
-  return {
-    userId,
-    type: record.type,
-    caseNumber: record.caseNumber,
-    expiresAt: record.expiresAt,
-    appliedAt: record.appliedAt,
-    moderatorId: record.moderatorId,
-    reason: record.reason,
-    roleIds: record.roleIds,
-  };
-}
-
-function configuredRestrictions(config: ModerationConfig | null) {
-  return RestrictionDefinitions.map((definition) => ({
-    type: definition.type,
-    label: definition.label,
-    description: definition.description,
-    roleIds: config?.restrictionRoles[definition.type] ?? [],
-  }));
-}
-
-async function handleRestrictions(
-  ctx: ModuleRpcContext,
-  services: ModuleServices,
-): Promise<void> {
-  const actor = await authorizeQuery(ctx, services);
-  if (!actor) return;
-  if (!(await requireStaff(ctx, services, actor, "mod.case"))) return;
-
-  const userId = ctx.url.searchParams.get("userId");
-  const config = await getModerationConfig(services, actor.guild.id).catch(
-    () => null,
-  );
-  const configured = configuredRestrictions(config);
-
-  if (userId !== null && userId !== "") {
-    if (!isSnowflake(userId)) {
-      ctx.finish(400, { error: "invalid_user" });
-      return;
-    }
-    const state = await readRestrictionState(services, actor.guild.id, userId);
-    ctx.finish(200, {
-      rows: activeRestrictions(state).map((record) =>
-        restrictionPayload(userId, record),
-      ),
-      hasMore: false,
-      nextCursor: null,
-      configured,
-    });
-    return;
-  }
-
-  const after = ctx.url.searchParams.get("after");
-  const limit =
-    boundedInt(ctx.url.searchParams.get("limit"), 1, RestrictionsPageSizeMax) ??
-    RestrictionsPageSize;
-
-  const rows: ReturnType<typeof restrictionPayload>[] = [];
-  let cursor = after;
-  let hasMore = false;
-  while (rows.length < limit) {
-    const page = await services.db.moduleData.list<RestrictionState>({
-      scope: "guild",
-      guildId: actor.guild.id,
-      moduleName: ModerationModuleName,
-      key: RestrictionStateKey,
-      limit: RestrictionsPageSizeMax,
-      ...(cursor !== null ? { after: { id: cursor } } : {}),
-    });
-    if (page.rows.length === 0) break;
-    for (const entry of page.rows) {
-      cursor = entry.id;
-      const state = normalizeRestrictionState(entry.value);
-      for (const record of activeRestrictions(state)) {
-        rows.push(restrictionPayload(entry.targetId, record));
-        if (rows.length >= limit) break;
-      }
-      if (rows.length >= limit) break;
-    }
-    hasMore = page.hasMore;
-    if (!page.hasMore) break;
-  }
-
-  ctx.finish(200, {
-    rows,
-    hasMore,
-    nextCursor: hasMore ? cursor : null,
-    configured,
-  });
-}
-
 export const moderationRpcRoutes: readonly ModuleRpcRoute[] = [
   { path: `${PathPrefix}/cases`, method: "GET", handler: handleCases },
   {
@@ -702,10 +599,5 @@ export const moderationRpcRoutes: readonly ModuleRpcRoute[] = [
     path: `${PathPrefix}/reconciliation/latest`,
     method: "GET",
     handler: handleReconciliationLatest,
-  },
-  {
-    path: `${PathPrefix}/restrictions`,
-    method: "GET",
-    handler: handleRestrictions,
   },
 ];

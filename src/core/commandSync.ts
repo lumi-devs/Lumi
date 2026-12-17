@@ -9,7 +9,6 @@ import { type CommandRegistry, commandPayloadForGuild } from "./modules.js";
 
 const GuildBatchSize = 10;
 const MaxGuildCommands = 100;
-const MaxGlobalCommands = 100;
 const DefaultLockTtlMs = 30_000;
 const DefaultMinSyncIntervalMs = 5_000;
 const MaxTrackedGuilds = 50_000;
@@ -205,13 +204,6 @@ export function createCommandSync(options: CommandSyncOptions): CommandSync {
 
   async function syncGlobalCommands(summary: SyncSummary): Promise<void> {
     if (clusterId !== 0 || !ownedShards.has(0)) return;
-
-    if (registry.size > MaxGlobalCommands) {
-      logger.warn("Command registry exceeds the Discord global limit", {
-        commands: registry.size,
-        limit: MaxGlobalCommands,
-      });
-    }
 
     await withLock("global", async () => {
       if (!client.application) return;

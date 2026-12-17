@@ -1,5 +1,4 @@
 import {
-  type CommandDefinition,
   type ModuleServices,
   resolveManageableRole,
 } from "@lumi/module-kit";
@@ -12,10 +11,11 @@ import {
   makeInfoCard,
   makeSuccessCard,
 } from "@lumi/ui";
-import {
-  type ChatInputCommandInteraction,
-  SlashCommandBuilder,
-  type SlashCommandSubcommandBuilder,
+import type {
+  AutocompleteInteraction,
+  ChatInputCommandInteraction,
+  SlashCommandSubcommandBuilder,
+  SlashCommandSubcommandGroupBuilder,
 } from "discord.js";
 import { clipText } from "../../../shared/markdown.js";
 import {
@@ -416,8 +416,8 @@ async function addItem(
         ],
         {
           subtitle: global
-            ? "Bot owners manage global items. Servers see them in `/shop`."
-            : "Members see it in `/shop` now.",
+            ? "Bot owners manage global items. Servers see them in `/shop browse`."
+            : "Members see it in `/shop browse` now.",
         },
       ),
     ),
@@ -466,7 +466,7 @@ async function listItems(
       ephemeralCard(
         makeInfoCard(
           "Shop items",
-          "No items are listed. Add one with `/shop-admin add`.",
+          "No items are listed. Add one with `/shop admin add`.",
         ),
       ),
     );
@@ -740,11 +740,11 @@ async function removeItem(
   );
 }
 
-export const shopAdminDef: CommandDefinition = {
-  guildOnly: true,
-  requiresAdmin: true,
-  data: new SlashCommandBuilder()
-    .setName("shop-admin")
+export function configureShopAdminGroup(
+  group: SlashCommandSubcommandGroupBuilder,
+): SlashCommandSubcommandGroupBuilder {
+  return group
+    .setName("admin")
     .setDescription("Create and manage shop items")
     .addSubcommand((command) =>
       withAllOptions(
@@ -864,76 +864,84 @@ export const shopAdminDef: CommandDefinition = {
       command
         .setName("perks")
         .setDescription("List perks that modules can deliver"),
-    ),
-  async execute(interaction, services) {
-    switch (interaction.options.getSubcommand()) {
-      case "add":
-        await addItem(interaction, services);
-        return;
-      case "edit":
-        await editItem(interaction, services);
-        return;
-      case "remove":
-        await removeItem(interaction, services);
-        return;
-      case "list":
-        await listItems(interaction, services);
-        return;
-      case "perks":
-        await listPerks(interaction, services);
-        return;
-      default:
-        return;
-    }
-  },
-  async autocomplete(interaction, services) {
-    const guild = interaction.guild;
-    if (!guild) {
-      await interaction.respond([]);
-      return;
-    }
-    const focused = interaction.options.getFocused(true);
-    if (focused.name === "perk") {
-      const query = String(focused.value ?? "").toLowerCase();
-      await interaction.respond(
-        (services.shop?.list() ?? [])
-          .filter(
-            (perk) =>
-              perk.name.toLowerCase().includes(query) ||
-              perk.key.toLowerCase().includes(query),
-          )
-          .slice(0, 25)
-          .map((perk) => ({
-            name: `${perk.name} (${perk.key})`,
-            value: perk.key,
-          })),
-      );
-      return;
-    }
+    );
+}
 
-    const [guildItems, globalItems] = await Promise.all([
-      getEconomyConfig(services, guild.id).then((config) => config.shopItems),
-      getGlobalShopItems(services),
-    ]);
-    const scope = interaction.options.getString("scope");
-    const items =
-      scope === "global"
-        ? globalItems
-        : scope === "guild"
-          ? guildItems
-          : [...guildItems, ...globalItems];
+export async function executeShopAdmin(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  switch (interaction.options.getSubcommand()) {
+    case "add":
+      await addItem(interaction, services);
+      return;
+    case "edit":
+      await editItem(interaction, services);
+      return;
+    case "remove":
+      await removeItem(interaction, services);
+      return;
+    case "list":
+      await listItems(interaction, services);
+      return;
+    case "perks":
+      await listPerks(interaction, services);
+      return;
+    default:
+      return;
+  }
+}
+
+export async function autocompleteShopAdmin(
+  interaction: AutocompleteInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  const guild = interaction.guild;
+  if (!guild) {
+    await interaction.respond([]);
+    return;
+  }
+  const focused = interaction.options.getFocused(true);
+  if (focused.name === "perk") {
     const query = String(focused.value ?? "").toLowerCase();
     await interaction.respond(
-      items
-        .filter((item) => item.name.toLowerCase().includes(query))
+      (services.shop?.list() ?? [])
+        .filter(
+          (perk) =>
+            perk.name.toLowerCase().includes(query) ||
+            perk.key.toLowerCase().includes(query),
+        )
         .slice(0, 25)
-        .map((item) => ({
-          name: `${item.name} (${item.type === "role" ? "role" : item.perkKey})`,
-          value: item.id,
+        .map((perk) => ({
+          name: `${perk.name} (${perk.key})`,
+          value: perk.key,
         })),
     );
-  },
-};
+    return;
+  }
+
+  const [guildItems, globalItems] = await Promise.all([
+    getEconomyConfig(services, guild.id).then((config) => config.shopItems),
+    getGlobalShopItems(services),
+  ]);
+  const scope = interaction.options.getString("scope");
+  const items =
+    scope === "global"
+      ? globalItems
+      : scope === "guild"
+        ? guildItems
+        : [...guildItems, ...globalItems];
+  const query = String(focused.value ?? "").toLowerCase();
+  await interaction.respond(
+    items
+      .filter((item) => item.name.toLowerCase().includes(query))
+      .slice(0, 25)
+      .map((item) => ({
+        name: `${item.name} (${item.type === "role" ? "role" : item.perkKey})`,
+        value: item.id,
+      })),
+  );
+}
 
 async function listPerks(
   interaction: ChatInputCommandInteraction,
@@ -965,7 +973,7 @@ async function listPerks(
             ),
           },
         ],
-        { subtitle: "Add one with /shop-admin add kind:Perk" },
+        { subtitle: "Add one with /shop admin add kind:Perk" },
       ),
     ),
   );

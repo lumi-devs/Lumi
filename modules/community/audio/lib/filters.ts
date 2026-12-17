@@ -41,14 +41,7 @@ export interface AudioFilterPayload {
 }
 
 export const FilterPresets = {
-  clear: {
-    equalizer: Array.from({ length: 15 }, (_, i) => ({ band: i, gain: 0 })),
-    timescale: { speed: 1.0, pitch: 1.0, rate: 1.0 },
-    rotation: { rotationHz: 0 },
-    tremolo: { frequency: 0, depth: 0 },
-    vibrato: { frequency: 0, depth: 0 },
-    karaoke: { level: 0, monoLevel: 0, filterBand: 220, filterWidth: 100 },
-  } as AudioFilterPayload,
+  clear: {} as AudioFilterPayload,
 
   bassboostLow: {
     equalizer: [

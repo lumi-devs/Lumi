@@ -170,15 +170,6 @@ export function destroyLavalink(): void {
   shoukakuInstance = null;
 }
 
-const BASE_RESET_FILTERS = {
-  equalizer: FilterPresets.clear.equalizer ?? [],
-  timescale: FilterPresets.clear.timescale,
-  rotation: FilterPresets.clear.rotation,
-  tremolo: FilterPresets.clear.tremolo,
-  vibrato: FilterPresets.clear.vibrato,
-  karaoke: FilterPresets.clear.karaoke,
-};
-
 export async function applyPlayerFilter(
   player: Player,
   filterName: FilterPresetName,
@@ -186,16 +177,10 @@ export async function applyPlayerFilter(
   const preset = FilterPresets[filterName];
   if (!preset) return;
 
-  const payload = { ...BASE_RESET_FILTERS };
-
-  if (filterName !== "clear") {
-    if (preset.equalizer) payload.equalizer = preset.equalizer;
-    if (preset.timescale) payload.timescale = preset.timescale;
-    if (preset.tremolo) payload.tremolo = preset.tremolo;
-    if (preset.vibrato) payload.vibrato = preset.vibrato;
-    if (preset.rotation) payload.rotation = preset.rotation;
-    if (preset.karaoke) payload.karaoke = preset.karaoke;
+  if (filterName === "clear") {
+    await player.clearFilters();
+    return;
   }
 
-  await player.setFilters(payload);
+  await player.setFilters({ ...preset });
 }

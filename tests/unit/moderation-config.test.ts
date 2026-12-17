@@ -26,14 +26,6 @@ describe("getModerationConfig", () => {
       appealCooldownHours: 24,
       reconcileEnabled: false,
       reconcileWindowMinutes: 60,
-      restrictionRoles: {
-        attachments: [],
-        embeds: [],
-        emoji: [],
-        voice: [],
-        threads: [],
-      },
-      restrictionDefaultMinutes: 1440,
     });
   });
 
@@ -50,30 +42,6 @@ describe("getModerationConfig", () => {
     expect(config.quarantineRoleId).toBeNull();
     expect(config.maxTargets).toBe(100);
     expect(config.immuneRoleIds).toEqual([RoleA, RoleB]);
-  });
-
-  it("normalizes restriction roles and rejects unknown types", async () => {
-    const config = await getModerationConfig(
-      services({
-        restrictionRoles: {
-          attachments: [RoleA, RoleA, RoleB, "invalid"],
-          voice: [RoleB],
-          unknown: [RoleA],
-          emoji: "nope",
-        },
-        restrictionDefaultMinutes: 0,
-      }),
-      "guild",
-    );
-
-    expect(config.restrictionRoles.attachments).toEqual([RoleA, RoleB]);
-    expect(config.restrictionRoles.voice).toEqual([RoleB]);
-    expect(config.restrictionRoles.embeds).toEqual([]);
-    expect(config.restrictionRoles.emoji).toEqual([]);
-    expect(
-      Object.hasOwn(config.restrictionRoles, "unknown"),
-    ).toBe(false);
-    expect(config.restrictionDefaultMinutes).toBe(1);
   });
 
   it("parses warn thresholds and normalizes timeout durations", async () => {    const config = await getModerationConfig(

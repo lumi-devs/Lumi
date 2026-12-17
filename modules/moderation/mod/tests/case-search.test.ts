@@ -10,7 +10,7 @@ import {
   summarizeCases,
   withCaseArchiveFlag,
 } from "../cases.js";
-import { buildMyWarningsCard } from "../commands/mywarnings.js";
+import { buildMyWarningsCard } from "../commands/appeal.js";
 
 const GuildId = "111111111111111111";
 const UserId = "222222222222222222";

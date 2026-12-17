@@ -14,14 +14,6 @@ const config: ModerationConfig = {
   appealCooldownHours: 24,
   reconcileEnabled: false,
   reconcileWindowMinutes: 60,
-  restrictionRoles: {
-    attachments: [],
-    embeds: [],
-    emoji: [],
-    voice: [],
-    threads: [],
-  },
-  restrictionDefaultMinutes: 1440,
 };
 
 interface MemberStub {

@@ -4,6 +4,7 @@ import {
   isSnowflake,
   type ModuleServices,
 } from "@lumi/module-kit";
+import { hasAdminAccess, permitActorFromInteraction } from "@lumi/permits";
 import {
   type CardReply,
   type CardSection,
@@ -22,7 +23,9 @@ import {
   renderImage,
 } from "@lumi/ui";
 import {
+  type AutocompleteInteraction,
   type ButtonInteraction,
+  type ChatInputCommandInteraction,
   type Guild,
   type GuildMember,
   MessageFlags,
@@ -44,6 +47,11 @@ import {
 } from "../purchase.js";
 import type { ShopCardData, ShopItemData } from "../shopCard.js";
 import { getOrCreateUser } from "../store.js";
+import {
+  autocompleteShopAdmin,
+  configureShopAdminGroup,
+  executeShopAdmin,
+} from "./shopAdmin.js";
 
 const ShopPerPage = 4;
 export const BuyPrefix = "economy:buy" as const;
@@ -153,19 +161,10 @@ function availableListings(
   );
 }
 
-export const shopDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("shop")
-    .setDescription("View the server shop")
-    .addIntegerOption((option) =>
-      option
-        .setName("page")
-        .setDescription("Page number")
-        .setMinValue(1)
-        .setRequired(false),
-    ),
-  async execute(interaction, services) {
+async function executeShopBrowse(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -187,7 +186,7 @@ export const shopDef: CommandDefinition = {
         makeEmptyCard(
           "Shop is empty",
           "No items are on sale in this server.",
-          "An administrator can add items with `/shop-admin add`.",
+          "An administrator can add items with `/shop admin add`.",
         ),
       );
       return;
@@ -263,8 +262,7 @@ export const shopDef: CommandDefinition = {
     }
 
     await interaction.editReply(makeCard("info", "Shop", sections, options));
-  },
-};
+}
 
 function purchaseSections(
   listing: ShopListing,
@@ -308,26 +306,26 @@ function purchaseFailureCard(
     case "role_missing":
       return makeErrorCard(
         "Role unavailable",
-        "The role for this item no longer exists. Ask an administrator to fix or remove it with `/shop-admin`.",
+        "The role for this item no longer exists. Ask an administrator to fix or remove it with `/shop admin`.",
       );
     case "unmanageable":
       return makeErrorCard("Purchase unavailable", [
         {
           rows: [
             result.detail ?? "I cannot grant this role.",
-            "**Next**: Move my highest role above the item role, then run `/buy` again.",
+            "**Next**: Move my highest role above the item role, then run `/shop buy` again.",
           ],
         },
       ]);
     case "already_owned":
       return makeInfoCard(
         "Already owned",
-        "You already have this role, so nothing was charged. Pick another item with `/shop`.",
+        "You already have this role, so nothing was charged. Pick another item with `/shop browse`.",
       );
     case "out_of_stock":
       return makeErrorCard(
         "Sold out",
-        "This item has no stock left. Nothing was charged. Ask an administrator to restock it with `/shop-admin`.",
+        "This item has no stock left. Nothing was charged. Ask an administrator to restock it with `/shop admin`.",
       );
     case "limit_reached":
       return makeErrorCard(
@@ -349,7 +347,7 @@ function purchaseFailureCard(
             ...(short > 0n
               ? [{ label: "Short by", value: formatMoney(symbol, short) }]
               : []),
-            "**Next**: Earn more with `/work` or `/daily`, then run `/buy` again.",
+            "**Next**: Earn more with `/earn work` or `/earn daily`, then run `/shop buy` again.",
           ],
         },
       ]);
@@ -357,21 +355,21 @@ function purchaseFailureCard(
     case "refund_failed":
       return makeErrorCard(
         "Purchase incomplete",
-        "I could not deliver the item and the refund did not complete. Run `/buy` with the same item to finish or refund it. Do not buy a different item first.",
+        "I could not deliver the item and the refund did not complete. Run `/shop buy` with the same item to finish or refund it. Do not buy a different item first.",
       );
     case "delivery_failed":
       return makeErrorCard("Purchase failed", [
         {
           rows: [
             result.detail ?? "I could not deliver the item.",
-            "The charge was refunded, so nothing was lost. Run `/buy` again once the item is fixed.",
+            "The charge was refunded, so nothing was lost. Run `/shop buy` again once the item is fixed.",
           ],
         },
       ]);
     default:
       return makeErrorCard(
         "Purchase failed",
-        "The purchase did not complete. Run `/buy` again to retry; if it keeps failing, ask an administrator to check my role permissions.",
+        "The purchase did not complete. Run `/shop buy` again to retry; if it keeps failing, ask an administrator to check my role permissions.",
       );
   }
 }
@@ -402,19 +400,10 @@ async function renderPurchaseResult(
   return purchaseFailureCard(result, listing, symbol, balance?.balance ?? 0n);
 }
 
-export const buyDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("buy")
-    .setDescription("Buy an item from the shop")
-    .addStringOption((option) =>
-      option
-        .setName("item")
-        .setDescription("Item to buy")
-        .setRequired(true)
-        .setAutocomplete(true),
-    ),
-  async execute(interaction, services) {
+async function executeShopBuy(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -430,7 +419,7 @@ export const buyDef: CommandDefinition = {
         ephemeralCard(
           makeErrorCard(
             "Item not found",
-            "That item is not in the shop. Run `/shop` to see what is on sale.",
+            "That item is not in the shop. Run `/shop browse` to see what is on sale.",
           ),
         ),
       );
@@ -514,8 +503,12 @@ export const buyDef: CommandDefinition = {
         }),
       ),
     );
-  },
-  async autocomplete(interaction, services) {
+}
+
+async function autocompleteShopBuy(
+  interaction: AutocompleteInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guildId = interaction.guildId;
     if (!guildId) {
       await interaction.respond([]);
@@ -533,6 +526,86 @@ export const buyDef: CommandDefinition = {
       }));
 
     await interaction.respond(choices);
+}
+
+export const shopDef: CommandDefinition = {
+  guildOnly: true,
+  data: new SlashCommandBuilder()
+    .setName("shop")
+    .setDescription("Browse, buy from, and manage the server shop")
+    .addSubcommand((sub) =>
+      sub
+        .setName("browse")
+        .setDescription("View the server shop")
+        .addIntegerOption((option) =>
+          option
+            .setName("page")
+            .setDescription("Page number")
+            .setMinValue(1)
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("buy")
+        .setDescription("Buy an item from the shop")
+        .addStringOption((option) =>
+          option
+            .setName("item")
+            .setDescription("Item to buy")
+            .setRequired(true)
+            .setAutocomplete(true),
+        ),
+    )
+    .addSubcommandGroup((group) => configureShopAdminGroup(group)),
+  async execute(interaction, services) {
+    const group = interaction.options.getSubcommandGroup(false);
+    if (group === "admin") {
+      const guild = await requireGuild(interaction);
+      if (!guild) return;
+
+      const allowed = await hasAdminAccess(
+        services,
+        permitActorFromInteraction(interaction),
+        { memberPermissions: interaction.memberPermissions ?? null },
+      );
+      if (!allowed) {
+        await interaction.reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Missing Permissions",
+              "You need **Manage Server** or an admin permit to use that command.",
+            ),
+          ),
+        );
+        return;
+      }
+      await executeShopAdmin(interaction, services);
+      return;
+    }
+
+    switch (interaction.options.getSubcommand()) {
+      case "browse":
+        await executeShopBrowse(interaction, services);
+        return;
+      case "buy":
+        await executeShopBuy(interaction, services);
+        return;
+      default:
+        return;
+    }
+  },
+  async autocomplete(interaction, services) {
+    const group = interaction.options.getSubcommandGroup(false);
+    if (group === "admin") {
+      await autocompleteShopAdmin(interaction, services);
+      return;
+    }
+    if (interaction.options.getSubcommand(false) === "buy") {
+      await autocompleteShopBuy(interaction, services);
+      return;
+    }
+    await interaction.respond([]);
   },
 };
 
@@ -557,7 +630,7 @@ async function handleBuyConfirm(
         cardCreateOptions(
           makeErrorCard(
             "Item unavailable",
-            "That item was removed from the shop. Run `/shop` to see what is on sale.",
+            "That item was removed from the shop. Run `/shop browse` to see what is on sale.",
           ),
         ) as never,
       )
@@ -594,7 +667,7 @@ async function handleBuyConfirm(
         cardCreateOptions(
           makeErrorCard(
             "Purchase failed",
-            "The purchase could not be completed. No money was taken. Run `/buy` again; if it keeps failing, ask an administrator to check my role permissions.",
+            "The purchase could not be completed. No money was taken. Run `/shop buy` again; if it keeps failing, ask an administrator to check my role permissions.",
           ),
         ) as never,
       )

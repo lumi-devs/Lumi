@@ -59,7 +59,7 @@ Invalidation publishes fully qualified keys on `lumi:invalidation`. `Cache.set()
 
 ## PostgreSQL and Redis topology
 
-PostgreSQL holds `Guild`, `GuildModule`, guild settings JSON, permits and assignments, moderation cases, tickets, economy state, `module_data`, downloader repositories and installed add-ons, and the durable scheduler table. Compose pins `postgres:18-alpine`; Prisma migrations live in `packages/db/prisma/migrations` and run through the one-shot `migrate` service.
+PostgreSQL holds `Guild`, `GuildModule`, guild settings JSON, permits and assignments, moderation cases, tickets, economy state, `module_data`, downloader repositories and installed add-ons, and the durable scheduler table. Compose uses `postgres:alpine`; Prisma migrations live in `packages/db/prisma/migrations` and run through the one-shot `migrate` service.
 
 The pool size comes from `DATABASE_POOL_SIZE` (default 10) and is passed to `pg`. `module_data` uses a composite target key: `target_id` is `VARCHAR(191)`, `scope` is one of `guild`, `user`, or `global` with a check constraint tying it to `guild_id` nullability, and partial unique indexes enforce uniqueness for guild-scoped and non-guild rows.
 

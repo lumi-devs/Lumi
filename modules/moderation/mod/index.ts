@@ -10,7 +10,6 @@ import { banAdd, banRemove } from "./commands/ban.js";
 import {
   caseDef,
   caseSearchPaginationComponent,
-  casesDef,
   casesPaginationComponent,
 } from "./commands/case.js";
 import {
@@ -19,17 +18,9 @@ import {
   unlockDef,
 } from "./commands/channel.js";
 import { kickDef } from "./commands/kick.js";
-import { myWarningsDef } from "./commands/mywarnings.js";
 import { noteDef } from "./commands/note.js";
 import { purgeDef } from "./commands/purge.js";
-import { quarantineDef, unquarantineDef } from "./commands/quarantine.js";
-import {
-  restrictDef,
-  restrictionExpiryTask,
-  restrictionRolesDef,
-  restrictionsDef,
-  unrestrictDef,
-} from "./commands/restrictions.js";
+import { quarantineDef } from "./commands/quarantine.js";
 import { softbanDef } from "./commands/softban.js";
 import { timeoutDef, timeoutExpiryTask } from "./commands/timeout.js";
 import {
@@ -42,7 +33,6 @@ import { warnDef } from "./commands/warn.js";
 import { ModerationConfigSchema } from "./config.js";
 import { ModerationModuleName } from "./constants.js";
 import { auditReconcileTask } from "./reconciliation.js";
-import { registerRestrictionCaseTypes } from "./restrictions.js";
 import { moderationRpcRoutes } from "./rpc.js";
 import { registerQuietMode } from "./shopPerks.js";
 
@@ -51,7 +41,7 @@ const modModule: ModuleDefinition = defineModule({
   displayName: "Moderation",
   emoji: "🛡️",
   description:
-    "Case-backed moderation with bans, kicks, timeouts, warns, appeals, case search, purge, notes, lockdown, softban, quarantine, voice mute, and restriction roles",
+    "Case-backed moderation with bans, kicks, timeouts, warns, appeals, case search, purge, notes, lockdown, softban, quarantine, and voice mute",
   version: "2.2.0",
   config: ModerationConfigSchema,
   dataLifecycle: {
@@ -64,15 +54,11 @@ const modModule: ModuleDefinition = defineModule({
         userId,
       );
       const removedAppeals = await deleteAppealData(services, guildId, userId);
-      const removedRestrictions = await services.db.moduleData
-        .deleteForGuildUser(guildId, ModerationModuleName, userId)
-        .catch(() => 0);
       return {
         anonymised,
         notes: [
           `Anonymised ${anonymised} moderation case record(s) for ${userId}`,
           `Removed ${removedAppeals} appeal record(s) for ${userId}`,
-          `Removed ${removedRestrictions} stored restriction record(s) for ${userId}`,
         ],
       };
     },
@@ -90,17 +76,10 @@ const modModule: ModuleDefinition = defineModule({
     lockdownDef,
     softbanDef,
     quarantineDef,
-    unquarantineDef,
-    restrictDef,
-    unrestrictDef,
-    restrictionsDef,
-    restrictionRolesDef,
     vcmuteDef,
     vcmuteRemoveDef,
     caseDef,
-    casesDef,
     appealDef,
-    myWarningsDef,
   ],
   components: [
     appealOpenComponent,
@@ -114,11 +93,9 @@ const modModule: ModuleDefinition = defineModule({
     vcmuteExpiryTask,
     timeoutExpiryTask,
     auditReconcileTask,
-    restrictionExpiryTask,
   ],
   rpcRoutes: moderationRpcRoutes,
   async onLoad(services) {
-    registerRestrictionCaseTypes(services);
     return registerQuietMode(services);
   },
   async onUnload(services) {

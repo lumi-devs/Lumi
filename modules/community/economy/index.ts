@@ -1,14 +1,11 @@
 import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
 import { provideEconomyCapability } from "./capability.js";
 import { adjustDef } from "./commands/adjust.js";
-import { balanceDef } from "./commands/balance.js";
-import { depositDef, withdrawDef } from "./commands/bank.js";
-import { baltopComponent, leaderboardDef } from "./commands/leaderboard.js";
+import { bankDef } from "./commands/bank.js";
+import { baltopComponent } from "./commands/leaderboard.js";
 import { lotteryDef } from "./commands/lottery.js";
-import { dailyDef, weeklyDef, workDef } from "./commands/rewards.js";
-import { buyComponent, buyDef, shopDef } from "./commands/shop.js";
-import { shopAdminDef } from "./commands/shopAdmin.js";
-import { transferDef } from "./commands/transfer.js";
+import { earnDef } from "./commands/rewards.js";
+import { buyComponent, shopDef } from "./commands/shop.js";
 import { EconomyConfigSchema } from "./config.js";
 import { EconomyModuleName } from "./constants.js";
 import {
@@ -85,18 +82,10 @@ const economyModule: ModuleDefinition = defineModule({
     },
   },
   commands: [
-    balanceDef,
-    dailyDef,
-    weeklyDef,
-    workDef,
-    transferDef,
-    depositDef,
-    withdrawDef,
-    leaderboardDef,
-    lotteryDef,
+    bankDef,
+    earnDef,
     shopDef,
-    buyDef,
-    shopAdminDef,
+    lotteryDef,
     adjustDef,
   ],
   listeners: [],

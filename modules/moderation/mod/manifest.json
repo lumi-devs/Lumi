@@ -3,7 +3,7 @@
   "name": "mod",
   "displayName": "Moderation",
   "emoji": "🛡️",
-  "description": "Case-backed moderation with bans, kicks, timeouts, warns, appeals, case search, purge, notes, lockdown, softban, quarantine, voice mute, and restriction roles",
+  "description": "Case-backed moderation with bans, kicks, timeouts, warns, appeals, case search, purge, notes, lockdown, softban, quarantine, and voice mute",
   "version": "2.2.0",
   "category": "Moderation",
   "entry": "index.ts",
@@ -96,25 +96,6 @@
       "max": 1440,
       "integer": true,
       "category": "Audit Reconciliation"
-    },
-    {
-      "key": "restrictionRoles",
-      "label": "Restriction Roles",
-      "type": "json",
-      "description": "Role ids per restriction type (attachments, embeds, emoji, voice, threads), edited with /restriction-roles.",
-      "default": {},
-      "category": "Restrictions"
-    },
-    {
-      "key": "restrictionDefaultMinutes",
-      "label": "Default Restriction Duration",
-      "type": "number",
-      "description": "Minutes a restriction lasts when /restrict omits the duration.",
-      "default": 1440,
-      "min": 1,
-      "max": 40320,
-      "integer": true,
-      "category": "Restrictions"
     }
   ],
   "conflicts": [],

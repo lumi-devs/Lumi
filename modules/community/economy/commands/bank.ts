@@ -1,14 +1,24 @@
-import type { CommandDefinition, EconomyFailureReason } from "@lumi/module-kit";
+import type {
+  CommandDefinition,
+  EconomyFailureReason,
+  ModuleServices,
+} from "@lumi/module-kit";
 import {
   type CardSection,
   ephemeralCard,
   makeErrorCard,
   makeSuccessCard,
 } from "@lumi/ui";
-import { SlashCommandBuilder } from "discord.js";
+import {
+  type ChatInputCommandInteraction,
+  SlashCommandBuilder,
+} from "discord.js";
 import { bankGuard, type EconomyConfig, getEconomyConfig } from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
 import { depositToBank, getOrCreateUser, withdrawFromBank } from "../store.js";
+import { executeBalance } from "./balance.js";
+import { executeLeaderboard } from "./leaderboard.js";
+import { executePay } from "./transfer.js";
 
 const failureMessages: Record<EconomyFailureReason, string> = {
   invalid_amount: "That amount is not valid.",
@@ -49,19 +59,10 @@ function balanceSections(
   ];
 }
 
-export const depositDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("deposit")
-    .setDescription("Deposit money to bank")
-    .addIntegerOption((option) =>
-      option
-        .setName("amount")
-        .setDescription("Amount to deposit")
-        .setMinValue(1)
-        .setRequired(true),
-    ),
-  async execute(interaction, services) {
+async function executeDeposit(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -101,7 +102,7 @@ export const depositDef: CommandDefinition = {
                           label: "Short by",
                           value: formatMoney(symbol, short),
                         },
-                        "**Next** — Earn more with `/work` or `/daily`, then deposit again.",
+                        "**Next** — Earn more with `/earn work` or `/earn daily`, then deposit again.",
                       ]
                     : [
                         {
@@ -113,7 +114,7 @@ export const depositDef: CommandDefinition = {
                           label: "Limits",
                           value: bankLimits(config, symbol),
                         },
-                        "**Next** — Run `/deposit` with an amount inside the limits.",
+                        "**Next** — Run `/bank deposit` with an amount inside the limits.",
                       ]),
                 ],
               },
@@ -137,22 +138,12 @@ export const depositDef: CommandDefinition = {
         ),
       ),
     );
-  },
-};
+}
 
-export const withdrawDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("withdraw")
-    .setDescription("Withdraw money from bank")
-    .addIntegerOption((option) =>
-      option
-        .setName("amount")
-        .setDescription("Amount to withdraw")
-        .setMinValue(1)
-        .setRequired(true),
-    ),
-  async execute(interaction, services) {
+async function executeWithdraw(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -205,7 +196,7 @@ export const withdrawDef: CommandDefinition = {
                           label: "Limits",
                           value: bankLimits(config, symbol),
                         },
-                        "**Next** — Run `/withdraw` with an amount inside the limits.",
+                        "**Next** — Run `/bank withdraw` with an amount inside the limits.",
                       ]),
                 ],
               },
@@ -229,5 +220,97 @@ export const withdrawDef: CommandDefinition = {
         ),
       ),
     );
+}
+
+export const bankDef: CommandDefinition = {
+  guildOnly: true,
+  data: new SlashCommandBuilder()
+    .setName("bank")
+    .setDescription("Manage your balance, bank, payments, and leaderboard")
+    .addSubcommand((sub) =>
+      sub
+        .setName("balance")
+        .setDescription("Check your or another user's balance")
+        .addUserOption((option) =>
+          option
+            .setName("user")
+            .setDescription("User to check")
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("deposit")
+        .setDescription("Deposit money to bank")
+        .addIntegerOption((option) =>
+          option
+            .setName("amount")
+            .setDescription("Amount to deposit")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("withdraw")
+        .setDescription("Withdraw money from bank")
+        .addIntegerOption((option) =>
+          option
+            .setName("amount")
+            .setDescription("Amount to withdraw")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("pay")
+        .setDescription("Transfer money to another user")
+        .addUserOption((option) =>
+          option
+            .setName("user")
+            .setDescription("User to pay")
+            .setRequired(true),
+        )
+        .addIntegerOption((option) =>
+          option
+            .setName("amount")
+            .setDescription("Amount to transfer")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("top")
+        .setDescription("View the richest users")
+        .addIntegerOption((option) =>
+          option
+            .setName("page")
+            .setDescription("Page number")
+            .setMinValue(1)
+            .setRequired(false),
+        ),
+    ),
+  async execute(interaction, services) {
+    switch (interaction.options.getSubcommand()) {
+      case "balance":
+        await executeBalance(interaction, services);
+        return;
+      case "deposit":
+        await executeDeposit(interaction, services);
+        return;
+      case "withdraw":
+        await executeWithdraw(interaction, services);
+        return;
+      case "pay":
+        await executePay(interaction, services);
+        return;
+      case "top":
+        await executeLeaderboard(interaction, services);
+        return;
+      default:
+        return;
+    }
   },
 };

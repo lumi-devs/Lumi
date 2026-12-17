@@ -1,10 +1,10 @@
 import type {
-  CommandDefinition,
   EconomyFailureReason,
   EconomyOperationResult,
+  ModuleServices,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
-import { SlashCommandBuilder } from "discord.js";
+import type { ChatInputCommandInteraction } from "discord.js";
 import { getEconomyConfig, transferFee, transferGuard } from "../config.js";
 import { formatMoney, requireGuild } from "../format.js";
 import { getOrCreateUser } from "../store.js";
@@ -36,22 +36,10 @@ function transferLimits(
   ].join(" · ");
 }
 
-export const transferDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("pay")
-    .setDescription("Transfer money to another user")
-    .addUserOption((option) =>
-      option.setName("user").setDescription("User to pay").setRequired(true),
-    )
-    .addIntegerOption((option) =>
-      option
-        .setName("amount")
-        .setDescription("Amount to transfer")
-        .setMinValue(1)
-        .setRequired(true),
-    ),
-  async execute(interaction, services) {
+export async function executePay(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -67,7 +55,7 @@ export const transferDef: CommandDefinition = {
         ephemeralCard(
           makeErrorCard(
             "Cannot pay yourself",
-            "Choose another member with `/pay`.",
+            "Choose another member with `/bank pay`.",
           ),
         ),
       );
@@ -142,7 +130,7 @@ export const transferDef: CommandDefinition = {
                           label: "Short by",
                           value: formatMoney(symbol, short),
                         },
-                        "**Next** — Earn more with `/work` or `/daily`, then pay again.",
+                        "**Next** — Earn more with `/earn work` or `/earn daily`, then pay again.",
                       ]
                     : [
                         failureMessages[result.reason ?? "invalid_amount"],
@@ -150,7 +138,7 @@ export const transferDef: CommandDefinition = {
                           label: "Limits",
                           value: transferLimits(config, symbol),
                         },
-                        "**Next** — Adjust the amount and run `/pay` again.",
+                        "**Next** — Adjust the amount and run `/bank pay` again.",
                       ],
               },
             ],
@@ -181,5 +169,4 @@ export const transferDef: CommandDefinition = {
         ]),
       ),
     );
-  },
-};
+}

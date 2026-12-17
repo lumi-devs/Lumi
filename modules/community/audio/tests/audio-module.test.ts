@@ -4,11 +4,10 @@ import {
   audioCommands,
   autoplayCommand,
   filterCommand,
-  historyCommand,
   lyricsCommand,
   nowPlayingCommand,
   playCommand,
-  saveCommand,
+  queueCommand,
   savedCommand,
   skipCommand,
 } from "../commands.js";
@@ -244,14 +243,30 @@ describe("Audio Commands", () => {
     expect(lyricsCard.components[0]?.toJSON().type).toBe(17);
   });
 
-  it("registers advanced music commands (filters, autoplay, save, saved, history, lyrics)", () => {
+  it("registers advanced music commands and grouped queue/saved subcommands", () => {
     expect(filterCommand.data.name).toBe("filter");
     expect(autoplayCommand.data.name).toBe("autoplay");
-    expect(saveCommand.data.name).toBe("save");
+    expect(queueCommand.data.name).toBe("queue");
     expect(savedCommand.data.name).toBe("saved");
-    expect(historyCommand.data.name).toBe("history");
     expect(lyricsCommand.data.name).toBe("lyrics");
-    expect(audioCommands.length).toBe(22);
+
+    const queueJson = queueCommand.data.toJSON();
+    expect(queueJson.options?.map((opt) => opt.name)).toEqual([
+      "view",
+      "clear",
+      "skipto",
+      "move",
+      "remove",
+    ]);
+
+    const savedJson = savedCommand.data.toJSON();
+    expect(savedJson.options?.map((opt) => opt.name)).toEqual([
+      "list",
+      "save",
+      "history",
+    ]);
+
+    expect(audioCommands.length).toBe(17);
   });
 
   it("fetches lyrics via lrclib clean resolver", async () => {

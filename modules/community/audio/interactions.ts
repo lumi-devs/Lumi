@@ -396,7 +396,7 @@ export async function handleAudioInteraction(
       await replyError(
         interaction,
         "Not your panel",
-        "This queue view belongs to another member. Run `/queue` to open your own.",
+        "This queue view belongs to another member. Run `/queue view` to open your own.",
       );
       return true;
     }

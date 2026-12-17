@@ -1,6 +1,9 @@
 import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeSuccessCard } from "@lumi/ui";
-import { SlashCommandBuilder } from "discord.js";
+import {
+  type ChatInputCommandInteraction,
+  SlashCommandBuilder,
+} from "discord.js";
 import { type EconomyConfig, getEconomyConfig } from "../config.js";
 import { claimDailyReward, type MemberRolePosition } from "../dailyBonus.js";
 import { formatMoney, requireGuild } from "../format.js";
@@ -54,7 +57,7 @@ async function claimFixedReward(
                   label: `Next ${reward.label}`,
                   value: `<t:${Math.floor(nextAt.getTime() / 1000)}:R>`,
                 },
-                `**Next** — Run \`/${reward.label}\` again once it is ready.`,
+                `**Next** — Run \`/earn ${reward.label}\` again once it is ready.`,
               ],
             },
           ]),
@@ -83,7 +86,7 @@ async function claimFixedReward(
                 label: `Next ${reward.label}`,
                 value: `<t:${Math.floor((now.getTime() + reward.cooldownMs) / 1000)}:R>`,
               },
-              `**Next** — Run \`/${reward.label}\` again once it is ready.`,
+              `**Next** — Run \`/earn ${reward.label}\` again once it is ready.`,
             ],
           },
         ]),
@@ -140,12 +143,10 @@ function memberRolePositions(
   }));
 }
 
-export const dailyDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("daily")
-    .setDescription("Claim your daily reward"),
-  async execute(interaction, services) {
+async function executeDaily(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -172,7 +173,7 @@ export const dailyDef: CommandDefinition = {
                   label: "Next daily",
                   value: `<t:${Math.floor(result.nextAt.getTime() / 1000)}:R>`,
                 },
-                "**Next** — Run `/daily` again once it is ready.",
+                "**Next** — Run `/earn daily` again once it is ready.",
               ],
             },
           ]),
@@ -212,32 +213,26 @@ export const dailyDef: CommandDefinition = {
         ]),
       ),
     );
-  },
-};
+}
 
-export const weeklyDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("weekly")
-    .setDescription("Claim your weekly reward"),
-  async execute(interaction, services) {
-    await claimFixedReward(interaction, services, {
-      label: "weekly",
-      field: "lastWeeklyAt",
-      cooldownMs: WeeklyCooldownMs,
-      amount: (config) => config.weeklyAmount,
-      type: "weekly",
-      description: "Weekly reward",
-    });
-  },
-};
+async function executeWeekly(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
+  await claimFixedReward(interaction, services, {
+    label: "weekly",
+    field: "lastWeeklyAt",
+    cooldownMs: WeeklyCooldownMs,
+    amount: (config) => config.weeklyAmount,
+    type: "weekly",
+    description: "Weekly reward",
+  });
+}
 
-export const workDef: CommandDefinition = {
-  guildOnly: true,
-  data: new SlashCommandBuilder()
-    .setName("work")
-    .setDescription("Work for money"),
-  async execute(interaction, services) {
+async function executeWork(
+  interaction: ChatInputCommandInteraction,
+  services: ModuleServices,
+): Promise<void> {
     const guild = await requireGuild(interaction);
     if (!guild) return;
 
@@ -261,7 +256,7 @@ export const workDef: CommandDefinition = {
                     label: "Next shift",
                     value: `<t:${Math.floor(nextAt.getTime() / 1000)}:R>`,
                   },
-                  "**Next** — Run `/work` again when the cooldown ends.",
+                  "**Next** — Run `/earn work` again when the cooldown ends.",
                 ],
               },
             ]),
@@ -290,7 +285,7 @@ export const workDef: CommandDefinition = {
                   label: "Next shift",
                   value: `<t:${Math.floor((now.getTime() + cooldownMs) / 1000)}:R>`,
                 },
-                "**Next** — Run `/work` again when the cooldown ends.",
+                "**Next** — Run `/earn work` again when the cooldown ends.",
               ],
             },
           ]),
@@ -332,5 +327,35 @@ export const workDef: CommandDefinition = {
         ]),
       ),
     );
+}
+
+export const earnDef: CommandDefinition = {
+  guildOnly: true,
+  data: new SlashCommandBuilder()
+    .setName("earn")
+    .setDescription("Earn currency through daily, weekly, and work rewards")
+    .addSubcommand((sub) =>
+      sub.setName("daily").setDescription("Claim your daily reward"),
+    )
+    .addSubcommand((sub) =>
+      sub.setName("weekly").setDescription("Claim your weekly reward"),
+    )
+    .addSubcommand((sub) =>
+      sub.setName("work").setDescription("Work for money"),
+    ),
+  async execute(interaction, services) {
+    switch (interaction.options.getSubcommand()) {
+      case "daily":
+        await executeDaily(interaction, services);
+        return;
+      case "weekly":
+        await executeWeekly(interaction, services);
+        return;
+      case "work":
+        await executeWork(interaction, services);
+        return;
+      default:
+        return;
+    }
   },
 };
