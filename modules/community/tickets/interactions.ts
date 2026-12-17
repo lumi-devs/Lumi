@@ -861,10 +861,11 @@ async function handlePrioritySelect(
     return;
   }
 
+  await interaction.deferUpdate().catch(() => undefined);
   const updated = await updateTicketPriority(services, ticket, value, config);
   const notes = await listTicketNotes(services, ticket.id);
   await interaction
-    .update(cardCreateOptions(ticketInfoCard(updated, notes.length)) as never)
+    .editReply(cardCreateOptions(ticketInfoCard(updated, notes.length)) as never)
     .catch(() => undefined);
 }
 

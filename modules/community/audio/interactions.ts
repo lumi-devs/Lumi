@@ -224,7 +224,11 @@ async function updateNowPlayingCard(
     voicePlayer.isAutoplayEnabled(),
   );
   if (interaction.isButton()) {
-    await interaction.update(card).catch(() => undefined);
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply(card).catch(() => undefined);
+    } else {
+      await interaction.update(card).catch(() => undefined);
+    }
     voicePlayer.setNowPlayingMessage(interaction.message);
     return;
   }
@@ -413,6 +417,24 @@ export async function handleAudioInteraction(
       ? (MORE_ACTION_MAP[interaction.values[0] ?? ""] ?? interaction.customId)
       : interaction.customId;
 
+  const cardUpdatingActions = new Set<string>([
+    AudioCustomIds.PlayPause,
+    AudioCustomIds.Skip,
+    AudioCustomIds.Previous,
+    AudioCustomIds.Stop,
+    AudioCustomIds.VolumeDown,
+    AudioCustomIds.VolumeUp,
+    AudioCustomIds.SeekBack,
+    AudioCustomIds.SeekForward,
+    AudioCustomIds.Loop,
+    AudioCustomIds.Shuffle,
+    AudioCustomIds.Autoplay,
+    AudioCustomIds.PlayNow,
+  ]);
+  if (interaction.isButton() && cardUpdatingActions.has(actionId)) {
+    await interaction.deferUpdate().catch(() => undefined);
+  }
+
   switch (actionId) {
     case AudioCustomIds.PlayPause:
       if (queue.state === "playing") {
@@ -427,17 +449,30 @@ export async function handleAudioInteraction(
     case AudioCustomIds.Previous: {
       const previous = await voicePlayer.previous();
       if (!previous) {
-        await replyEmpty(
-          interaction,
-          "No previous track",
-          "Nothing has played before this track in this session.",
-        );
+        if (interaction.deferred) {
+          await interaction
+            .followUp(
+              ephemeralCard(
+                makeEmptyCard(
+                  "No previous track",
+                  "Nothing has played before this track in this session.",
+                ),
+              ),
+            )
+            .catch(() => undefined);
+        } else {
+          await replyEmpty(
+            interaction,
+            "No previous track",
+            "Nothing has played before this track in this session.",
+          );
+        }
         return true;
       }
       break;
     }
     case AudioCustomIds.Stop:
-      await voicePlayer.stop();
+      await voicePlayer.leave();
       break;
     case AudioCustomIds.VolumeDown:
       await voicePlayer.setVolume(queue.volume - 10);
@@ -449,11 +484,24 @@ export async function handleAudioInteraction(
     case AudioCustomIds.SeekForward: {
       const current = queue.currentTrack;
       if (!current || current.durationMs <= 0) {
-        await replyEmpty(
-          interaction,
-          "Cannot seek",
-          "There is no seekable track playing.",
-        );
+        if (interaction.deferred) {
+          await interaction
+            .followUp(
+              ephemeralCard(
+                makeEmptyCard(
+                  "Cannot seek",
+                  "There is no seekable track playing.",
+                ),
+              ),
+            )
+            .catch(() => undefined);
+        } else {
+          await replyEmpty(
+            interaction,
+            "Cannot seek",
+            "There is no seekable track playing.",
+          );
+        }
         return true;
       }
       const delta = actionId === AudioCustomIds.SeekBack ? -10_000 : 10_000;

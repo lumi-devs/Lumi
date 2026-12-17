@@ -501,6 +501,8 @@ const confirmListener: ListenerDefinition = {
       return;
     }
 
+    await interaction.deferUpdate().catch(() => undefined);
+
     const read = await readModuleConfig(
       services,
       guildId,
@@ -509,7 +511,7 @@ const confirmListener: ListenerDefinition = {
       ModuleName,
     );
     if (!read.ok) {
-      await interaction.update(
+      await interaction.editReply(
         ephemeralCard(
           makeErrorCard("Panic mode unavailable", [
             {
@@ -536,7 +538,7 @@ const confirmListener: ListenerDefinition = {
     );
     if (!engaged) {
       const active = await readLockdown(services, guildId);
-      await interaction.update(
+      await interaction.editReply(
         ephemeralCard(
           makeErrorCard("Lockdown already active", [
             ...(active
@@ -555,7 +557,7 @@ const confirmListener: ListenerDefinition = {
       return;
     }
 
-    await interaction.update(
+    await interaction.editReply(
       ephemeralCard(
         makeSuccessCard("Lockdown engaged", [
           { label: "Duration", value: durationLabel(pending.minutes) },

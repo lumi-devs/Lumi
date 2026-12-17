@@ -127,8 +127,9 @@ async function handleMenuManagement(
     return;
   }
 
+  await interaction.deferUpdate().catch(() => undefined);
   const result = await performGroupDelete(services, group);
-  await interaction.update(
+  await interaction.editReply(
     ephemeralCard(
       makeSuccessCard("Role menu deleted", [
         { label: "Group", value: group.name },
@@ -214,6 +215,7 @@ async function handleComponent(
       );
       return;
     }
+    await interaction.deferUpdate().catch(() => undefined);
     const stored = await services.config
       .get(interaction.guildId, "prefix")
       .catch(() => null);
@@ -226,7 +228,7 @@ async function handleComponent(
       parsed.page,
       prefix,
     );
-    await interaction.update(card);
+    await interaction.editReply(card);
     return;
   }
 

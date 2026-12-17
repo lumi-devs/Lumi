@@ -91,6 +91,8 @@ function confirmButton(
     guild,
     channelId: "444444444444444444",
     reply: vi.fn(async () => undefined),
+    deferUpdate: vi.fn(async () => undefined),
+    editReply: vi.fn(async () => undefined),
     update: vi.fn(async () => undefined),
   };
 }
