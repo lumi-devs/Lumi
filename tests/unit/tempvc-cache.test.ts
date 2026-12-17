@@ -520,6 +520,7 @@ describe("handleVoiceStateChange", () => {
       },
     });
     const member = makeMember("u-gen", "Nova");
+    (member.voice as any).channelId = "111111111111111111";
 
     await handleVoiceStateChange(
       { channelId: null, guild: env.guild, member } as any,

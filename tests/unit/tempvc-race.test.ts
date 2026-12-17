@@ -143,7 +143,7 @@ const makeFixture = (guildId: string, userId: string) => {
     id: userId,
     displayName: "Tester",
     user: { bot: false },
-    voice: { setChannel, disconnect },
+    voice: { channelId: "gen-1", setChannel, disconnect },
     send,
   };
 
@@ -362,5 +362,68 @@ describe("tempvc creation race handling", () => {
     expect(fixture.rows.has("stale-channel")).toBe(false);
     expect(fixture.rows.has(result!.id)).toBe(true);
     expect(fixture.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("numbers {number} templates independently per template using the lowest free number", async () => {
+    const fixture = makeFixture("guild-num", "user-num");
+    (fixture.member.voice as any).channelId = "gen-duo";
+    makeChannel(fixture.guild, "trio-1", "Trio 1", fixture.channels);
+    fixture.rows.set("trio-1", {
+      guildId: fixture.guildId,
+      channelId: "trio-1",
+      ownerId: "other-user",
+      expiresAt: null,
+      createdAt: new Date(),
+    });
+
+    const result = await createTempVoiceChannel(
+      fixture.services as any,
+      fixture.guildId,
+      fixture.member as any,
+      TempVcConfigSchema.parse({}),
+      { channelId: "gen-duo", templateName: "Duo {number}" },
+    );
+
+    expect(result).not.toBeNull();
+    expect(result!.name).toBe("Duo 1");
+  });
+
+  it("skips creation if member already left the generator channel", async () => {
+    const fixture = makeFixture("guild-left-gen", "user-left-gen");
+    (fixture.member.voice as any).channelId = null;
+
+    const result = await createTempVoiceChannel(
+      fixture.services as any,
+      fixture.guildId,
+      fixture.member as any,
+      TempVcConfigSchema.parse({}),
+      { channelId: "gen-duo", templateName: "Duo {number}" },
+    );
+
+    expect(result).toBeNull();
+    expect(fixture.create).not.toHaveBeenCalled();
+    expect(fixture.channels.size).toBe(0);
+    expect(fixture.rows.size).toBe(0);
+  });
+
+  it("deletes the created channel if member disconnects during transfer", async () => {
+    const fixture = makeFixture("guild-left-mid", "user-left-mid");
+    (fixture.member.voice as any).channelId = "gen-duo";
+    fixture.setChannel.mockImplementationOnce(async () => {
+      (fixture.member.voice as any).channelId = null;
+    });
+
+    const result = await createTempVoiceChannel(
+      fixture.services as any,
+      fixture.guildId,
+      fixture.member as any,
+      TempVcConfigSchema.parse({}),
+      { channelId: "gen-duo", templateName: "Duo {number}" },
+    );
+
+    expect(result).toBeNull();
+    expect(fixture.create).toHaveBeenCalledTimes(1);
+    expect(fixture.channels.size).toBe(0);
+    expect(fixture.rows.size).toBe(0);
   });
 });

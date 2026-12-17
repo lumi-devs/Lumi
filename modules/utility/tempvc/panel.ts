@@ -360,6 +360,37 @@ export async function refreshChannelPanel(
   ).catch(() => undefined);
 }
 
+function resolveTemplateChannelName(
+  guild: Guild,
+  template: string,
+  displayName: string,
+  categoryParent: string | undefined,
+): string {
+  const format = (num: number) =>
+    template
+      .replace(/\{(user|number)\}/g, (_, token: string) =>
+        token === "user" ? displayName : String(num),
+      )
+      .slice(0, 100);
+
+  if (!template.includes("{number}")) {
+    return format(1);
+  }
+
+  const existingNames = new Set<string>();
+  for (const ch of guild.channels.cache.values()) {
+    if (ch.type !== ChannelType.GuildVoice) continue;
+    if (categoryParent && ch.parentId !== categoryParent) continue;
+    existingNames.add(ch.name);
+  }
+
+  let candidate = 1;
+  while (existingNames.has(format(candidate))) {
+    candidate += 1;
+  }
+  return format(candidate);
+}
+
 async function createTempVoiceChannelUnlocked(
   services: ModuleServices,
   guildId: string,
@@ -422,6 +453,10 @@ async function createTempVoiceChannelUnlocked(
     return null;
   }
 
+  if (generator && member.voice.channelId !== generator.channelId) {
+    return null;
+  }
+
   const cooldown = await acquireCreateCooldown(
     services,
     guildId,
@@ -470,12 +505,12 @@ async function createTempVoiceChannelUnlocked(
     maxGeneratorPosition >= 0 ? maxGeneratorPosition + 1 : undefined;
 
   const template = generator?.templateName ?? config.templateName;
-  const nextNumber = String((total ?? 0) + 1);
-  const name = template
-    .replace(/\{(user|number)\}/g, (_, token: string) =>
-      token === "user" ? member.displayName : nextNumber,
-    )
-    .slice(0, 100);
+  const name = resolveTemplateChannelName(
+    guild,
+    template,
+    member.displayName,
+    categoryParent,
+  );
 
   let channel: VoiceChannel;
   try {
@@ -547,15 +582,17 @@ async function createTempVoiceChannelUnlocked(
     .setChannel(channel)
     .then(() => true)
     .catch(() => false);
-  if (!moved) {
+  if (!moved || member.voice.channelId === null) {
     cancelChannelExpiration(channel.id);
     await channel.delete().catch(() => undefined);
     await services.db.utility.tempvc.delete(channel.id);
     return null;
   }
 
-  cancelChannelExpiration(channel.id);
-  await updateTempRecord(services, channel.id, { expiresAt: null });
+  if (channel.members.size > 0) {
+    cancelChannelExpiration(channel.id);
+    await updateTempRecord(services, channel.id, { expiresAt: null });
+  }
   return channel;
 }
 
