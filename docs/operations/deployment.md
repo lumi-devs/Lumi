@@ -116,8 +116,7 @@ The profile is opt-in and does not change `docker compose up -d`, which still ru
 `bot`. Do not run both: two processes would identify shard 0. Per-cluster metrics ports are `9091` to
 `9094`; RPC ports are `8092` to `8095`.
 
-Point every cluster at the same external audio nodes with `AUDIO_NODES` and leave
-`AUTO_START_LOCAL_AUDIO_SERVER=false`. Four managed audio servers would compete for one port. Add-on
+Point every cluster at the same external Lavalink nodes with `AUDIO_NODES` (or `LAVALINK_*`). Add-on
 updates are safe across clusters because the downloader takes a global lock in Redis, and `/app/data`
 is a shared volume.
 
