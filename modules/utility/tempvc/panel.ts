@@ -29,7 +29,7 @@ export const TempVcConfigSchema = z.object({
   defaultUserLimit: z.number().int().min(0).max(99).default(0),
   maxChannels: z.number().int().min(1).max(200).default(50),
   maxPerUser: z.number().int().min(1).max(10).default(1),
-  emptyTimeoutMs: z.number().int().min(1000).default(300000),
+  emptyTimeoutMs: z.number().int().min(0).default(0),
   createCooldownMs: z.number().int().min(0).max(300000).default(10000),
   generators: z.array(TempVcGeneratorSchema).default([]),
 });
@@ -360,6 +360,73 @@ export async function refreshChannelPanel(
   ).catch(() => undefined);
 }
 
+function templateToRegex(template: string): RegExp {
+  const escaped = template.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = escaped
+    .replace(/\\\{number\\\}/g, "\\d+")
+    .replace(/\\\{user\\\}/g, ".+");
+  return new RegExp(`^${pattern}$`);
+}
+
+function resolveSpawnPosition(
+  guild: Guild,
+  config: TempVcConfig,
+  generator: TempVcGenerator | undefined,
+  categoryParent: string | undefined,
+): number | undefined {
+  if (!categoryParent) return undefined;
+
+  const sortedGenerators: Array<{
+    channelId: string;
+    position: number;
+    matcher: RegExp;
+  }> = [];
+
+  for (const item of config.generators) {
+    const ch = guild.channels.cache.get(item.channelId);
+    if (
+      ch?.parentId === categoryParent &&
+      ch.type === ChannelType.GuildVoice &&
+      "position" in ch &&
+      typeof ch.position === "number"
+    ) {
+      sortedGenerators.push({
+        channelId: item.channelId,
+        position: ch.position,
+        matcher: templateToRegex(item.templateName ?? config.templateName),
+      });
+    }
+  }
+
+  sortedGenerators.sort((a, b) => a.position - b.position);
+  if (sortedGenerators.length === 0) return undefined;
+
+  const maxGeneratorPosition = sortedGenerators.at(-1)!.position;
+  const targetIdx = generator
+    ? sortedGenerators.findIndex((g) => g.channelId === generator.channelId)
+    : -1;
+
+  if (targetIdx < 0) return maxGeneratorPosition + 1;
+
+  let insertAfter = maxGeneratorPosition;
+  for (const ch of guild.channels.cache.values()) {
+    if (ch.type !== ChannelType.GuildVoice || ch.parentId !== categoryParent) {
+      continue;
+    }
+    if (!("position" in ch) || typeof ch.position !== "number") continue;
+    if (ch.position <= maxGeneratorPosition) continue;
+
+    const ownerIdx = sortedGenerators.findIndex((g) =>
+      g.matcher.test(ch.name),
+    );
+    if (ownerIdx >= 0 && ownerIdx <= targetIdx && ch.position > insertAfter) {
+      insertAfter = ch.position;
+    }
+  }
+
+  return insertAfter + 1;
+}
+
 function resolveTemplateChannelName(
   guild: Guild,
   template: string,
@@ -486,23 +553,12 @@ async function createTempVoiceChannelUnlocked(
       ? configuredCategory.id
       : (generatorChannel?.parentId ?? undefined);
 
-  let maxGeneratorPosition = -1;
-  if (categoryParent) {
-    for (const item of config.generators) {
-      const ch = guild.channels.cache.get(item.channelId);
-      if (
-        ch?.parentId === categoryParent &&
-        ch.type === ChannelType.GuildVoice &&
-        "position" in ch &&
-        typeof ch.position === "number" &&
-        ch.position > maxGeneratorPosition
-      ) {
-        maxGeneratorPosition = ch.position;
-      }
-    }
-  }
-  const spawnPosition =
-    maxGeneratorPosition >= 0 ? maxGeneratorPosition + 1 : undefined;
+  const spawnPosition = resolveSpawnPosition(
+    guild,
+    config,
+    generator,
+    categoryParent,
+  );
 
   const template = generator?.templateName ?? config.templateName;
   const name = resolveTemplateChannelName(

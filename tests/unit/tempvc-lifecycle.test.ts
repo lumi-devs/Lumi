@@ -580,7 +580,7 @@ describe("channel cap", () => {
 
   it("sends a warning card when channel creation is rejected", async () => {
     const guildId = "guild-create-fail";
-    const env = makeEnv({ guildId });
+    const env = makeEnv({ guildId, config: { emptyTimeoutMs: 60_000 } });
     env.createChannel.mockRejectedValueOnce(new Error("Missing Permissions"));
     const member = makeMember("member-create", "Create");
     member.guild = env.guild;
@@ -604,7 +604,7 @@ function markerOf(send: { mock: { calls: unknown[][] } }): string {
 describe("panel message reuse", () => {
   it("stores the posted panel id and edits it after a member leaves", async () => {
     const guildId = "guild-panel";
-    const env = makeEnv({ guildId });
+    const env = makeEnv({ guildId, config: { emptyTimeoutMs: 60_000 } });
     const owner = makeMember("owner-panel", "Owner");
     owner.guild = env.guild;
 

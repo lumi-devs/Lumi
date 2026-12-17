@@ -426,4 +426,63 @@ describe("tempvc creation race handling", () => {
     expect(fixture.channels.size).toBe(0);
     expect(fixture.rows.size).toBe(0);
   });
+
+  it("positions new channels according to generator hierarchy", async () => {
+    const fixture = makeFixture("guild-pos", "user-pos");
+    (fixture.member.voice as any).channelId = "gen-duo";
+
+    const category = { id: "cat-1", type: 4 }; // ChannelType.GuildCategory
+    fixture.channels.set("cat-1", category);
+
+    const genDuo = {
+      id: "gen-duo",
+      name: "Duo",
+      type: 2,
+      parentId: "cat-1",
+      position: 0,
+    };
+    const genTrio = {
+      id: "gen-trio",
+      name: "Trio",
+      type: 2,
+      parentId: "cat-1",
+      position: 1,
+    };
+    const trio1 = {
+      id: "trio-1",
+      name: "Trio 1",
+      type: 2,
+      parentId: "cat-1",
+      position: 2,
+      members: new Map(),
+      delete: vi.fn(async () => undefined),
+      send: vi.fn(async () => ({ id: "p-1" })),
+    };
+    fixture.channels.set("gen-duo", genDuo);
+    fixture.channels.set("gen-trio", genTrio);
+    fixture.channels.set("trio-1", trio1);
+
+    const config = TempVcConfigSchema.parse({
+      categoryId: "cat-1",
+      generators: [
+        { channelId: "gen-duo", templateName: "Duo {number}" },
+        { channelId: "gen-trio", templateName: "Trio {number}" },
+      ],
+    });
+
+    await createTempVoiceChannel(
+      fixture.services as any,
+      fixture.guildId,
+      fixture.member as any,
+      config,
+      { channelId: "gen-duo", templateName: "Duo {number}" },
+    );
+
+    expect(fixture.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Duo 1",
+        position: 2,
+      }),
+    );
+  });
 });

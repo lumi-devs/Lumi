@@ -168,9 +168,9 @@ const configFieldMeta: Record<
   },
   emptyTimeoutMs: {
     title: "Empty timeout",
-    label: "Milliseconds before empty deletion",
+    label: "Milliseconds before empty deletion (0 = immediate)",
     maxLength: 9,
-    min: 1000,
+    min: 0,
     max: 604800000,
     integer: true,
   },

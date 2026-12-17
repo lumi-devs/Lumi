@@ -71,9 +71,9 @@
       "key": "emptyTimeoutMs",
       "label": "Empty Timeout (ms)",
       "type": "number",
-      "min": 1000,
-      "description": "Delete after empty for this long",
-      "default": 300000,
+      "min": 0,
+      "description": "Delete after empty for this long (0 = immediate)",
+      "default": 0,
       "category": "Limits"
     },
     {

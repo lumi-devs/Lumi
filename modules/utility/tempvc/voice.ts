@@ -4,6 +4,7 @@ import { getTempVcConfigWithGenerators, isModuleEnabled } from "./config.js";
 import {
   cancelChannelExpiration,
   createTempVoiceChannel,
+  deleteTempVoiceChannel,
   findTempChannel,
   refreshChannelPanel,
   resolveGuildVoiceChannel,
@@ -26,6 +27,11 @@ async function handleTempChannelLeave(
   }
   if (channel.members.size > 0) {
     await refreshChannelPanel(services, guildId, channelId);
+    return;
+  }
+
+  if (config.emptyTimeoutMs <= 0) {
+    await deleteTempVoiceChannel(services, guildId, channelId);
     return;
   }
 
